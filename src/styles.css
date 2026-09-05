@@ -4800,6 +4800,77 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   }
 }
 
+/* -------------------------------------------------------------------------
+   8-column layer-guide fit (medium + large viewports)
+
+   The Figma guide uses eight equal stretch columns with a 20px gutter and
+   20px outer offset. The phone composition remains intentionally untouched.
+   At iPad/desktop widths, shared containers occupy the measured six-column
+   content span plus the guide's small 16px side bleed; cards and detail
+   headings then snap to four/two-column spans inside that region.
+
+   This is deliberately a geometry pass: interaction state, sticky preview
+   behavior, full-bleed surfaces, and the existing type families stay intact.
+------------------------------------------------------------------------- */
+@media (min-width: 768px) {
+  :root {
+    --layer-guide-columns: 8;
+    --layer-guide-gutter: 20px;
+    --layer-guide-offset: 20px;
+    --layer-guide-track: calc((100vw - 180px) / 8);
+    /* six tracks + five gutters + the measured 16px bleed per side */
+    --layer-guide-content-width: calc(
+      var(--layer-guide-track) +
+      var(--layer-guide-track) +
+      var(--layer-guide-track) +
+      var(--layer-guide-track) +
+      var(--layer-guide-track) +
+      var(--layer-guide-track) +
+      132px
+    );
+  }
+
+  .catalog,
+  .about-section,
+  .detail-shell {
+    width: var(--layer-guide-content-width);
+  }
+
+  /* Ordinary catalog rows become true four-column spans. Preview rows are
+     excluded because their one-column full-bleed surface owns sticky state. */
+  .catalog .project-row:not(.has-project-preview) {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    column-gap: var(--layer-guide-gutter);
+  }
+
+  .catalog .project-row:not(.has-project-preview) > .project-card {
+    grid-column: span 4;
+  }
+
+  /* Relocate detail metadata to the final two guide columns while preserving
+     the title/copy hierarchy and all existing interactive behavior. */
+  .detail-heading {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    column-gap: var(--layer-guide-gutter);
+  }
+
+  .detail-heading h1,
+  .detail-heading p {
+    grid-column: 1 / span 6;
+  }
+
+  .detail-heading span {
+    grid-column: 7 / span 2;
+  }
+
+  /* Case-study shells follow the same content span; their internal media
+     grids keep their existing 2/3-up behavior and aspect ratios. */
+  .framer-derived-shell,
+  .framer-case-shell {
+    width: min(1000px, var(--layer-guide-content-width));
+  }
+}
+
 /* A detail-open compact header is a single solid bar. Keep the media box for
    the theme colour/full-bleed geometry but remove its bitmap at the moment the
    drawer opens, so the copy cannot sit on top of a second image layer. */

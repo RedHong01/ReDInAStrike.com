@@ -4869,6 +4869,54 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   .framer-case-shell {
     width: min(1000px, var(--layer-guide-content-width));
   }
+
+  /* Scroll-expanded previews and sticky detail headers share one bounded
+     surface at both their maximum and minimum states. */
+  .catalog .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost) {
+    width: var(--layer-guide-content-width) !important;
+    margin-left: 0 !important;
+    grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
+    column-gap: var(--layer-guide-gutter);
+  }
+
+  .catalog .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost)[data-card-side="left"] .project-media {
+    grid-column: 1 / span 4 !important;
+    grid-row: 1 !important;
+  }
+
+  .catalog .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost)[data-card-side="left"] .project-preview-copy {
+    grid-column: 5 / span 4 !important;
+    grid-row: 1 !important;
+  }
+
+  .catalog .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost)[data-card-side="right"] .project-media {
+    grid-column: 5 / span 4 !important;
+    grid-row: 1 !important;
+  }
+
+  .catalog .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost)[data-card-side="right"] .project-preview-copy {
+    grid-column: 1 / span 4 !important;
+    grid-row: 1 !important;
+  }
+
+  .catalog .project-card.is-project-preview[data-project-detail-open="true"] {
+    overflow: clip;
+  }
+
+  /* Keep the seam paint inside the guide instead of the former 300vw
+     overscan used by full-bleed sticky surfaces. */
+  .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-preview-header-seam="true"]::after {
+    left: 0;
+    right: 0;
+    width: auto;
+    top: 0;
+    bottom: 0;
+  }
+
+  .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-copy {
+    grid-column: 1 / -1 !important;
+    grid-row: 1 !important;
+  }
 }
 
 /* A detail-open compact header is a single solid bar. Keep the media box for

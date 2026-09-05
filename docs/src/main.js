@@ -2637,7 +2637,6 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
           <p class="project-preview-meta" data-typewriter-skip>${escapeHtml(project.displayTitle)}<br />${escapeHtml(project.date)}</p>
         </div>
         <p class="project-preview-summary">${escapeHtml(projectPreviewSummary(project))}</p>
-        <span class="project-preview-enter" data-typewriter-skip>Click again to view project ↗</span>
       </div>
     </a>`
 }
@@ -6517,8 +6516,15 @@ function prepareProjectPreviewExpandMotion(card) {
     Math.ceil(rect.right),
     1,
   )
-  const startLeft = clamp(Math.round(rect.left), 0, viewportWidth)
-  const startRight = clamp(Math.round(viewportWidth - rect.right), 0, viewportWidth)
+  // Match the FLIP reveal insets to the eight-column target on medium and
+  // large viewports; viewport insets would overshoot the bounded preview.
+  const guideEnabled = window.innerWidth >= 768
+  const catalogRect = guideEnabled ? card.closest(".catalog")?.getBoundingClientRect?.() : null
+  const targetLeft = catalogRect && catalogRect.width > 0 ? catalogRect.left : 0
+  const targetRight = catalogRect && catalogRect.width > 0 ? catalogRect.right : viewportWidth
+  const targetWidth = Math.max(1, targetRight - targetLeft)
+  const startLeft = clamp(Math.round(rect.left - targetLeft), 0, targetWidth)
+  const startRight = clamp(Math.round(targetRight - rect.right), 0, targetWidth)
 
   card.style.setProperty("--project-preview-start-left", `${startLeft}px`)
   card.style.setProperty("--project-preview-start-right", `${startRight}px`)

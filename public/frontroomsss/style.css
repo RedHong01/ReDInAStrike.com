@@ -1,0 +1,18 @@
+@font-face { font-family: "Bayon"; src: url("fonts/Bayon-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Source Serif 4"; src: url("fonts/SourceSerif4-Variable.ttf") format("truetype"); font-weight: 200 900; font-display: swap; }
+:root { --ink: #0E0E0D; --paper: #F4F1E8; --tick: #F4DF3B; --muted: #B9B4A6; }
+* { box-sizing: border-box; }
+html { background: var(--ink); color: var(--paper); }
+body { margin: 0; font: 400 18px/1.55 "Source Serif 4", Georgia, serif; font-variation-settings: "opsz" 20; }
+main { max-width: 720px; margin: 0 auto; padding: 72px 24px 96px; }
+.tick { display: block; width: 48px; height: 4px; background: var(--tick); margin: 0 0 14px; }
+h1, h2 { font-family: "Bayon", "Arial Narrow", sans-serif; font-weight: 400; text-transform: uppercase; letter-spacing: .03em; line-height: 1; margin: 0; }
+h1 { font-size: 56px; }
+h2 { font-size: 26px; margin: 44px 0 10px; }
+p, li { margin: 0 0 12px; }
+ul { padding-left: 20px; }
+a { color: var(--paper); text-decoration-color: var(--tick); text-underline-offset: 3px; }
+.meta { color: var(--muted); font-size: 15px; margin-top: 10px; }
+nav { margin-top: 56px; color: var(--muted); font-size: 15px; }
+nav a { margin-right: 18px; }
+@media (max-width: 560px) { body { font-size: 17px; } h1 { font-size: 42px; } main { padding-top: 48px; } }

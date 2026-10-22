@@ -3090,8 +3090,8 @@ const copyTranslations = new Map([
     "開發可迭代的遊戲系統，包含移動、戰鬥、庫存與 AI 有限狀態邏輯。",
   ],
   [
-    "Assisted Professor Chesley Nesaeny in his Type 1 course. Led individual and group critiques. Helped students conceptualize typographic ideas, create clear structures, and understand print practices.",
-    "協助 Chesley Nesaeny 教授的 Type 1 課程。帶領個人與小組評圖，協助學生發展字體排印概念、建立清楚結構，並理解印刷實務。",
+    "Assisted Professor Chesley Nesaeny in his Type 1 and Type 2 courses. Led individual and group critiques. Helped students conceptualize typographic ideas, create clear structures, and understand print practices.",
+    "協助 Chesley Nesaeny 教授的 Type 1 與 Type 2 課程。帶領個人與小組評圖，協助學生發展字體排印概念、建立清楚結構，並理解印刷實務。",
   ],
 ])
 for (const [english, chinese] of sbhCopyTranslations) copyTranslations.set(english, chinese)
@@ -3714,9 +3714,9 @@ const resumeEducation = [
 const resumeExperience = {
   role: "Teaching Assistant",
   place: "ArtCenter College of Design",
-  courses: ["Type 1: Foundation"],
+  courses: ["Type 1: Foundation", "Type 2: Structure"],
   body:
-    "Assisted Professor Chesley Nesaeny in his Type 1 course. Led individual and group critiques. Helped students conceptualize typographic ideas, create clear structures, and understand print practices.",
+    "Assisted Professor Chesley Nesaeny in his Type 1 and Type 2 courses. Led individual and group critiques. Helped students conceptualize typographic ideas, create clear structures, and understand print practices.",
 }
 
 const resumeSkills = [

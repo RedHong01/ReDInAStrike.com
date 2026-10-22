@@ -11,6 +11,12 @@
   const MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
   const EXPAND_MS = 420
   const LABEL_FADE_MS = 260
+  // While the chip carries type, the body copy under it is masked out so the
+  // difference blend only inverts colour fields and images. Otherwise the
+  // inverted copy and the label's own letters land on the same plane.
+  const TYPE_MASK_CLASS = "red-cursor-type-masked"
+  const TYPE_BLOCK_SELECTOR =
+    "p, h1, h2, h3, h4, h5, h6, figcaption, li, dt, dd, blockquote, label"
 
   let host = null
   let chip = null
@@ -22,6 +28,9 @@
   let labelActive = false
   let labelWidth = 0
   let mounted = false
+  let maskedBlocks = new Set()
+  let maskFrame = 0
+  let maskTrackUntil = 0
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return
@@ -115,6 +124,21 @@
         transition-delay: 48ms, 0ms, 0ms;
       }
 
+      /* A hole the size of the live chip: the copy inside it is hidden, the
+         surface behind it (colour field or image) stays for the chip to
+         invert. The edge cuts the type like an opaque plate would. */
+      .${TYPE_MASK_CLASS} {
+        -webkit-mask:
+          linear-gradient(#000 0 0),
+          linear-gradient(#000 0 0) var(--red-cursor-hole-x) var(--red-cursor-hole-y) /
+            var(--red-cursor-hole-w) var(--red-cursor-hole-h) no-repeat;
+        -webkit-mask-composite: xor;
+        mask:
+          linear-gradient(#000 0 0) exclude,
+          linear-gradient(#000 0 0) var(--red-cursor-hole-x) var(--red-cursor-hole-y) /
+            var(--red-cursor-hole-w) var(--red-cursor-hole-h) no-repeat;
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .${CURSOR_CLASS}__chip,
         .${CURSOR_CLASS}__label {
@@ -195,6 +219,62 @@
     return Math.max(CURSOR_SIZE, textWidth + 24)
   }
 
+  function clearTypeMask() {
+    if (maskFrame) cancelAnimationFrame(maskFrame)
+    maskFrame = 0
+    maskTrackUntil = 0
+    for (const block of maskedBlocks) {
+      block.classList.remove(TYPE_MASK_CLASS)
+      for (const name of ["x", "y", "w", "h"]) block.style.removeProperty(`--red-cursor-hole-${name}`)
+    }
+    maskedBlocks = new Set()
+  }
+
+  function syncTypeMask() {
+    if (!labelActive || !pointerVisible || !chip) {
+      clearTypeMask()
+      return
+    }
+    const rect = chip.getBoundingClientRect()
+    if (!(rect.width > 0 && rect.height > 0)) return
+    // Sample the chip's area and collect every text block under it.
+    const next = new Set()
+    for (const fx of [0.02, 0.25, 0.5, 0.75, 0.98]) {
+      for (const fy of [0.08, 0.5, 0.92]) {
+        const hit = document.elementFromPoint(rect.left + rect.width * fx, rect.top + rect.height * fy)
+        const block = hit?.closest?.(TYPE_BLOCK_SELECTOR)
+        if (block && !host?.contains(block)) next.add(block)
+      }
+    }
+    for (const block of maskedBlocks) {
+      if (next.has(block)) continue
+      block.classList.remove(TYPE_MASK_CLASS)
+      for (const name of ["x", "y", "w", "h"]) block.style.removeProperty(`--red-cursor-hole-${name}`)
+    }
+    for (const block of next) {
+      const box = block.getBoundingClientRect()
+      block.style.setProperty("--red-cursor-hole-x", `${(rect.left - box.left).toFixed(2)}px`)
+      block.style.setProperty("--red-cursor-hole-y", `${(rect.top - box.top).toFixed(2)}px`)
+      block.style.setProperty("--red-cursor-hole-w", `${rect.width.toFixed(2)}px`)
+      block.style.setProperty("--red-cursor-hole-h", `${rect.height.toFixed(2)}px`)
+      block.classList.add(TYPE_MASK_CLASS)
+    }
+    maskedBlocks = next
+  }
+
+  // The chip eases open over EXPAND_MS; keep the hole on its live rectangle
+  // for that window even when the pointer is still.
+  function trackTypeMask() {
+    maskTrackUntil = performance.now() + EXPAND_MS + 80
+    if (maskFrame) return
+    const step = () => {
+      maskFrame = 0
+      syncTypeMask()
+      if (labelActive && performance.now() < maskTrackUntil) maskFrame = requestAnimationFrame(step)
+    }
+    maskFrame = requestAnimationFrame(step)
+  }
+
   function setLabelActive(next) {
     if (!host || !chip || !label) return
     if (labelActive === next) {
@@ -207,8 +287,10 @@
       label.textContent = next
       labelWidth = measureLabelWidth()
       chip.style.width = `${labelWidth}px`
+      trackTypeMask()
     } else {
       chip.style.width = `${CURSOR_SIZE}px`
+      clearTypeMask()
     }
   }
 
@@ -218,6 +300,8 @@
     // Chip self-centers via translate(-50%, -50%), so the host tracks the tip.
     host.style.transform = `translate3d(${Math.round(pointerX)}px, ${Math.round(pointerY)}px, 0)`
     host.classList.toggle("is-visible", pointerVisible)
+    if (labelActive) syncTypeMask()
+    else if (maskedBlocks.size) clearTypeMask()
   }
 
   function scheduleRender() {
@@ -311,6 +395,9 @@
     window.addEventListener("pointerout", handlePointerOut, { passive: true })
     window.addEventListener("blur", hideCursor, { passive: true })
     window.addEventListener("resize", scheduleRender, { passive: true })
+    // The hole lives in each text block's own coordinates, so a scroll under
+    // a still pointer must move it back under the chip.
+    window.addEventListener("scroll", () => { if (labelActive) scheduleRender() }, { passive: true, capture: true })
     document.addEventListener("mouseleave", handleDocumentLeave, { passive: true })
     document.documentElement.addEventListener("mouseleave", hideCursor, { passive: true })
     document.addEventListener("visibilitychange", handleVisibilityChange, { passive: true })

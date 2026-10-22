@@ -1037,10 +1037,12 @@ body[data-layout-transition="true"] .about-section {
   display: none;
 }
 
+/* Siblings in the source row stay visible during a retract: the snapshot
+   covers them while its surface is over their slot, and the retreating edge
+   reveals them in place. Hiding the row made the neighbour pop in only after
+   the snapshot was removed. */
 .project-row.is-project-preview-exit-source
   > .project-card:not(.is-project-preview-exit-source-card):not(.is-project-preview) {
-  visibility: hidden;
-  opacity: 0;
   pointer-events: none;
 }
 
@@ -1512,16 +1514,22 @@ body[data-layout-transition="true"] .about-section {
   }
 }
 
+/* The retract is the expand played backwards. The expand sends the far edge
+   out first and then fills the near margin, so the retract takes the short
+   near margin (and the vertical settle) first and sweeps the far edge back
+   last. Ending on the far edge means the surface arrives as one slab; the
+   old order left a strip of the full-bleed surface in the near margin that
+   crept in after the card had visibly landed. */
 @keyframes project-preview-stage-retract-left {
   0% {
     clip-path: inset(0 0 0 0);
   }
-  56% {
+  44% {
     clip-path: inset(
       var(--project-preview-exit-top, 0px)
-      var(--project-preview-exit-right, 0px)
-      var(--project-preview-exit-bottom, 0px)
       0px
+      var(--project-preview-exit-bottom, 0px)
+      var(--project-preview-exit-left, 0px)
     );
   }
   100% {
@@ -1538,12 +1546,12 @@ body[data-layout-transition="true"] .about-section {
   0% {
     clip-path: inset(0 0 0 0);
   }
-  56% {
+  44% {
     clip-path: inset(
       var(--project-preview-exit-top, 0px)
-      0px
+      var(--project-preview-exit-right, 0px)
       var(--project-preview-exit-bottom, 0px)
-      var(--project-preview-exit-left, 0px)
+      0px
     );
   }
   100% {
@@ -1978,16 +1986,12 @@ body[data-layout-transition="true"] .about-section {
   will-change: transform;
 }
 
-/* About and Resume use the same directional drawer language as project
-   previews. Scroll down reveals information from its top edge; reversing the
-   scroll reverses the clip edge and the stagger without changing document
-   order or the underlying anchor geometry. */
-.about-section[data-drawer-direction="down"] {
+/* About and Resume reveal from their top edge as they scroll into place.
+   The reveal is a function of scroll position only, so scrolling back up
+   retraces the same frames in reverse; the clip edge never flips with the
+   scroll direction. */
+.about-section {
   --drawer-clip-start: 0 0 calc((1 - var(--about-info-reveal, 1)) * 100%) 0;
-}
-
-.about-section[data-drawer-direction="up"] {
-  --drawer-clip-start: calc((1 - var(--about-info-reveal, 1)) * 100%) 0 0 0;
 }
 
 .about-copy,
@@ -4947,13 +4951,16 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 .catalog .project-card.is-project-preview[data-project-detail-open="true"] {
-  /* Exit progress is scroll-linked; keep the sticky box intact so fading does
-     not rewrite layout or feel like a sudden catalogue jump. */
-  opacity: calc(1 - var(--project-detail-header-exit, 0));
-  transform: translate3d(0, calc(var(--project-detail-header-exit, 0) * -10px), 0);
+  /* The lead is an opaque slab: it never fades, so nothing behind it can show
+     through its type. When the article's closing rule reaches its lower edge,
+     syncProjectDetailHeaderPush writes the overlap here and the lead is pushed
+     up 1:1 with the scroll. Sticky geometry stays intact, so the push does not
+     rewrite layout or move the catalogue. */
+  opacity: 1;
+  transform: translate3d(0, calc(-1 * var(--project-detail-header-push, 0px)), 0);
   clip-path: none;
   pointer-events: auto;
-  will-change: opacity, transform;
+  will-change: transform;
 }
 
 .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-exited] {
@@ -5016,7 +5023,12 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   /* Same row-level layer as the base rule above; see the note there for why a
      z-index on the sticky card itself cannot do this job. */
   z-index: 18;
-  background: var(--paper);
+  /* Paint paper only behind the row's own content. The sticky tail overlaps
+     the next catalogue row (negative margin), and that row is what pushes the
+     lead, so the tail band must show it and pass the pointer through rather
+     than mask it until the exit frame. */
+  background: linear-gradient(var(--paper), var(--paper)) top / 100% calc(100% - var(--project-detail-sticky-tail, 0px)) no-repeat;
+  pointer-events: none;
 }
 
 .catalog .project-row.has-project-preview[data-project-detail-open="true"][data-project-detail-header-exited] {
@@ -5648,6 +5660,23 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   opacity: 0 !important;
 }
 
+/* While the article's closing rule pushes the lead, that incoming rule owns
+   the shared seam. The lead's own lower rule steps aside on the same frame
+   (no crossfade), so the seam is always exactly one line. */
+.catalog .project-card.is-project-preview[data-project-detail-open="true"]::before,
+.catalog .project-card.is-project-preview[data-project-detail-open="true"]::after {
+  transition: none;
+}
+
+.catalog .project-row.has-project-preview[data-project-detail-open="true"] > .project-card,
+.catalog .project-row.has-project-preview[data-project-detail-open="true"] > .project-detail-drawer {
+  pointer-events: auto;
+}
+
+.catalog .project-card.is-project-preview[data-project-detail-header-pushed]::after {
+  opacity: 0 !important;
+}
+
 .project-detail-invert-rule {
   position: fixed;
   inset: 0 0 auto;
@@ -5930,9 +5959,10 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   }
 }
 
-/* Once the article has cleared the sticky band, the lead is fully faded via
-   --project-detail-header-exit. Keep sticky geometry so the runway does not
-   snap; only drop hit-testing. Row z-index falls back separately. */
+/* Once the article's closing rule has pushed the lead behind the site header
+   (syncProjectDetailHeaderPush sets data-project-detail-header-exited), keep
+   sticky geometry so the runway does not snap; only drop hit-testing. Row
+   z-index falls back separately. */
 .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-exited] {
   pointer-events: none !important;
 }

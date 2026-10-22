@@ -45,6 +45,18 @@ const SCROLL_VISIBLE_RESTORE_MAX_WAIT_MS = 900
 const SCROLL_VISIBLE_RESTORE_EDGE_MARGIN = 72
 const CATEGORY_READY_DEFER_STEP_MS = 9
 const CATEGORY_READY_DEFER_MAX_MS = 150
+// The entry hold outlasts the ready deferral above at a sparse floor that
+// matches the exit's resting snow (~3% ink); past it, an unloaded image
+// ramps loading noise in instead of switching it on.
+const CATEGORY_ENTER_PAPER_HOLD_MS = 360
+const CATEGORY_ENTER_NOISE_RAMP_MS = 280
+const CATEGORY_ENTER_HOLD_PRESENCE = 0.16
+// Share of a binary card's ink cells kept as breathing residue behind the
+// exit front (ink covers roughly half the cells, so this is ~3-4% overall).
+const CATEGORY_SURFACE_REST_INK = 0.08
+// Upper bound for holding that residue after the commit if a card's binary
+// reveal never starts (e.g. it scrolled away or its image is still loading).
+const CATEGORY_SURFACE_RESIDUE_MAX_MS = 1200
 const CATEGORY_BREATH_HOLD_MAX_RATIO = 0.36
 const HOVER_MOTION_DURATION_SCALE = 0.75
 const RESTORE_IMAGE_HANDOFF_MIN_MS = 110
@@ -69,6 +81,10 @@ const categoryMotionCache = new Map()
 const prewarmQueued = new Set()
 const prewarmImageBound = new WeakSet()
 const playImageBound = new WeakSet()
+// The latest playCard's load handler per image. One listener is bound per
+// image; it runs only the current owner's handler, so an exit that started
+// while the image was loading cannot replay on the card after the entry.
+const playImageHandlers = new WeakMap()
 const hoverCardsBound = new WeakSet()
 const motionReleaseFrames = new WeakMap()
 const boundaryCooldownTimers = new WeakMap()
@@ -1128,6 +1144,13 @@ function buildLocalPalette(img, media, config, descriptor = paletteDescriptor(im
   return grid
 }
 
+// One 32-bit fill per frame instead of a per-pixel loop (RGBA bytes packed
+// little-endian, which is every platform the site runs on).
+function fillPixels(data, rgba) {
+  const packed = ((rgba[3] & 255) << 24) | ((rgba[2] & 255) << 16) | ((rgba[1] & 255) << 8) | (rgba[0] & 255)
+  new Uint32Array(data.buffer, data.byteOffset, data.length >> 2).fill(packed >>> 0)
+}
+
 function writePixel(data, offset, rgba) {
   data[offset] = rgba[0]
   data[offset + 1] = rgba[1]
@@ -1352,6 +1375,20 @@ function scheduleHoverRestoreRetry(card, direction, index, inputConfig, options 
 function drawPlaceholderState(state, frameTick, now) {
   const { ctx, grid, config, paper, ink } = state
   const data = state.framePixels
+  // A category entry follows a Fine Signal exit that rests on sparse
+  // breathing snow (about 2-8% ink per card). Hold a matching sparse floor
+  // through the ready deferral; only a genuinely slow image grows loading
+  // noise back in. Drawing full noise here flashed a darker second wave
+  // between the exit and the entry; pure paper read as a brief blank.
+  const presence = state.reason === "category-enter"
+    ? Math.max(
+        CATEGORY_ENTER_HOLD_PRESENCE,
+        clamp(
+          (now - state.startTime - CATEGORY_ENTER_PAPER_HOLD_MS) /
+            CATEGORY_ENTER_NOISE_RAMP_MS,
+        ),
+      )
+    : 1
   const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
   const clusterMix = clamp(config.activeColorClusterMix)
   const ditherThreshold = Number(PUBLISHED_DITHER_CONFIG?.threshold)
@@ -1360,7 +1397,7 @@ function drawPlaceholderState(state, frameTick, now) {
       config.activeColorNoiseDensity * 0.22,
     0.2,
     0.62,
-  )
+  ) * presence
   const timeSeconds = now / 1000
 
   for (let index = 0; index < grid.count; index += 1) {
@@ -1448,6 +1485,8 @@ function releaseMotionAfterFrames(card, frames = 1, { cooldown = false } = {}) {
 
 function cancelCard(card, { remove = true } = {}) {
   cancelHoverRestoreRetry(card)
+  const pendingImg = card?.querySelector?.(".project-media img")
+  if (pendingImg) playImageHandlers.delete(pendingImg)
   clearRestoreReady(card)
   const state = cardStates.get(card)
   if (state) {
@@ -1790,7 +1829,19 @@ function drawCategoryExitSurface(state, progress, categoryHold, categoryAmount, 
     }
 
     const edge = smooth01((softness - Math.abs(effectiveOrder - progress)) / softness)
-    if (edge <= 0.001) continue
+    if (edge <= 0.001) {
+      // Behind the front the card rests on sparse breathing residue of its
+      // own ink (about 3-4% of the card, like the colour exit's resting
+      // snow) instead of pure paper, so a binary card does not go blank
+      // while it waits for the rearrange.
+      if (
+        hash01(config.activeColorSeed, col, row, 7000 + Math.floor(frameTick * 0.5)) <
+        CATEGORY_SURFACE_REST_INK
+      ) {
+        writePixel(data, index * 4, sourcePixels.subarray(index * 4, index * 4 + 4))
+      }
+      continue
+    }
 
     const pulse = (breath - 0.5) * 2
     const flicker = categoryFlicker(state, index, col, row, frameTick)
@@ -1803,10 +1854,11 @@ function drawCategoryExitSurface(state, progress, categoryHold, categoryAmount, 
     const offset = index * 4
     const motion = usePalette ? grid.palette : paper
     const motionMix = clamp(edge * (0.32 + density * 0.42))
-    data[offset] = sourcePixels[offset] * (1 - motionMix) + motion[0] * motionMix
-    data[offset + 1] = sourcePixels[offset + 1] * (1 - motionMix) + motion[1] * motionMix
-    data[offset + 2] = sourcePixels[offset + 2] * (1 - motionMix) + motion[2] * motionMix
-    data[offset + 3] = Math.round(255 * edge)
+    // Composite the fading cell over the paper base (the frame is opaque).
+    data[offset] = paper[0] + (sourcePixels[offset] * (1 - motionMix) + motion[0] * motionMix - paper[0]) * edge
+    data[offset + 1] = paper[1] + (sourcePixels[offset + 1] * (1 - motionMix) + motion[1] * motionMix - paper[1]) * edge
+    data[offset + 2] = paper[2] + (sourcePixels[offset + 2] * (1 - motionMix) + motion[2] * motionMix - paper[2]) * edge
+    data[offset + 3] = 255
   }
 }
 
@@ -1960,6 +2012,10 @@ function drawState(state, now) {
   }
 
   if (state.mode === "category-surface" && state.sourceBits && state.sourcePixels) {
+    // The exit owns the whole card: start every frame from paper. Leaving
+    // dissolved cells transparent exposed the card's own binary surface
+    // underneath, so a muted card never visibly left before the rearrange.
+    fillPixels(data, state.paper)
     drawCategoryExitSurface(
       state,
       progress,
@@ -2547,20 +2603,25 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
   }
 
   const placeholderStarted = startPlaceholder()
+  playImageHandlers.set(img, () => {
+    if (!card.isConnected) return
+    schedulePrewarm(card.closest(".catalog"))
+    const placeholderState = cardStates.get(card)
+    if (options.deferReady && placeholderState) {
+      scheduleDeferredRun(placeholderState)
+    } else {
+      run()
+    }
+  })
   if (!playImageBound.has(img)) {
     playImageBound.add(img)
     img.addEventListener(
       "load",
       () => {
         playImageBound.delete(img)
-        if (!card.isConnected) return
-        schedulePrewarm(card.closest(".catalog"))
-        const placeholderState = cardStates.get(card)
-        if (options.deferReady && placeholderState) {
-          scheduleDeferredRun(placeholderState)
-        } else {
-          run()
-        }
+        const handler = playImageHandlers.get(img)
+        playImageHandlers.delete(img)
+        handler?.()
       },
       { once: true, passive: true },
     )
@@ -2648,12 +2709,52 @@ function playCatalog(
   return played
 }
 
-function stopCatalogStates(targetCatalog = catalog) {
+function stopCatalogStates(targetCatalog = catalog, { keepMutedResidue = false } = {}) {
   targetCatalog?.querySelectorAll(`.${CANVAS_CLASS}`).forEach((canvas) => {
     const card = canvas.closest(".project-card")
-    if (card) cancelCard(card)
-    else canvas.remove()
+    if (!card) {
+      canvas.remove()
+      return
+    }
+    const state = cardStates.get(card)
+    if (
+      keepMutedResidue &&
+      state?.mode === "category-surface" &&
+      card.classList.contains("is-filter-muted")
+    ) {
+      holdResidueUntilDitherReveal(card, state)
+      return
+    }
+    cancelCard(card)
   })
+}
+
+// A card that stays muted across the rearrange keeps its own exit residue
+// (it moves with the card to the new slot) until the binary runtime starts
+// that card's category-enter reveal. Removing every exit canvas at commit
+// left a fully muted view as blank paper for ~440ms.
+function holdResidueUntilDitherReveal(card, state) {
+  const media = card.querySelector(".project-media")
+  let observer = null
+  let timer = 0
+  const release = () => {
+    observer?.disconnect()
+    window.clearTimeout(timer)
+    if (cardStates.get(card) === state) cancelCard(card)
+  }
+  if (!media || media.getAttribute("data-dither-ready") === "true") {
+    release()
+    return
+  }
+  observer = new MutationObserver(() => {
+    if (media.getAttribute("data-dither-ready") === "true") release()
+  })
+  observer.observe(media, { attributes: true, attributeFilter: ["data-dither-ready"] })
+  timer = window.setTimeout(release, CATEGORY_SURFACE_RESIDUE_MAX_MS)
+  // Only the residue canvas stays; hand ownership back so the binary runtime
+  // renders this card now (it skips cards whose motion attribute is set).
+  cancelMotionRelease(card)
+  card.removeAttribute(MOTION_ATTRIBUTE)
 }
 
 function prewarmCard(card, config = runtimeConfig) {
@@ -2852,7 +2953,7 @@ function handleCatalogPhase(targetCatalog) {
   }
 
   if (phase === "entering") {
-    stopCatalogStates(targetCatalog)
+    stopCatalogStates(targetCatalog, { keepMutedResidue: !prefersReducedMotion() })
     schedulePrewarm(targetCatalog)
     playCatalog(targetCatalog, "in", {
       force: true,
@@ -3026,6 +3127,9 @@ window.__RED_ACTIVE_COLOR_SNOW__ = {
   playCatalog,
   stop: stopCatalogStates,
   prewarm: () => schedulePrewarm(catalog),
+  // Build one card's palette for its current geometry ahead of a transition
+  // that will need it (e.g. a preview retracting into a category exit).
+  prewarmCard: (card) => prewarmCard(card),
   hoverSuppressed: hoverSnowSuppressedByScroll,
   getConfig: () => runtimeConfig,
 }

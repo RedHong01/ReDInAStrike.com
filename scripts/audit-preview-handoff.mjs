@@ -230,7 +230,7 @@ async function checkCategoryHandoff() {
   const card = page.locator('[data-project-card][data-index="4"]')
   await card.click({ position: { x: 80, y: 80 } })
   await settlePreview(page)
-  await page.locator('[data-nav-category="graphic"]').hover()
+  await page.locator('[data-nav-category="graphic"]').click()
   await page.waitForFunction(() => document.querySelector('.catalog[data-filter-phase="exiting"]'))
   const samples = await sampleOutgoingPreview(page)
   checkFixedFade(samples, "category handoff")
@@ -245,7 +245,7 @@ async function checkCategoryHandoff() {
 
 async function checkLiveCategorySurfaceHandoff() {
   const page = await open(1280, 900)
-  await page.locator('[data-nav-category="graphic"]').hover()
+  await page.locator('[data-nav-category="graphic"]').click()
   await page.waitForFunction(() => document.querySelector('.catalog[data-filter-phase="color-snow"]'))
   await page.waitForTimeout(900)
 
@@ -256,7 +256,7 @@ async function checkLiveCategorySurfaceHandoff() {
   )
   assert(sourceCount > 0, "live category surface: filtered cards have a binary source")
 
-  await page.locator('[data-nav-category="game"]').hover()
+  await page.locator('[data-nav-category="game"]').click()
   await page.waitForFunction(() =>
     [...document.querySelectorAll('.active-color-snow-canvas')]
       .some((canvas) => canvas.dataset.activeColorSource === "live-binary"),

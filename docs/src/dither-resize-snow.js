@@ -29,6 +29,9 @@ const TARGET_FRAME_MS = 1000 / 60
 const VIEWPORT_MARGIN = 180
 const RESIZE_DURATION_MS = BINARY_MOTION_DEFAULTS.durationMs
 const INITIAL_DURATION_MS = 560
+// Share of a card's final ink cells the category-enter reveal starts from:
+// the same sparse residue the category exit rests on (~3-4% of the card).
+const CATEGORY_ENTER_RESIDUE_INK = 0.08
 const RESIZE_SOFTNESS = BINARY_MOTION_DEFAULTS.softness
 const REVEAL_HANDOFF_FRAMES = 2
 
@@ -435,6 +438,21 @@ export function playPreparedDitherResizeSnow(prepared) {
   if (!newBits) {
     cancelState(prepared.card)
     return false
+  }
+
+  // A category entry follows an exit that rests on a sparse residue of each
+  // card's ink. Start the reveal from the same density (a fixed share of the
+  // card's own final ink cells) instead of empty paper, whose slow first
+  // fifth read as a blank beat after the rearrange.
+  if (prepared.reason === "category-enter") {
+    const residueSeed = BINARY_MOTION_DEFAULTS.seed + prepared.cols * 7 + prepared.rows * 11
+    for (let index = 0; index < newBits.length; index += 1) {
+      if (!newBits[index]) continue
+      const col = index % prepared.cols
+      const row = Math.floor(index / prepared.cols)
+      if (hash01(residueSeed, col, row, 7000) < CATEGORY_ENTER_RESIDUE_INK) prepared.oldBits[index] = 1
+    }
+    drawBinaryBits(prepared.ctx, prepared.imageData, prepared.framePixels, prepared.oldBits, prepared.paper, prepared.ink)
   }
 
   const createState = (changedIndices) => ({

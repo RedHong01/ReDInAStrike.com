@@ -281,10 +281,13 @@ const PROJECT_DETAIL_HEADER_EASE_EPSILON = 0.001
 // behind it is allowed to fall, so the copy is never still laid out for a
 // tall card inside a bar that has already collapsed around it.
 const PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL = 0.22
-// Scroll distance over which the sticky lead fades out after the article has
-// cleared the pin line. Keeps the hand-off continuous instead of a hard cut.
-const PROJECT_DETAIL_HEADER_EXIT_MIN_TRAVEL = 96
-const PROJECT_DETAIL_HEADER_EXIT_TRAVEL_RATIO = 1.45
+// Thickness of the article's closing rule (.project-detail-drawer::after).
+const PROJECT_DETAIL_SEAM_RULE_PX = 1
+// The incoming rule takes the seam over once it is within this distance of
+// the lead's edge: one rule width plus half a pixel of row rounding, so the
+// lead's blended rule and the incoming rule never paint on adjacent rows
+// (a 2px line) or on the same row (where the difference blend erases it).
+const PROJECT_DETAIL_SEAM_HANDOVER_PX = 1.5
 const NAV_HOVER_SCROLL_DELAY_MS = 180
 const SECTION_SCROLL_MIN_MS = 620
 const SECTION_SCROLL_MAX_MS = 1380
@@ -316,9 +319,9 @@ const HALFTONE_LOGICAL_COLUMNS = 132
 const HALFTONE_RENDER_FRAME_BUDGET_MS = 4.5
 const HALFTONE_SOURCE_CACHE_LIMIT = 64
 const PROJECT_RULE_UPDATE_MARGIN = 280
-const HEADER_SCROLL_EDGE_EPSILON = 0.006
-const HEADER_SCROLL_ANCHOR_JITTER_PX = 1.5
-const HEADER_SCROLL_DIRECT_INPUT_MS = 260
+// Quiet time after the last scroll-driven header change before the header
+// publishes "settled" to geometry consumers.
+const HEADER_TRACK_SETTLE_MS = 140
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-height",
   "--logo-size",
@@ -971,7 +974,8 @@ const siteState = {
   followFrame: 0,
   lastFrameTime: 0,
   headerMotionSettledAt: 0,
-  headerDirectScrollInputUntil: 0,
+  headerTrackSettleTimer: 0,
+  headerTrackSettleAt: 0,
   lastScrollY: 0,
   scrollFrame: 0,
   pendingScrollDelta: 0,
@@ -984,6 +988,7 @@ const siteState = {
   layoutFrame: 0,
   layoutPendingRules: false,
   layoutPendingFooter: false,
+  layoutPendingFooterImmediate: false,
   layoutTransitionTimer: 0,
   homeReturnTransition: null,
   homeReturnTransitionId: 0,
@@ -1009,6 +1014,7 @@ const siteState = {
   catalogFilterCurrent: null,
   catalogFilterLocked: null,
   catalogFilterPhase: "idle",
+  catalogFilterRetractToken: 0,
   catalogFilterTimer: 0,
   catalogFilterEnterTimer: 0,
   catalogHalftoneFrame: 0,
@@ -1226,17 +1232,15 @@ function isCurrentHomeReturnTransition(id) {
   return siteState.homeReturnTransition?.id === id
 }
 
-function isScrollMagnetMotionActive() {
-  return document.documentElement.dataset.scrollMagnet === "moving"
-}
-
 function isSectionScrollMotionActive() {
   return document.documentElement.dataset.sectionScroll === "moving" ||
     Boolean(siteState.sectionScrollFrame)
 }
 
 function isHeaderMotionActive() {
-  return Boolean(siteState.followFrame) || Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
+  return Boolean(siteState.followFrame) ||
+    Boolean(siteState.headerTrackSettleTimer) ||
+    Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
 }
 
 function footerGalleryWorkActive(gallery = siteState.dom.gallery) {
@@ -1277,13 +1281,6 @@ function publishHeaderMotionState(active = isHeaderMotionActive()) {
   if (root.dataset.headerMotion === next) return
   root.dataset.headerMotion = next
   window.dispatchEvent(new CustomEvent("red:header-motion", { detail: headerMotionSnapshot() }))
-}
-
-function markHeaderDirectScrollInput() {
-  siteState.headerDirectScrollInputUntil = Math.max(
-    siteState.headerDirectScrollInputUntil,
-    performance.now() + HEADER_SCROLL_DIRECT_INPUT_MS,
-  )
 }
 
 window.__RED_HEADER_MOTION__ = {
@@ -2400,8 +2397,8 @@ function syncScrollDrivenVisuals({
       siteState.lastFrameTime = 0
       siteState.targetProgress = progress
       siteState.visualProgress = progress
-      applyHeaderProgress(progress)
       publishHeaderMotionState(true)
+      applyHeaderProgress(progress)
     } else {
       setHeaderTarget(progress, true)
     }
@@ -4958,21 +4955,35 @@ function invalidateRuleGeometry() {
 
 function requestLayoutEffectsUpdate(options = {}) {
   if (options.rules) siteState.layoutPendingRules = true
-  if (options.footer && footerGalleryWorkActive()) siteState.layoutPendingFooter = true
+  if (options.footer && footerGalleryWorkActive()) {
+    siteState.layoutPendingFooter = true
+    // Scroll-driven footer composition is position-derived; apply it on the
+    // scroll's own frame instead of chasing it through the eased follow.
+    if (options.footerImmediate) siteState.layoutPendingFooterImmediate = true
+  }
   if (!siteState.layoutPendingRules && !siteState.layoutPendingFooter) return
   if (isHomeReturnTransitionActive()) return
+  if (options.inFrame) {
+    if (siteState.layoutFrame) cancelAnimationFrame(siteState.layoutFrame)
+    flushLayoutEffects(performance.now())
+    return
+  }
   if (siteState.layoutFrame) return
 
-  siteState.layoutFrame = requestAnimationFrame((frameTime) => {
-    siteState.layoutFrame = 0
-    const updateRules = siteState.layoutPendingRules
-    const updateFooter = siteState.layoutPendingFooter && footerGalleryWorkActive()
-    siteState.layoutPendingRules = false
-    siteState.layoutPendingFooter = false
+  siteState.layoutFrame = requestAnimationFrame(flushLayoutEffects)
+}
 
-    if (updateRules) updateProjectRuleReveal(frameTime)
-    if (updateFooter) updateFooterGalleryReveal()
-  })
+function flushLayoutEffects(frameTime) {
+  siteState.layoutFrame = 0
+  const updateRules = siteState.layoutPendingRules
+  const updateFooter = siteState.layoutPendingFooter && footerGalleryWorkActive()
+  const footerImmediate = siteState.layoutPendingFooterImmediate
+  siteState.layoutPendingRules = false
+  siteState.layoutPendingFooter = false
+  siteState.layoutPendingFooterImmediate = false
+
+  if (updateRules) updateProjectRuleReveal(frameTime)
+  if (updateFooter) updateFooterGalleryReveal({ immediate: footerImmediate })
 }
 
 function cancelLayoutEffectsUpdate(options = {}) {
@@ -5119,27 +5130,6 @@ function requestProjectDetailHeaderUpdate() {
   syncProjectDetailHeaderAnchor(card, drawerState.element, drawerRect)
   const openHeight = card.__detailHeaderOpenHeight
   const compactHeight = Math.min(openHeight, window.innerWidth < 560 ? 76 : window.innerWidth < 980 ? 84 : 92)
-  // Fade the lead out across a short scroll band after the article clears the
-  // sticky pin. A binary hide (or sticky→relative swap) made the next catalogue
-  // row appear as a sudden jump; keep sticky geometry and ease only paint.
-  const exitTravel = Math.max(
-    PROJECT_DETAIL_HEADER_EXIT_MIN_TRAVEL,
-    compactHeight * PROJECT_DETAIL_HEADER_EXIT_TRAVEL_RATIO,
-  )
-  const exitFadeStart = headerHeight + exitTravel
-  let exitProgress = 0
-  if (
-    drawerRect &&
-    Number.isFinite(drawerRect.bottom) &&
-    drawerRect.height > 0
-  ) {
-    exitProgress = clamp((exitFadeStart - drawerRect.bottom) / exitTravel, 0, 1)
-  }
-  if (prefersReducedMotion()) exitProgress = exitProgress >= 1 ? 1 : exitProgress > 0 ? 1 : 0
-  const detailHeaderExited = exitProgress >= 1
-  setElementStyleProperty(card, "--project-detail-header-exit", exitProgress.toFixed(4))
-  card.toggleAttribute("data-project-detail-header-exited", detailHeaderExited)
-  drawerState.row?.toggleAttribute("data-project-detail-header-exited", detailHeaderExited)
   // A sticky element is constrained by the bottom edge of its containing row.
   // The drawer's in-flow tail plus the following compact sibling restore the
   // full open-header footprint. The sibling is visually lifted by the same
@@ -5154,8 +5144,12 @@ function requestProjectDetailHeaderUpdate() {
     // header footprint and the row's equal negative margin preserves the
     // following catalogue position.
     const previousSibling = drawerState.stickySibling
+    // Only a sibling that follows the sticky tail lends the row runway. In
+    // stacked layouts where the sibling comes before the lead, subtracting it
+    // released the pin while part of the article was still on screen.
     const sibling = [...detailRow.children].find((child) =>
       child !== drawerState.card &&
+      Boolean(drawerState.stickyTail?.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING) &&
       !child.classList.contains("project-detail-drawer") &&
       !child.classList.contains("project-detail-sticky-tail") &&
       child.classList.contains("project-card") &&
@@ -5165,15 +5159,17 @@ function requestProjectDetailHeaderUpdate() {
       previousSibling.style.removeProperty("--project-detail-sibling-lift")
     }
     const siblingHeight = sibling?.getBoundingClientRect?.().height || 0
-    // Sticky positioning is clamped by the row's bottom edge. Without a
-    // runway equal to the site-header seam, that clamp becomes
-    // `drawerBottom` and releases the detail header while the final slice of
-    // the article is still visible. Include the live header height in the
-    // tail so the clamp remains at the sticky top until the drawer has fully
-    // crossed the viewport; the row's matching negative margin keeps the
-    // following catalogue content at the same document position.
-    const stickyRunway = Math.max(0, headerHeight)
-    const tailHeight = Math.max(0, openHeight - siblingHeight + stickyRunway)
+    // The tail is the lead's sticky runway. The lead keeps its full open
+    // footprint (height + give-back margin), so native sticky releases it when
+    // that footprint meets the row's content edge. Size the tail so this
+    // happens exactly when the article's closing rule reaches the lead's
+    // painted bottom: the browser then pushes the lead out on the compositor,
+    // 1:1 with the scroll and with no main-thread frame of lag. A sibling that
+    // follows the tail extends the row; where it is taller than the give-back,
+    // the JS push in syncProjectDetailHeaderPush covers the remainder. The
+    // row's matching negative margin keeps the following catalogue in place.
+    const giveBack = Math.max(0, openHeight - card.offsetHeight)
+    const tailHeight = Math.max(0, giveBack - PROJECT_DETAIL_SEAM_RULE_PX - siblingHeight)
     detailRow.style.setProperty("--project-detail-sticky-tail", `${tailHeight.toFixed(2)}px`)
     if (sibling) sibling.style.setProperty("--project-detail-sibling-lift", `${tailHeight.toFixed(2)}px`)
     drawerState.stickySibling = sibling || null
@@ -5215,7 +5211,8 @@ function requestProjectDetailHeaderUpdate() {
     )
   }
   applyProjectDetailHeaderProgress(card, progress, siteState.projectDetailHeaderEase, openHeight, compactHeight)
-  syncProjectDetailRule(drawerState, drawerRect, headerHeight)
+  const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
+  syncProjectDetailRule(drawerState, drawerRect, headerHeight, seam)
   if (
     !siteState.projectDetailHeaderEaseFrame &&
     Math.abs(progress - siteState.projectDetailHeaderEase) >= PROJECT_DETAIL_HEADER_EASE_EPSILON
@@ -5225,15 +5222,51 @@ function requestProjectDetailHeaderUpdate() {
   }
 }
 
-function syncProjectDetailRule(state, drawerRect, headerBottom) {
+// The lead is an opaque slab, never a fading veil. While the article scrolls
+// beneath it nothing changes; once the article's closing rule (the drawer's
+// ::after, its first pixel row being the incoming edge) reaches the lead's
+// lower edge, that rule pushes the lead up 1:1 with the scroll. The push is
+// written as a transform so the sticky runway and catalogue rhythm stay put,
+// and it is pure geometry, so reduced motion behaves identically.
+function syncProjectDetailHeaderPush(state, drawerRect, headerBottom) {
+  const { card, row } = state
+  const appliedPush = Number.parseFloat(card.style.getPropertyValue("--project-detail-header-push")) || 0
+  const rect = card.getBoundingClientRect()
+  const layoutBottom = rect.bottom + appliedPush
+  // A drawer thinner than its closing rule (the first opening frames) has no
+  // incoming edge yet.
+  const incomingRuleTop = Number.isFinite(drawerRect?.bottom) && drawerRect.height > PROJECT_DETAIL_SEAM_RULE_PX
+    ? drawerRect.bottom - PROJECT_DETAIL_SEAM_RULE_PX
+    : Number.POSITIVE_INFINITY
+  // Flags come from the unclamped overlap; only the written value is clamped
+  // (so a lead released past the viewport top stays exited).
+  const overlap = layoutBottom - incomingRuleTop
+  const handedOver = overlap > -PROJECT_DETAIL_SEAM_HANDOVER_PX
+  const push = clamp(overlap, 0, Math.max(0, layoutBottom))
+  // Fully exited once the incoming rule reaches the header seam, whether the
+  // lead was pushed there or had already left: it is behind the site header.
+  const exited = incomingRuleTop <= headerBottom
+  setElementStyleProperty(card, "--project-detail-header-push", `${push > 0.01 ? push.toFixed(2) : 0}px`)
+  card.toggleAttribute("data-project-detail-header-pushed", handedOver)
+  card.toggleAttribute("data-project-detail-header-exited", exited)
+  row?.toggleAttribute("data-project-detail-header-exited", exited)
+  return { edge: layoutBottom - (push > 0.01 ? push : 0), pushed: handedOver }
+}
+
+function syncProjectDetailRule(state, drawerRect, headerBottom, seam) {
   const { rule, card } = state
   if (!rule) return
-  const edge = card.getClientRects()[0]?.bottom
+  const edge = seam?.edge ?? card.getClientRects()[0]?.bottom
   // Paint immediately outside the opaque lead, over the article itself.
   // A blend inside the card's isolated stacking context only inverts the
   // card background; this body-level line sees images and text too.
-  const visible = Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
-    drawerRect?.top <= edge + 1 && drawerRect.bottom > edge
+  // Once the article's closing rule reaches this edge it owns the seam, so
+  // the blended line steps aside on the same pixel row instead of doubling it.
+  // While the opening drawer is thinner than its rule, the card's own ::after
+  // keeps the seam (the blend would cancel against the drawer's rule).
+  const visible = !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
+    drawerRect?.top <= edge + 1 && drawerRect.bottom > edge &&
+    drawerRect.height > PROJECT_DETAIL_SEAM_RULE_PX
   rule.hidden = !visible
   card.toggleAttribute("data-project-detail-invert-rule", visible)
   if (visible) rule.style.transform = `translateY(${Math.round(edge)}px)`
@@ -6109,9 +6142,10 @@ function applyFooterComposition(frameTime = null) {
   if (about) {
     const pull = Math.max(0, siteState.aboutPull || 0)
     const reveal = clamp(siteState.galleryReveal || 0, 0, 1)
-    const direction = siteState.scrollDirection >= 0 ? "down" : "up"
-    const shift = (1 - reveal) * 18 * (siteState.scrollDirection >= 0 ? 1 : -1)
-    about.dataset.drawerDirection = direction
+    // Reveal state is a function of position only. Flipping the clip edge and
+    // the shift sign with the scroll direction made a half-revealed block swap
+    // which half was visible, and jump up to 36px, on every reversal.
+    const shift = (1 - reveal) * 18
     setElementStyleProperty(about, "--about-pull-y", `${pull.toFixed(2)}px`)
     setElementStyleProperty(about, "--about-card-offset-y", `${Math.max(0, siteState.aboutCardOffset || 0).toFixed(2)}px`)
     setElementStyleProperty(about, "--resume-card-offset-y", `${Math.max(0, siteState.resumeCardOffset || 0).toFixed(2)}px`)
@@ -6304,7 +6338,7 @@ function nudgeFooterGallery() {
   holdFooterGalleryDuringScroll()
   siteState.galleryLoopBoost = 0
   updateFooterGalleryAutoscrollFromPointer()
-  requestLayoutEffectsUpdate({ footer: true })
+  requestLayoutEffectsUpdate({ footer: true, footerImmediate: true })
 
   if (
     isFooterGalleryMotionReady(gallery) &&
@@ -7400,6 +7434,9 @@ function scheduleScrollToPageSection(hash, options = {}) {
 
 function replaceCatalogFilterImmediately(category) {
   clearProjectPreviewExitGhosts()
+  // Rebuilding the rows would detach an open drawer without closing it,
+  // leaking the header lock and its body-level rule.
+  if (activeProjectDetailDrawer()) closeProjectDetailDrawer({ immediate: true, refresh: false })
   const catalog = document.querySelector(".catalog")
   if (!catalog) return
 
@@ -7479,6 +7516,7 @@ function commitCatalogFilterTransition(cycle) {
   siteState.catalogFilterCurrent = category
   siteState.catalogFilterPhase = "entering"
   updateCatalogFilterDataset(catalog, category)
+  requestMutedCategoryEnterReveal(catalog)
   if (usesLegacyHalftone) primeCatalogHalftoneDots(catalog)
   setCatalogCardTimingVars(
     catalog,
@@ -7532,6 +7570,23 @@ function commitCatalogFilterTransition(cycle) {
   ))
 }
 
+// Cards that were muted before the commit and stay muted have just moved in
+// the rearrange. Send the visible ones through the same category-enter reveal
+// from paper as newly muted cards; re-showing their old binary surface at the
+// new slot made the whole column appear at once with no entry motion.
+function requestMutedCategoryEnterReveal(catalog) {
+  if (!catalog || prefersReducedMotion() || !publicDitherOwnsMutedCards()) return
+  catalog.querySelectorAll(".project-card.is-filter-muted").forEach((card) => {
+    if (!isNearViewport(card, CATALOG_COLOR_SNOW_VIEWPORT_MARGIN)) return
+    const media = card.querySelector(".project-media")
+    const canvas = media?.querySelector('.dither-preview-canvas[data-active="true"]')
+    if (!canvas) return
+    canvas.dataset.active = "false"
+    media.removeAttribute("data-dither-ready")
+    card.setAttribute(DITHER_CATEGORY_ENTER_ATTRIBUTE, "true")
+  })
+}
+
 function startCatalogFilterTransition() {
   clearProjectPreviewExitGhosts()
   // A detail drawer owns a ResizeObserver and an expanded document subtree.
@@ -7547,18 +7602,8 @@ function startCatalogFilterTransition() {
 
   const preview = activeProjectPreview()
   if (preview) {
-    const previewMotionId = siteState.projectPreviewMotionId + 1
-    siteState.projectPreviewMotionId = previewMotionId
-    const exitMotion = createProjectPreviewExitGhost(preview)
-    clearProjectPreviewExpandMotion(preview)
-    clearProjectPreviewHeightLock(preview)
-    document.documentElement.dataset.projectPreviewTransition = "filtering"
-    commitProjectPreviewState(preview, false)
-    runProjectPreviewExitGhost(exitMotion, preview, {
-      clearTransition: true,
-      motionId: previewMotionId,
-      fade: true,
-    })
+    retractProjectPreviewBeforeFilter(preview)
+    return
   }
 
   window.clearTimeout(siteState.catalogFilterTimer)
@@ -7597,6 +7642,70 @@ function startCatalogFilterTransition() {
   }, Math.max(cssExitDuration, snowSwapDuration))
 }
 
+// Retract first, then rearrange. The expanded preview returns to its card
+// along the same horizontal edge track it opened on (the direct-close
+// retract), while every other card keeps its preview-muted binary surface:
+// clearing the preview's muting here popped the whole catalogue back to
+// colour and its unmute handoffs hid the exit snow. Only once the retract
+// has painted its final frame does the category transition start, so the
+// Fine Signal exit dissolves each card from the surface it actually shows.
+function retractProjectPreviewBeforeFilter(preview) {
+  cancelProjectPreviewAnchor()
+  cancelProjectPreviewScrollMotion()
+  const motionId = ++siteState.projectPreviewMotionId
+  const token = ++siteState.catalogFilterRetractToken
+  siteState.catalogFilterPhase = "retracting"
+  const proceed = () => {
+    if (token !== siteState.catalogFilterRetractToken || siteState.catalogFilterPhase !== "retracting") return
+    // The category was committed first; a card intent queued during the
+    // retract would contend with the exit for the same catalogue.
+    siteState.projectPreviewTransitionIntent = null
+    siteState.catalogFilterPhase = "idle"
+    startCatalogFilterTransition()
+  }
+
+  preview.setAttribute("data-project-preview-motion", "collapsing")
+  const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(preview)
+  clearProjectPreviewExpandMotion(preview)
+  clearProjectPreviewHeightLock(preview)
+  preview.removeAttribute("data-project-preview-ready")
+  if (!exitMotion) {
+    commitProjectPreviewState(preview, false, { refresh: false, keepMuted: true })
+    clearProjectPreviewExpandGhostState(preview)
+    proceed()
+    return
+  }
+  document.documentElement.dataset.projectPreviewTransition = "exiting"
+  // Commit the compact layout under the snapshot so the retract measures its
+  // target in the real row, exactly as a direct close does.
+  commitProjectPreviewState(preview, false, { refresh: false, keepMuted: true })
+  // The exit samples a palette for every visible card, and the returning
+  // card's compact palette is a cache miss. Build them one per idle slot
+  // during the retract (returning card first) rather than all on the handoff
+  // frame, where they stalled the first exit frame by ~150ms.
+  const warm = [preview, ...[...preview.closest(".catalog")?.querySelectorAll("[data-project-card]") || []]
+    .filter((card) => card !== preview && isNearViewport(card, 0))]
+  const scheduleWarm = (callback) => "requestIdleCallback" in window
+    ? window.requestIdleCallback(callback, { timeout: 60 })
+    : window.setTimeout(callback, 16)
+  const warmNext = () => {
+    if (token !== siteState.catalogFilterRetractToken) return
+    const card = warm.shift()
+    if (card?.isConnected) window.__RED_ACTIVE_COLOR_SNOW__?.prewarmCard?.(card)
+    if (warm.length) scheduleWarm(warmNext)
+  }
+  scheduleWarm(warmNext)
+  runProjectPreviewExitGhost(exitMotion, preview, {
+    clearTransition: true,
+    motionId,
+    onCleaned: () => {
+      clearProjectPreviewExpandGhostState(preview)
+      clearProjectPreviewHeightLock(preview)
+      proceed()
+    },
+  })
+}
+
 function setCatalogFilter(category) {
   const nextCategory = normalizeCatalogFilter(category)
   const catalog = document.querySelector(".catalog")
@@ -7609,10 +7718,14 @@ function setCatalogFilter(category) {
   const noChange =
     siteState.catalogFilterTarget === nextCategory &&
     siteState.catalogFilterCurrent === nextCategory &&
-    siteState.catalogFilterPhase !== "exiting"
+    siteState.catalogFilterPhase !== "exiting" &&
+    siteState.catalogFilterPhase !== "retracting"
   if (noChange) return
 
   siteState.catalogFilterTarget = nextCategory
+  // While the preview retracts, only the target changes; the exit that
+  // follows reads it. The catalogue itself stays untouched until then.
+  if (siteState.catalogFilterPhase === "retracting") return
   if (siteState.catalogFilterPhase === "exiting") {
     updateCatalogFilterDataset(catalog, nextCategory)
     return
@@ -7746,7 +7859,9 @@ function setupNavHoverInteraction() {
       const isLocked = item === lockedItem
       item.classList.toggle("is-nav-active", isActive)
       item.classList.toggle("is-nav-locked", isLocked)
-      if (isActive || isLocked) item.setAttribute("aria-current", "location")
+      // Hover and focus are only an affordance; aria-current names the
+      // committed category.
+      if (isLocked) item.setAttribute("aria-current", "location")
       else item.removeAttribute("aria-current")
       item.classList.remove("is-nav-lock-suppressed")
     })
@@ -7757,18 +7872,20 @@ function setupNavHoverInteraction() {
     clearTimer = 0
     hoveredItem = null
     setVisualActive(itemForCategory(siteState.catalogFilterLocked))
-    if (!siteState.catalogFilterLocked) setCatalogFilter(null)
   }
 
+  // Hover and focus are an affordance only: they light the item and reveal
+  // its detail line. Only a click (or Enter) changes the catalogue. Filtering
+  // on hover ran a full exit/enter cycle for every item the pointer crossed,
+  // so the click that followed read as the list refreshing twice.
   const setActive = (activeItem, options = {}) => {
     window.clearTimeout(clearTimer)
     clearTimer = 0
-    const category = normalizeCatalogFilter(activeItem?.dataset.navCategory || null)
     setVisualActive(activeItem)
 
-    if (siteState.catalogFilterLocked && !options.forceFilter) return
+    if (!options.commit) return
 
-    setCatalogFilter(category)
+    setCatalogFilter(normalizeCatalogFilter(activeItem?.dataset.navCategory || null))
   }
 
   const updateFilterHash = (category) => {
@@ -7814,12 +7931,12 @@ function setupNavHoverInteraction() {
     item.addEventListener("pointerenter", (event) => {
       if (event.pointerType === "touch") return
       hoveredItem = item
-      setActive(item, { preview: true })
+      setActive(item)
     })
 
     item.addEventListener("focusin", () => {
       hoveredItem = item
-      setActive(item, { preview: true })
+      setActive(item)
     })
 
     item.addEventListener("click", (event) => {
@@ -7858,7 +7975,7 @@ function setupNavHoverInteraction() {
       siteState.catalogFilterLocked = category
       cancelCatalogMutedRestore()
       updateFilterHash(category)
-      setActive(item, { forceFilter: true })
+      setActive(item, { commit: true })
     })
   })
 }
@@ -7896,6 +8013,9 @@ function setHeaderTarget(nextProgress, immediate = false) {
     siteState.followFrame = 0
     siteState.lastFrameTime = 0
     siteState.visualProgress = siteState.targetProgress
+    // Keep anchoring off across the forced layout inside the apply (see
+    // trackHeaderProgress), then report settled.
+    publishHeaderMotionState(true)
     applyHeaderProgress(siteState.visualProgress)
     publishHeaderMotionState(false)
     return
@@ -7905,20 +8025,6 @@ function setHeaderTarget(nextProgress, immediate = false) {
   if (!siteState.followFrame) {
     siteState.followFrame = requestAnimationFrame(animateHeader)
   }
-}
-
-function shouldSuppressHeaderScrollDelta(delta) {
-  if (isSectionScrollMotionActive()) return true
-  if (isScrollMagnetMotionActive()) return true
-  if (performance.now() < siteState.headerDirectScrollInputUntil) return true
-  if (!isHeaderMotionActive()) return false
-
-  const deltaDirection = Math.sign(delta)
-  const motionDirection = Math.sign(siteState.targetProgress - siteState.visualProgress)
-  if (!deltaDirection || !motionDirection) return false
-  if (deltaDirection !== motionDirection) return true
-
-  return Math.abs(delta) <= HEADER_SCROLL_ANCHOR_JITTER_PX * 2.5
 }
 
 function isProjectDetailStickyHeaderLocked() {
@@ -7946,6 +8052,10 @@ function lockProjectDetailStickyHeader() {
 
 function unlockProjectDetailStickyHeader() {
   siteState.detailStickyHeaderBottom = 0
+  // The lock held the header compact. Hand it back to the position mapping
+  // now: wheel input no longer drives the header, so near the top nothing
+  // else would restore it (e.g. a drawer closed by a category click).
+  if (!isHomeReturnTransitionActive()) updateHeaderFromScroll()
 }
 
 function projectDetailPinnedHeaderBottom() {
@@ -7953,58 +8063,89 @@ function projectDetailPinnedHeaderBottom() {
   return 0
 }
 
-function updateHeaderFromScroll(delta) {
+// The header is a masthead: its progress is a pure function of the scroll
+// position (it collapses over the first `distance` pixels), so scrolling up
+// and down retraces exactly the same states, 1:1 and without lag. It used to
+// accumulate wheel and scroll deltas through an eased follow, so any upward
+// scroll mid-page re-expanded the logo, re-narrowed every catalogue card
+// through the logo-derived content width, and slid the content under the
+// reader against the scroll for ~600ms after input stopped.
+function updateHeaderFromScroll() {
   if (isHomeReturnTransitionActive()) return
-  // Detail drawers pin the lead under a fixed sticky-top. Expanding the site
-  // header on upward scroll would move that pin and reverse the 1:1 collapse,
-  // which reads as an instant jump between article sections.
+  // Detail drawers pin the lead under a fixed sticky-top; the header stays
+  // compact for the drawer's lifetime.
   if (isProjectDetailStickyHeaderLocked()) return
-  const metrics = readHeaderMetrics()
-  const scrollY = window.scrollY || window.pageYOffset || 0
-  if (scrollY <= 2 && delta <= 0) {
-    setHeaderTarget(0)
-    return
-  }
-  if (Math.abs(delta) < 0.35) return
-
-  const nearExpanded = siteState.targetProgress <= HEADER_SCROLL_EDGE_EPSILON
-  const nearCompact = siteState.targetProgress >= 1 - HEADER_SCROLL_EDGE_EPSILON
-  if (
-    scrollY > metrics.distance + 24 &&
-    Math.abs(delta) <= HEADER_SCROLL_ANCHOR_JITTER_PX &&
-    (nearExpanded || nearCompact)
-  ) {
-    setHeaderTarget(nearCompact ? 1 : 0)
-    return
-  }
-
-  setHeaderTarget(siteState.targetProgress + delta / metrics.distance)
+  const scrollY = Math.max(0, window.scrollY || window.pageYOffset || 0)
+  trackHeaderProgress(clamp(scrollY / readHeaderMetrics().distance, 0, 1))
 }
 
-function requestScrollEffectsUpdate(delta) {
+function trackHeaderProgress(progress) {
+  if (siteState.followFrame) cancelAnimationFrame(siteState.followFrame)
+  siteState.followFrame = 0
+  siteState.lastFrameTime = 0
+  siteState.targetProgress = progress
+  if (Math.abs(progress - siteState.visualProgress) < 0.0005) return
+  siteState.visualProgress = progress
+  // Publish "moving" before touching the header: it switches overflow-anchor
+  // off, and applyHeaderProgress forces a layout between writing the header
+  // height and its flow-gap backfill. With anchoring still on, that layout
+  // pulled scrollY back by the header's height change (Home stopped short,
+  // jumps landed a full header delta off). Settles once the scroll stops.
+  publishHeaderMotionState(true)
+  applyHeaderProgress(progress)
+  // One live deadline timer: further changes extend the deadline instead of
+  // replacing the timer on every scroll frame.
+  siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
+  if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
+}
+
+function scheduleHeaderTrackSettle(delay) {
+  siteState.headerTrackSettleTimer = window.setTimeout(() => {
+    const remaining = siteState.headerTrackSettleAt - performance.now()
+    if (remaining > 1) {
+      scheduleHeaderTrackSettle(remaining)
+      return
+    }
+    siteState.headerTrackSettleTimer = 0
+    publishHeaderMotionState(false)
+  }, delay)
+}
+
+function requestScrollEffectsUpdate(delta, { inFrame = false } = {}) {
   if (isHomeReturnTransitionActive()) return
   if (Math.abs(delta) > 0.35) {
     siteState.scrollDirection = delta > 0 ? 1 : -1
     document.documentElement.dataset.drawerDirection = delta > 0 ? "down" : "up"
   }
   siteState.pendingScrollDelta += delta
+  // The scroll-frame runtime already delivers inside requestAnimationFrame.
+  // Scheduling a second frame from there painted every scroll position one
+  // frame before the header, the sticky lead's push and the footer caught up
+  // (two frames for rules and footer), so seams opened and overlapped by the
+  // per-frame scroll distance while scrolling.
+  if (inFrame) {
+    if (siteState.scrollFrame) cancelAnimationFrame(siteState.scrollFrame)
+    flushScrollEffects()
+    return
+  }
   if (siteState.scrollFrame) return
+  siteState.scrollFrame = requestAnimationFrame(flushScrollEffects)
+}
 
-  siteState.scrollFrame = requestAnimationFrame(() => {
-    const pendingDelta = siteState.pendingScrollDelta
-    siteState.pendingScrollDelta = 0
-    siteState.scrollFrame = 0
+function flushScrollEffects() {
+  const pendingDelta = siteState.pendingScrollDelta
+  siteState.pendingScrollDelta = 0
+  siteState.scrollFrame = 0
 
-    if (!shouldSuppressHeaderScrollDelta(pendingDelta)) updateHeaderFromScroll(pendingDelta)
-    if (!isHeaderMotionActive()) syncHeaderFlowGap()
-    requestProjectDetailHeaderUpdate()
-    nudgeFooterGallery()
-    markCatalogRuleScrollActivity(pendingDelta)
-    requestLayoutEffectsUpdate({ rules: siteState.hasProjectRuleTargets })
-    if (!siteState.halftoneObserver || !siteState.halftoneObserverReady) {
-      requestVisibleCatalogHalftones()
-    }
-  })
+  if (!isSectionScrollMotionActive()) updateHeaderFromScroll()
+  if (!isHeaderMotionActive()) syncHeaderFlowGap()
+  requestProjectDetailHeaderUpdate()
+  nudgeFooterGallery()
+  markCatalogRuleScrollActivity(pendingDelta)
+  requestLayoutEffectsUpdate({ rules: siteState.hasProjectRuleTargets, inFrame: true })
+  if (!siteState.halftoneObserver || !siteState.halftoneObserverReady) {
+    requestVisibleCatalogHalftones()
+  }
 }
 
 function startResponsiveLayoutTransition() {
@@ -8042,13 +8183,11 @@ function setupHeader() {
       const hasVerticalScroll =
         Math.abs(verticalDelta) > 0.35 &&
         Math.abs(verticalDelta) >= Math.abs(horizontalDelta) * 0.55
+      // Wheel intent never drives the header: only the resulting scroll
+      // position does, so a wheel that cannot scroll (page end, an embedded
+      // game) no longer resizes the masthead and the catalogue under it.
       if (!handledGalleryWheel || hasVerticalScroll) {
         holdFooterGalleryDuringScroll(time)
-      }
-      if (hasVerticalScroll && isSectionScrollMotionActive()) return
-      if (hasVerticalScroll) {
-        markHeaderDirectScrollInput()
-        updateHeaderFromScroll(verticalDelta)
       }
     },
     { passive: true }
@@ -8065,7 +8204,8 @@ function setupHeader() {
     const current = snapshot?.scrollY ?? (window.scrollY || window.pageYOffset || 0)
     const delta = current - siteState.lastScrollY
     siteState.lastScrollY = current
-    requestScrollEffectsUpdate(delta)
+    // Runtime snapshots arrive inside its requestAnimationFrame flush.
+    requestScrollEffectsUpdate(delta, { inFrame: Boolean(snapshot) })
   }
   if (window.__RED_SCROLL_FRAME__?.subscribe) {
     window.__RED_SCROLL_FRAME__.subscribe(handleScrollFrame, { priority: 10 })
@@ -9499,9 +9639,18 @@ function runProjectPreviewExitGhost(
   const exitTransitionMs = fade
     ? projectPreviewExitFadeDurationMs()
     : projectPreviewSurfaceRetractDurationMs()
-  // Keep exit snapshots mounted for a short settle buffer so late geometry
-  // updates never pop through before reveal/collapse reaches visual rest.
-  ghost.__projectPreviewExitCleanupTimer = window.setTimeout(cleanup, catalogFilterDuration(exitTransitionMs + 80))
+  if (fade) {
+    // Keep a faded snapshot mounted for a short settle buffer so late
+    // geometry updates never pop through before the reveal completes.
+    ghost.__projectPreviewExitCleanupTimer = window.setTimeout(cleanup, catalogFilterDuration(exitTransitionMs + 80))
+    return
+  }
+  // A retract hands the card back on the frame its surface lands. Holding
+  // the snapshot for a settle buffer left it hanging in place after it had
+  // visibly arrived, before the live card and its row took over.
+  ghost.__projectPreviewExitCleanupTimer = window.setTimeout(() => {
+    window.requestAnimationFrame(cleanup)
+  }, catalogFilterDuration(exitTransitionMs))
 }
 
 function clearProjectPreviewExpandMotion(card) {
@@ -9720,7 +9869,7 @@ function startProjectPreviewAnchor(card, sourceTop, headerHeight) {
   siteState.projectPreviewAnchorFrame = requestAnimationFrame(frame)
 }
 
-function commitProjectPreviewState(card, expanded, { refresh = true } = {}) {
+function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted = false } = {}) {
   const current = activeProjectPreview()
   const catalog = card.closest(".catalog")
   const retainsHoverMotion =
@@ -9757,7 +9906,9 @@ function commitProjectPreviewState(card, expanded, { refresh = true } = {}) {
   syncProjectPreviewRows(card, expanded)
   catalog?.toggleAttribute("data-project-preview", expanded)
   if (expanded) syncProjectPreviewFilterState(catalog, card)
-  else clearProjectPreviewFilterState(catalog)
+  // keepMuted: a category transition follows and clears the preview muting
+  // itself at commit; restoring colour now would pop every card.
+  else if (!keepMuted) clearProjectPreviewFilterState(catalog)
   if (refresh) refreshAfterProjectPreviewChange()
 }
 
@@ -9927,6 +10078,11 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
   cancelProjectPreviewAnchor()
   cancelProjectDetailScrollMotion()
   clearProjectDetailHeaderMotion()
+  // Scroll updates stop once the drawer closes; drop any JS push now so the
+  // lead rides native sticky for the whole close instead of freezing raised
+  // (and rule-less) for the close animation and then snapping.
+  card.style.setProperty("--project-detail-header-push", "0px")
+  card.removeAttribute("data-project-detail-header-pushed")
   state.resizeObserver?.disconnect()
   if (state.resizeFrame) cancelAnimationFrame(state.resizeFrame)
   const finish = () => {
@@ -9947,10 +10103,10 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     }
     state.row?.style.removeProperty("--project-detail-sticky-tail")
     if (card?.isConnected) {
-      for (const attribute of ["data-project-detail-open", "data-project-detail-header-compressed", "data-project-detail-header-minimized", "data-project-detail-header-closing", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
+      for (const attribute of ["data-project-detail-open", "data-project-detail-header-compressed", "data-project-detail-header-minimized", "data-project-detail-header-closing", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
-      for (const name of ["progress", "ease", "expanded-height", "min-height", "pad", "exit"]) {
+      for (const name of ["progress", "ease", "expanded-height", "min-height", "pad", "push"]) {
         card.style.removeProperty(`--project-detail-header-${name}`)
       }
       card.setAttribute("aria-expanded", "true")

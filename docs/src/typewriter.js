@@ -159,7 +159,12 @@ function applyMotionCssVariables() {
 }
 
 function getCatalogFilter() {
-  return document.querySelector(".catalog")?.dataset.activeFilter || null
+  // Only a real nav category outranks hover/focus. An open preview or drawer
+  // sets the non-category value "project-preview", which must not hide the
+  // hovered item's detail line now that hover no longer filters.
+  const filter = document.querySelector(".catalog")?.dataset.activeFilter
+  if (!filter) return null
+  return document.querySelector(`.nav-item[data-nav-category="${CSS.escape(filter)}"]`) ? filter : null
 }
 
 function getEffectiveNavCategory() {

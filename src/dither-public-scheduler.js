@@ -25,7 +25,7 @@ const PUBLIC_STYLE_ID = "red-dither-public-runtime-style"
 // muted card must keep its original image painted until its replacement
 // dither canvas has produced a complete frame; hiding it at class-toggle time
 // creates a one-frame paper flash across the whole column.
-const PUBLIC_STYLE_VERSION = "9"
+const PUBLIC_STYLE_VERSION = "10"
 const ROOT_MODE_ATTRIBUTE = "data-red-published-dither"
 const ACTIVE_COLOR_RETURN_ATTRIBUTE = "data-active-color-return"
 const ACTIVE_COLOR_MOTION_ATTRIBUTE = "data-active-color-motion"
@@ -242,6 +242,16 @@ function ensurePublicStyles() {
       .project-card.is-filter-muted .project-media::before {
       opacity: 1;
       transition-duration: 0ms;
+    }
+    /* During a category transition the card has already dissolved to paper
+       (or reflowed in from off-screen), so a muted card whose dither is not
+       ready yet must stay paper rather than flash its raw full-colour image.
+       In-place muting (a preview click) keeps the transparent cover. */
+    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
+      .catalog[data-active-filter][data-filter-phase]
+      .project-card.is-filter-muted:not(.is-muted-restore-intent)
+      .project-media:not([data-dither-ready="true"])::before {
+      background: var(--paper);
     }
     html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
       .catalog[data-active-filter] .project-card.is-filter-muted .project-halftone {

@@ -6,6 +6,12 @@
       "runtimeExecutable": "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node",
       "runtimeArgs": ["server.mjs"],
       "port": 5173
+    },
+    {
+      "name": "redinastrike-docs",
+      "runtimeExecutable": "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node",
+      "runtimeArgs": ["server.mjs", "docs", "4178"],
+      "port": 4178
     }
   ]
 }

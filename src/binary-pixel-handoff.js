@@ -373,6 +373,15 @@ function handleMutedChange(card, oldClassName) {
     return
   }
 
+  // A category entry already reveals the incoming cards with Fine Signal
+  // snow. An unmute "out" handoff here would hide that snow and flash the
+  // stale binary plate first, so the list appeared to refresh twice.
+  if (!isMuted && card.closest(".catalog")?.dataset.filterPhase === "entering") {
+    clearPending(card)
+    cancelState(card)
+    return
+  }
+
   const previous = states.get(card)
   if (previous) {
     const finalCanvas = finalCanvasFor(card)

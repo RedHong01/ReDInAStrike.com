@@ -6,3 +6,4 @@ These folders are the local and cloud-source index for the two rebuilt drawers. 
 - `build-and-shoot/`: early 15-page export, fourth-iteration GDD extraction, course lab context, old-site captures, and the rechecked questionnaire status.
 - `source-hashes.sha256`: integrity checks for the copied representative source exports.
 - `HANDOFF.md`: current status, known gaps, open decisions and next steps for any agent picking this work up.
+- `motion-transition-audit-2026-10.md` (+ evidence frames in `motion-transition-audit-2026-10/`): motion/transition audit with root causes, an ECAL comparison, a proposed motion spec and a prioritised fix plan. Fixes are not applied yet.

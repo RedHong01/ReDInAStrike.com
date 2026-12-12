@@ -1,0 +1,463 @@
+// Paper model for the print mockup engine. Pure math, no DOM or WebGL, so the
+// renderer, the pointer controller and the node audits share one geometry.
+//
+// Units are page widths. World axes: x across the spread (spine at x = 0),
+// y up the page, z towards the viewer. A leaf is described in its own
+// material coordinates: s is the distance from the spine (0..1) and y is the
+// height on the page (-aspect/2..aspect/2).
+//
+// The turning leaf is a developable surface: a rigid hinge at the spine, a
+// cylindrical bend about a fold line whose angle follows the grip, and a
+// shallow gutter curve where the paper enters the binding. Every part is a
+// rotation or a bend of a flat sheet, so printed artwork is never stretched.
+export const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
+export const mix = (a, b, t) => a + (b - a) * t
+export const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
+const PI = Math.PI
+const GUTTER = 0.11          // width of the gutter curve, page widths
+const SPINE_GUARD = 0.035    // the fold may never come closer than this to the spine
+const LUT = 72               // base-curve samples per pose
+
+/* ------------------------------------------------------------------ */
+/* Material                                                            */
+/* ------------------------------------------------------------------ */
+
+// Real paper mechanics reduced to the quantities the motion needs.
+// Bending stiffness D = E·t³/12 (per unit width) and weight w = g·grammage
+// give the elastogravity length ℓ = (D/w)^(1/3): the length of sheet that can
+// hold itself up against gravity. It is the single number that separates a
+// floppy newsprint page from a stiff card cover. "curl" (0..1) is a handling
+// trim for grain direction and coatings that the catalogue numbers miss.
+export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl = 0.5, pageWidthMm = 215.9, cover = false } = {}) {
+  const thicknessM = caliper * 1e-6 * (cover ? 1.7 : 1)
+  const areal = gsm / 1000 * (cover ? 1.7 : 1)
+  const stiffness = modulus * 1e9 * thicknessM ** 3 / 12
+  const weight = areal * 9.81
+  const handling = 2 ** ((0.5 - clamp(curl)) * 1.6)
+  const lengthM = Math.cbrt(stiffness / weight) * handling
+  const bendLength = lengthM * 1000 / pageWidthMm
+  const softness = 1 / (1 + (bendLength / 0.42) ** 1.6)
+  const width = pageWidthMm / 1000
+  // First bending mode of a cantilevered sheet, used only to tune how fast
+  // the bend answers. Heavier stock answers slower at the same stiffness.
+  const modal = 3.516 * Math.sqrt(stiffness / (areal * width ** 4)) / Math.sqrt(handling)
+  return {
+    bendLength, bendLengthMm: lengthM * 1000, softness, stiffness, weight, areal,
+    thickness: thicknessM * 1000 / pageWidthMm,
+    omegaFlex: clamp(modal * 1.7, 7, 26),
+    zetaFlex: 0.4 + 0.42 * (1 - softness),
+    omegaFollow: clamp(34 / Math.sqrt(Math.max(0.45, areal / 0.12)), 20, 40),
+    omegaRelease: clamp((9.5 + 4 * (1 - softness)) * (areal / 0.12) ** 0.08, 8, 15),
+  }
+}
+
+// How much of the grip's rotation is carried by the bend rather than the
+// hinge. Soft paper peels from where it is held while the rest still lies on
+// the stack; card swings from the spine as a plate with a shallow bow.
+export function restingBend(theta, mech) {
+  const q = theta / PI
+  return Math.min(theta, 1.55 * mech.softness * theta * (1 - q * q))
+}
+
+// Fold-line angle. The fold runs across the sheet perpendicular to where the
+// paper is pulled (the flat-fold bisector), and a corner grip adds a diagonal
+// because the unsupported side sags under its own weight. Both relax as the
+// leaf lands.
+export function foldTilt(grip, aspect, mech, theta, drag = null) {
+  const q = clamp(theta / PI)
+  const corner = clamp(grip[1] / (aspect / 2), -1, 1)
+  const sag = 0.46 * corner * Math.abs(corner) ** 0.25 * (0.3 + 0.7 * mech.softness) * (1 - q) ** 0.7
+  let pull = 0
+  if (drag) {
+    const dx = grip[0] - drag[0], dy = grip[1] - drag[1]
+    const reach = Math.hypot(dx, dy)
+    if (reach > 1e-4) pull = Math.atan2(dy, Math.max(dx, 0.04)) * smoothstep(0.03, 0.22, reach) * 0.8 * (1 - q)
+  }
+  // Near the spine there is no room for a diagonal; the leaf just swings.
+  return clamp(sag + pull, -0.74, 0.74) * smoothstep(0.1, 0.55, grip[0])
+}
+
+/* ------------------------------------------------------------------ */
+/* Leaf geometry                                                       */
+/* ------------------------------------------------------------------ */
+
+// A pose fixes every term that does not depend on the sample point.
+// side: +1 for a leaf that starts on the right, -1 for one starting left.
+// rise/base: gutter rise and spine height at the start (0) and landing (1).
+export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect, mech, side = 1, rise0 = 0.006, rise1 = 0.006, base0 = 0.003, base1 = 0.003 }) {
+  const cphi = Math.cos(tilt), sphi = Math.sin(tilt)
+  // The fold may not enter the gutter band: the binding is stiff there, and
+  // bending on top of the gutter curve would stretch the print.
+  const guard = GUTTER * cphi + Math.abs(sphi) * aspect / 2 + SPINE_GUARD * 0.3
+  const gripN = grip[0] * cphi + grip[1] * sphi
+  const want = clamp(0.62 * mech.bendLength + 0.07, 0.14, 1.1)
+  const available = Math.max(0, gripN - guard)
+  const arc = Math.min(want, available)
+  // A grip close to the spine has no lever to bend the sheet with, so the
+  // same pull becomes rotation about the hinge instead of curl.
+  const lever = want > 0 ? Math.min(Math.sqrt(clamp(available / want)), 0.15 + 0.85 * smoothstep(0.12, 0.8, gripN)) : 0
+  let beta = bend * lever
+  const alpha = clamp(theta - beta, 0, PI)
+  beta = clamp(beta, -alpha, PI - alpha)
+  const k = arc > 1e-5 ? beta / arc : 0
+  // A hand inside the protected band bends nothing: the leaf hinges and
+  // only the overhang beyond the band sags.
+  const fold = Math.max(gripN - arc, guard)
+  // Paper beyond the hand is unsupported and sags towards the table, most
+  // when it points sideways, not at all when it hangs straight up. Corner
+  // grips have no overhang; a grip inside the page has plenty.
+  const reach = Math.max(...[[0, -1], [0, 1], [1, -1], [1, 1]].map(([s, v]) => s * cphi + v * aspect / 2 * sphi)) - fold
+  const overhang = Math.max(0, reach - arc)
+  let k2 = -1.6 * mech.softness * smoothstep(0.02, 0.25, overhang) * Math.cos(alpha + beta)
+  if (overhang > 1e-4) {
+    const end = beta + k2 * overhang
+    if (end < -alpha) k2 = (-alpha - beta) / overhang
+    if (end > PI - alpha) k2 = (PI - alpha - beta) / overhang
+  }
+  const open = alpha / PI
+  const rise = mix(rise0, rise1, open)
+  const gamma = 3 * rise / GUTTER
+  const spineZ = mix(base0, base1, open)
+  const gutterSign = Math.cos(alpha)
+  // Integrate the hinge-plus-gutter centreline once per pose.
+  const step = 1.5 / LUT
+  const bx = new Float64Array(LUT + 1), bz = new Float64Array(LUT + 1), bp = new Float64Array(LUT + 1)
+  const angle = (x) => { const g = x < GUTTER ? gamma * (1 - x / GUTTER) ** 2 : 0; return alpha + g * gutterSign }
+  bz[0] = spineZ; bp[0] = angle(0)
+  for (let i = 1; i <= LUT; i++) {
+    const a0 = bp[i - 1], a1 = angle(i * step), am = angle((i - 0.5) * step)
+    bx[i] = bx[i - 1] + step * (Math.cos(a0) + 4 * Math.cos(am) + Math.cos(a1)) / 6
+    bz[i] = bz[i - 1] + step * (Math.sin(a0) + 4 * Math.sin(am) + Math.sin(a1)) / 6
+    bp[i] = a1
+  }
+  return { theta, alpha, beta, k, k2, arc, fold, cphi, sphi, side, aspect, grip, tilt, step, bx, bz, bp, lever, overhang }
+}
+
+// Writes the world position (and unit normal of the face that started up)
+// for material point (s, y) of the leaf.
+export function leafPoint(pose, s, y, out, normal) {
+  const { cphi, sphi, fold, arc, k, k2 } = pose
+  const along = s * cphi + y * sphi, across = -s * sphi + y * cphi
+  const d = along - fold
+  let a = along, lift = 0, turn = 0
+  if (d > 0) {
+    // Bend from the fold to the hand, then the sag of any overhang.
+    const inArc = Math.min(d, arc)
+    let ax = inArc, az = 0
+    if (Math.abs(k) > 1e-7) { turn = k * inArc; ax = Math.sin(turn) / k; az = (1 - Math.cos(turn)) / k }
+    const rest = d - inArc
+    if (rest > 0) {
+      if (Math.abs(k2) > 1e-7) { const end = turn + k2 * rest; ax += (Math.sin(end) - Math.sin(turn)) / k2; az += (Math.cos(turn) - Math.cos(end)) / k2; turn = end }
+      else { ax += rest * Math.cos(turn); az += rest * Math.sin(turn) }
+    }
+    a = fold + ax; lift = az
+  }
+  const x = a * cphi - across * sphi, yy = a * sphi + across * cphi
+  // Base centreline at x (linear interpolation; extrapolated along the last tangent).
+  const f = x / pose.step
+  let px, pz, psi
+  if (f <= 0) { psi = pose.bp[0]; px = x * Math.cos(psi); pz = pose.bz[0] + x * Math.sin(psi) }
+  else if (f >= LUT) { psi = pose.bp[LUT]; const r = x - LUT * pose.step; px = pose.bx[LUT] + r * Math.cos(psi); pz = pose.bz[LUT] + r * Math.sin(psi) }
+  else { const i = Math.floor(f), t = f - i; px = mix(pose.bx[i], pose.bx[i + 1], t); pz = mix(pose.bz[i], pose.bz[i + 1], t); psi = mix(pose.bp[i], pose.bp[i + 1], t) }
+  const c = Math.cos(psi), sn = Math.sin(psi)
+  out[0] = pose.side * (px - lift * sn); out[1] = yy; out[2] = pz + lift * c
+  if (normal) {
+    const st = Math.sin(turn), ct = Math.cos(turn)
+    const lx = -st * cphi, ly = -st * sphi, lz = ct
+    normal[0] = pose.side * (lx * c - lz * sn); normal[1] = ly; normal[2] = lx * sn + lz * c
+  }
+  return out
+}
+
+// The top of a resting stack is the same leaf with no turn applied.
+export function stackPose({ side, aspect, mech, rise, base }) {
+  return leafPose({ theta: 0, bend: 0, tilt: 0, grip: [1, 0], aspect, mech, side, rise0: rise, rise1: rise, base0: base, base1: base })
+}
+
+/* ------------------------------------------------------------------ */
+/* Publication layout                                                  */
+/* ------------------------------------------------------------------ */
+
+// Leaves, not images: leaf k carries page 2k on its recto and 2k+1 on its
+// verso. Spread n shows page 2n-1 on the left and 2n on the right.
+export function bookLayout(publication, settings, stock) {
+  const pages = publication.pages, aspect = publication.aspect
+  const leafCount = Math.ceil(pages.length / 2), maxSpread = Math.floor(pages.length / 2)
+  const pageWidthMm = publication.pageWidthMm || 215.9
+  const common = { caliper: settings.caliper, gsm: settings.gsm, modulus: stock.modulus ?? 4.5, curl: settings.curl, pageWidthMm }
+  const inner = paperMechanics(common), cover = paperMechanics({ ...common, cover: true })
+  const isCover = (leaf) => leafCount > 1 && (leaf === 0 || leaf === leafCount - 1)
+  // Rendered stack thickness is exaggerated so a 20-page magazine still reads
+  // as an object with depth at screen resolution.
+  const leafDepth = (leaf) => Math.max(0.0007, (isCover(leaf) ? cover : inner).thickness * 1.5)
+  const depth = (from, to) => { let h = 0; for (let leaf = from; leaf < to; leaf++) h += leafDepth(leaf); return h }
+  const top = (from, to) => 0.0015 + depth(from, to)
+  // Pages dip into the binding: a few millimetres over the first tenth of
+  // the page, deeper as the stack on that side grows.
+  const profile = (h) => ({ rise: 0.011 + h * 0.6, base: h * 0.35 })
+  const centerFor = (spread) => (spread === 0 && leafCount > 0 ? 0.5 : spread === maxSpread && pages.length % 2 === 0 ? -0.5 : 0)
+  const stack = (side, page, from, to) => {
+    if (!pages[page] || to <= from) return null
+    const h = top(from, to)
+    return { side, page: pages[page], pageIndex: page, leaves: to - from, top: h, ...profile(h) }
+  }
+  function scene(spread, turn = null) {
+    if (!turn) {
+      return { center: centerFor(spread), stacks: [stack(-1, spread * 2 - 1, 0, spread), stack(1, spread * 2, spread, leafCount)].filter(Boolean), leaf: null }
+    }
+    const direction = turn.direction
+    const next = spread + direction
+    let stacks, leaf
+    if (direction > 0) {
+      const index = spread
+      const start = top(index, leafCount), end = top(0, index + 1)
+      stacks = [stack(-1, spread * 2 - 1, 0, spread), stack(1, next * 2, next, leafCount)]
+      leaf = { side: 1, leafIndex: index, up: pages[index * 2], down: pages[index * 2 + 1], upIndex: index * 2, downIndex: index * 2 + 1, cover: isCover(index),
+        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end }
+    } else {
+      const index = spread - 1
+      const start = top(0, index + 1), end = top(index, leafCount)
+      stacks = [stack(-1, next * 2 - 1, 0, next), stack(1, spread * 2, spread, leafCount)]
+      leaf = { side: -1, leafIndex: index, up: pages[index * 2 + 1], down: pages[index * 2], upIndex: index * 2 + 1, downIndex: index * 2, cover: isCover(index),
+        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end }
+    }
+    return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf }
+  }
+  const mechanicsFor = (leafIndex) => (isCover(leafIndex) ? cover : inner)
+  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover }
+}
+
+// The camera follows the book when the cover opens or closes, as a fixed
+// function of the turn so that pointer pinning stays exact.
+export function turnCenter(scene, theta) {
+  if (scene.centerTo === undefined || scene.centerTo === scene.center) return scene.center
+  return mix(scene.center, scene.centerTo, smoothstep(0.12, 0.88, theta / PI))
+}
+
+/* ------------------------------------------------------------------ */
+/* Grip pinning                                                        */
+/* ------------------------------------------------------------------ */
+
+// Fills a pose description for a held leaf at angle theta.
+export function heldPose(leaf, layout, grip, tilt, theta, extraBend = 0) {
+  const mech = layout.mechanicsFor(leaf.leafIndex)
+  return leafPose({ theta, bend: restingBend(theta, mech) + extraBend, tilt, grip, aspect: layout.aspect, mech, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
+}
+
+// Inverse of the grip path: which leaf angle puts the held point under the
+// pointer? The pointer is read on the table plane; the camera's x offset is
+// part of the path so the cover can open while the page stays in hand.
+// The lookup is made monotonic so a pointer can never select a jump.
+// pointerRelX is the pointer's table-plane x minus the current camera centre.
+export function solveGrip(leaf, layout, scene, grip, tilt, pointerRelX, samples = 48) {
+  const out = [0, 0, 0]
+  const target = leaf.side * pointerRelX
+  let previous = Infinity
+  for (let i = 0; i <= samples; i++) {
+    const theta = PI * i / samples
+    leafPoint(heldPose(leaf, layout, grip, tilt, theta), grip[0], grip[1], out)
+    const value = Math.min(previous, leaf.side * (out[0] - turnCenter(scene, theta)))
+    if (i === 0 && target >= value) return 0
+    if (value <= target) {
+      const t = previous - value > 1e-9 ? (previous - target) / (previous - value) : 1
+      return PI * (i - 1 + clamp(t)) / samples
+    }
+    previous = value
+  }
+  return PI
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion                                                              */
+/* ------------------------------------------------------------------ */
+
+// Damped spring step, sub-stepped so the result does not depend on the
+// display's refresh rate.
+export function springStep(x, v, goal, omega, zeta, dt) {
+  const steps = Math.max(1, Math.ceil(dt * 240))
+  const h = dt / steps
+  for (let i = 0; i < steps; i++) {
+    v += (-omega * omega * (x - goal) - 2 * zeta * omega * v) * h
+    x += v * h
+  }
+  return [x, v]
+}
+
+/* ------------------------------------------------------------------ */
+/* Camera                                                              */
+/* ------------------------------------------------------------------ */
+
+const mat = {
+  perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far)
+    return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]
+  },
+  lookAt(eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2]
+    let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l
+    let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx
+    l = Math.hypot(xx, xy, xz); xx /= l; xy /= l; xz /= l
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx
+    return [xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]), -(yx * eye[0] + yy * eye[1] + yz * eye[2]), -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1]
+  },
+  multiply(a, b) {
+    const o = new Array(16)
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]
+    return o
+  },
+  invert(m) {
+    const [a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33] = m
+    const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11
+    const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12, b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30
+    const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32
+    const det = 1 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06)
+    return [
+      (a11 * b11 - a12 * b10 + a13 * b09) * det, (a02 * b10 - a01 * b11 - a03 * b09) * det, (a31 * b05 - a32 * b04 + a33 * b03) * det, (a22 * b04 - a21 * b05 - a23 * b03) * det,
+      (a12 * b08 - a10 * b11 - a13 * b07) * det, (a00 * b11 - a02 * b08 + a03 * b07) * det, (a32 * b02 - a30 * b05 - a33 * b01) * det, (a20 * b05 - a22 * b02 + a23 * b01) * det,
+      (a10 * b10 - a11 * b08 + a13 * b06) * det, (a01 * b08 - a00 * b10 - a03 * b06) * det, (a30 * b04 - a31 * b02 + a33 * b00) * det, (a21 * b02 - a20 * b04 - a23 * b00) * det,
+      (a11 * b07 - a10 * b09 - a12 * b06) * det, (a00 * b09 - a01 * b07 + a02 * b06) * det, (a31 * b01 - a30 * b03 - a32 * b00) * det, (a20 * b03 - a21 * b01 + a22 * b00) * det,
+    ]
+  },
+}
+
+// A long-lens perspective camera above the book, after Paper Mono: at rest the
+// spread reads as a flat, undistorted print; a lifted page grows towards the
+// viewer. "tilt" orbits the camera down for a product-shot angle.
+// The canvas may extend beyond the stage (overscan) so a lifted page is not
+// clipped by the frame; the book is framed to the stage, not the canvas.
+export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscanX = 0, overscanY = 0, single = false }) {
+  const ratio = stageWidth / Math.max(1, stageHeight)
+  const halfBookW = single ? 0.68 : 1.12
+  const halfBookH = aspect / 2 * 1.1 + 0.02
+  const halfH = Math.max(halfBookH, halfBookW / ratio)
+  const fovy = fov * PI / 180
+  const distance = halfH / Math.tan(fovy / 2)
+  const angle = tilt * PI / 180
+  const target = [single ? 0.5 : center, 0, 0]
+  const eye = [target[0], -distance * Math.sin(angle), distance * Math.cos(angle)]
+  const canvasHalfH = halfH * (1 + 2 * overscanY)
+  const canvasRatio = ratio * (1 + 2 * overscanX) / (1 + 2 * overscanY)
+  const projection = mat.perspective(2 * Math.atan(canvasHalfH / distance), canvasRatio, distance * 0.25, distance * 4)
+  const view = mat.lookAt(eye, target, [0, 1, 0])
+  const viewProjection = mat.multiply(projection, view)
+  return { eye, target, distance, center: target[0], viewProjection, inverse: mat.invert(viewProjection), angle, halfH, overscanX, overscanY }
+}
+
+// Pointer (client px relative to the stage) to a world ray.
+export function cameraRay(camera, stageX, stageY, stageWidth, stageHeight) {
+  const nx = (stageX / stageWidth * 2 - 1) / (1 + 2 * camera.overscanX)
+  const ny = (1 - stageY / stageHeight * 2) / (1 + 2 * camera.overscanY)
+  const unproject = (z) => {
+    const m = camera.inverse
+    const x = m[0] * nx + m[4] * ny + m[8] * z + m[12], y = m[1] * nx + m[5] * ny + m[9] * z + m[13]
+    const zz = m[2] * nx + m[6] * ny + m[10] * z + m[14], w = m[3] * nx + m[7] * ny + m[11] * z + m[15]
+    return [x / w, y / w, zz / w]
+  }
+  const a = unproject(-1), b = unproject(1)
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d)
+  return { origin: a, direction: d.map((v) => v / l) }
+}
+
+export function rayAtHeight(ray, z) {
+  if (Math.abs(ray.direction[2]) < 1e-6) return null
+  const t = (z - ray.origin[2]) / ray.direction[2]
+  return [ray.origin[0] + ray.direction[0] * t, ray.origin[1] + ray.direction[1] * t, z]
+}
+
+// Pointer hit on a resting stack, refined against the gutter curve.
+export function hitStack(ray, stacks, aspect, mech) {
+  let best = null
+  for (const stack of stacks) {
+    const pose = stackPose({ side: stack.side, aspect, mech, rise: stack.rise, base: stack.base })
+    let z = stack.top, point = rayAtHeight(ray, z)
+    const p = [0, 0, 0]
+    for (let i = 0; i < 3 && point; i++) {
+      const s = clamp(stack.side * point[0], 0, 1.2)
+      leafPoint(pose, s, point[1], p)
+      point = rayAtHeight(ray, p[2])
+    }
+    if (!point) continue
+    const x = stack.side * point[0]
+    if (x < -0.01 || x > 1.02 || Math.abs(point[1]) > aspect / 2 + 0.02) continue
+    // x is a projection; the gutter curve makes the material distance from
+    // the spine slightly longer. Invert it so the grip is the true point.
+    let lo = 0, hi = 1.05
+    for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (stack.side * leafPoint(pose, mid, point[1], p)[0] < x) lo = mid; else hi = mid }
+    if (!best || point[2] > best.z) best = { side: stack.side, s: clamp((lo + hi) / 2), y: clamp(point[1], -aspect / 2, aspect / 2), z: point[2], stack }
+  }
+  return best
+}
+
+/* ------------------------------------------------------------------ */
+/* Meshes                                                              */
+/* ------------------------------------------------------------------ */
+
+// Interleaved: position xyz, normal xyz, material s, v. Triangles wind
+// counter-clockwise seen from the face that starts up, before mirroring.
+export function createGrid(columns, rows) {
+  const count = (columns + 1) * (rows + 1)
+  const vertices = new Float32Array(count * 8)
+  const indices = new Uint16Array(columns * rows * 6)
+  let k = 0
+  for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
+    const a = r * (columns + 1) + c, b = a + columns + 1
+    indices[k++] = a; indices[k++] = a + 1; indices[k++] = b
+    indices[k++] = a + 1; indices[k++] = b + 1; indices[k++] = b
+  }
+  return { columns, rows, vertices, indices }
+}
+
+// Column spacing is denser towards the spine and the fore-edge, where the
+// gutter and the bend live.
+const columnAt = (c, columns) => { const t = c / columns; return t - 0.06 * Math.sin(2 * PI * t) }
+
+export function fillLeaf(grid, pose) {
+  const { columns, rows, vertices } = grid
+  const p = [0, 0, 0], n = [0, 0, 0], aspect = pose.aspect
+  for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) {
+    const s = columnAt(c, columns), v = r / rows, i = (r * (columns + 1) + c) * 8
+    leafPoint(pose, s, (v - 0.5) * aspect, p, n)
+    vertices[i] = p[0]; vertices[i + 1] = p[1]; vertices[i + 2] = p[2]
+    vertices[i + 3] = n[0]; vertices[i + 4] = n[1]; vertices[i + 5] = n[2]
+    vertices[i + 6] = s; vertices[i + 7] = v
+  }
+  return grid
+}
+
+// The three outward faces of a stack block: fore-edge, foot and head. Their
+// material coordinates hold (position along the edge, height in leaves).
+export function stackEdges(pose, top, leaves, columns = 40) {
+  const verts = [], idx = []
+  const p = [0, 0, 0], aspect = pose.aspect, side = pose.side
+  // Winding is generated for a right-hand stack; the renderer flips the
+  // front-face rule for the mirrored left-hand one.
+  const quadStrip = (points, normal) => {
+    const start = verts.length / 8
+    points.forEach(([x, y, z, along], i) => {
+      verts.push(x, y, z, ...normal, along, 1)
+      verts.push(x, y, 0, ...normal, along, 0)
+      if (i > 0) { const a = start + (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+    })
+  }
+  for (const [edgeY, ny] of [[-aspect / 2, -1], [aspect / 2, 1]]) {
+    const points = []
+    for (let c = 0; c <= columns; c++) { const s = c / columns; leafPoint(pose, s, edgeY, p); points.push([p[0], p[1], p[2], s]) }
+    if (ny > 0) points.reverse()
+    quadStrip(points, [0, ny, 0])
+  }
+  const fore = []
+  for (let r = 0; r <= 4; r++) { const v = r / 4; leafPoint(pose, 1, (v - 0.5) * aspect, p); fore.push([p[0], p[1], p[2], v]) }
+  quadStrip(fore, [side, 0, 0])
+  return { vertices: new Float32Array(verts), indices: new Uint16Array(idx), leaves }
+}
+
+// Backing-store size. Native device pixels, so the browser never resamples the
+// canvas (a fractional resample was softening type and shimmering in motion).
+export function framebufferSize(width, height, dpr, quality = "auto") {
+  const cap = quality === "economy" ? 1 : quality === "high" ? 3 : 2
+  const budget = quality === "economy" ? 1.6e6 : quality === "high" ? 9e6 : 6.5e6
+  let scale = Math.min(dpr || 1, cap)
+  if (width * height * scale * scale > budget) scale = Math.max(1, Math.sqrt(budget / (width * height)))
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), scale]
+}

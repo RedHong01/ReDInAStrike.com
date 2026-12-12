@@ -19,7 +19,11 @@
     "audit:playable": "node scripts/audit-playable.mjs",
     "audit:performance-equivalence": "node scripts/audit-performance-equivalence.mjs",
     "audit:lossless-images": "node scripts/audit-lossless-images.mjs",
-    "audit:route-content": "node scripts/audit-route-content.mjs"
+    "audit:route-content": "node scripts/audit-route-content.mjs",
+    "audit:print-mockup": "node scripts/audit-print-mockup.mjs",
+    "audit:print-assets": "node scripts/audit-print-assets.mjs",
+    "audit:print-physics": "node scripts/audit-print-physics.mjs",
+    "audit:print-render-budget": "node scripts/audit-print-render-budget.mjs"
   },
   "engines": {
     "node": ">=24"

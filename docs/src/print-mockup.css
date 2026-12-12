@@ -1,0 +1,117 @@
+.print-mockup {
+  --pm-ink: #252621;
+  --pm-rule: #c9c9bf;
+  color: var(--pm-ink);
+  margin: 32px 0 40px;
+  border: 1px solid var(--pm-rule);
+  background: #f5f4ee;
+  isolation: isolate;
+  font-family: var(--serif, Georgia, serif);
+}
+.print-mockup *, .pm-workbench * { box-sizing: border-box; }
+.print-mockup button, .print-mockup select, .pm-workbench button, .pm-workbench select {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--pm-rule, #c9c9bf);
+  border-radius: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.print-mockup button:disabled { opacity: .36; cursor: default; }
+.print-mockup button[aria-pressed="true"] { background: var(--pm-ink); color: #fffef8; border-color: var(--pm-ink); }
+.print-mockup :focus-visible, .pm-workbench :focus-visible { outline: 2px solid #1746d1; outline-offset: 3px; }
+.pm-head, .pm-footer { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; }
+.pm-head { border-bottom: 1px solid var(--pm-rule); }
+.pm-title { margin: 0; font-size: clamp(22px, 2.4vw, 32px); font-weight: 400; line-height: 1.1; }
+.pm-eyebrow, .pm-meta, .pm-navigation, .pm-controls, .pm-head button, .pm-workbench-head, .pm-workbench-source {
+  font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; letter-spacing: .015em;
+}
+.pm-eyebrow { display: block; margin-bottom: 7px; text-transform: uppercase; color: #62645c; }
+.pm-views { display: flex; gap: 4px; flex-shrink: 0; }
+.pm-stage { position: relative; width: 100%; aspect-ratio: 1.64; min-height: 260px; max-height: 660px; overflow: visible; background: #e8e7df; z-index: 1; }
+/* The canvas overscans the stage (Paper Mono does the same) so a page lifted
+   towards the viewer is not clipped by the frame. It never takes input. */
+.pm-canvas { position: absolute; left: -8%; top: -20%; width: 116%; height: 140%; display: block; pointer-events: none; z-index: 2; transition: opacity .28s ease; }
+.pm-hit { position: absolute; inset: 0; z-index: 3; touch-action: pan-y; outline-offset: -3px; }
+.pm-hit[data-over="paper"] { cursor: grab; }
+.pm-hit[data-over="paper"]:active { cursor: grabbing; }
+.pm-fallback { position: absolute; inset: 8% 10%; display: flex; align-items: center; justify-content: center; gap: 0; pointer-events: none; z-index: 1; }
+.pm-fallback img { display: block; width: 50%; height: 100%; object-fit: contain; object-position: right center; }
+.pm-fallback img:only-child { width: 70%; object-position: center; }
+.pm-fallback[hidden] { display: none; }
+.pm-footer { border-top: 1px solid var(--pm-rule); flex-wrap: wrap; }
+.pm-meta { color: #55574f; }
+.pm-navigation { display: flex; align-items: center; gap: 12px; }
+.pm-navigation button { width: 40px; font-size: 18px; line-height: 1; padding: 6px; }
+.pm-counter { min-width: 102px; text-align: center; font-variant-numeric: tabular-nums; }
+.pm-controls { border-top: 1px solid var(--pm-rule); padding: 0 20px; }
+.pm-controls summary { padding: 14px 0; cursor: pointer; width: fit-content; }
+.pm-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 26px; padding: 8px 0 22px; }
+.pm-setting-group { grid-column: 1 / -1; margin: 0; padding-top: 12px; border-top: 1px solid var(--pm-rule); font: inherit; text-transform: uppercase; letter-spacing: .05em; color: #62645c; }
+.pm-setting-group:first-child { border-top: 0; padding-top: 0; }
+.pm-readout { grid-column: 1 / -1; margin: -6px 0 0; font-family: var(--mono, monospace); font-size: 11px; color: #55574f; }
+.print-mockup[data-renderer="webgl"][data-ready="false"] .pm-canvas { opacity: 0; }
+.pm-setting { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pm-setting > span { display: flex; justify-content: space-between; }
+.pm-setting select, .pm-setting input { width: 100%; min-width: 0; }
+.pm-setting input { accent-color: var(--pm-ink); cursor: pointer; margin: 3px 0; min-height: 24px; }
+.pm-actions { display: flex; gap: 8px; align-items: end; }
+.pm-actions button { flex: 1; }
+.pm-source { font-size: 11px; padding: 0 20px 16px; color: #55574f; margin: 0; font-family: var(--mono, monospace); }
+.pm-source a { color: inherit; }
+.pm-error { position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 4; background: #fffef2; padding: 9px 12px; font: 11px/1.5 var(--mono, monospace); }
+.pm-error[hidden] { display: none; }
+.pm-workbench { --pm-rule: #c9c9bf; width: min(1240px, calc(100vw - 36px)); max-height: calc(100dvh - 36px); padding: 0; color: #252621; background: #f5f4ee; border: 1px solid #777b70; overflow: auto; overscroll-behavior: contain; }
+.pm-workbench::backdrop { background: rgba(24, 25, 21, .65); backdrop-filter: blur(5px); }
+.pm-workbench-head, .pm-workbench-source { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 16px 20px; border-bottom: 1px solid var(--pm-rule); }
+.pm-workbench-head { text-transform: uppercase; letter-spacing: .08em; }
+.pm-workbench-source label { display: flex; align-items: center; gap: 12px; }
+.pm-workbench-source > span { color: #62645c; }
+.pm-workbench .print-mockup { margin: 0; border: 0; }
+.pm-upload { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.pm-upload input { width: 185px; font: inherit; }
+/* Near the viewport edge the sideways overscan would scroll the page; keep
+   only the vertical room for a lifted leaf there. */
+@media (max-width: 900px) {
+  .print-mockup { overflow-x: clip; }
+}
+@media (max-width: 640px) {
+  .pm-stage { aspect-ratio: 1.45; min-height: 200px; }
+  .pm-head, .pm-footer { padding: 14px; }
+  .pm-head { align-items: flex-end; }
+  .pm-head button { padding: 6px 9px; }
+  .pm-footer { justify-content: center; }
+  .pm-meta { width: 100%; text-align: center; }
+  .pm-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .pm-controls { padding: 0 14px; }
+  .pm-workbench { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .pm-workbench-source { align-items: flex-start; flex-direction: column; }
+}
+/* Embedded in a case study: the object on the page, nothing around it.
+   No frame, no backdrop, no title (the drawer header names the project);
+   one caption line in the site's mono voice. Height comes from the host
+   (--pm-lead-height) so the drawer can reserve it before the engine loads. */
+.print-mockup--embed { margin: 0; border: 0; background: none; overflow-x: clip; font-family: inherit; }
+.print-mockup--embed .pm-stage { background: none; aspect-ratio: auto; height: var(--pm-lead-height, min(56vw, 78svh)); max-height: none; min-height: 240px; }
+.print-mockup--embed .pm-fallback { inset: 6% 14%; }
+.pm-caption { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; min-height: 44px; padding-top: 10px; text-align: left; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; letter-spacing: .015em; }
+.pm-caption .pm-counter { min-width: 0; text-align: left; font-variant-numeric: tabular-nums; color: var(--pm-ink); }
+.pm-caption .pm-meta { flex: 1 1 260px; color: #6a6c64; }
+.pm-caption-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.print-mockup--embed .pm-caption button { border: 0; min-height: 32px; padding: 4px 9px; background: none; color: inherit; }
+.print-mockup--embed .pm-caption button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
+.print-mockup--embed .pm-caption button[aria-pressed="true"] { background: none; color: var(--pm-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.print-mockup--embed .pm-caption button[aria-pressed="false"] { color: #6a6c64; }
+.print-mockup--embed .pm-views { gap: 0; margin: 0 6px; }
+.print-mockup--embed [data-step] { font-size: 15px; line-height: 1; }
+@media (max-width: 640px) {
+  .pm-caption { gap: 2px 12px; }
+  .pm-caption .pm-counter { order: 1; }
+  .pm-caption-actions { order: 2; margin-right: -9px; }
+  .pm-caption .pm-meta { order: 3; flex-basis: 100%; }
+}
+@media print {
+  .print-mockup { display: none; }
+}

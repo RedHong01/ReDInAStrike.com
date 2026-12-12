@@ -1,0 +1,572 @@
+import { printPublications, paperStocks } from "./print-mockup-data.js"
+import { PaperRenderer, pageTextureFit } from "./print-paper-renderer.js"
+import {
+  bookLayout, bookCamera, cameraRay, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
+  turnCenter, springStep, paperMechanics, clamp, smoothstep,
+} from "./print-paper-model.js"
+export { printPublications }
+
+const PI = Math.PI
+const OVERSCAN_X = 0.08, OVERSCAN_Y = 0.2
+const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
+const toLinear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
+const stockKeys = ["grain", "curl", "roughness", "inkGloss", "showThrough", "caliper", "gsm"]
+const ranges = [["grain", 0, 1], ["curl", 0, 1], ["light", -1, 1], ["tilt", 0, 35], ["gsm", 40, 350], ["caliper", 50, 400], ["roughness", 0.18, 1], ["inkGloss", 0, 1], ["showThrough", 0, 0.2], ["lightElevation", 25, 85], ["softness", 0, 1], ["exposure", 0.7, 1.3]]
+let instanceId = 0
+
+// options.mode:
+//   "studio" (default) – the full tool: title, navigation and Paper & light.
+//   "embed" – a frameless object for a case study, after Paper Mono, Pentagram
+//             and Made Thought: no box, no title (the drawer header already
+//             names the project), one caption line; Paper & light opens the
+//             studio through options.onOpenStudio.
+// options.start: spread to open on. options.config: initial settings.
+export function mountPrintMockup(host, publication, options = {}) {
+  if (!publication?.pages?.length) throw new Error("A print mockup needs at least one page")
+  host.printMockup?.destroy()
+  const embed = options.mode === "embed"
+  const uid = `print-mockup-${++instanceId}`
+  const { pages } = publication
+  const aspect = clamp(Number(publication.aspect) || 1.294, 0.4, 3)
+  const book = { ...publication, aspect }
+  const stockId = Object.hasOwn(paperStocks, publication.stock) ? publication.stock : "uncoated"
+  const stockSettings = (id) => Object.fromEntries(stockKeys.map((key) => [key, paperStocks[id][key]]))
+  const defaults = { stock: stockId, ...stockSettings(stockId), light: -0.52, lightElevation: 55, softness: 0.6, exposure: 1, tilt: 0, background: "stone", quality: "auto" }
+  let settings = { ...defaults }
+  let layout = bookLayout(book, settings, paperStocks[settings.stock])
+  let view = "book", spread = 0, sheet = 0, turn = null, pointer = null
+  let frame = 0, lastTime = 0, visible = true, destroyed = false, renderer = null, renderCount = 0, stage = { width: 0, height: 0 }
+  const events = new AbortController()
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)")
+  const resolveUrl = (src) => (/^(data:|blob:)/.test(src) ? src : new URL(src, document.body.dataset.base || new URL("../", location.href).href).href)
+  const range = (name, label, min, max, step = 1) => `<label class="pm-setting"><span>${label}<output data-value="${name}"></output></span><input type="range" data-setting="${name}" min="${min}" max="${max}" step="${step}" aria-label="${label}" /></label>`
+  const stageMarkup = `<div class="pm-stage"><canvas class="pm-canvas" aria-hidden="true"></canvas><div class="pm-hit" tabindex="0" role="img" aria-describedby="${uid}-help"></div><div class="pm-fallback" hidden></div><div class="pm-error" role="status" hidden></div></div>`
+  host.innerHTML = embed ? `<div class="print-mockup print-mockup--embed" id="${uid}">
+    ${stageMarkup}
+    <div class="pm-caption"><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><span class="pm-meta" id="${uid}-help">Hold any point of a page and drag. Where you hold it shapes the fold.</span><span class="pm-caption-actions"><button type="button" data-step="-1" aria-label="Previous page">←</button><button type="button" data-step="1" aria-label="Next page">→</button><span class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></span>${options.onOpenStudio ? `<button type="button" data-studio>Paper &amp; light ↗</button>` : ""}</span></div>
+  </div>` : `<div class="print-mockup" id="${uid}">
+    <div class="pm-head"><div><span class="pm-eyebrow">An interactive print study</span><h3 class="pm-title">${escape(publication.title)}</h3></div><div class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></div></div>
+    ${stageMarkup}
+    <div class="pm-footer"><span class="pm-meta" id="${uid}-help">Hold a page anywhere and drag. Where you hold it shapes the fold. ← → while focused</span><div class="pm-navigation"><button type="button" data-step="-1" aria-label="Previous page">←</button><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><button type="button" data-step="1" aria-label="Next page">→</button></div></div>
+    <details class="pm-controls"><summary>Paper &amp; light</summary><div class="pm-settings">
+      <h4 class="pm-setting-group">01 / Paper</h4>
+      <label class="pm-setting"><span>Paper stock</span><select data-setting="stock" aria-label="Paper stock">${Object.entries(paperStocks).map(([key, value]) => `<option value="${key}">${value.label}</option>`).join("")}</select></label>
+      ${range("caliper", "Thickness", 50, 400, 5)}${range("gsm", "Weight", 40, 350, 5)}${range("curl", "Handling (grain direction)", 0, 1, 0.01)}
+      <p class="pm-readout" data-readout aria-live="polite"></p>
+      ${range("grain", "Paper grain", 0, 1, 0.01)}${range("roughness", "Surface roughness", 0.18, 1, 0.01)}${range("inkGloss", "Ink gloss", 0, 1, 0.01)}${range("showThrough", "Reverse show-through", 0, 0.2, 0.005)}
+      <h4 class="pm-setting-group">02 / Studio light</h4>
+      ${range("light", "Light direction", -1, 1, 0.01)}${range("lightElevation", "Light elevation", 25, 85)}${range("softness", "Shadow softness", 0, 1, 0.01)}${range("exposure", "Exposure", 0.7, 1.3, 0.01)}${range("tilt", "Viewing angle", 0, 35)}
+      <label class="pm-setting"><span>Backdrop</span><select data-setting="background" aria-label="Backdrop"><option value="stone">Warm gray</option><option value="white">Gallery white</option><option value="dark">Charcoal</option></select></label>
+      <h4 class="pm-setting-group">03 / Preview</h4>
+      <label class="pm-setting"><span>Rendering quality</span><select data-setting="quality" aria-label="Rendering quality"><option value="auto">Balanced</option><option value="high">High detail</option><option value="economy">Economy</option></select></label>
+      <div class="pm-actions"><button type="button" data-reset>Reset</button><button type="button" data-save>Save preset</button></div><label class="pm-setting"><span>Load preset</span><input type="file" accept="application/json,.json" data-preset aria-label="Load print mockup preset" /></label></div></details>
+    <p class="pm-source"><a data-original target="_blank" rel="noopener">Open original artwork ↗</a><span> · ${escape(publication.subtitle || `${pages.length} pages`)}</span></p>
+  </div>`
+  const root = host.firstElementChild, canvas = root.querySelector("canvas"), stageEl = root.querySelector(".pm-stage"), hitEl = root.querySelector(".pm-hit")
+  const fallback = root.querySelector(".pm-fallback"), error = root.querySelector(".pm-error")
+  const counter = root.querySelector(".pm-counter"), original = root.querySelector("[data-original]")
+  const on = (target, name, callback, options = {}) => target.addEventListener(name, callback, { ...options, signal: events.signal })
+
+  /* ---------------- state helpers ---------------- */
+  const stock = () => paperStocks[settings.stock]
+  const currentPage = () => (view === "sheet" ? sheet : Math.min(spread * 2, pages.length - 1))
+  const bounds = () => (view === "sheet" ? [sheet, pages.length - 1] : [spread, layout.maxSpread])
+  const withReverse = (stack) => {
+    if (!stack) return stack
+    const reverseIndex = stack.pageIndex + (stack.side > 0 ? 1 : -1)
+    return { ...stack, reverse: pages[reverseIndex] || null, cover: layout.isCover(Math.floor(stack.pageIndex / 2)) }
+  }
+  const sceneFor = (index, direction = 0) => {
+    const scene = layout.scene(index, direction ? { direction } : null)
+    return { ...scene, stacks: scene.stacks.map(withReverse) }
+  }
+  const pagesOf = (scene) => [...scene.stacks.flatMap((s) => [s.page, s.reverse]), ...(scene.leaf ? [scene.leaf.up, scene.leaf.down] : [])].filter(Boolean)
+  const canTurn = (direction) => view === "book" && spread + direction >= 0 && spread + direction <= layout.maxSpread
+  const turnReady = (direction) => !renderer || renderer.areReady(pagesOf(sceneFor(spread, direction)))
+
+  function announce() {
+    const [index, max] = bounds()
+    root.querySelectorAll("[data-step]").forEach((button) => { button.disabled = Number(button.dataset.step) < 0 ? index === 0 : index === max })
+    let label
+    if (view === "sheet") label = `Page ${sheet + 1} / ${pages.length}`
+    else if (spread === 0) label = `Cover / ${pages.length}`
+    else {
+      const left = spread * 2, right = Math.min(left + 1, pages.length)
+      label = `${left === right ? `Page ${left}` : `Pages ${left}–${right}`} / ${pages.length}`
+    }
+    counter.textContent = label
+    hitEl.setAttribute("aria-label", `${publication.title}. ${label}. ${pages[currentPage()].alt || "Print preview"}`)
+    root.dataset.page = String(currentPage() + 1)
+    root.dataset.view = view
+    if (original) original.href = resolveUrl(pages[currentPage()].src)
+    if (!renderer || root.dataset.ready !== "true") showFallback()
+  }
+  function showFallback() {
+    fallback.hidden = false
+    fallback.replaceChildren()
+    const shown = view === "sheet" ? [pages[sheet]] : [pages[spread * 2 - 1], pages[spread * 2]].filter(Boolean)
+    shown.forEach((page) => {
+      const image = new Image()
+      image.src = resolveUrl(page.src)
+      image.alt = page.alt || publication.title
+      image.dataset.lightboxDisabled = "true"
+      if (page.crop) {
+        // A cropped spread needs a viewport rather than stretching the full
+        // spread into a portrait. The original file remains linked below.
+        const panel = document.createElement("div")
+        panel.style.cssText = `width:${shown.length === 1 ? "70%" : "50%"};max-height:100%;position:relative;overflow:hidden;aspect-ratio:${1 / aspect};flex:0 1 auto;`
+        image.style.cssText = `position:absolute;height:100%;width:${100 / page.crop[1]}%;max-width:none;object-fit:fill;left:${-page.crop[0] / page.crop[1] * 100}%;top:0;`
+        image.onload = () => {
+          const [x, y] = pageTextureFit(image.naturalWidth, image.naturalHeight, page.crop, aspect)
+          image.style.width = `${x * 100 / page.crop[1]}%`
+          image.style.height = `${y * 100}%`
+          image.style.left = `${(1 - x) * 50 - page.crop[0] / page.crop[1] * x * 100}%`
+          image.style.top = `${(1 - y) * 50}%`
+        }
+        panel.append(image)
+        fallback.append(panel)
+      } else fallback.append(image)
+    })
+  }
+  function showError(message, retry = false) {
+    error.hidden = false
+    error.textContent = message
+    if (retry) {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.textContent = "Retry"
+      on(button, "click", () => { error.hidden = true; renderer?.retry() })
+      error.append(" ", button)
+    }
+  }
+  function createRenderer() {
+    try {
+      renderer = new PaperRenderer(canvas, { resolveUrl, invalidate, onError: () => showError("A page image could not load. You can retry or open the original artwork.", true) })
+      renderer.setSize(stage.width * (1 + 2 * OVERSCAN_X), stage.height * (1 + 2 * OVERSCAN_Y))
+      root.dataset.ready = "false"
+      root.dataset.renderer = "webgl"
+      error.hidden = true
+      showFallback()
+    } catch {
+      renderer = null
+      root.dataset.renderer = "flat"
+      root.dataset.ready = "true"
+      showFallback()
+      showError("Flat preview · 3D rendering is unavailable in this browser.")
+    }
+  }
+  function mechanicsReadout() {
+    const m = paperMechanics({ caliper: settings.caliper, gsm: settings.gsm, modulus: stock().modulus, curl: settings.curl, pageWidthMm: publication.pageWidthMm || 215.9 })
+    const feel = m.softness > 0.58 ? "drapes from the hand" : m.softness > 0.42 ? "peels, then swings" : m.softness > 0.3 ? "swings with a soft bow" : "swings as a plate"
+    return `Bending length ${Math.round(m.bendLengthMm)} mm · ${feel}`
+  }
+  function syncSettings() {
+    root.querySelectorAll("[data-setting]").forEach((input) => { input.value = settings[input.dataset.setting] })
+    root.querySelectorAll("[data-value]").forEach((output) => {
+      const key = output.dataset.value
+      output.textContent = ["tilt", "lightElevation"].includes(key) ? `${settings[key]}°` : key === "caliper" ? `${settings[key]} µm` : key === "gsm" ? `${settings[key]} gsm` : `${Math.round(settings[key] * 100)}%`
+    })
+    const readout = root.querySelector("[data-readout]")
+    if (readout) readout.textContent = mechanicsReadout()
+    // An embedded object sits on the page itself; only the studio has a backdrop.
+    if (!embed) stageEl.style.background = backgrounds[settings.background]
+    root.dataset.stock = settings.stock
+  }
+  function rebuildLayout() {
+    layout = bookLayout(book, settings, stock())
+    if (turn) turn = null
+    spread = Math.min(spread, layout.maxSpread)
+  }
+
+  /* ---------------- camera & lighting ---------------- */
+  function cameraFor(theta = turn?.theta ?? 0) {
+    const center = view === "sheet" ? 0.5 : turn ? turnCenter(turn.scene, theta) : layout.centerFor(spread)
+    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscanX: OVERSCAN_X, overscanY: OVERSCAN_Y, single: view === "sheet" })
+  }
+  function lighting() {
+    const elevation = settings.lightElevation * PI / 180, azimuth = settings.light * 1.35
+    const direction = [Math.sin(azimuth) * Math.cos(elevation), Math.cos(azimuth) * Math.cos(elevation), Math.sin(elevation)]
+    // Normalised so a flat page at rest shows the artwork's own values.
+    return { direction, ambient: 0.45, key: 0.55 / direction[2], specular: 2.5, tint: stock().tint.map(toLinear) }
+  }
+  const stagePoint = (event) => { const r = stageEl.getBoundingClientRect(); return [event.clientX - r.left, event.clientY - r.top] }
+  const rayAt = (x, y, theta) => cameraRay(cameraFor(theta), x, y, stage.width, stage.height)
+
+  /* ---------------- turn physics ---------------- */
+  // A turn owns one leaf from lift to landing. Modes:
+  //   hover – the pointer rests near an edge; the paper lifts at that point
+  //   held  – the grip follows the pointer; the leaf angle is solved so the
+  //           held point stays under the hand
+  //   auto  – a click or key: a virtual hand lifts at the given point, lets go
+  //   free  – released; the leaf finishes or returns under its own dynamics
+  function beginTurn(direction, grip, mode) {
+    const scene = sceneFor(spread, direction)
+    turn = { direction, scene, leaf: scene.leaf, grip, mode, theta: 0, thetaVel: 0, bend: 0, bendVel: 0, tilt: 0, tiltVel: 0, goal: 0, target: 0, clock: 0, drag: null, screen: null, resting: false }
+    const mech = layout.mechanicsFor(turn.leaf.leafIndex)
+    turn.tilt = foldTilt(grip, aspect, mech, 0, null)
+    lastTime = 0
+    return turn
+  }
+  function heldGoal() {
+    const t = turn, mech = layout.mechanicsFor(t.leaf.leafIndex)
+    if (!t.screen) return t.goal
+    // Read the pointer on the table plane through the camera of this exact
+    // frame, then invert the grip path. The camera centre is part of that
+    // path, so opening the cover keeps the page in hand.
+    const ray = rayAt(t.screen[0], t.screen[1], t.theta)
+    const point = rayAtHeight(ray, t.leaf.startTop)
+    if (!point) return t.goal
+    t.drag = [t.leaf.side * point[0], point[1]]
+    const tilt = foldTilt(t.grip, aspect, mech, t.theta, t.drag)
+    return solveGrip(t.leaf, layout, t.scene, t.grip, tilt, point[0] - turnCenter(t.scene, t.theta))
+  }
+  function stepTurn(dt) {
+    const t = turn, mech = layout.mechanicsFor(t.leaf.leafIndex)
+    let goal, omega
+    if (t.mode === "held") { t.goal = heldGoal(); goal = t.goal; omega = mech.omegaFollow }
+    else if (t.mode === "hover") { goal = t.goal; omega = 15 }
+    else if (t.mode === "auto") {
+      t.clock += dt
+      const u = clamp(t.clock / 0.36)
+      goal = PI * 0.62 * u * u * (3 - 2 * u); omega = 26
+      if (u >= 1) { t.mode = "free"; t.target = PI }
+    } else { goal = t.target; omega = mech.omegaRelease }
+    ;[t.theta, t.thetaVel] = springStep(t.theta, t.thetaVel, goal, omega, 1, dt)
+    if (t.theta <= 0) { t.theta = 0; if (t.thetaVel < 0) t.thetaVel = 0 }
+    if (t.theta >= PI) { t.theta = PI; if (t.thetaVel > 0) t.thetaVel = 0 }
+    // Bend: held paper leads with the hand (more curl the faster it is
+    // pulled); free paper trails its own motion through the air, then
+    // relaxes flat as it lands. Stiffness and weight set the response.
+    const held = t.mode !== "free"
+    const base = restingBend(t.theta, mech)
+    let bendGoal = held ? base + 0.03 * (1 + mech.softness) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * t.thetaVel
+    if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
+    ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex, mech.zetaFlex, dt)
+    const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, t.mode === "held" ? t.drag : null) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
+    ;[t.tilt, t.tiltVel] = springStep(t.tilt, t.tiltVel, tiltGoal, 14, 1, dt)
+    const still = Math.abs(t.thetaVel) < 0.02 && Math.abs(t.bendVel) < 0.02 && Math.abs(t.tiltVel) < 0.02 && Math.abs(t.theta - goal) < 0.0015
+    t.resting = held && still && t.mode !== "auto"
+    if (t.mode === "free" && still && Math.abs(t.bend) < 0.002) finishTurn()
+    else if (t.mode === "hover" && t.goal === 0 && t.theta < 0.002 && Math.abs(t.bend) < 0.002 && Math.abs(t.bendVel) < 0.02) { turn = null }
+  }
+  function finishTurn() {
+    if (turn.target === PI) spread += turn.direction
+    turn = null
+    announce()
+  }
+  // Finish or return, from where the held point is and how fast it was
+  // moving: past the spine it lands unless flicked back; short of the spine
+  // only a quick flick carries it over.
+  function release(t, cancel = false) {
+    const grip = leafPoint(poseOf(t), t.grip[0], t.grip[1], [0, 0, 0])
+    const travel = clamp((t.grip[0] - t.leaf.side * grip[0]) / (2 * t.grip[0]))
+    const v = t.thetaVel
+    const commit = !cancel && (travel > 0.5 ? v > -3 : v > 2.6 && travel > 0.03)
+    t.mode = "free"
+    t.target = commit ? PI : 0
+    t.screen = null
+    invalidate()
+  }
+  function poseOf(t) {
+    const mech = layout.mechanicsFor(t.leaf.leafIndex)
+    return leafPose({ theta: t.theta, bend: t.bend, tilt: t.tilt, grip: t.grip, aspect, mech, side: t.leaf.side, rise0: t.leaf.rise0, rise1: t.leaf.rise1, base0: t.leaf.base0, base1: t.leaf.base1 })
+  }
+
+  /* ---------------- frame loop ---------------- */
+  function invalidate() {
+    if (destroyed || frame || !visible || document.hidden) return
+    frame = requestAnimationFrame(tick)
+  }
+  function tick(time) {
+    frame = 0
+    if (destroyed || !visible || document.hidden) return
+    const dt = lastTime ? Math.min(0.05, Math.max(0, (time - lastTime) / 1000)) : 1 / 60
+    lastTime = time
+    advance(dt)
+    render()
+    if (turn && !turn.resting) invalidate()
+    else lastTime = 0
+  }
+  function advance(dt) { if (turn) stepTurn(dt) }
+  function preloadList() {
+    const base = view === "sheet" ? sheet : spread * 2
+    return [1, 2, 3, -2, -3, -4, 4, 5, -1, -5, -6, 6, 7].map((offset) => pages[base + offset]).filter(Boolean)
+  }
+  function render() {
+    if (!renderer || destroyed) return
+    let stacks, leaf = null, pose = null, key = ""
+    if (view === "sheet") {
+      stacks = [{ side: 1, page: pages[sheet], pageIndex: sheet, reverse: null, leaves: 1, top: 0.0015, rise: 0, base: 0.0015, cover: false }]
+    } else if (turn) {
+      stacks = turn.scene.stacks; leaf = turn.leaf; pose = poseOf(turn)
+      key = [turn.direction, spread, turn.theta, turn.bend, turn.tilt, ...turn.grip, settings.caliper, settings.gsm, settings.curl].join("/")
+    } else stacks = sceneFor(spread).stacks
+    const light = lighting()
+    const ready = renderer.render({
+      camera: cameraFor(), aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner,
+      settings, stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
+    })
+    if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true }
+    root.dataset.frames = String(++renderCount)
+  }
+
+  /* ---------------- navigation ---------------- */
+  function step(direction, grip = null) {
+    if (turn && turn.mode !== "hover") return
+    const [index, max] = bounds()
+    if (index + direction < 0 || index + direction > max) return
+    if (view === "sheet") { sheet += direction; announce(); invalidate(); return }
+    if (reduced.matches || !renderer || !turnReady(direction)) { turn = null; spread += direction; announce(); invalidate(); return }
+    const hovering = turn?.mode === "hover" && turn.direction === direction ? turn : null
+    const t = hovering || beginTurn(direction, grip || [0.97, -aspect * 0.32], "auto")
+    t.mode = "auto"
+    t.clock = 0.36 * clamp(Math.sqrt(t.theta / (PI * 0.62)))
+    t.resting = false
+    invalidate()
+  }
+  function setView(next) {
+    if (!["book", "sheet"].includes(next) || next === view) return
+    turn = null
+    pointer = null
+    if (next === "sheet") sheet = Math.min(spread * 2, pages.length - 1)
+    else spread = Math.floor((sheet + 1) / 2)
+    view = next
+    root.querySelectorAll("[data-view]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.view === view)))
+    announce()
+    invalidate()
+  }
+
+  /* ---------------- input ---------------- */
+  function hitAt(x, y) {
+    if (!renderer || root.dataset.ready !== "true" || view !== "book") return null
+    const ray = rayAt(x, y, 0)
+    return hitStack(ray, sceneFor(spread).stacks, aspect, layout.inner)
+  }
+  on(root, "click", (event) => {
+    const button = event.target.closest("button")
+    if (button?.dataset.step) step(Number(button.dataset.step))
+    if (button?.dataset.view) setView(button.dataset.view)
+    if (button?.hasAttribute("data-reset")) { settings = { ...defaults }; rebuildLayout(); syncSettings(); announce(); invalidate() }
+    if (button?.hasAttribute("data-studio")) options.onOpenStudio?.({ ...api.getConfig(), spread, sheet })
+    if (button?.hasAttribute("data-save")) {
+      const blob = new Blob([JSON.stringify(api.getConfig(), null, 2)], { type: "application/json" })
+      const url = URL.createObjectURL(blob), link = document.createElement("a")
+      link.href = url
+      link.download = "print-mockup-preset.json"
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  })
+  on(root, "input", (event) => {
+    const key = event.target.dataset.setting
+    if (!(key in settings)) return
+    settings[key] = event.target.type === "range" ? Number(event.target.value) : event.target.value
+    if (key === "stock") Object.assign(settings, stockSettings(settings.stock))
+    if (["stock", "caliper", "gsm", "curl"].includes(key)) rebuildLayout()
+    syncSettings()
+    invalidate()
+  })
+  if (!embed) on(root.querySelector("[data-preset]"), "change", async (event) => {
+    const file = event.target.files[0]
+    if (!file) return
+    try {
+      const preset = JSON.parse(await file.text())
+      if (destroyed) return
+      if (!preset || ![1, 2].includes(preset.version)) throw new Error("Unknown preset version")
+      api.configure(preset)
+      error.hidden = true
+    } catch { if (!destroyed) showError("This preset could not be read. Choose a print mockup preset JSON file.") }
+    event.target.value = ""
+  })
+  on(hitEl, "keydown", (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); step(event.key === "ArrowRight" ? 1 : -1) }
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault()
+      turn = null
+      pointer = null
+      if (view === "sheet") sheet = event.key === "Home" ? 0 : pages.length - 1
+      else spread = event.key === "Home" ? 0 : layout.maxSpread
+      announce()
+      invalidate()
+    }
+  })
+  on(hitEl, "pointerdown", (event) => {
+    if (event.button !== 0 || pointer) return
+    const [x, y] = stagePoint(event)
+    const hit = hitAt(x, y)
+    const fallbackSide = x > stage.width / 2 ? 1 : -1
+    if (renderer && root.dataset.ready === "true" && view === "book" && !hit) return
+    if (turn && turn.mode !== "hover") return
+    const direction = hit ? hit.side : fallbackSide
+    pointer = { id: event.pointerId, type: event.pointerType, x0: event.clientX, y0: event.clientY, time: performance.now(), dragging: false, direction, hit }
+    hitEl.focus({ preventScroll: true })
+  })
+  on(hitEl, "pointermove", (event) => {
+    const [x, y] = stagePoint(event)
+    if (!pointer) {
+      // Hover: the corner of the paper rises where the pointer rests near
+      // the edge, as an invitation to take hold of it. The hand only shows
+      // over paper; the stage around the book is just the page.
+      const over = view === "sheet" || !renderer || root.dataset.ready !== "true" ? "paper" : hitAt(x, y) ? "paper" : ""
+      if (hitEl.dataset.over !== over) hitEl.dataset.over = over
+      if (!renderer || reduced.matches || view !== "book" || event.pointerType !== "mouse") return
+      if (turn && turn.mode !== "hover") return
+      const hit = hitAt(x, y)
+      const band = hit ? smoothstep(0.7, 0.97, hit.s) : 0
+      if (hit && band > 0 && canTurn(hit.side) && turnReady(hit.side)) {
+        const mech = layout.mechanicsFor(hit.side > 0 ? spread : spread - 1)
+        if (!turn || turn.direction !== hit.side) beginTurn(hit.side, [hit.s, hit.y], "hover")
+        turn.grip = [Math.max(0.55, hit.s), hit.y]
+        turn.goal = (0.05 + 0.07 * mech.softness) * band
+        turn.resting = false
+        invalidate()
+      } else if (turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() }
+      return
+    }
+    if (pointer.id !== event.pointerId) return
+    const dx = event.clientX - pointer.x0, dy = event.clientY - pointer.y0
+    if (!pointer.dragging) {
+      if (pointer.type === "touch" && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 9) { pointer = null; return }
+      if (Math.hypot(dx, dy) < 5) return
+      if (!canTurn(pointer.direction) || view !== "book" || reduced.matches || !renderer) return
+      if (!turnReady(pointer.direction)) return
+      pointer.dragging = true
+      try { hitEl.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
+      const hit = pointer.hit
+      const grip = [Math.max(0.18, hit?.s ?? 0.95), hit?.y ?? -aspect * 0.3]
+      // A hovering corner is already in hand: keep its lift and take hold.
+      if (turn?.mode === "hover" && turn.direction === pointer.direction) { turn.mode = "held"; turn.grip = grip }
+      else beginTurn(pointer.direction, grip, "held")
+    }
+    if (turn?.mode === "held") { turn.screen = [x, y]; turn.resting = false; invalidate() }
+  })
+  function releasePointer(event, cancel = false) {
+    if (!pointer || pointer.id !== event.pointerId) return
+    const held = pointer
+    pointer = null
+    if (hitEl.hasPointerCapture?.(event.pointerId)) hitEl.releasePointerCapture(event.pointerId)
+    if (held.dragging && turn?.mode === "held") { release(turn, cancel); return }
+    if (cancel) return
+    // A click turns from the point that was clicked.
+    const hit = held.hit
+    step(held.direction, hit ? [Math.max(0.6, hit.s), hit.y] : null)
+  }
+  on(hitEl, "pointerup", (event) => releasePointer(event))
+  on(hitEl, "pointercancel", (event) => releasePointer(event, true))
+  on(hitEl, "lostpointercapture", (event) => { if (pointer?.dragging) releasePointer(event) })
+  on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
+  on(canvas, "webglcontextlost", (event) => {
+    event.preventDefault()
+    renderer?.destroy()
+    renderer = null
+    root.dataset.renderer = "flat"
+    turn = null
+    pointer = null
+    announce()
+    showError("3D preview paused. The flat pages remain available.")
+  })
+  on(canvas, "webglcontextrestored", () => { if (!destroyed) { createRenderer(); invalidate() } })
+  on(reduced, "change", () => {
+    if (!reduced.matches) return
+    if (turn && turn.mode !== "hover" && turn.theta > PI / 2) spread += turn.direction
+    turn = null
+    pointer = null
+    announce()
+    invalidate()
+  })
+  on(document, "visibilitychange", () => {
+    if (document.hidden) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
+  })
+  const resize = new ResizeObserver(([entry]) => {
+    stage = { width: entry.contentRect.width, height: entry.contentRect.height }
+    renderer?.setSize(stage.width * (1 + 2 * OVERSCAN_X), stage.height * (1 + 2 * OVERSCAN_Y))
+    invalidate()
+  })
+  resize.observe(stageEl)
+  const intersection = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting
+    if (!visible) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
+  }, { rootMargin: "120px" })
+  intersection.observe(stageEl)
+
+  const api = {
+    next: () => step(1), previous: () => step(-1), setView,
+    configure(preset) {
+      if (preset.stock && Object.hasOwn(paperStocks, preset.stock)) {
+        settings.stock = preset.stock
+        Object.assign(settings, stockSettings(settings.stock))
+      }
+      for (const [key, min, max] of ranges) {
+        if (typeof preset[key] === "number" && Number.isFinite(preset[key])) settings[key] = clamp(preset[key], min, max)
+      }
+      if (Object.hasOwn(backgrounds, preset.background)) settings.background = preset.background
+      if (["auto", "high", "economy"].includes(preset.quality)) settings.quality = preset.quality
+      rebuildLayout()
+      if (preset.view) setView(preset.view)
+      syncSettings()
+      invalidate()
+    },
+    getConfig: () => ({ version: 2, ...settings, view }),
+    getState: () => ({
+      view, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
+      mode: turn?.mode ?? null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
+    }),
+    getDiagnostics: () => renderer?.getStats() || null,
+    // Deterministic hooks for audits and for driving the engine when the
+    // page is in a background tab, where animation frames are throttled.
+    test: {
+      advance(seconds, stepSize = 1 / 120) { for (let t = 0; t < seconds && turn; t += stepSize) advance(stepSize); render(); return api.getState() },
+      renderNow() { render(); return renderer?.getStats() || null },
+      snapshot(type = "image/png") { render(); return canvas.toDataURL(type) },
+      probe(x, y, width, height) { render(); return renderer?.readPixels(x, y, width, height) || null },
+      pose(state) {
+        if (!canTurn(state.direction)) return null
+        const t = beginTurn(state.direction, state.grip || [0.97, -aspect * 0.32], state.mode || "held")
+        Object.assign(t, { theta: state.theta ?? 0, bend: state.bend ?? restingBend(state.theta ?? 0, layout.mechanicsFor(t.leaf.leafIndex)), tilt: state.tilt ?? t.tilt, resting: true })
+        render()
+        return api.getState()
+      },
+      drag(points, dt = 1 / 60) {
+        // points: stage-relative [x, y]; the first is the press.
+        const [x0, y0] = points[0]
+        const hit = hitAt(x0, y0)
+        if (!hit || !canTurn(hit.side)) return null
+        beginTurn(hit.side, [Math.max(0.18, hit.s), hit.y], "held")
+        const trace = []
+        for (const [x, y] of points.slice(1)) { turn.screen = [x, y]; advance(dt); trace.push({ theta: turn.theta, bend: turn.bend, tilt: turn.tilt }) }
+        return trace
+      },
+      release(cancel = false) { if (turn) release(turn, cancel); return api.getState() },
+      clear() { turn = null; render() },
+      camera: () => cameraFor(),
+      stage: () => ({ ...stage }),
+    },
+    destroy() {
+      if (destroyed) return
+      destroyed = true
+      events.abort()
+      resize.disconnect()
+      intersection.disconnect()
+      cancelAnimationFrame(frame)
+      renderer?.destroy()
+      renderer = null
+      turn = null
+      pointer = null
+      if (host.printMockup === api) { delete host.printMockup; host.replaceChildren() }
+    },
+  }
+  host.printMockup = api
+  const rect = stageEl.getBoundingClientRect()
+  stage = { width: rect.width, height: rect.height }
+  if (options.config) api.configure(options.config)
+  const start = Math.round(Number(options.start) || 0)
+  if (view === "sheet") sheet = clamp(Number(options.sheet ?? start * 2), 0, pages.length - 1)
+  else spread = clamp(start, 0, layout.maxSpread)
+  createRenderer()
+  syncSettings()
+  announce()
+  invalidate()
+  return api
+}

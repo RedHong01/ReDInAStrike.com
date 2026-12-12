@@ -61,6 +61,30 @@ routes in Chromium and WebKit. `npm run audit:lossless-images -- CANDIDATE_URL`
 also verifies browser color management. The measured results and known baseline
 test failures are in `reference/performance-2026-09-21/REPORT.md`.
 
+## Print mockup engine
+
+Pitchfork and Untitled Sans include a deferred interactive print preview above
+their original plates. Use **Book / Sheet**, drag or the focused canvas's arrow
+keys, and **Paper & light** to change the presentation. Presets can be saved and
+loaded as JSON. Original artwork is always available from the viewer.
+
+Open `?printMockup=1` on the local site, or press **Shift+M**, for the print studio
+with publication selection and a local page-image picker. Images are sorted by
+filename in reading order. The first page sets the paper aspect ratio; differently
+proportioned pages fit inside it without stretching.
+
+Publication data and stock presets live in `src/print-mockup-data.js`. Rendering,
+controls and lifetime management are separate modules. See
+[`reference/print-mockup-research.md`](reference/print-mockup-research.md) for the
+reference cases, interaction brief, current scope and verification limits.
+
+```bash
+npm run audit:print-assets
+npm run audit:print-mockup
+# Or create an offline fixture for manual inspection:
+node scripts/print-mockup-fixture.mjs
+```
+
 ## Fonts
 
 The site packages Minion Pro Regular in `public/fonts/` and loads it through

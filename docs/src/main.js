@@ -14,6 +14,7 @@ import { dadSections } from "./dad-sections.js"
 import { slowSections } from "./slow-sections.js"
 import { butterSections } from "./butter-sections.js"
 import { pitchforkPlates, specimenPlates } from "./booklet-plates.js"
+import { enhancePrintMockups, destroyPrintMockups } from "./print-mockup-entry.js"
 import { tbcSections } from "./tbc-sections.js"
 import { myfridgeSections } from "./myfridge-sections.js"
 import { shroomSections } from "./shroom-sections.js"
@@ -115,15 +116,14 @@ const projects = [
     webglEmbed: "curtain-play/",
   },
   {
-    pageTitle: "FrontRooms 3D",
+    pageTitle: "Frontroomsss",
     displayTitle: "Individual Game Project",
     date: "10/2/2026-Present",
     path: "/frontrooms-3d",
     navHash: "ongoing",
     image: "assets/case-study/FrontRoomsLogo.png",
     imageFit: "contain",
-    mediaBackground: "#f4f3ef",
-    webglEmbed: "frontrooms3d/",
+    mediaBackground: "#f4df3b",
   },
   {
     pageTitle: "Build n Shoot",
@@ -816,6 +816,9 @@ Object.assign(caseStudyDetails, {
       "A full twenty-page issue, not a cover study. The brief was to rebuild an existing music publication\u2019s editorial system \u2014 masthead, grid, image treatment, typographic hierarchy \u2014 and then run an entire issue through it without the system breaking.",
     heroImage: null,
     heroAlt: "Pitchfork magazine issue",
+    // The magazine leads the case as an interactive object (print-mockup.js).
+    // Opens on the contents spread, the strongest first image of the issue.
+    printMockup: { publication: "pitchfork", start: 2 },
     points: [
       "Twenty pages: a cover, nine spreads and a back, laid out as eleven print sheets.",
       "Black and white throughout, so hierarchy has to come from scale and position alone.",
@@ -926,6 +929,7 @@ Object.assign(caseStudyDetails, {
     summary: "A type specimen booklet exploring Untitled Sans through letterform observation, editorial references, and page-level composition.",
     heroImage: "assets/framer-live/narrative-doc-2025-b.jpeg",
     heroAlt: "Untitled Sans type specimen booklet",
+    printMockup: { publication: "specimen", start: 1 },
     points: ["Design task: make letterform behaviour visible through scale, rhythm, and layout.", "Design question: how can a specimen show the type system instead of only displaying a font name?", "Current version: the booklet is a graphic and type case, separate from To Be Chosen narrative design."],
     sections: [
       specimenPlates,
@@ -1128,6 +1132,7 @@ const siteState = {
   projectDetailScrollFrame: 0,
   projectDetailScrollToken: 0,
   catalogRuleScrollTimer: 0,
+  catalogRuleScrollSettleAt: 0,
   catalogRuleScrollActive: false,
 }
 
@@ -1151,16 +1156,23 @@ function markCatalogRuleScrollActivity(delta = 0) {
     setCatalogRuleScrollTransition(true)
   }
 
-  if (siteState.catalogRuleScrollTimer) {
-    window.clearTimeout(siteState.catalogRuleScrollTimer)
-    siteState.catalogRuleScrollTimer = 0
-  }
+  // One live deadline timer (spec §11): further scroll frames extend the
+  // deadline instead of clearing and re-arming a timer every frame.
+  siteState.catalogRuleScrollSettleAt = performance.now() + CATALOG_RULE_SCROLL_SETTLE_MS
+  if (!siteState.catalogRuleScrollTimer) scheduleCatalogRuleScrollSettle(CATALOG_RULE_SCROLL_SETTLE_MS)
+}
 
+function scheduleCatalogRuleScrollSettle(delay) {
   siteState.catalogRuleScrollTimer = window.setTimeout(() => {
+    const remaining = siteState.catalogRuleScrollSettleAt - performance.now()
+    if (remaining > 1) {
+      scheduleCatalogRuleScrollSettle(remaining)
+      return
+    }
     siteState.catalogRuleScrollTimer = 0
     siteState.catalogRuleScrollActive = false
     setCatalogRuleScrollTransition(false)
-  }, CATALOG_RULE_SCROLL_SETTLE_MS)
+  }, delay)
 }
 
 function refreshDomCache() {
@@ -4235,6 +4247,16 @@ function caseStudySectionMarkup(section) {
     </section>`
 }
 
+// A print project opens on the object itself: full width, frameless, before
+// the pitch, where Pentagram, Made Thought and Order put the book. It opens on
+// a spread rather than the closed cover, which the card already shows.
+function printMockupLeadMarkup(lead) {
+  return `
+        <section class="case-print-lead" aria-label="Interactive print preview">
+          <div data-print-mockup="${escapeHtml(lead.publication)}" data-print-start="${Number(lead.start) || 0}"><p class="gdd-note">Interactive print preview. Drag a page to turn it; the original sheets follow below.</p></div>
+        </section>`
+}
+
 function caseStudyDetailMarkup(project, detail) {
   // A point can be a plain string, or { label, en, zh } — a labelled answer
   // (Player, Experience, Iteration, My role) that a reviewer can scan.
@@ -4268,9 +4290,10 @@ function caseStudyDetailMarkup(project, detail) {
     <main class="site-main detail-page framer-case-page case-study-page" data-route="${escapeHtml(project.path)}"${accentStyle}${accentContrastAttr}>
       ${projectLeadMarkup(project, { detail: true })}
       <article class="framer-case-shell case-study-shell" aria-label="${escapeHtml(detail.title)} case study">
+        ${detail.printMockup ? printMockupLeadMarkup(detail.printMockup) : ""}
         <header class="framer-case-hero case-study-hero">
-          <div class="case-study-hero-grid${detail.heroImage || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
-            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage ? `<figure class="case-study-hero-image"><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
+          <div class="case-study-hero-grid${(detail.heroImage && !detail.printMockup) || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
+            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage && !detail.printMockup ? `<figure class="case-study-hero-image"><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
           <div class="case-study-hero-copy"><p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p><ul>${points}</ul></div>
           </div>
         </header>
@@ -10090,6 +10113,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     state.heightAnimation?.cancel()
     state.rule?.remove()
     if (drawerSectionRailState.drawer === element) destroyDrawerSectionPreviewRail()
+    destroyPrintMockups(element)
     element.remove()
     state.row?.removeAttribute("data-project-detail-open")
     state.row?.removeAttribute("data-project-detail-header-exited")
@@ -10266,6 +10290,7 @@ function openProjectDetailDrawer(card, target) {
   // the neighboring card remains in the same row, so inserting after the row
   // would place Pitchfork before Serial's full article instead of below it.
   card.after(drawer)
+  enhancePrintMockups(drawer)
   ensureDrawerSectionPreviewRail(drawer)
   const stickyTail = document.createElement("div")
   stickyTail.className = "project-detail-sticky-tail"

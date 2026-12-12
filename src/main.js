@@ -14,6 +14,7 @@ import { dadSections } from "./dad-sections.js"
 import { slowSections } from "./slow-sections.js"
 import { butterSections } from "./butter-sections.js"
 import { pitchforkPlates, specimenPlates } from "./booklet-plates.js"
+import { enhancePrintMockups, destroyPrintMockups } from "./print-mockup-entry.js"
 import { tbcSections } from "./tbc-sections.js"
 import { myfridgeSections } from "./myfridge-sections.js"
 import { shroomSections } from "./shroom-sections.js"
@@ -115,15 +116,14 @@ const projects = [
     webglEmbed: "curtain-play/",
   },
   {
-    pageTitle: "FrontRooms 3D",
+    pageTitle: "Frontroomsss",
     displayTitle: "Individual Game Project",
     date: "10/2/2026-Present",
     path: "/frontrooms-3d",
     navHash: "ongoing",
     image: "assets/case-study/FrontRoomsLogo.png",
     imageFit: "contain",
-    mediaBackground: "#f4f3ef",
-    webglEmbed: "frontrooms3d/",
+    mediaBackground: "#f4df3b",
   },
   {
     pageTitle: "Build n Shoot",
@@ -307,6 +307,8 @@ const PROJECT_EXPAND_MASK_FADE_MS = 260
 // physical-looking edge motion.
 const PROJECT_PREVIEW_SURFACE_DURATION_MS = 740
 const PROJECT_PREVIEW_SURFACE_RETRACT_DURATION_MS = 280
+// Share of the retract over which the picture travels to the compact card.
+const PROJECT_PREVIEW_EXIT_IMAGE_SPAN = 0.86
 const PROJECT_PREVIEW_EXIT_SOURCE_REVEAL_MS = 150
 const PROJECT_PREVIEW_EXIT_FADE_MS = 120
 const ROUTE_EXIT_SNOW_MAX_CELLS = 76000
@@ -816,6 +818,9 @@ Object.assign(caseStudyDetails, {
       "A full twenty-page issue, not a cover study. The brief was to rebuild an existing music publication\u2019s editorial system \u2014 masthead, grid, image treatment, typographic hierarchy \u2014 and then run an entire issue through it without the system breaking.",
     heroImage: null,
     heroAlt: "Pitchfork magazine issue",
+    // The magazine leads the case as an interactive object (print-mockup.js).
+    // Opens on the contents spread, the strongest first image of the issue.
+    printMockup: { publication: "pitchfork", start: 2 },
     points: [
       "Twenty pages: a cover, nine spreads and a back, laid out as eleven print sheets.",
       "Black and white throughout, so hierarchy has to come from scale and position alone.",
@@ -926,6 +931,7 @@ Object.assign(caseStudyDetails, {
     summary: "A type specimen booklet exploring Untitled Sans through letterform observation, editorial references, and page-level composition.",
     heroImage: "assets/framer-live/narrative-doc-2025-b.jpeg",
     heroAlt: "Untitled Sans type specimen booklet",
+    printMockup: { publication: "specimen", start: 1 },
     points: ["Design task: make letterform behaviour visible through scale, rhythm, and layout.", "Design question: how can a specimen show the type system instead of only displaying a font name?", "Current version: the booklet is a graphic and type case, separate from To Be Chosen narrative design."],
     sections: [
       specimenPlates,
@@ -1128,6 +1134,7 @@ const siteState = {
   projectDetailScrollFrame: 0,
   projectDetailScrollToken: 0,
   catalogRuleScrollTimer: 0,
+  catalogRuleScrollSettleAt: 0,
   catalogRuleScrollActive: false,
 }
 
@@ -1151,16 +1158,23 @@ function markCatalogRuleScrollActivity(delta = 0) {
     setCatalogRuleScrollTransition(true)
   }
 
-  if (siteState.catalogRuleScrollTimer) {
-    window.clearTimeout(siteState.catalogRuleScrollTimer)
-    siteState.catalogRuleScrollTimer = 0
-  }
+  // One live deadline timer (spec §11): further scroll frames extend the
+  // deadline instead of clearing and re-arming a timer every frame.
+  siteState.catalogRuleScrollSettleAt = performance.now() + CATALOG_RULE_SCROLL_SETTLE_MS
+  if (!siteState.catalogRuleScrollTimer) scheduleCatalogRuleScrollSettle(CATALOG_RULE_SCROLL_SETTLE_MS)
+}
 
+function scheduleCatalogRuleScrollSettle(delay) {
   siteState.catalogRuleScrollTimer = window.setTimeout(() => {
+    const remaining = siteState.catalogRuleScrollSettleAt - performance.now()
+    if (remaining > 1) {
+      scheduleCatalogRuleScrollSettle(remaining)
+      return
+    }
     siteState.catalogRuleScrollTimer = 0
     siteState.catalogRuleScrollActive = false
     setCatalogRuleScrollTransition(false)
-  }, CATALOG_RULE_SCROLL_SETTLE_MS)
+  }, delay)
 }
 
 function refreshDomCache() {
@@ -4235,6 +4249,16 @@ function caseStudySectionMarkup(section) {
     </section>`
 }
 
+// A print project opens on the object itself: full width, frameless, before
+// the pitch, where Pentagram, Made Thought and Order put the book. It opens on
+// a spread rather than the closed cover, which the card already shows.
+function printMockupLeadMarkup(lead) {
+  return `
+        <section class="case-print-lead" aria-label="Interactive print preview">
+          <div data-print-mockup="${escapeHtml(lead.publication)}" data-print-start="${Number(lead.start) || 0}"><p class="gdd-note">Interactive print preview. Drag a page to turn it; the original sheets follow below.</p></div>
+        </section>`
+}
+
 function caseStudyDetailMarkup(project, detail) {
   // A point can be a plain string, or { label, en, zh } — a labelled answer
   // (Player, Experience, Iteration, My role) that a reviewer can scan.
@@ -4268,9 +4292,10 @@ function caseStudyDetailMarkup(project, detail) {
     <main class="site-main detail-page framer-case-page case-study-page" data-route="${escapeHtml(project.path)}"${accentStyle}${accentContrastAttr}>
       ${projectLeadMarkup(project, { detail: true })}
       <article class="framer-case-shell case-study-shell" aria-label="${escapeHtml(detail.title)} case study">
+        ${detail.printMockup ? printMockupLeadMarkup(detail.printMockup) : ""}
         <header class="framer-case-hero case-study-hero">
-          <div class="case-study-hero-grid${detail.heroImage || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
-            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage ? `<figure class="case-study-hero-image"><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
+          <div class="case-study-hero-grid${(detail.heroImage && !detail.printMockup) || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
+            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage && !detail.printMockup ? `<figure class="case-study-hero-image"><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
           <div class="case-study-hero-copy"><p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p><ul>${points}</ul></div>
           </div>
         </header>
@@ -8523,6 +8548,7 @@ function clearProjectPreviewExpandGhostState(card) {
   }
   card.__projectPreviewExpandGhost = null
   card.removeAttribute("data-project-preview-expand-ghosting")
+  hideLiveProjectPreviewLayers(card, false)
   motion?.nodes?.forEach((node) => node.remove())
   card.removeAttribute("data-project-preview-motion")
   clearProjectPreviewExpandMotion(card)
@@ -8768,6 +8794,7 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
 
   sourceRow?.classList.add("is-project-preview-exit-source")
   card.classList.add("is-project-preview-exit-source-card")
+  hideLiveProjectPreviewLayers(card, true)
   ghost.__projectPreviewExitSourceRow = sourceRow
   ghost.__projectPreviewExitSourceCard = card
 
@@ -8804,7 +8831,7 @@ function projectPreviewRect(rect) {
 // to its expanded layout. Only the horizontal clip moves: the source card's
 // leading edge stays on the side it occupies and the reveal travels all the
 // way to the opposite viewport edge.
-function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom, imageSourceState, onSettled) {
+function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom, imageSourceState, onSettled, sourceLayer = null) {
   const motionToken = siteState.projectPreviewMotionId
   if (!card?.isConnected || !sourceRect || !targetRect) return null
 
@@ -8819,11 +8846,15 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
   // is already the same physical edge the settled bar paints.
   const viewportLeft = Number.isFinite(targetRect.left) ? targetRect.left : 0
   const viewportWidth = Math.max(Number.isFinite(targetRect.width) ? targetRect.width : 0, 1)
-  // Start with a zero-width clip at the leading viewport edge. Keeping the
-  // source card's old half-width here makes the moving edge begin in the
-  // middle of the screen, even though the fixed edge is already at the side.
-  const startLeft = side === "right" ? viewportWidth : 0
-  const startRight = side === "left" ? viewportWidth : 0
+  // The first frame is the card that was clicked: the clip starts on the
+  // clicked picture's own box and grows from there to the full bar. A
+  // zero-width start at the viewport edge erased the card on click and wiped
+  // it back in, with the live picture still showing under the wipe.
+  const sourceSurface = imageSourceState?.media || imageSourceState?.element || sourceRect
+  const startTop = clamp(sourceSurface.top - targetRect.top, 0, targetRect.height)
+  const startBottom = clamp(targetRect.top + targetRect.height - sourceSurface.bottom, 0, targetRect.height)
+  const startLeft = clamp(sourceSurface.left - viewportLeft, 0, viewportWidth)
+  const startRight = clamp(viewportLeft + viewportWidth - sourceSurface.right, 0, viewportWidth)
 
   const ghost = card.cloneNode(true)
   const cardStyle = getComputedStyle(card)
@@ -8929,10 +8960,9 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     }
     copy.style.setProperty("animation", "none", "important")
     copy.style.setProperty("clip-path", "inset(0)", "important")
-    // Typography stays present on the single snapshot from the first frame;
-    // geometry interpolation carries it into place instead of a delayed
-    // second fade/slide taking ownership.
-    copy.style.setProperty("opacity", "1", "important")
+    // The clone starts as the clicked picture, so its type cannot already be
+    // there: it arrives once the surface has opened (driven per frame below).
+    copy.style.setProperty("opacity", "0", "important")
     copy.style.setProperty("transform", "none", "important")
     // The resolved-style snapshot disables every transition while the clone
     // is detached from the catalogue. Restore the copy's dedicated fade/slide
@@ -8946,6 +8976,12 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
   for (const node of [ghost.querySelector(".project-media"), ghost.querySelector(".project-media > img"), copy]) {
     node?.style.removeProperty("visibility")
   }
+  // The live card was already hidden when its styles were copied, so every
+  // descendant carries an inline `visibility: hidden`. The title travels with
+  // the surface (faded in below). Meta and summary stay hidden here: they type
+  // in on the live card at the hand-off, as body text does elsewhere.
+  copy?.querySelectorAll(".project-preview-head, .project-preview-head > h2, .project-preview-head > h2 *")
+    .forEach((node) => node.style.removeProperty("visibility"))
 
   ghost.style.left = `${viewportLeft}px`
   ghost.style.top = `${targetRect.top}px`
@@ -8958,15 +8994,21 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
   ghost.style.background = cardStyle.background
   ghost.style.color = cardStyle.color
   ghost.querySelector(".project-media")?.style.setProperty("background", cardStyle.backgroundColor)
-  ghost.style.setProperty("--project-preview-ghost-start-top", "0px")
+  ghost.style.setProperty("--project-preview-ghost-start-top", `${startTop}px`)
   ghost.style.setProperty("--project-preview-ghost-start-right", `${startRight}px`)
-  ghost.style.setProperty("--project-preview-ghost-start-bottom", "0px")
+  ghost.style.setProperty("--project-preview-ghost-start-bottom", `${startBottom}px`)
   ghost.style.setProperty("--project-preview-ghost-start-left", `${startLeft}px`)
   ghost.style.setProperty("--project-preview-surface-duration", `${duration}ms`)
   ghost.style.setProperty("--project-preview-copy-delay", `${Math.round(duration * 0.28)}ms`)
   ghost.style.setProperty("--project-preview-copy-duration", `${Math.round(duration * 0.5)}ms`)
-  ghost.style.clipPath = `inset(0px ${startRight}px 0px ${startLeft}px)`
+  ghost.style.clipPath = `inset(${startTop}px ${startRight}px ${startBottom}px ${startLeft}px)`
   ghost.style.willChange = "clip-path"
+  // The picture's own crop window (below) is the only crop while it travels;
+  // the destination media box must not cut it short of the source picture.
+  // `contain: paint` (performance.css) clips regardless of overflow.
+  const ghostMedia = ghost.querySelector(".project-media")
+  ghostMedia?.style.setProperty("overflow", "visible", "important")
+  ghostMedia?.style.setProperty("contain", "none", "important")
 
   // The clone already has the expanded grid geometry. Reapply the source
   // bitmap geometry as a FLIP transform so the thumbnail does not snap into
@@ -8980,7 +9022,6 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
   let targetImagePosition = "50% 50%"
   let imageFitChanges = false
   let imageMotionActive = false
-  let imageMotionStartedAt = 0
   let imageStartDescriptor = null
   let ghostScaleX = 1
   let ghostScaleY = 1
@@ -9001,6 +9042,23 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
   let settled = false
   let settling = false
   let syncFrame = 0
+  let surfaceStartedAt = 0
+  let ruleOverlay = null
+  // The surface's own eased progress, read back from its clip transition.
+  // Image, rules and title ride this value instead of a second clock: a clock
+  // started in JS trails the CSS transition by the frame's start offset, so
+  // the picture was still a few pixels short when the clone lifted.
+  const surfaceSpan = [["top", startTop], ["right", startRight], ["bottom", startBottom], ["left", startLeft]]
+    .reduce((best, entry) => (entry[1] > best[1] ? entry : best), ["top", 0])
+  const surfaceProgress = () => {
+    if (!surfaceStartedAt) return 0
+    const [edge, span] = surfaceSpan
+    if (span >= 1) {
+      const current = parseProjectPreviewInset(getComputedStyle(ghost).clipPath)
+      if (current) return clamp(1 - current[edge] / span, 0, 1)
+    }
+    return smoothstep(clamp((performance.now() - surfaceStartedAt) / duration, 0, 1))
+  }
   const imageSourceScrollY = window.scrollY
   const measureImageStartDescriptor = () => {
     if (!ghostImage || !imageFrom?.width || !imageFrom?.height) return null
@@ -9017,6 +9075,35 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     }
     const targetImage = projectPreviewBitmapRect(ghostImage, imageBox)
     if (imageBox.width <= 0 || imageBox.height <= 0) return null
+    // One uniform scale from the clicked bitmap to this one, whatever the
+    // two fits are; the crop window carries the change from cropped to whole.
+    const targetPainted = projectPreviewPaintedRect(ghostImage, imageBox)
+    if (imageSourceState?.painted && targetPainted?.width) {
+      // Transform that paints this bitmap over `painted` (a screen rect).
+      const toward = (painted) => {
+        const scale = painted.width / targetPainted.width
+        return {
+          dx: (painted.left - imageBox.left - (targetPainted.left - imageBox.left) * scale) / ghostScaleX,
+          dy: (painted.top - imageBox.top - (targetPainted.top - imageBox.top) * scale) / ghostScaleY,
+          sx: scale,
+          sy: scale,
+        }
+      }
+      // The destination is the live card's image, not this clone's: the
+      // clone sits in <body>, where the catalogue's preview inset does not
+      // apply, so its own box is larger. Landing there made the picture jump
+      // at the hand-off. The live box is re-read every frame.
+      const liveImage = card.querySelector(".project-media > img")
+      const liveBox = liveImage ? projectPreviewRect(liveImage.getBoundingClientRect()) : null
+      const livePainted = liveBox ? projectPreviewPaintedRect(liveImage, liveBox) : null
+      return {
+        ...toward(imageSourceState.painted),
+        to: livePainted ? toward(livePainted) : { dx: 0, dy: 0, sx: 1, sy: 1 },
+        imageBox,
+        cropTo: liveBox || imageBox,
+        cropped: true,
+      }
+    }
     // When the natural bitmap is available, interpolate its painted rect.
     // This keeps a contain thumbnail's letterbox and aspect ratio intact
     // while it resizes into a differently shaped bar. If a lazy image has not
@@ -9050,10 +9137,11 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
       sy: scale,
     }
   }
-  const updateImageMotion = (time) => {
+  const updateImageMotion = () => {
     if (!imageMotionActive || !imageStartDescriptor || !ghostImage?.isConnected) return
-    const raw = clamp((time - imageMotionStartedAt) / duration, 0, 1)
-    const eased = smoothstep(raw)
+    // Already eased: the surface's own timing curve, so both end together.
+    const eased = surfaceProgress()
+    const raw = eased
     const current = measureImageStartDescriptor()
     // Keep the source anchor exact while the target geometry settles. The
     // start descriptor is recomputed against the current destination box,
@@ -9063,16 +9151,33 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     // Source coordinates belong to the click's viewport. Keep them attached
     // to the document if the user scrolls during the reveal.
     const sourceScrollOffset = (imageSourceScrollY - window.scrollY) / ghostScaleY
-    const dx = descriptor.dx * (1 - eased)
-    const dy = (descriptor.dy + sourceScrollOffset) * (1 - eased)
-    const sx = 1 + (descriptor.sx - 1) * (1 - eased)
-    const sy = 1 + (descriptor.sy - 1) * (1 - eased)
+    const to = descriptor.to || { dx: 0, dy: 0, sx: 1, sy: 1 }
+    const dx = descriptor.dx * (1 - eased) + to.dx * eased
+    const dy = (descriptor.dy + sourceScrollOffset) * (1 - eased) + to.dy * eased
+    const sx = descriptor.sx + (to.sx - descriptor.sx) * eased
+    const sy = descriptor.sy + (to.sy - descriptor.sy) * eased
     paintImageTransform({ dx, dy, sx, sy })
+    paintImageCrop(descriptor, eased, sourceScrollOffset * ghostScaleY)
     if (raw >= 1) {
-      paintImageTransform({ dx: 0, dy: 0, sx: 1, sy: 1 })
+      // Hold the live card's exact geometry until the clone is removed.
+      if (descriptor.to) {
+        paintImageTransform(descriptor.to)
+        paintImageCrop(descriptor, 1)
+      } else {
+        paintImageTransform({ dx: 0, dy: 0, sx: 1, sy: 1 })
+        ghostImage.style.removeProperty("clip-path")
+      }
       ghostImage.style.opacity = "1"
       imageMotionActive = false
     }
+  }
+  // Crop window: the clicked picture's box at the start, the destination box
+  // at the end. Interpolated in screen space, written in the image's own space.
+  function paintImageCrop(descriptor, eased, scrollShift = 0) {
+    if (!descriptor?.cropped || !descriptor.imageBox || !imageSourceState?.element) return
+    const from = { ...imageSourceState.element, top: imageSourceState.element.top + scrollShift }
+    const cropWindow = mixProjectPreviewRect(from, descriptor.cropTo || descriptor.imageBox, eased)
+    ghostImage.style.clipPath = projectPreviewCropInset(descriptor.imageBox, paintedImageTransform, cropWindow, { x: ghostScaleX, y: ghostScaleY })
   }
   const syncGhostToLiveCard = () => {
     syncFrame = 0
@@ -9103,7 +9208,15 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     // is especially visible when a scrollbar makes the target fractional).
     ghost.style.transformOrigin = "0 0"
     ghost.style.transform = `translate3d(${dx.toFixed(3)}px, ${dy.toFixed(3)}px, 0) scale(${scaleX.toFixed(5)}, ${scaleY.toFixed(5)})`
-    updateImageMotion(performance.now())
+    updateImageMotion()
+    const progress = surfaceProgress()
+    ruleOverlay?.update(progress)
+    sourceLayer?.update(progress)
+    if (copy && surfaceStartedAt) {
+      // Type follows the surface: in over the middle of the open.
+      const t = clamp(((performance.now() - surfaceStartedAt) / duration - 0.34) / 0.46, 0, 1)
+      copy.style.setProperty("opacity", smoothstep(t).toFixed(3), "important")
+    }
     syncFrame = window.requestAnimationFrame(syncGhostToLiveCard)
   }
   const detach = () => {
@@ -9121,6 +9234,9 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     }
     imageMotionActive = false
     imageStartDescriptor = null
+    ruleOverlay?.remove()
+    ruleOverlay = null
+    sourceLayer?.remove()
     siteState.projectPreviewExpandGhosts.delete(ghost)
     if (card.__projectPreviewExpandGhost === ghost) card.__projectPreviewExpandGhost = null
     ghost.remove()
@@ -9146,6 +9262,10 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
   card.__projectPreviewExpandGhost = ghost
   siteState.projectPreviewExpandGhosts.add(ghost)
   document.body.appendChild(ghost)
+  ruleOverlay = createProjectPreviewRuleOverlay(card)
+  ruleOverlay.update(0)
+  sourceLayer?.setTarget(targetRect)
+  sourceLayer?.update(0)
   // Apply the first root correction synchronously after the clone enters the
   // document. Measuring the image before this correction makes its FLIP use a
   // different coordinate frame from the one painted on the first RAF, which
@@ -9156,27 +9276,27 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     // expanded selectors (including the desktop contain rule) are scoped to
     // the document tree; reading a detached clone would report the compact
     // source fit and skip the cover→contain handoff branch.
-    targetImageFit = getComputedStyle(ghostImage).objectFit.trim().toLowerCase()
-    targetImagePosition = getComputedStyle(ghostImage).objectPosition.trim() || "50% 50%"
+    // Paint the clone's bitmap with the live card's own fit and position: in
+    // <body> the clone resolves the generic catalogue fit (cover), so it
+    // would land on a different crop than the card it hands over to.
+    const liveImageStyle = getComputedStyle(card.querySelector(".project-media > img") || ghostImage)
+    targetImageFit = liveImageStyle.objectFit.trim().toLowerCase()
+    targetImagePosition = liveImageStyle.objectPosition.trim() || "50% 50%"
     imageFitChanges = Boolean(
       imageSourceState?.element &&
       sourceImageFit &&
       targetImageFit &&
       sourceImageFit !== targetImageFit,
     )
-    if (imageFitChanges) {
-      // Keep one bitmap owner throughout the FLIP. The destination fit is
-      // applied to that same image layer; its painted rectangle is scaled
-      // uniformly with the crop window instead of handing off to a clone.
-      ghostImage.style.setProperty("object-fit", targetImageFit, "important")
-      ghostImage.style.setProperty("object-position", targetImagePosition, "important")
-    }
+    ghostImage.style.setProperty("object-fit", targetImageFit, "important")
+    ghostImage.style.setProperty("object-position", targetImagePosition, "important")
   }
   if (ghostImage && imageFrom?.width > 0 && imageFrom?.height > 0) {
     imageStartDescriptor = measureImageStartDescriptor()
     if (imageStartDescriptor) {
       paintImageTransform(imageStartDescriptor)
-      ghostImage.style.willChange = "transform"
+      paintImageCrop(imageStartDescriptor, 0)
+      ghostImage.style.willChange = "transform, clip-path"
       ghostImage.style.opacity = "1"
     }
   }
@@ -9190,18 +9310,15 @@ function createProjectPreviewExpandGhost(card, sourceRect, targetRect, imageFrom
     if (!ghost.isConnected || settled || motionToken !== siteState.projectPreviewMotionId) return
     ghost.dataset.projectPreviewExpandState = "target"
     ghost.style.clipPath = "inset(0px)"
+    surfaceStartedAt = performance.now()
     if (imageStartDescriptor) {
       // Start the image motion on the same clock as the clip transition. The
       // descriptor is refreshed by `updateImageMotion` on every frame, so a
       // settling content-edge proxy cannot introduce a final one-frame snap.
-      imageMotionStartedAt = performance.now()
       imageMotionActive = true
-      updateImageMotion(imageMotionStartedAt)
+      updateImageMotion()
     }
-    if (copy) {
-      copy.style.setProperty("opacity", "1", "important")
-      copy.style.setProperty("transform", "translate3d(0, 0, 0)", "important")
-    }
+    if (copy) copy.style.setProperty("transform", "translate3d(0, 0, 0)", "important")
   })
 
   return ghost
@@ -9236,6 +9353,275 @@ function projectPreviewBitmapRect(image, rect, style = getComputedStyle(image)) 
   return { left: rect.left + offset(position[0], rect.width - width), top: rect.top + offset(position[1] || "50%", rect.height - height), width, height }
 }
 
+// The whole painted bitmap for either fit the catalogue uses. A cover bitmap
+// is larger than its element and cropped by it; a contain bitmap sits inside.
+// Moving this rect with one uniform scale, and animating the crop window
+// separately, is what keeps a picture from stretching between a cropped
+// thumbnail and a whole-image preview.
+function projectPreviewPaintedRect(image, rect, style = getComputedStyle(image)) {
+  if (!rect?.width || !rect?.height || !image?.naturalWidth || !image?.naturalHeight) return null
+  const fit = style.objectFit.trim().toLowerCase()
+  if (fit !== "cover" && fit !== "contain") return null
+  const scale = (fit === "cover" ? Math.max : Math.min)(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
+  const width = image.naturalWidth * scale
+  const height = image.naturalHeight * scale
+  const position = style.objectPosition.split(" ")
+  const offset = (value, space) => (value?.endsWith("%") ? space * parseFloat(value) / 100 : parseFloat(value) || 0)
+  const left = rect.left + offset(position[0] || "50%", rect.width - width)
+  const top = rect.top + offset(position[1] || "50%", rect.height - height)
+  return { left, top, width, height, right: left + width, bottom: top + height }
+}
+
+// clip-path inset, in the image's own (pre-transform) coordinates, that shows
+// exactly the screen-space `window` while the image is painted with
+// translate(dx, dy) scale(s) about its top-left corner.
+function projectPreviewCropInset(box, descriptor, window, rootScale = { x: 1, y: 1 }) {
+  const s = descriptor.sx || 1
+  const toLocalX = (x) => ((x - box.left) / rootScale.x - descriptor.dx) / s
+  const toLocalY = (y) => ((y - box.top) / rootScale.y - descriptor.dy) / s
+  const width = box.width / rootScale.x
+  const height = box.height / rootScale.y
+  const left = Math.max(0, toLocalX(window.left))
+  const top = Math.max(0, toLocalY(window.top))
+  const right = Math.max(0, width - toLocalX(window.left + window.width))
+  const bottom = Math.max(0, height - toLocalY(window.top + window.height))
+  return `inset(${top.toFixed(2)}px ${right.toFixed(2)}px ${bottom.toFixed(2)}px ${left.toFixed(2)}px)`
+}
+
+function mixProjectPreviewRect(from, to, t) {
+  const left = from.left + (to.left - from.left) * t
+  const top = from.top + (to.top - from.top) * t
+  const width = from.width + (to.width - from.width) * t
+  const height = from.height + (to.height - from.height) * t
+  return { left, top, width, height, right: left + width, bottom: top + height }
+}
+
+// Computed styles a body-level copy of catalogue markup needs to keep its
+// catalogue layout and type (its selectors are scoped to the catalogue).
+const PROJECT_PREVIEW_SOURCE_PROPERTIES = [
+  "display", "position", "box-sizing", "width", "height", "min-width", "min-height", "max-width", "max-height",
+  "padding", "margin", "border-top", "border-right", "border-bottom", "border-left", "border-radius",
+  "grid-template-columns", "grid-template-rows", "grid-column", "grid-row", "gap",
+  "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "order",
+  "align-items", "align-content", "align-self", "justify-content", "justify-items", "justify-self",
+  "font-family", "font-size", "font-weight", "font-style", "font-variant-numeric", "line-height", "letter-spacing",
+  "text-align", "text-transform", "text-decoration", "white-space", "color",
+  "background-color", "background-image", "background-size", "background-position", "background-repeat",
+  "object-fit", "object-position", "aspect-ratio", "top", "right", "bottom", "left", "z-index",
+  "opacity", "visibility", "overflow", "clip-path", "transform", "transform-origin", "filter",
+]
+
+// The row as it was clicked. Committing the expanded layout hides the clicked
+// card's caption and rules and, in paired columns, its sibling, all on the
+// click frame. This static copy keeps them in place beneath the opening
+// surface (z 19: above the catalogue, under the header and the clone), so the
+// surface covers them, the reverse of a close revealing the row in place.
+// What lies outside the expanded card leaves on the surface's clock: bodies
+// behind an edge moving in to the card's edge, rules retracting to its side.
+function createProjectPreviewSourceLayer(card) {
+  const row = card?.closest(".project-row")
+  const rowRect = row?.getBoundingClientRect()
+  if (!row || !rowRect || rowRect.width <= 0 || rowRect.height <= 0) return null
+  const side = card.dataset.cardSide === "right" ? "right" : "left"
+  const page = { left: rowRect.left + window.scrollX, top: rowRect.top + window.scrollY, width: rowRect.width, height: rowRect.height }
+  const body = row.cloneNode(true)
+  // Pair children now: the commit may add or move children of the live row.
+  const childPairs = [...row.children].map((child, index) => [child, body.children[index]])
+  const originals = [row, ...row.querySelectorAll("*")]
+  const clones = [body, ...body.querySelectorAll("*")]
+  const containingBlock = (element) => {
+    for (let node = element; node && node !== document.body; node = node.parentElement) {
+      if (getComputedStyle(node).position !== "static") return node
+    }
+    return document.documentElement
+  }
+  const lines = []
+  originals.forEach((original, index) => {
+    const clone = clones[index]
+    if (!clone) return
+    const style = getComputedStyle(original)
+    for (const name of PROJECT_PREVIEW_SOURCE_PROPERTIES) clone.style.setProperty(name, style.getPropertyValue(name), "important")
+    clone.style.setProperty("animation", "none", "important")
+    clone.style.setProperty("transition", "none", "important")
+    if (original instanceof HTMLCanvasElement) {
+      try { clone.getContext("2d")?.drawImage(original, 0, 0) } catch {}
+    }
+    // Rules are pseudo-elements, and catalogue selectors do not reach <body>:
+    // carry each 1-2px line over as an element at its painted position.
+    for (const pseudo of ["::before", "::after"]) {
+      const ps = getComputedStyle(original, pseudo)
+      if (ps.content === "none" || ps.display === "none" || ps.visibility === "hidden" || Number(ps.opacity) <= 0) continue
+      const width = parseFloat(ps.width)
+      const height = parseFloat(ps.height)
+      if (!(width > 0 && height > 0) || Math.min(width, height) > 2) continue
+      const block = ps.position === "absolute" ? containingBlock(original) : original
+      const blockRect = block.getBoundingClientRect()
+      const blockStyle = getComputedStyle(block)
+      const left = blockRect.left + (parseFloat(blockStyle.borderLeftWidth) || 0) + (parseFloat(ps.left) || 0)
+      const top = blockRect.top + (parseFloat(blockStyle.borderTopWidth) || 0) + (parseFloat(ps.top) || 0)
+      lines.push({
+        owner: clone,
+        rect: { left: left + window.scrollX, top: top + window.scrollY, width, height },
+        color: ps.backgroundColor,
+        opacity: ps.opacity,
+        transform: ps.transform,
+      })
+    }
+  })
+  for (const node of clones) {
+    node.removeAttribute("id")
+    node.removeAttribute("data-project-card")
+    node.removeAttribute("href")
+  }
+  body.querySelectorAll("iframe, video").forEach((node) => node.remove())
+  body.querySelectorAll("img").forEach((image) => {
+    image.loading = "eager"
+    image.decoding = "sync"
+  })
+  body.className = "project-preview-source-layer"
+  const place = (element) => {
+    element.setAttribute("aria-hidden", "true")
+    element.inert = true
+    element.style.setProperty("position", "absolute", "important")
+    element.style.setProperty("left", `${page.left}px`, "important")
+    element.style.setProperty("top", `${page.top}px`, "important")
+    element.style.setProperty("width", `${page.width}px`, "important")
+    element.style.setProperty("height", `${page.height}px`, "important")
+    element.style.setProperty("margin", "0px", "important")
+    element.style.setProperty("z-index", "19", "important")
+    element.style.setProperty("pointer-events", "none", "important")
+    element.style.setProperty("transform", "none", "important")
+  }
+  place(body)
+  const lineLayer = document.createElement("div")
+  lineLayer.className = "project-preview-source-layer project-preview-source-lines"
+  place(lineLayer)
+  lineLayer.style.setProperty("overflow", "visible", "important")
+  for (const line of lines) {
+    const element = document.createElement("span")
+    element.style.cssText = `position:absolute;display:block;margin:0;left:${line.rect.left - page.left}px;top:${line.rect.top - page.top}px;width:${line.rect.width}px;height:${line.rect.height}px;background:${line.color};opacity:${line.opacity};transform-origin:${side} center;transform:${line.transform === "none" ? "none" : line.transform}`
+    line.element = element
+    lineLayer.append(element)
+  }
+  document.body.append(body, lineLayer)
+
+  let inset = { top: 0, right: 0, bottom: 0, left: 0 }
+  let leaving = []
+  return {
+    // After the commit: keep only what the commit hid. A sibling that is still
+    // displayed (one column) stays live and keeps its own muting motion.
+    prune() {
+      childPairs.forEach(([child, clone]) => {
+        if (child === card || !clone || !child.isConnected) return
+        const rect = child.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0 || getComputedStyle(child).visibility === "hidden") return
+        for (const line of lines) {
+          if (line.owner === clone || clone.contains(line.owner)) line.element.remove()
+        }
+        // Every node carries an inline `visibility: visible` from the copy,
+        // so hiding the card alone would leave its children painting.
+        for (const node of [clone, ...clone.querySelectorAll("*")]) node.style.setProperty("visibility", "hidden", "important")
+      })
+    },
+    setTarget(target) {
+      if (!target) return
+      const t = { left: target.left + window.scrollX, top: target.top + window.scrollY }
+      t.right = t.left + target.width
+      t.bottom = t.top + target.height
+      inset = {
+        top: Math.max(0, t.top - page.top),
+        right: Math.max(0, page.left + page.width - t.right),
+        bottom: Math.max(0, page.top + page.height - t.bottom),
+        left: Math.max(0, t.left - page.left),
+      }
+      leaving = lines.filter((line) => line.element.isConnected && (
+        line.rect.top + line.rect.height <= t.top + 0.5 || line.rect.top >= t.bottom - 0.5
+      ))
+    },
+    update(progress) {
+      const p = clamp(progress, 0, 1)
+      body.style.clipPath = `inset(${(inset.top * p).toFixed(2)}px ${(inset.right * p).toFixed(2)}px ${(inset.bottom * p).toFixed(2)}px ${(inset.left * p).toFixed(2)}px)`
+      for (const line of leaving) line.element.style.transform = `scaleX(${(1 - p).toFixed(4)})`
+    },
+    remove() {
+      body.remove()
+      lineLayer.remove()
+    },
+  }
+}
+
+// Computed `inset()` clip as four px edges (the shorthand may hold 1-4 values).
+function parseProjectPreviewInset(value) {
+  const match = /inset\(([^)]*)\)/.exec(value || "")
+  if (!match) return null
+  const parts = match[1].split(/\s+round\s+/)[0].trim().split(/\s+/).map(parseFloat)
+  if (!parts.length || parts.some((part) => !Number.isFinite(part))) return null
+  const [top, right = top, bottom = top, left = right] = parts
+  return { top, right, bottom, left }
+}
+
+// The expanded card's top and bottom rules, drawn as 1px lines that grow from
+// the card's side to their full width on the surface's own clock, like every
+// other rule on the site. The clone cannot carry them: its pseudo-element
+// rules resolve to catalogue-only geometry on its clipped edge, so the live
+// rules used to appear in one frame at the hand-off. Each frame reads the live
+// card's ::before/::after, so the lines land exactly where the real rules are
+// (and stay off where the header owns the seam).
+function createProjectPreviewRuleOverlay(card) {
+  const side = card.dataset.cardSide === "right" ? "right" : "left"
+  const layer = document.createElement("div")
+  layer.className = "project-preview-motion-rules"
+  layer.setAttribute("aria-hidden", "true")
+  const lines = ["::before", "::after"].map((pseudo) => {
+    const line = document.createElement("div")
+    line.style.cssText = `position:fixed;left:0;top:0;width:0;height:1px;margin:0;padding:0;pointer-events:none;z-index:81;transform-origin:${side} center;transform:scaleX(0);will-change:transform`
+    layer.append(line)
+    return { pseudo, line }
+  })
+  document.body.appendChild(layer)
+  return {
+    update(progress) {
+      if (!card.isConnected) return
+      const rect = card.getBoundingClientRect()
+      for (const { pseudo, line } of lines) {
+        const style = getComputedStyle(card, pseudo)
+        const visible = style.content !== "none" && style.display !== "none" && Number(style.opacity) > 0
+        line.style.display = visible ? "block" : "none"
+        if (!visible) continue
+        line.style.left = `${rect.left + (parseFloat(style.left) || 0)}px`
+        line.style.top = `${rect.top + (parseFloat(style.top) || 0)}px`
+        line.style.width = `${parseFloat(style.width) || rect.width}px`
+        line.style.height = `${parseFloat(style.height) || 1}px`
+        line.style.background = style.backgroundColor
+        line.style.opacity = style.opacity
+        line.style.transform = `scaleX(${clamp(progress, 0, 1).toFixed(4)})`
+      }
+    },
+    remove() { layer.remove() },
+  }
+}
+
+// While a clone owns an open or close, the live card must paint nothing.
+// Several responsive and filter-restore rules force its picture back to
+// `visibility: visible !important`, which left a second copy of the picture
+// under the moving one. Inline !important outranks every one of them, and the
+// previous inline value is restored exactly.
+function hideLiveProjectPreviewLayers(card, hidden) {
+  if (!card) return
+  card.querySelectorAll(".project-media > img, .project-media canvas, .project-media video, .project-halftone").forEach((node) => {
+    if (hidden) {
+      if (node.__projectPreviewHiddenBy) return
+      node.__projectPreviewHiddenBy = { value: node.style.getPropertyValue("visibility"), priority: node.style.getPropertyPriority("visibility") }
+      node.style.setProperty("visibility", "hidden", "important")
+    } else if (node.__projectPreviewHiddenBy) {
+      const previous = node.__projectPreviewHiddenBy
+      node.__projectPreviewHiddenBy = null
+      if (previous.value) node.style.setProperty("visibility", previous.value, previous.priority)
+      else node.style.removeProperty("visibility")
+    }
+  })
+}
+
 function projectPreviewImageState(card) {
   const image = card?.querySelector?.(".project-media > img")
   if (!image) return null
@@ -9244,6 +9630,8 @@ function projectPreviewImageState(card) {
   const element = projectPreviewRect(image.getBoundingClientRect())
   return {
     visual: element ? projectPreviewBitmapRect(image, element, style) : null,
+    painted: element ? projectPreviewPaintedRect(image, element, style) : null,
+    media: projectPreviewRect(card.querySelector(".project-media")?.getBoundingClientRect()),
     element,
     fit: style.objectFit.trim().toLowerCase(),
     position: style.objectPosition.trim() || "50% 50%",
@@ -9399,6 +9787,7 @@ function releaseProjectPreviewExitSource(ghost) {
   if (ghost) ghost.__projectPreviewExitSourceRevealTimer = 0
   revealProjectPreviewExitSourceRow(ghost)
   ghost?.__projectPreviewExitSourceCard?.classList.remove("is-project-preview-exit-source-card")
+  hideLiveProjectPreviewLayers(ghost?.__projectPreviewExitSourceCard, false)
 }
 
 function revealProjectPreviewExitSourceRow(ghost) {
@@ -9533,13 +9922,40 @@ function runProjectPreviewExitGhost(
       if (!state?.element) return null
       return state
     }
+    // The reverse of the open: one bitmap, one uniform scale, landing on the
+    // compact card's whole painted bitmap (larger than its box for a cover
+    // crop) while a crop window closes from the preview box to the card's box.
+    // Scaling the whole preview bitmap into the card's box squashed the cover
+    // and then swapped its fit on the last frame.
+    const uniformDescriptor = (basisRect, desiredRect) => {
+      if (!basisRect?.element || !basisRect?.visual?.width || !desiredRect?.width) return null
+      const scale = desiredRect.width / basisRect.visual.width
+      return {
+        dx: (desiredRect.left - basisRect.element.left - (basisRect.visual.left - basisRect.element.left) * scale) / detachedScale.x,
+        dy: (desiredRect.top - basisRect.element.top - (basisRect.visual.top - basisRect.element.top) * scale) / detachedScale.y,
+        sx: scale,
+        sy: scale,
+      }
+    }
+    const paintedTarget = (state) => (state?.painted ? uniformDescriptor(basis, state.painted) : null)
+    const writeCrop = (descriptor, state, progress) => {
+      if (!descriptor || !state?.element || !basis?.element) return
+      const cropWindow = mixProjectPreviewRect(basis.element, state.element, progress)
+      exitImage.style.setProperty("clip-path", projectPreviewCropInset(basis.element, descriptor, cropWindow, detachedScale), "important")
+    }
 
     if (basis?.element && basis?.visual && sourceElement) {
       const sourceDesired = sourceVisual || sourceElement || basis.visual
       const sourceDescriptor = visualDescriptor(basis, sourceDesired) || elementDescriptor(basis, sourceDesired)
       const targetState = readTargetState()
       const targetDesired = targetState?.visual || targetState?.element
-      const targetDescriptor = visualDescriptor(basis, targetDesired) || elementDescriptor(basis, targetDesired)
+      const croppedExit = Boolean(paintedTarget(targetState))
+      const targetDescriptor = paintedTarget(targetState) || visualDescriptor(basis, targetDesired) || elementDescriptor(basis, targetDesired)
+      if (croppedExit) {
+        const exitMedia = ghost.querySelector(".project-media")
+        exitMedia?.style.setProperty("overflow", "visible", "important")
+        exitMedia?.style.setProperty("contain", "none", "important")
+      }
 
       if (sourceDescriptor && targetDescriptor) {
         exitImageFrame = 0
@@ -9547,34 +9963,58 @@ function runProjectPreviewExitGhost(
         exitImageActive = true
 
         const applyFinal = () => {
+          const state = readTargetState()
+          if (croppedExit) {
+            // The crop window already shows exactly the card's cropped
+            // picture; switching the fit here would re-lay the bitmap.
+            const descriptor = paintedTarget(state) || targetDescriptor
+            writeDescriptor(exitImage, descriptor)
+            writeCrop(descriptor, state, 1)
+            exitImage.style.setProperty("opacity", "1", "important")
+            return
+          }
           if (fitMismatch) {
             exitImage.style.setProperty("object-fit", targetFit, "important")
             exitImage.style.setProperty("object-position", targetPosition, "important")
           }
-          const state = readTargetState()
           const desired = state?.visual || state?.element
           const descriptor = visualDescriptor(basis, desired) || elementDescriptor(basis, desired)
           if (descriptor) writeDescriptor(exitImage, descriptor)
           exitImage.style.setProperty("opacity", "1", "important")
         }
         exitImageFinish = applyFinal
+        // The picture rides the retract animation's own clock. A second clock
+        // started here trailed it, so the clone was lifted while the picture
+        // was still a few pixels short and it jumped onto the card. It also
+        // lands a little before the surface does and holds the compact card's
+        // exact geometry, so the last frames under the clone are the card.
+        const retractAnimation = () => ghost.getAnimations?.()
+          .find((animation) => String(animation.animationName || "").startsWith("project-preview-stage-retract")) || null
+        const surfaceLinear = (time) => {
+          const progress = retractAnimation()?.effect?.getComputedTiming?.().progress
+          if (Number.isFinite(progress)) return clamp(progress, 0, 1)
+          return clamp((time - exitImageStartedAt) / projectPreviewSurfaceRetractDurationMs(), 0, 1)
+        }
         const update = (time) => {
           if (!exitImageActive || motionId !== siteState.projectPreviewMotionId || !ghost.isConnected) return
-          const raw = clamp((time - exitImageStartedAt) / projectPreviewSurfaceRetractDurationMs(), 0, 1)
-          const eased = smoothstep(raw)
-          const state = readTargetState()
-          const desired = state?.visual || state?.element
-          const currentTarget = visualDescriptor(basis, desired) || elementDescriptor(basis, desired)
-          const descriptor = interpolateDescriptor(sourceDescriptor, currentTarget || targetDescriptor, eased)
-          writeDescriptor(exitImage, descriptor)
+          const raw = clamp(surfaceLinear(time) / PROJECT_PREVIEW_EXIT_IMAGE_SPAN, 0, 1)
           if (raw >= 1) {
-            exitImageActive = false
             exitImageFinish?.()
-            return
+          } else {
+            const eased = smoothstep(raw)
+            const state = readTargetState()
+            const desired = state?.visual || state?.element
+            const currentTarget = croppedExit
+              ? paintedTarget(state)
+              : visualDescriptor(basis, desired) || elementDescriptor(basis, desired)
+            const descriptor = interpolateDescriptor(sourceDescriptor, currentTarget || targetDescriptor, eased)
+            writeDescriptor(exitImage, descriptor)
+            if (croppedExit) writeCrop(descriptor, state || targetState, eased)
           }
           exitImageFrame = window.requestAnimationFrame(update)
         }
         writeDescriptor(exitImage, sourceDescriptor)
+        if (croppedExit) writeCrop(sourceDescriptor, targetState, 0)
         exitImage.style.setProperty("opacity", "1", "important")
         exitImageFrame = window.requestAnimationFrame(update)
         exitImageRestore = () => {
@@ -9588,6 +10028,7 @@ function runProjectPreviewExitGhost(
           else exitImage.style.removeProperty("opacity")
           if (sourceWillChangePriority || sourceWillChange) exitImage.style.setProperty("will-change", sourceWillChange, sourceWillChangePriority)
           else exitImage.style.removeProperty("will-change")
+          exitImage.style.removeProperty("clip-path")
         }
         ghost.__projectPreviewExitImageCleanup = exitImageRestore
       }
@@ -9672,6 +10113,12 @@ function finalizeProjectPreviewExpand(card, motionId) {
   const ghost = card.__projectPreviewExpandGhost
   card.setAttribute("data-project-preview-ready", "true")
   card.removeAttribute("data-project-preview-expand-ghosting")
+  // The live card takes over under the still-complete clone.
+  hideLiveProjectPreviewLayers(card, false)
+  // Meta and summary arrive by the site's typewriter rather than in one
+  // frame: reset to the first character here, typing on after the clone lifts.
+  card.querySelectorAll(".project-preview-copy .project-preview-meta, .project-preview-copy .project-preview-summary")
+    .forEach((block) => window.__redTypewriter?.retype(block))
   delete document.documentElement.dataset.projectPreviewTransition
   refreshAfterProjectPreviewChange()
   flushProjectPreviewTransitionIntent()
@@ -9995,8 +10442,11 @@ function setProjectPreview(card, expanded) {
 
   clearProjectPreviewHeightLock(card)
   card.removeAttribute("data-project-preview-ready")
+  // Copy the row before the commit changes it; see the helper for why.
+  const sourceLayer = !prefersReducedMotion() && from ? createProjectPreviewSourceLayer(card) : null
   card.setAttribute("data-project-preview-expand-ghosting", "true")
   commitProjectPreviewState(card, true, { refresh: false })
+  sourceLayer?.prune()
   if (switchAnchor) restoreProjectDetailSwitchAnchor(switchAnchor, { flow: true })
   if (drawer) requestAnimationFrame(() => requestAnimationFrame(() => {
     if (motionId === siteState.projectPreviewMotionId) endProjectDetailMotion()
@@ -10008,6 +10458,7 @@ function setProjectPreview(card, expanded) {
   // gesture.
   if (outgoing) runProjectPreviewExitGhost(outgoing, current, { fade: false, motionId })
   if (prefersReducedMotion() || !from || !to) {
+    sourceLayer?.remove()
     finalizeProjectPreviewExpand(card, motionId)
     return
   }
@@ -10023,8 +10474,12 @@ function setProjectPreview(card, expanded) {
     imageFrom,
     imageSourceState,
     () => finalizeProjectPreviewExpand(card, motionId),
+    sourceLayer,
   )
-  if (!ghost) finalizeProjectPreviewExpand(card, motionId)
+  if (!ghost) {
+    sourceLayer?.remove()
+    finalizeProjectPreviewExpand(card, motionId)
+  } else hideLiveProjectPreviewLayers(card, true)
 }
 
 function projectDetailBodyMarkup(project) {
@@ -10090,6 +10545,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     state.heightAnimation?.cancel()
     state.rule?.remove()
     if (drawerSectionRailState.drawer === element) destroyDrawerSectionPreviewRail()
+    destroyPrintMockups(element)
     element.remove()
     state.row?.removeAttribute("data-project-detail-open")
     state.row?.removeAttribute("data-project-detail-header-exited")
@@ -10266,6 +10722,7 @@ function openProjectDetailDrawer(card, target) {
   // the neighboring card remains in the same row, so inserting after the row
   // would place Pitchfork before Serial's full article instead of below it.
   card.after(drawer)
+  enhancePrintMockups(drawer)
   ensureDrawerSectionPreviewRail(drawer)
   const stickyTail = document.createElement("div")
   stickyTail.className = "project-detail-sticky-tail"

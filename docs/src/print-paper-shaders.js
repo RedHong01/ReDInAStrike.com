@@ -1,0 +1,218 @@
+// GLSL ES 3.00 shaders for the print mockup. Everything that varies across a
+// page is attached to the page's material coordinates, never to the screen,
+// so nothing on the paper can crawl when the page moves.
+
+const common = `#version 300 es
+precision highp float;
+precision highp int;
+`
+
+export const surfaceVertex = `${common}
+in vec3 aPosition;
+in vec3 aNormal;
+in vec2 aUV;
+uniform mat4 uViewProjection;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec2 vUV;
+void main() {
+  vWorld = aPosition;
+  vNormal = aNormal;
+  vUV = aUV;
+  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+}`
+
+// Soft shadow of the turning leaf. The leaf is splatted into a coverage and
+// height mask along the light; the mask's mip chain is the blur. A receiver
+// estimates the occluder height at a coarse level, then reads coverage at the
+// level whose footprint matches the penumbra, so the shadow is sharp where
+// the paper nearly touches and widens as the leaf rises.
+// No depth comparison, so no acne or flicker on curved paper.
+const shadowMask = `
+uniform sampler2D uMask;
+uniform vec3 uLight;
+uniform vec2 uMaskMin, uMaskSize;
+uniform float uMaskOn, uMaskTexel, uMaskZ, uPenumbra, uShadowStrength;
+float leafShadow(vec3 p) {
+  if (uMaskOn < 0.5) return 0.0;
+  vec2 q = p.xy - uLight.xy / uLight.z * p.z;
+  vec2 uv = (q - uMaskMin) / uMaskSize;
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 0.0;
+  // A coarse blocker estimate keeps the penumbra smooth across the shadow
+  // instead of tracing which part of the leaf happens to project here.
+  vec2 blocker = textureLod(uMask, uv, 5.0).rg;
+  if (blocker.r < 0.003) return 0.0;
+  float gap = max(blocker.g / blocker.r * uMaskZ - p.z, 0.0);
+  float radius = gap * uPenumbra + 0.005;
+  float lod = clamp(log2(radius / uMaskTexel), 0.5, 6.0);
+  float coverage = textureLod(uMask, uv, lod).r;
+  return coverage * uShadowStrength * smoothstep(0.0, 0.02, gap) * (0.72 + 0.28 * exp(-gap));
+}`
+
+const color = `
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+vec3 toSRGB(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+// Highlights roll off instead of clipping; everything below stays exact so a
+// flat page at rest shows the artwork's own values.
+vec3 shoulder(vec3 c) { vec3 knee = vec3(0.94); return mix(c, knee + 0.06 * tanh((c - knee) / 0.06), step(knee, c)); }
+const float PI = 3.14159265;
+`
+
+export const paperFragment = `${common}
+in vec3 vWorld;
+in vec3 vNormal;
+in vec2 vUV;
+out vec4 outColor;
+uniform sampler2D uFace, uReverse, uFiber;
+uniform vec2 uFaceCrop, uFaceFit, uReverseCrop, uReverseFit, uFiberScale;
+uniform float uFlipU, uNormalSign, uAspect;
+uniform vec3 uTint, uEye;
+uniform float uGrain, uRoughness, uInkGloss, uShowThrough, uInkBlack, uInkSaturation;
+uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTransmit, uSoftness;
+${shadowMask}
+${color}
+// Artwork lookup in page coordinates. Exports whose proportions differ from
+// the paper are fitted, never stretched; the margin is unprinted paper.
+vec4 artwork(sampler2D image, vec2 uv, vec2 crop, vec2 fit) {
+  vec2 p = (uv - 0.5) / fit + 0.5;
+  vec2 edge = fwidth(p) * 0.75 + 1e-5;
+  vec2 inside2 = smoothstep(-edge, edge, p) * (1.0 - smoothstep(1.0 - edge, 1.0 + edge, p));
+  float inside = inside2.x * inside2.y;
+  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, 1.0 - clamp(p.y, 0.0, 1.0))).rgb;
+  return vec4(mix(vec3(1.0), c, inside), inside);
+}
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+void main() {
+  vec3 n = normalize(vNormal) * uNormalSign;
+  float s = vUV.x;
+  vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
+  vec3 art = artwork(uFace, uv, uFaceCrop, uFaceFit).rgb;
+  // Ink coverage from the printed value: unprinted paper is 0.
+  float ink = clamp((1.0 - luma(art)) * 1.04, 0.0, 1.0);
+  vec3 printed = toLinear(art);
+  printed = mix(vec3(luma(printed)), printed, uInkSaturation);
+  printed = uInkBlack + (1.0 - uInkBlack) * printed;
+  float reverseInk = 0.0;
+  if (uShowThrough > 0.0005 || uTransmit > 0.0005) {
+    vec3 reverse = toLinear(artwork(uReverse, vec2(1.0 - uv.x, uv.y), uReverseCrop, uReverseFit).rgb);
+    reverseInk = 1.0 - luma(reverse);
+  }
+  printed *= 1.0 - uShowThrough * reverseInk * (1.0 - 0.7 * ink);
+  vec3 albedo = printed * uTint;
+
+  // Paper fibre: mipmapped unit normals in RGB, formation in A. The averaged
+  // normal shortens where fibres are too fine to resolve; that lost length is
+  // returned as roughness (Toksvig), so grain never sparkles at a distance.
+  vec4 fibre = texture(uFiber, vec2(vUV.x, vUV.y * uAspect) * uFiberScale);
+  vec3 fn = fibre.rgb * 2.0 - 1.0;
+  float fl = max(length(fn), 1e-3);
+  float g = uGrain * (1.0 - 0.65 * ink);
+  albedo *= 1.0 + (fibre.a - 0.5) * uGrain * 0.08 * (1.0 - ink);
+  vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
+  vec2 duv1 = dFdx(vUV), duv2 = dFdy(vUV);
+  vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
+  vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
+  float frameScale = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-20));
+  vec3 detail = normalize(vec3(fn.xy / fl * g * 0.9, 1.0));
+  vec3 np = normalize(mat3(t * frameScale, b * frameScale, n) * detail);
+  if (dot(np, n) < 0.2) np = n;
+
+  vec3 v = normalize(uEye - vWorld);
+  vec3 l = uLight;
+  float ndl = dot(np, l);
+  float shadow = uReceive > 0.5 ? leafShadow(vWorld) : 0.0;
+  // The binding valley sees less of the room.
+  float valley = 1.0 - uSpineShade * 0.42 * exp(-s / 0.05);
+  float hemisphere = 0.62 + 0.38 * np.z;
+  vec3 diffuse = albedo * (uAmbient * hemisphere * valley + uKey * max(ndl, 0.0) * (1.0 - shadow));
+  // Light through a thin leaf lit from behind, carrying the reverse print.
+  float behind = max(-dot(n, l), 0.0);
+  diffuse += uTransmit * behind * uKey * uTint * (1.0 - 0.85 * reverseInk) * (1.0 - 0.6 * ink);
+
+  // Broad GGX lobe: a softbox on paper, not a point light on plastic.
+  float rough = clamp(uRoughness - uInkGloss * ink * 0.32, 0.12, 1.0);
+  float a2 = rough * rough; a2 *= a2;
+  a2 += uGrain * uGrain * 0.81 * (1.0 - fl) / fl;
+  vec3 dn1 = dFdx(n), dn2 = dFdy(n);
+  a2 += min(2.0 * (dot(dn1, dn1) + dot(dn2, dn2)), 0.18);
+  a2 = clamp(a2 + uSoftness * 0.02, 0.002, 1.0);
+  vec3 h = normalize(l + v);
+  float nh = max(dot(np, h), 0.0), nv = max(dot(np, v), 1e-3), nl = max(ndl, 0.0);
+  float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+  float vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-4);
+  float f0 = 0.035 + 0.03 * uInkGloss * ink;
+  float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  float spec = min(d * vis * fresnel * nl * uKey * uSpecular * (1.0 - shadow), 0.4);
+
+  vec3 c = shoulder((diffuse + spec) * uExposure);
+  outColor = vec4(toSRGB(c), 1.0);
+}`
+
+// Fore-edge, head and foot of a stack: one ruled line per leaf, faded to its
+// average once lines get closer than a pixel.
+export const edgeFragment = `${common}
+in vec3 vWorld;
+in vec3 vNormal;
+in vec2 vUV;
+out vec4 outColor;
+uniform vec3 uTint;
+uniform float uLeaves, uKey, uAmbient, uExposure;
+${shadowMask}
+${color}
+void main() {
+  vec3 n = normalize(vNormal);
+  float f = vUV.y * uLeaves;
+  float w = fwidth(f);
+  float lines = mix(0.5 + 0.5 * cos(6.2831853 * f), 0.5, smoothstep(0.3, 0.7, w));
+  vec3 albedo = uTint * (0.8 + 0.1 * lines) * (0.9 + 0.1 * vUV.y);
+  float shadow = leafShadow(vWorld);
+  vec3 c = albedo * (uAmbient * (0.62 + 0.38 * n.z) + uKey * max(dot(n, uLight), 0.0) * (1.0 - shadow));
+  outColor = vec4(toSRGB(shoulder(c * uExposure)), 1.0);
+}`
+
+// Transparent table: only shadows are drawn, so the page background shows
+// through. Premultiplied alpha.
+export const floorFragment = `${common}
+in vec3 vWorld;
+in vec3 vNormal;
+in vec2 vUV;
+out vec4 outColor;
+uniform vec4 uBook;
+uniform float uBookHeight, uSoftness, uAspect;
+${shadowMask}
+float box(vec2 p, vec4 r, float blur) {
+  vec2 lo = smoothstep(vec2(r.x, r.z) - blur, vec2(r.x, r.z) + blur, p);
+  vec2 hi = 1.0 - smoothstep(vec2(r.y, r.w) - blur, vec2(r.y, r.w) + blur, p);
+  return lo.x * hi.x * lo.y * hi.y;
+}
+void main() {
+  vec2 p = vWorld.xy;
+  float a = 0.0;
+  if (uBook.y > uBook.x) {
+    vec2 away = -uLight.xy / uLight.z * (uBookHeight + 0.02);
+    float blur = mix(0.02, 0.07, uSoftness);
+    a = box(p - away, uBook, blur) * 0.2;
+    a = max(a, box(p, uBook + vec4(-0.003, 0.003, -0.003, 0.003), 0.006) * 0.32);
+  }
+  a = max(a, leafShadow(vec3(p, 0.0)) * 0.85);
+  outColor = vec4(vec3(0.11, 0.1, 0.085) * a, a);
+}`
+
+// Light-space splat of the turning leaf into the shadow mask.
+export const maskVertex = `${common}
+in vec3 aPosition;
+uniform vec3 uLight;
+uniform vec2 uMaskMin, uMaskSize;
+uniform float uMaskZ;
+out float vHeight;
+void main() {
+  vec2 q = aPosition.xy - uLight.xy / uLight.z * aPosition.z;
+  vHeight = aPosition.z / uMaskZ;
+  gl_Position = vec4((q - uMaskMin) / uMaskSize * 2.0 - 1.0, 0.0, 1.0);
+}`
+
+export const maskFragment = `${common}
+in float vHeight;
+out vec4 outColor;
+void main() { outColor = vec4(1.0, clamp(vHeight, 0.0, 1.0), 0.0, 1.0); }`

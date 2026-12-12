@@ -1225,6 +1225,25 @@ body[data-layout-transition="true"] .about-section {
   visibility: hidden;
 }
 
+/* Effect canvases that mount on the live card after the clone has taken over
+   (binary pixel handoff, colour snow) must not paint under it either: their
+   halftone copy of the picture showed around the moving clone. The picture
+   itself is hidden inline by hideLiveProjectPreviewLayers() in main.js. */
+.project-card.is-project-preview[data-project-preview-expand-ghosting="true"] .project-media canvas,
+.project-card.is-project-preview-exit-source-card .project-media canvas {
+  visibility: hidden !important;
+}
+
+/* The clicked row's static copy under an opening preview (main.js,
+   createProjectPreviewSourceLayer). Its rules are real elements; classes the
+   copy keeps must not draw second rules or surfaces from body-level rules. */
+.project-preview-source-layer::before,
+.project-preview-source-layer::after,
+.project-preview-source-layer *::before,
+.project-preview-source-layer *::after {
+  content: none !important;
+}
+
 .project-preview-expand-ghost {
   position: fixed !important;
   /* The sticky project row paints a paper backdrop at z-index 15. Keep the
@@ -6773,6 +6792,32 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   margin-left: calc(50% - (100vw - var(--page-gutter, 0px)) / 2);
   padding: clamp(26px, 4vw, 64px) clamp(20px, 4vw, 78px);
   border-top: 3px solid var(--case-accent, var(--case-ink));
+}
+
+/* A print project opens on the object (src/print-mockup.js): the same full
+   window width and edge as the plates field, about one screen tall, no frame
+   and no backdrop. The host reserves the stage height before the engine loads
+   so the drawer's height animation lands on the final size. */
+.case-print-lead {
+  --pm-lead-pad: clamp(20px, 4vw, 78px);
+  --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) / 1.75), calc(100svh - 200px), 820px);
+  width: calc(100vw - var(--page-gutter, 0px));
+  max-width: none;
+  margin-left: calc(50% - (100vw - var(--page-gutter, 0px)) / 2);
+  padding: 0 var(--pm-lead-pad) clamp(34px, 5vw, 64px);
+}
+
+.case-print-lead > [data-print-mockup] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--pm-lead-height) + 54px);
+}
+
+.case-print-lead > [data-print-mockup] > .gdd-note { margin: 0 auto; text-align: center; }
+
+@media (max-width: 640px) {
+  .case-print-lead { --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) / 1.45), calc(100svh - 160px)); }
 }
 
 .gdd-plate {

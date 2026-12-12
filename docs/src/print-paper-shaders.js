@@ -1,6 +1,7 @@
 // GLSL ES 3.00 shaders for the print mockup. Everything that varies across a
 // page is attached to the page's material coordinates, never to the screen,
 // so nothing on the paper can crawl when the page moves.
+import { LIFT_START, LIFT_FULL } from "./print-paper-model.js"
 
 const common = `#version 300 es
 precision highp float;
@@ -27,6 +28,10 @@ void main() {
 // estimates the occluder height at a coarse level, then reads coverage at the
 // level whose footprint matches the penumbra, so the shadow is sharp where
 // the paper nearly touches and widens as the leaf rises.
+// Coverage counts only the part of the leaf that is lifted off the paper it
+// lies on; the part still lying flat is shadowed by the book's own static
+// shadow (floorFragment). So the leaf's shadow grows from nothing as it lifts
+// and fades to nothing as it lands, instead of switching at either end.
 // No depth comparison, so no acne or flicker on curved paper.
 const shadowMask = `
 uniform sampler2D uMask;
@@ -68,9 +73,17 @@ uniform vec2 uFaceCrop, uFaceFit, uReverseCrop, uReverseFit, uFiberScale;
 uniform float uFlipU, uNormalSign, uAspect;
 uniform vec3 uTint, uEye;
 uniform float uGrain, uRoughness, uInkGloss, uShowThrough, uInkBlack, uInkSaturation;
-uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTransmit, uSoftness;
+uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTransmit, uSoftness, uInset;
+// Rising pass (uRise.x = 1): only paper above the plane z = uRise.y, which
+// lies just above the book, so the turning page's risen part can be drawn
+// over the page's sticky chrome (see PaperRenderer.render).
+uniform vec2 uRise;
 ${shadowMask}
 ${color}
+// Distance to an edge in pixels, from how fast the coordinate changes on screen.
+float pixelsTo(float distance, float coordinate) {
+  return distance / max(length(vec2(dFdx(coordinate), dFdy(coordinate))), 1e-6);
+}
 // Artwork lookup in page coordinates. Exports whose proportions differ from
 // the paper are fitted, never stretched; the margin is unprinted paper.
 vec4 artwork(sampler2D image, vec2 uv, vec2 crop, vec2 fit) {
@@ -83,6 +96,15 @@ vec4 artwork(sampler2D image, vec2 uv, vec2 crop, vec2 fit) {
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 void main() {
+  // Analytic edge coverage (the canvas has no MSAA): about one pixel of fade
+  // inside the fore-edge (s = 1) and the head and foot (v = 0, 1). Never at
+  // the spine (s = 0), where the page runs on into the binding and a fade
+  // would open a seam in the gutter. uInset moves the fade inwards on a stack
+  // whose top leaf still lies over it, so the two edges never add up.
+  float coverage = clamp(pixelsTo(1.0 - vUV.x, vUV.x) - uInset, 0.0, 1.0)
+                 * clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y) - uInset, 0.0, 1.0);
+  float risen = clamp((vWorld.z - uRise.y) / max(fwidth(vWorld.z), 1e-6) + 0.5, 0.0, 1.0);
+  coverage *= mix(1.0, risen, uRise.x);
   vec3 n = normalize(vNormal) * uNormalSign;
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
@@ -146,7 +168,8 @@ void main() {
   float spec = min(d * vis * fresnel * nl * uKey * uSpecular * (1.0 - shadow), 0.4);
 
   vec3 c = shoulder((diffuse + spec) * uExposure);
-  outColor = vec4(toSRGB(c), 1.0);
+  // Premultiplied, drawn with ONE, ONE_MINUS_SRC_ALPHA over the table.
+  outColor = vec4(toSRGB(c) * coverage, coverage);
 }`
 
 // Fore-edge, head and foot of a stack: one ruled line per leaf, faded to its
@@ -173,12 +196,18 @@ void main() {
 
 // Transparent table: only shadows are drawn, so the page background shows
 // through. Premultiplied alpha.
+// The book's static shadow is two blocks that meet at the spine, the left
+// and the right page. Their soft boxes sum exactly to one box across the
+// spread, so an open book has no seam; each block has a weight (uSides), so a
+// side that gains or loses its only leaf (the cover, the last leaf) fades its
+// shadow in as the leaf lands and out as it lifts. A block's spine edge is an
+// outer edge (with the contact rim) only while the other side is empty.
 export const floorFragment = `${common}
 in vec3 vWorld;
 in vec3 vNormal;
 in vec2 vUV;
 out vec4 outColor;
-uniform vec4 uBook;
+uniform vec2 uSides;
 uniform float uBookHeight, uSoftness, uAspect;
 ${shadowMask}
 float box(vec2 p, vec4 r, float blur) {
@@ -188,31 +217,39 @@ float box(vec2 p, vec4 r, float blur) {
 }
 void main() {
   vec2 p = vWorld.xy;
-  float a = 0.0;
-  if (uBook.y > uBook.x) {
-    vec2 away = -uLight.xy / uLight.z * (uBookHeight + 0.02);
-    float blur = mix(0.02, 0.07, uSoftness);
-    a = box(p - away, uBook, blur) * 0.2;
-    a = max(a, box(p, uBook + vec4(-0.003, 0.003, -0.003, 0.003), 0.006) * 0.32);
-  }
-  a = max(a, leafShadow(vec3(p, 0.0)) * 0.85);
+  float h = uAspect * 0.5;
+  vec4 left = vec4(-1.0, 0.0, -h, h), right = vec4(0.0, 1.0, -h, h);
+  vec2 away = -uLight.xy / uLight.z * (uBookHeight + 0.02);
+  float blur = mix(0.02, 0.07, uSoftness);
+  float drop = (uSides.x * box(p - away, left, blur) + uSides.y * box(p - away, right, blur)) * 0.2;
+  float rim = (uSides.x * box(p, left + vec4(-0.003, 0.003 * (1.0 - uSides.y), -0.003, 0.003), 0.006)
+             + uSides.y * box(p, right + vec4(-0.003 * (1.0 - uSides.x), 0.003, -0.003, 0.003), 0.006)) * 0.32;
+  float a = max(max(drop, rim), leafShadow(vec3(p, 0.0)) * 0.85);
   outColor = vec4(vec3(0.11, 0.1, 0.085) * a, a);
 }`
 
-// Light-space splat of the turning leaf into the shadow mask.
+// Light-space splat of the turning leaf into the shadow mask: R is how far
+// the leaf is lifted off the paper it would lie on (0 lying flat, 1 clear of
+// it), G the height weighted by it, so G / R is the lifted part's height.
 export const maskVertex = `${common}
 in vec3 aPosition;
 uniform vec3 uLight;
 uniform vec2 uMaskMin, uMaskSize;
-uniform float uMaskZ;
+uniform float uMaskZ, uRest;
 out float vHeight;
+out float vLift;
 void main() {
   vec2 q = aPosition.xy - uLight.xy / uLight.z * aPosition.z;
   vHeight = aPosition.z / uMaskZ;
+  vLift = aPosition.z - uRest;
   gl_Position = vec4((q - uMaskMin) / uMaskSize * 2.0 - 1.0, 0.0, 1.0);
 }`
 
 export const maskFragment = `${common}
 in float vHeight;
+in float vLift;
 out vec4 outColor;
-void main() { outColor = vec4(1.0, clamp(vHeight, 0.0, 1.0), 0.0, 1.0); }`
+void main() {
+  float lifted = smoothstep(${LIFT_START.toFixed(4)}, ${LIFT_FULL.toFixed(4)}, vLift);
+  outColor = vec4(lifted, clamp(vHeight, 0.0, 1.0) * lifted, 0.0, 1.0);
+}`

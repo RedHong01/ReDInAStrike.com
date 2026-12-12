@@ -15,6 +15,10 @@
 // - Nothing switches in one frame when a turn starts or ends: the leaf's own
 //   shadow, the book's static shadow, the binding shade and the edge
 //   coverage all hand over continuously as the leaf lifts and lands.
+// - While a page turns, the rows the page's sticky chrome covers are handed to
+//   an overlay above that chrome (frame.rise): the part of the leaf risen
+//   above the book, then the whole frame under it. The main frame is
+//   unchanged.
 // - Every texture lookup on the paper is mipmapped, anisotropic and in page
 //   coordinates; nothing samples per screen pixel noise.
 import { createGrid, fillLeaf, stackEdges, stackPose, framebufferSize, leafLanding, leafRest, mix } from "./print-paper-model.js"
@@ -130,7 +134,7 @@ export class PaperRenderer {
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskTexel", "MaskZ", "Penumbra", "ShadowStrength"]
-    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset"])
+    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Rise"])
     this.edge = program(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
     this.floor = program(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect"])
     this.mask = program(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
@@ -323,7 +327,12 @@ export class PaperRenderer {
     gl.uniform2fv(u.ReverseCrop, reverse?.crop || [0, 1]); gl.uniform2fv(u.ReverseFit, pageTextureFit(r?.width, r?.height, reverse?.crop, aspect))
   }
 
-  // frame: { camera, aspect, stacks, leaf, leafPose, mech, settings, stock, light, preload, single }
+  // frame: { camera, aspect, stacks, leaf, leafPose, mech, settings, stock, light, preload, single, rise }
+  // rise: { rows, copy(source, rowsPx), under(source, rowsPx) } – rows (CSS
+  // px) at the top of the canvas that the page's sticky chrome covers. The
+  // risen part of the leaf is drawn into those rows first and handed to copy()
+  // for an overlay above the chrome; then the frame is drawn as usual and its
+  // top rows are handed to under(), which the overlay puts beneath the leaf.
   render(frame) {
     if (this.destroyed || this.gl.isContextLost()) return false
     const started = performance.now()
@@ -370,6 +379,66 @@ export class PaperRenderer {
       }
     }
 
+    // Paper.
+    const p = this.paper, u = p.u
+    const lighting = frame.lighting
+    const paperCommon = () => {
+      gl.uniformMatrix4fv(u.ViewProjection, false, camera.viewProjection)
+      this.shadowUniforms(p, frame)
+      gl.uniform1i(u.Face, 0); gl.uniform1i(u.Reverse, 1); gl.uniform1i(u.Fiber, 2)
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fibre)
+      gl.uniform2f(u.FiberScale, 4.2, 4.2); gl.uniform1f(u.Aspect, aspect)
+      gl.uniform3fv(u.Tint, lighting.tint); gl.uniform3fv(u.Eye, camera.eye)
+      gl.uniform1f(u.Grain, settings.grain); gl.uniform1f(u.Roughness, settings.roughness); gl.uniform1f(u.InkGloss, settings.inkGloss)
+      gl.uniform1f(u.InkBlack, stock.inkBlack ?? 0.02); gl.uniform1f(u.InkSaturation, stock.inkSaturation ?? 1)
+      gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular)
+      gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
+      gl.uniform2f(u.Rise, 0, 0)
+    }
+    // The turning leaf, whole (plane null) or only its part above a plane.
+    const drawLeaf = (plane) => {
+      const leaf = frame.leaf
+      gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2)
+      gl.frontFace(leaf.side > 0 ? gl.CCW : gl.CW)
+      this.bind(p, this.leafBuffer); paperCommon()
+      const thin = settings.showThrough * (leaf.cover ? 0.2 : 1)
+      // The binding shade belongs to a leaf lying in the binding, on either
+      // side: full at the start and the end of a turn, as on the stacks.
+      const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
+      const spine = Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6)
+      gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, spine); gl.uniform1f(u.Inset, 0)
+      if (plane !== null) gl.uniform2f(u.Rise, 1, plane)
+      for (const [cull, face, reverse, flip, sign] of [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]) {
+        gl.cullFace(cull)
+        this.faceUniforms(u, face, reverse, aspect)
+        gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign)
+        gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, Math.min(0.5, thin * 4))
+        this.draw(this.leafBuffer)
+      }
+      gl.disable(gl.POLYGON_OFFSET_FILL)
+    }
+
+    // Rising pass: the leaf above the book's top surface, in the rows the
+    // page's sticky chrome covers, handed over for an overlay above it. At the
+    // start and the end of a turn nothing is above that plane, so the overlay
+    // is empty and appears or goes without a visible change.
+    let riseRows = 0
+    if (frame.rise) {
+      riseRows = frame.leafPose && frame.leaf ? Math.max(0, Math.min(h, Math.round(frame.rise.rows * h / height))) : 0
+      if (riseRows > 0) {
+        gl.viewport(0, 0, w, h)
+        gl.enable(gl.SCISSOR_TEST); gl.scissor(0, h - riseRows, w, riseRows)
+        gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true)
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+        drawLeaf(Math.max(frame.leaf.startZ, frame.leaf.endZ) + 0.003)
+        gl.disable(gl.SCISSOR_TEST)
+      }
+      frame.rise.copy(riseRows > 0 ? this.canvas : null, riseRows)
+    }
+    this.stats.riseRows = riseRows
+
     gl.viewport(0, 0, w, h)
     gl.clearColor(0, 0, 0, 0); gl.clearDepth(1)
     gl.depthMask(true)
@@ -404,21 +473,6 @@ export class PaperRenderer {
     // Paper stays blended (premultiplied): its edges carry analytic coverage.
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
 
-    // Paper.
-    const p = this.paper, u = p.u
-    const lighting = frame.lighting
-    const paperCommon = () => {
-      gl.uniformMatrix4fv(u.ViewProjection, false, camera.viewProjection)
-      this.shadowUniforms(p, frame)
-      gl.uniform1i(u.Face, 0); gl.uniform1i(u.Reverse, 1); gl.uniform1i(u.Fiber, 2)
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fibre)
-      gl.uniform2f(u.FiberScale, 4.2, 4.2); gl.uniform1f(u.Aspect, aspect)
-      gl.uniform3fv(u.Tint, lighting.tint); gl.uniform3fv(u.Eye, camera.eye)
-      gl.uniform1f(u.Grain, settings.grain); gl.uniform1f(u.Roughness, settings.roughness); gl.uniform1f(u.InkGloss, settings.inkGloss)
-      gl.uniform1f(u.InkBlack, stock.inkBlack ?? 0.02); gl.uniform1f(u.InkSaturation, stock.inkSaturation ?? 1)
-      gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular)
-      gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
-    }
     for (const stack of frame.stacks) {
       const mesh = this.stackMesh(stack, aspect, frame.mech)
       gl.frontFace(stack.side > 0 ? gl.CCW : gl.CW); gl.cullFace(gl.BACK)
@@ -438,27 +492,10 @@ export class PaperRenderer {
       gl.uniform1f(u.Inset, inset(stack.side))
       this.draw(mesh.top)
     }
-    if (frame.leafPose && frame.leaf) {
-      const leaf = frame.leaf
-      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2)
-      gl.frontFace(leaf.side > 0 ? gl.CCW : gl.CW)
-      this.bind(p, this.leafBuffer); paperCommon()
-      const thin = settings.showThrough * (leaf.cover ? 0.2 : 1)
-      // The binding shade belongs to a leaf lying in the binding, on either
-      // side: full at the start and the end of a turn, as on the stacks.
-      const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
-      const spine = Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6)
-      gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, spine); gl.uniform1f(u.Inset, 0)
-      for (const [cull, face, reverse, flip, sign] of [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]) {
-        gl.cullFace(cull)
-        this.faceUniforms(u, face, reverse, aspect)
-        gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign)
-        gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, Math.min(0.5, thin * 4))
-        this.draw(this.leafBuffer)
-      }
-      gl.disable(gl.POLYGON_OFFSET_FILL)
-    }
+    if (frame.leafPose && frame.leaf) drawLeaf(null)
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND)
+
+    if (riseRows > 0) frame.rise.under?.(this.canvas, riseRows)
 
     const items = [...this.textures.values()]
     const ready = required.every((page) => this.entry(page)?.state === "ready")

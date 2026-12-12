@@ -307,6 +307,8 @@ const PROJECT_EXPAND_MASK_FADE_MS = 260
 // physical-looking edge motion.
 const PROJECT_PREVIEW_SURFACE_DURATION_MS = 740
 const PROJECT_PREVIEW_SURFACE_RETRACT_DURATION_MS = 280
+// The site's one black (`--rich-black` in styles.css), for colours JS writes.
+const RICH_BLACK = Object.freeze({ css: "rgb(0, 17, 34)", red: 0, green: 17, blue: 34 })
 // Share of the retract over which the picture travels to the compact card.
 const PROJECT_PREVIEW_EXIT_IMAGE_SPAN = 0.86
 const PROJECT_PREVIEW_EXIT_SOURCE_REVEAL_MS = 150
@@ -3322,11 +3324,11 @@ function previewRuleForRgb(red, green, blue) {
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
   }
   const luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-  const darkLuminance = linear(17)
+  const darkLuminance = 0.2126 * linear(RICH_BLACK.red) + 0.7152 * linear(RICH_BLACK.green) + 0.0722 * linear(RICH_BLACK.blue)
   const darkContrast = (Math.max(luminance, darkLuminance) + 0.05) /
     (Math.min(luminance, darkLuminance) + 0.05)
   const whiteContrast = 1.05 / (luminance + 0.05)
-  return whiteContrast > darkContrast ? "#ffffff" : "#111111"
+  return whiteContrast > darkContrast ? "#ffffff" : RICH_BLACK.css
 }
 
 function addMediaColorBucket(buckets, pixels, index) {
@@ -3484,7 +3486,7 @@ function relativeColorLuminance(red, green, blue) {
 function caseAccentContrast(background) {
   const channels = parseCssColorChannels(background)
   if (!channels) {
-    return { stroke: "#111111", needsStroke: false }
+    return { stroke: RICH_BLACK.css, needsStroke: false }
   }
 
   const { red, green, blue } = channels
@@ -3495,7 +3497,7 @@ function caseAccentContrast(background) {
   const contrast =
     (Math.max(paperLum, accentLum) + 0.05) / (Math.min(paperLum, accentLum) + 0.05)
   return {
-    stroke: accentLum > 0.45 ? "#111111" : "#f8f7f5",
+    stroke: accentLum > 0.45 ? RICH_BLACK.css : "#f8f7f5",
     needsStroke: contrast < 1.85,
   }
 }
@@ -9585,7 +9587,8 @@ function createProjectPreviewRuleOverlay(card) {
       const rect = card.getBoundingClientRect()
       for (const { pseudo, line } of lines) {
         const style = getComputedStyle(card, pseudo)
-        const visible = style.content !== "none" && style.display !== "none" && Number(style.opacity) > 0
+        const thickness = parseFloat(style.height) || 0
+        const visible = style.content !== "none" && style.display !== "none" && Number(style.opacity) > 0 && thickness > 0 && thickness <= 2
         line.style.display = visible ? "block" : "none"
         if (!visible) continue
         line.style.left = `${rect.left + (parseFloat(style.left) || 0)}px`
@@ -10035,10 +10038,16 @@ function runProjectPreviewExitGhost(
     }
   }
 
+  let exitRules = null
+  let exitRulesFrame = 0
   let cleaned = false
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
+    if (exitRulesFrame) window.cancelAnimationFrame(exitRulesFrame)
+    exitRulesFrame = 0
+    exitRules?.remove()
+    exitRules = null
     window.clearTimeout(ghost.__projectPreviewExitCleanupTimer)
     ghost.removeEventListener("animationend", handleAnimationEnd)
     ghost.removeEventListener("transitionend", handleTransitionEnd)
@@ -10065,6 +10074,31 @@ function runProjectPreviewExitGhost(
   ghost.addEventListener("animationend", handleAnimationEnd)
   ghost.addEventListener("transitionend", handleTransitionEnd)
   ghost.__projectPreviewExitCleanup = cleanup
+  if (!fade) {
+    // The expanded card's rules retract to the card's side on the retract's
+    // own clock: the open's growth played backwards. Left to the clip, the
+    // bottom rule was cut away on the close's first frame.
+    exitRules = createProjectPreviewRuleOverlay(ghost)
+    ghost.setAttribute("data-project-preview-rules-overlaid", "true")
+    const rulesStartedAt = performance.now()
+    const retractAnimation = () => ghost.getAnimations?.()
+      .find((animation) => String(animation.animationName || "").startsWith("project-preview-stage-retract")) || null
+    const tickRules = () => {
+      exitRulesFrame = 0
+      if (cleaned || !ghost.isConnected || !exitRules) {
+        exitRules?.remove()
+        exitRules = null
+        return
+      }
+      const timing = retractAnimation()?.effect?.getComputedTiming?.().progress
+      const linear = Number.isFinite(timing)
+        ? clamp(timing, 0, 1)
+        : clamp((performance.now() - rulesStartedAt) / projectPreviewSurfaceRetractDurationMs(), 0, 1)
+      exitRules.update(1 - smoothstep(linear))
+      exitRulesFrame = window.requestAnimationFrame(tickRules)
+    }
+    tickRules()
+  }
   if (fade) {
     ghost.__projectPreviewExitSourceRevealTimer = window.setTimeout(() => {
       ghost.__projectPreviewExitSourceRevealTimer = 0

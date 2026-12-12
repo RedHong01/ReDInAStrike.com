@@ -11,7 +11,7 @@ Version 2 of the engine (this document's sections 1–5) replaces the first pass
 | Aspect | What Paper Mono does | What this engine now does |
 | --- | --- | --- |
 | Camera | Straight down, with perspective. At rest the open magazine reads as a flat, undistorted print; a page that lifts grows towards the viewer, which is how the lift reads from above. | Same: top-down perspective (32° vertical field), viewing angle 0° by default. The tilt slider remains for a product-shot angle. |
-| Canvas | WebGL2 with MSAA at the full device pixel ratio (a 3576×2470 backing store for a 1788×1235 CSS canvas). The canvas is about 156% of the magazine's box and offset by −28%, so a lifted page and its shadow are never clipped. | WebGL2 with MSAA at exact device pixels. The canvas overscans the stage by 8% sideways and 20% vertically; sideways overscan is clipped below 900 px so phones never scroll sideways. |
+| Canvas | WebGL2 with MSAA at the full device pixel ratio (a 3576×2470 backing store for a 1788×1235 CSS canvas). The canvas is about 156% of the magazine's box and offset by −28%, so a lifted page and its shadow are never clipped. | WebGL2 at exact device pixels, without MSAA: paper edges carry analytic coverage instead. Embedded, the canvas runs the full width of the drawer's lead, 30% of the stage above and 70% below, so a lifted page and its whole shadow are never clipped. The lead clips sideways, so the page never scrolls sideways. While a page turns, the magazine comes out over the page's sticky headers (third pass, see the handoff). |
 | Where you hold it | The held point leads. A bottom-corner pull curls the bottom corner first along a diagonal; a top-corner pull curls the top; a mid-edge pull lifts the fore-edge evenly. | Same, from a physical model (section 3): the fold runs perpendicular to the pull, a corner grip adds a diagonal that grows with softness, a grip near the spine swings the leaf instead of curling it. |
 | Mid-turn | The leaf stands nearly vertical; the top lags behind the held bottom corner; past the spine the back face shows and the leaf lands corner-first. | Same. |
 | Release | Lands in roughly 300 ms with a soft ease-out; a small curl at the fore-edge settles within about a second. | 96% of the remaining angle in 0.35 s, a slight trailing wobble, settled by about 0.8 s. |
@@ -144,9 +144,9 @@ The hooks exist because a browser tab in the background throttles animation fram
 **Verification.** All of these pass:
 
 - `npm run audit:print-physics`: material ordering, length preservation, clearance, endpoint continuity, grip focus, pinning, frame-rate independence, ray hits and budgets.
-- `npm run audit:print-render-budget`: an instrumented WebGL2 context. 5 draws at rest and at most 8 during a turn, at most one upload per frame, the mask and mesh reused for material edits, and every resource released.
+- `npm run audit:print-render-budget`: an instrumented WebGL2 context. No MSAA, every draw blended, 5 draws at rest and at most 8 during a turn, at most one upload per frame, the mask and mesh reused for material edits, and every resource released.
 - `npm run audit:print-assets`: source JPEGs, crop bounds and undistorted proportions.
-- `npm run audit:print-mockup`: headless Chromium at 1440, 390 and 320 px, 34 in-page checks each (including the frameless embed), plus a forced WebGL failure and reduced motion. Screenshots go to `AUDIT_OUTPUT_DIR`, or `/tmp/red-print-mockup` by default.
+- `npm run audit:print-mockup`: headless Chromium at 1440, 390 and 320 px, 40 in-page checks each (including the frameless embed, pixel-exact turn start and end, and the full-width bleed), plus a forced WebGL failure, reduced motion, a real-mouse focus-ring check and a sticky-header check. Screenshots go to `AUDIT_OUTPUT_DIR`, or `/tmp/red-print-mockup` by default.
 - `node scripts/build.mjs`: all 21 routes build.
 
 ## Professional references

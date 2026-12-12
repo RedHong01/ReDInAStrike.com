@@ -114,8 +114,9 @@ function checkPreview(snapshot, label) {
     assert.equal(rule.height, 1, `${label}: rule ${index} thickness`)
     assert.equal(index ? rule.bottom : rule.top, "0px", `${label}: rule ${index} edge`)
     const white = contrast("rgb(255, 255, 255)", snapshot.background)
-    const dark = contrast("rgb(17, 17, 17)", snapshot.background)
-    assert.equal(rule.color, white > dark ? "rgb(255, 255, 255)" : "rgb(17, 17, 17)", `${label}: highest-contrast rule ${index}`)
+    // The dark rule is the site's rich black (`--rich-black`).
+    const dark = contrast("rgb(0, 17, 34)", snapshot.background)
+    assert.equal(rule.color, white > dark ? "rgb(255, 255, 255)" : "rgb(0, 17, 34)", `${label}: highest-contrast rule ${index}`)
     assert(contrast(rule.color, snapshot.background) >= 3, `${label}: visible rule ${index} contrast`)
   }
   assert.equal(snapshot.active, 1, `${label}: one active preview`)
@@ -202,7 +203,7 @@ async function checkPaintedRules(page, card, label) {
     const previous = await card.evaluate((element) => {
       const value = element.style.getPropertyValue("--preview-rule")
       const color = getComputedStyle(element, "::before").backgroundColor
-      element.style.setProperty("--preview-rule", color === "rgb(255, 255, 255)" ? "#111111" : "#ffffff")
+      element.style.setProperty("--preview-rule", color === "rgb(255, 255, 255)" ? "rgb(0, 17, 34)" : "#ffffff")
       return value
     })
     try {

@@ -195,6 +195,9 @@ export function bookLayout(publication, settings, stock) {
   // Pages dip into the binding: a few millimetres over the first tenth of
   // the page, deeper as the stack on that side grows.
   const profile = (h) => ({ rise: 0.011 + h * 0.6, base: h * 0.35 })
+  // Height of the flat part of a page lying on a stack of that profile (beyond
+  // the gutter curve). A turning leaf is "lifted" by how far it is above it.
+  const surface = (h) => { const { rise, base } = profile(h); return leafPoint(leafPose({ aspect, mech: inner, rise0: rise, rise1: rise, base0: base, base1: base }), 0.6, 0, [0, 0, 0])[2] }
   const centerFor = (spread) => (spread === 0 && leafCount > 0 ? 0.5 : spread === maxSpread && pages.length % 2 === 0 ? -0.5 : 0)
   const stack = (side, page, from, to) => {
     if (!pages[page] || to <= from) return null
@@ -213,18 +216,45 @@ export function bookLayout(publication, settings, stock) {
       const start = top(index, leafCount), end = top(0, index + 1)
       stacks = [stack(-1, spread * 2 - 1, 0, spread), stack(1, next * 2, next, leafCount)]
       leaf = { side: 1, leafIndex: index, up: pages[index * 2], down: pages[index * 2 + 1], upIndex: index * 2, downIndex: index * 2 + 1, cover: isCover(index),
-        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end }
+        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
     } else {
       const index = spread - 1
       const start = top(0, index + 1), end = top(index, leafCount)
       stacks = [stack(-1, next * 2 - 1, 0, next), stack(1, spread * 2, spread, leafCount)]
       leaf = { side: -1, leafIndex: index, up: pages[index * 2 + 1], down: pages[index * 2], upIndex: index * 2 + 1, downIndex: index * 2, cover: isCover(index),
-        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end }
+        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
     }
     return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf }
   }
   const mechanicsFor = (leafIndex) => (isCover(leafIndex) ? cover : inner)
   return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover }
+}
+
+/* ------------------------------------------------------------------ */
+/* Hand-over between a turning leaf and the resting book               */
+/* ------------------------------------------------------------------ */
+
+// A leaf lying on its stack is part of the book: the book's static shadow
+// covers it. Only where it is lifted does it cast a shadow of its own. Both
+// sides of that hand-over use this weight, so neither shadow can switch on or
+// off in one frame when a turn starts or ends.
+export const LIFT_START = 0.002, LIFT_FULL = 0.03
+export const liftWeight = (lift) => smoothstep(LIFT_START, LIFT_FULL, lift)
+// Height of the surface the leaf would lie on at this point of the turn.
+export const leafRest = (leaf, theta) => mix(leaf.startZ, leaf.endZ, clamp(theta / PI))
+// The share of a turning leaf that still lies flat on the side it is leaving
+// (from) and that already lies flat on the side it lands on (to): exactly 1
+// and 0 at the start of a turn, 0 and 1 when it has landed.
+const LANDING_SAMPLES = [[0.3, 0.08], [0.3, 0.92], [0.55, 0.5], [0.8, 0.08], [0.8, 0.92], [1, 0], [1, 0.5], [1, 1]]
+export function leafLanding(pose, leaf) {
+  const p = [0, 0, 0]
+  let from = 0, to = 0
+  for (const [s, v] of LANDING_SAMPLES) {
+    leafPoint(pose, s, (v - 0.5) * pose.aspect, p)
+    if (leaf.side * p[0] > 0) from += 1 - liftWeight(p[2] - leaf.startZ)
+    else to += 1 - liftWeight(p[2] - leaf.endZ)
+  }
+  return { from: from / LANDING_SAMPLES.length, to: to / LANDING_SAMPLES.length }
 }
 
 // The camera follows the book when the cover opens or closes, as a fixed
@@ -324,9 +354,13 @@ const mat = {
 // A long-lens perspective camera above the book, after Paper Mono: at rest the
 // spread reads as a flat, undistorted print; a lifted page grows towards the
 // viewer. "tilt" orbits the camera down for a product-shot angle.
-// The canvas may extend beyond the stage (overscan) so a lifted page is not
-// clipped by the frame; the book is framed to the stage, not the canvas.
-export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscanX = 0, overscanY = 0, single = false }) {
+// The book is framed to the stage. The canvas may extend beyond the stage by a
+// different amount on each side (overscan, as fractions of the stage width and
+// height), so a lifted page and its whole shadow are never clipped by the
+// frame: the canvas projection is the stage frustum widened off-centre, which
+// keeps every stage pixel exactly where it was.
+export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false }) {
+  const o = overscan || { left: overscanX, right: overscanX, top: overscanY, bottom: overscanY }
   const ratio = stageWidth / Math.max(1, stageHeight)
   const halfBookW = single ? 0.68 : 1.12
   const halfBookH = aspect / 2 * 1.1 + 0.02
@@ -336,18 +370,28 @@ export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt =
   const angle = tilt * PI / 180
   const target = [single ? 0.5 : center, 0, 0]
   const eye = [target[0], -distance * Math.sin(angle), distance * Math.cos(angle)]
-  const canvasHalfH = halfH * (1 + 2 * overscanY)
-  const canvasRatio = ratio * (1 + 2 * overscanX) / (1 + 2 * overscanY)
-  const projection = mat.perspective(2 * Math.atan(canvasHalfH / distance), canvasRatio, distance * 0.25, distance * 4)
+  const projection = mat.perspective(fovy, ratio, distance * 0.25, distance * 4)
   const view = mat.lookAt(eye, target, [0, 1, 0])
-  const viewProjection = mat.multiply(projection, view)
-  return { eye, target, distance, center: target[0], viewProjection, inverse: mat.invert(viewProjection), angle, halfH, overscanX, overscanY }
+  const stageViewProjection = mat.multiply(projection, view)
+  // The canvas window in the stage's normalised device coordinates.
+  const l = -1 - 2 * o.left, r = 1 + 2 * o.right, b = -1 - 2 * o.bottom, t = 1 + 2 * o.top
+  const window = [2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, 1, 0, -(r + l) / (r - l), -(t + b) / (t - b), 0, 1]
+  const viewProjection = mat.multiply(window, stageViewProjection)
+  return { eye, target, distance, center: target[0], viewProjection, stageViewProjection, inverse: mat.invert(stageViewProjection), angle, halfH, overscan: { ...o } }
 }
 
-// Pointer (client px relative to the stage) to a world ray.
+// World point to stage px (top-left origin), for hit areas and audits.
+export function projectToStage(camera, point, stageWidth, stageHeight) {
+  const m = camera.stageViewProjection, [x, y, z] = point
+  const cx = m[0] * x + m[4] * y + m[8] * z + m[12], cy = m[1] * x + m[5] * y + m[9] * z + m[13], w = m[3] * x + m[7] * y + m[11] * z + m[15]
+  return [(cx / w + 1) / 2 * stageWidth, (1 - cy / w) / 2 * stageHeight]
+}
+
+// Pointer (client px relative to the stage) to a world ray. The stage frustum
+// does not depend on how far the canvas overscans it.
 export function cameraRay(camera, stageX, stageY, stageWidth, stageHeight) {
-  const nx = (stageX / stageWidth * 2 - 1) / (1 + 2 * camera.overscanX)
-  const ny = (1 - stageY / stageHeight * 2) / (1 + 2 * camera.overscanY)
+  const nx = stageX / stageWidth * 2 - 1
+  const ny = 1 - stageY / stageHeight * 2
   const unproject = (z) => {
     const m = camera.inverse
     const x = m[0] * nx + m[4] * ny + m[8] * z + m[12], y = m[1] * nx + m[5] * ny + m[9] * z + m[13]
@@ -454,10 +498,35 @@ export function stackEdges(pose, top, leaves, columns = 40) {
 
 // Backing-store size. Native device pixels, so the browser never resamples the
 // canvas (a fractional resample was softening type and shimmering in motion).
+// Without MSAA a pixel costs about a third of what it did, so the budgets
+// cover a full-width canvas with room above and below the book.
+export function framebufferBudget(quality = "auto") {
+  return quality === "economy" ? { cap: 1, pixels: 2e6 } : quality === "high" ? { cap: 3, pixels: 14e6 } : { cap: 3, pixels: 10e6 }
+}
 export function framebufferSize(width, height, dpr, quality = "auto") {
-  const cap = quality === "economy" ? 1 : quality === "high" ? 3 : 2
-  const budget = quality === "economy" ? 1.6e6 : quality === "high" ? 9e6 : 6.5e6
-  let scale = Math.min(dpr || 1, cap)
-  if (width * height * scale * scale > budget) scale = Math.max(1, Math.sqrt(budget / (width * height)))
+  const { cap, pixels } = framebufferBudget(quality)
+  const device = Math.min(dpr || 1, cap)
+  let scale = device
+  // Over budget, drop to a whole fraction of the device scale (every canvas
+  // pixel covers k×k device pixels) rather than a fractional resample.
+  if (width * height * scale * scale > pixels) scale = Math.max(Math.min(1, device), device / Math.ceil(device / Math.sqrt(pixels / (width * height))))
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), scale]
+}
+
+// How far the canvas may overscan the stage (px on each side) and still fit
+// the budget at exact device pixels. The stage itself is never shrunk; all
+// four margins give way in proportion. The caller rounds the canvas to whole
+// device pixels.
+export function fitOverscan(stageWidth, stageHeight, want, dpr, quality = "auto") {
+  const { cap, pixels } = framebufferBudget(quality)
+  const scale = Math.min(dpr || 1, cap)
+  const budget = pixels / (scale * scale)
+  const across = want.left + want.right, down = want.top + want.bottom
+  let k = 1
+  if ((stageWidth + across) * (stageHeight + down) > budget) {
+    const a = across * down, b = stageWidth * down + stageHeight * across, c = stageWidth * stageHeight - budget
+    k = c >= 0 ? 0 : a > 1e-9 ? (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a) : b > 0 ? -c / b : 1
+    k = clamp(k)
+  }
+  return { left: want.left * k, right: want.right * k, top: want.top * k, bottom: want.bottom * k, scale, fitted: k }
 }

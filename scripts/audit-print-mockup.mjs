@@ -94,4 +94,43 @@ try {
   assert(focusState.focused && focusState.style === "solid" && focusState.offset === "-3px", `keyboard focus shows the ring inside the stage (${JSON.stringify(focusState)})`)
   console.log("PASS focus: a drag turns the page without a focus ring; keyboard focus shows it inside the stage")
   await focus.close()
+  // While a page turns, its risen part is drawn over the page's sticky header;
+  // the overlay that carries it is empty when it appears and when it goes.
+  const chrome = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await openFixture(chrome)
+  const band = await chrome.evaluate(async () => {
+    const header = document.createElement("header")
+    header.style.cssText = "position:sticky;top:0;z-index:20;height:150px;background:#fff;border-bottom:1px solid #222"
+    document.body.prepend(header)
+    const engine = window.__embed = PrintMockup.mountPrintMockup(document.getElementById("fixture"), PrintMockup.printPublications.pitchfork, { mode: "embed", start: 2, bleed: document.getElementById("lead") })
+    for (let i = 0; i < 450 && !(engine.getState().ready && engine.getDiagnostics()?.pendingTextures === 0); i++) await new Promise((r) => setTimeout(r, 20))
+    const stage = document.querySelector(".pm-stage").getBoundingClientRect()
+    scrollBy(0, stage.top - 110)
+    return Math.ceil(header.getBoundingClientRect().bottom)
+  })
+  const pose = (state) => chrome.evaluate((state) => {
+    const engine = window.__embed, A = PrintMockup.printPublications.pitchfork.aspect
+    if (state) engine.test.pose({ direction: 1, grip: [1, A / 2], ...state }); else engine.test.clear()
+    engine.test.renderNow()
+    return { overlay: !!document.querySelector("body > .pm-lift > .pm-rise"), canvasInStage: document.querySelector(".pm-canvas").parentElement.classList.contains("pm-stage"), rows: engine.getDiagnostics().riseRows }
+  }, state)
+  const shoot = (height = band) => chrome.screenshot({ clip: { x: 0, y: 0, width: 1440, height } })
+  let at = await pose(null)
+  assert(!at.overlay && at.canvasInStage, "no overlay at rest")
+  const rest = await shoot(900)
+  at = await pose({ theta: 0, bend: 0 })
+  assert(at.overlay && at.rows > 0 && at.canvasInStage, `a turning page gets an overlay above the header (${JSON.stringify(at)})`)
+  assert.deepEqual(await shoot(900), rest, "the overlay appears at the start of a turn without a pixel changing")
+  await pose({ theta: 1.75 })
+  const risen = await shoot()
+  await pose(null)
+  assert.notDeepEqual(risen, await shoot(), "the rising page is drawn over the sticky header")
+  await pose({ theta: Math.PI, bend: 0 })
+  const landed = await shoot()
+  await pose(null)
+  await chrome.evaluate(() => { window.__embed.next(); window.__embed.test.advance(3) })
+  assert.equal(await chrome.evaluate(() => !!document.querySelector(".pm-lift")), false, "the overlay goes when the page has landed")
+  assert.deepEqual(await shoot(), landed, "the overlay goes without a pixel changing")
+  console.log("PASS chrome: a turning magazine comes out over a sticky header; its overlay comes and goes without a pixel changing")
+  await chrome.close()
 } finally { await browser.close() }

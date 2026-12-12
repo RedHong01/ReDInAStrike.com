@@ -394,21 +394,21 @@
 [data-case-accent-contrast="light"] .gdd-mech-role,
 [data-case-accent-contrast="light"] .gdd-lane-choice-mark,
 [data-case-accent-contrast="light"] .gdd-cast-role {
-  color: var(--case-accent-stroke, #111111);
+  color: var(--case-accent-stroke, var(--rich-black));
 }
 
 [data-case-accent-contrast="light"] .gdd-acts,
 [data-case-accent-contrast="light"] .gdd-mechs,
 [data-case-accent-contrast="light"] .gdd-table thead th {
-  border-top-color: var(--case-accent-stroke, #111111);
+  border-top-color: var(--case-accent-stroke, var(--rich-black));
 }
 
 [data-case-accent-contrast="light"] .gdd-lane-choice {
-  border-left-color: var(--case-accent-stroke, #111111);
+  border-left-color: var(--case-accent-stroke, var(--rich-black));
 }
 
 [data-case-accent-contrast="light"] .gdd-mech-bar > span {
-  background: var(--case-accent-stroke, #111111);
+  background: var(--case-accent-stroke, var(--rich-black));
 }
 
 /* Bled like the other extra components. */
@@ -771,13 +771,13 @@
 
 [data-case-accent-contrast="light"] .gdd-persona-tag,
 [data-case-accent-contrast="light"] .gdd-flow-step {
-  color: var(--case-accent-stroke, #111111);
+  color: var(--case-accent-stroke, var(--rich-black));
 }
 
 [data-case-accent-contrast="light"] .gdd-persona,
 [data-case-accent-contrast="light"] .gdd-screens,
 [data-case-accent-contrast="light"] .gdd-flow-lanes {
-  border-top-color: var(--case-accent-stroke, #111111);
+  border-top-color: var(--case-accent-stroke, var(--rich-black));
 }
 
 @media (max-width: 900px) {
@@ -1353,7 +1353,7 @@
 }
 
 [data-case-accent-contrast="light"] .gdd-survey {
-  border-top-color: var(--case-accent-stroke, #111111);
+  border-top-color: var(--case-accent-stroke, var(--rich-black));
 }
 
 @media (max-width: 900px) {

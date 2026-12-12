@@ -1,13 +1,18 @@
 import { printPublications, paperStocks } from "./print-mockup-data.js"
 import { PaperRenderer, pageTextureFit } from "./print-paper-renderer.js"
 import {
-  bookLayout, bookCamera, cameraRay, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  turnCenter, springStep, paperMechanics, clamp, smoothstep,
+  bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
+  turnCenter, springStep, paperMechanics, fitOverscan, clamp, smoothstep,
 } from "./print-paper-model.js"
 export { printPublications }
 
 const PI = Math.PI
-const OVERSCAN_X = 0.08, OVERSCAN_Y = 0.2
+// How far the canvas runs past the stage, as fractions of the stage. Embedded,
+// the sides come from the bleed element instead (see layoutCanvas); the room
+// above holds a page lifted towards the viewer, the room below its shadow,
+// which falls away from a light above the book.
+const EMBED_OVERSCAN = { top: 0.3, bottom: 0.7 }
+const STUDIO_OVERSCAN = { left: 0.08, right: 0.08, top: 0.2, bottom: 0.2 }
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const toLinear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
 const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
@@ -22,6 +27,9 @@ let instanceId = 0
 //             names the project), one caption line; Paper & light opens the
 //             studio through options.onOpenStudio.
 // options.start: spread to open on. options.config: initial settings.
+// options.bleed (embed): an element the canvas may run to the full width of,
+// ignoring its padding, so the shadow is never cut at the stage's sides. It
+// clips sideways, so the page never scrolls; it is restored on destroy.
 export function mountPrintMockup(host, publication, options = {}) {
   if (!publication?.pages?.length) throw new Error("A print mockup needs at least one page")
   host.printMockup?.destroy()
@@ -64,6 +72,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     <p class="pm-source"><a data-original target="_blank" rel="noopener">Open original artwork ↗</a><span> · ${escape(publication.subtitle || `${pages.length} pages`)}</span></p>
   </div>`
   const root = host.firstElementChild, canvas = root.querySelector("canvas"), stageEl = root.querySelector(".pm-stage"), hitEl = root.querySelector(".pm-hit")
+  const bleed = embed && options.bleed instanceof Element && options.bleed.contains(host) ? options.bleed : null
+  const bleedClip = bleed?.style.overflowX
+  if (bleed) { bleed.style.overflowX = "clip"; root.style.overflowX = "visible" }
+  let overscan = { left: 0, right: 0, top: 0, bottom: 0 }, canvasSize = { width: 0, height: 0 }, layoutRatio = 0
+  const rise = { layer: null, canvas: null, context: null, shown: false, left: 0, top: 0, key: "", rows: 0, fade: 0 }
   const fallback = root.querySelector(".pm-fallback"), error = root.querySelector(".pm-error")
   const counter = root.querySelector(".pm-counter"), original = root.querySelector("[data-original]")
   const on = (target, name, callback, options = {}) => target.addEventListener(name, callback, { ...options, signal: events.signal })
@@ -140,10 +153,133 @@ export function mountPrintMockup(host, publication, options = {}) {
       error.append(" ", button)
     }
   }
+  // The canvas overscans the stage so a lifted page and its whole shadow are
+  // never cut by the frame. It is sized here in px, at whole device pixels so
+  // the backing store maps 1:1 onto the screen, and within the framebuffer
+  // budget (the margins give way before the resolution does).
+  function layoutCanvas() {
+    if (!(stage.width > 0 && stage.height > 0)) return
+    const want = embed ? { left: 0, right: 0, top: stage.height * EMBED_OVERSCAN.top, bottom: stage.height * EMBED_OVERSCAN.bottom }
+      : { left: stage.width * STUDIO_OVERSCAN.left, right: stage.width * STUDIO_OVERSCAN.right, top: stage.height * STUDIO_OVERSCAN.top, bottom: stage.height * STUDIO_OVERSCAN.bottom }
+    if (bleed) {
+      // Client rects carry transforms (a drawer opening); the stage's layout
+      // size does not, so measure the bleed in stage units.
+      const s = stageEl.getBoundingClientRect(), b = bleed.getBoundingClientRect(), k = s.width / stage.width || 1
+      want.left = Math.max(0, (s.left - b.left) / k)
+      want.right = Math.max(0, (b.right - s.right) / k)
+    }
+    layoutRatio = globalThis.devicePixelRatio || 1
+    const fit = fitOverscan(stage.width, stage.height, want, layoutRatio, settings.quality)
+    const width = Math.round((stage.width + fit.left + fit.right) * fit.scale) / fit.scale
+    const height = Math.round((stage.height + fit.top + fit.bottom) * fit.scale) / fit.scale
+    overscan = { left: fit.left / stage.width, right: (width - stage.width - fit.left) / stage.width, top: fit.top / stage.height, bottom: (height - stage.height - fit.top) / stage.height }
+    canvasSize = { width, height }
+    Object.assign(canvas.style, { left: `${-fit.left}px`, top: `${-fit.top}px`, width: `${width}px`, height: `${height}px` })
+    renderer?.setSize(width, height)
+  }
+  /* ---------------- rising above the page chrome ---------------- */
+  // While a page turns, the magazine comes out over the page's own sticky
+  // chrome (the site header, the drawer's title bar): the turning page and
+  // both pages under it, which gives the object its presence on the page.
+  // The WebGL canvas stays where it is and draws the frame as always. The rows
+  // that chrome covers are copied into a 2D canvas in a layer at the top of
+  // the document (z-index --pm-lift-z, under the custom cursor), placed on the
+  // canvas in document coordinates so it scrolls with the page:
+  // - the part of the leaf risen above the book, drawn once more on its own,
+  //   always (it is above the chrome as soon as it lifts);
+  // - beneath it, the whole frame, faded in as the page lifts off (the first
+  //   0.1–0.5 rad of the turn) and out as it lands (the last 0.5–0.1 rad), so
+  //   the book comes out with the motion, never in a jump.
+  // At the start and the end of a turn the overlay is empty, so it appears
+  // and goes without a visible change; a hover lift stays under the chrome.
+  // Embedded mode only: the studio is a modal dialog, already above the page.
+  function riseFrame() {
+    if (!(embed && turn && view === "book")) { hideRise(); return null }
+    const s = stageEl.getBoundingClientRect()
+    // A transformed stage (a drawer opening or closing) does not rise.
+    if (!(stage.width > 0) || Math.abs(s.width - stage.width) > 0.5 || Math.abs(s.height - stage.height) > 0.5) { hideRise(); return null }
+    const key = [s.left, s.top, innerWidth, innerHeight, overscan.top, canvasSize.width, canvasSize.height].join("|")
+    if (key !== rise.key) { rise.key = key; rise.rows = coveredRows(s) }
+    if (!(rise.rows >= 1)) { hideRise(); return null }
+    if (!rise.layer) {
+      rise.layer = document.createElement("div"); rise.layer.className = "pm-lift"; rise.layer.setAttribute("aria-hidden", "true")
+      rise.canvas = document.createElement("canvas"); rise.canvas.className = "pm-rise"; rise.canvas.width = rise.canvas.height = 0
+      rise.context = rise.canvas.getContext("2d")
+      rise.layer.append(rise.canvas)
+    }
+    if (!rise.context) return null
+    if (!rise.shown) {
+      Object.assign(rise.layer.style, { left: "0px", top: "0px" }); rise.left = rise.top = 0
+      document.body.append(rise.layer); rise.shown = true; root.dataset.risen = "true"
+    }
+    // On the canvas's top-left; the layer's containing block may not start at
+    // the document origin, so measure it.
+    const l = rise.layer.getBoundingClientRect()
+    const left = s.left - overscan.left * stage.width - (l.left - rise.left), top = s.top - overscan.top * stage.height - (l.top - rise.top)
+    if (Math.abs(left - rise.left) > 0.01 || Math.abs(top - rise.top) > 0.01) {
+      rise.left = left; rise.top = top
+      Object.assign(rise.layer.style, { left: `${left}px`, top: `${top}px` })
+    }
+    rise.fade = smoothstep(0.1, 0.5, Math.min(turn.theta, PI - turn.theta))
+    return { rows: rise.rows, copy: copyRise, under: rise.fade > 0.002 ? underRise : null }
+  }
+  function underRise(source, rows) {
+    const c = rise.canvas
+    if (!c.width || c.height !== rows) return
+    rise.context.save()
+    rise.context.globalCompositeOperation = "destination-over"
+    rise.context.globalAlpha = rise.fade
+    rise.context.drawImage(source, 0, 0, source.width, rows, 0, 0, source.width, rows)
+    rise.context.restore()
+  }
+  function copyRise(source, rows) {
+    const c = rise.canvas, scale = source ? source.height / canvasSize.height : 1
+    if (!source || !rows) { if (c.width) c.width = c.height = 0; return }
+    if (c.width !== source.width || c.height !== rows) { c.width = source.width; c.height = rows } else rise.context.clearRect(0, 0, c.width, c.height)
+    rise.context.drawImage(source, 0, 0, source.width, rows, 0, 0, source.width, rows)
+    Object.assign(c.style, { width: `${canvasSize.width}px`, height: `${rows / scale}px` })
+  }
+  function hideRise() {
+    if (!rise.shown) return
+    rise.layer.remove()
+    rise.canvas.width = rise.canvas.height = 0
+    rise.shown = false
+    delete root.dataset.risen
+  }
+  // How many CSS px at the top of the canvas are under fixed or sticky page
+  // chrome. Found by hit-testing down the middle of the stage, so it needs no
+  // knowledge of the site's markup. Two px more cover a hairline under the
+  // chrome that hit-testing cannot see (the drawer's difference-blended rule
+  // has pointer-events: none).
+  function coveredRows(s) {
+    const canvasTop = s.top - overscan.top * stage.height
+    const x = clamp(s.left + s.width / 2, 0, innerWidth - 1)
+    const chromeOf = new Map()
+    const chrome = (el) => {
+      if (!el || root.contains(el) || el.contains(root)) return null
+      if (!chromeOf.has(el)) {
+        let found = null
+        for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+          const position = getComputedStyle(a).position
+          if (position === "fixed" || position === "sticky") { found = a; break }
+        }
+        chromeOf.set(el, found)
+      }
+      return chromeOf.get(el)
+    }
+    let bottom = -Infinity
+    for (let y = Math.max(0, canvasTop) + 0.5; y < Math.min(innerHeight, s.top + s.height * 0.6); y += 6) {
+      const bar = chrome(document.elementFromPoint(x, y))
+      if (!bar) continue
+      bottom = Math.max(bottom, bar.getBoundingClientRect().bottom)
+      y = Math.max(y, bottom - 6.5)
+    }
+    return bottom > -Infinity ? Math.max(0, bottom + 2 - canvasTop) : 0
+  }
   function createRenderer() {
     try {
       renderer = new PaperRenderer(canvas, { resolveUrl, invalidate, onError: () => showError("A page image could not load. You can retry or open the original artwork.", true) })
-      renderer.setSize(stage.width * (1 + 2 * OVERSCAN_X), stage.height * (1 + 2 * OVERSCAN_Y))
+      layoutCanvas()
       root.dataset.ready = "false"
       root.dataset.renderer = "webgl"
       error.hidden = true
@@ -182,7 +318,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   /* ---------------- camera & lighting ---------------- */
   function cameraFor(theta = turn?.theta ?? 0) {
     const center = view === "sheet" ? 0.5 : turn ? turnCenter(turn.scene, theta) : layout.centerFor(spread)
-    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscanX: OVERSCAN_X, overscanY: OVERSCAN_Y, single: view === "sheet" })
+    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscan, single: view === "sheet" })
   }
   function lighting() {
     const elevation = settings.lightElevation * PI / 180, azimuth = settings.light * 1.35
@@ -247,8 +383,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     ;[t.tilt, t.tiltVel] = springStep(t.tilt, t.tiltVel, tiltGoal, 14, 1, dt)
     const still = Math.abs(t.thetaVel) < 0.02 && Math.abs(t.bendVel) < 0.02 && Math.abs(t.tiltVel) < 0.02 && Math.abs(t.theta - goal) < 0.0015
     t.resting = held && still && t.mode !== "auto"
-    if (t.mode === "free" && still && Math.abs(t.bend) < 0.002) finishTurn()
-    else if (t.mode === "hover" && t.goal === 0 && t.theta < 0.002 && Math.abs(t.bend) < 0.002 && Math.abs(t.bendVel) < 0.02) { turn = null }
+    // A turn hands over to the resting book only once what is left of the
+    // motion is smaller than one frame of it, so the hand-over is not a step.
+    const settled = Math.abs(t.theta - goal) < 2e-4 && Math.abs(t.bend) < 1.5e-4 && Math.abs(t.thetaVel) < 0.01 && Math.abs(t.bendVel) < 0.01 && Math.abs(t.tiltVel) < 0.02
+    if (t.mode === "free" && settled) finishTurn()
+    else if (t.mode === "hover" && t.goal === 0 && t.theta < 2e-4 && Math.abs(t.bend) < 1.5e-4 && Math.abs(t.bendVel) < 0.01) { turn = null }
   }
   function finishTurn() {
     if (turn.target === PI) spread += turn.direction
@@ -295,6 +434,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   function render() {
     if (!renderer || destroyed) return
+    if ((globalThis.devicePixelRatio || 1) !== layoutRatio) layoutCanvas()
     let stacks, leaf = null, pose = null, key = ""
     if (view === "sheet") {
       stacks = [{ side: 1, page: pages[sheet], pageIndex: sheet, reverse: null, leaves: 1, top: 0.0015, rise: 0, base: 0.0015, cover: false }]
@@ -306,6 +446,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     const ready = renderer.render({
       camera: cameraFor(), aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner,
       settings, stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
+      rise: riseFrame(),
     })
     if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true }
     root.dataset.frames = String(++renderCount)
@@ -364,6 +505,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     settings[key] = event.target.type === "range" ? Number(event.target.value) : event.target.value
     if (key === "stock") Object.assign(settings, stockSettings(settings.stock))
     if (["stock", "caliper", "gsm", "curl"].includes(key)) rebuildLayout()
+    if (key === "quality") layoutCanvas()
     syncSettings()
     invalidate()
   })
@@ -379,7 +521,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     } catch { if (!destroyed) showError("This preset could not be read. Choose a print mockup preset JSON file.") }
     event.target.value = ""
   })
+  on(hitEl, "blur", () => { delete hitEl.dataset.pointerFocus })
   on(hitEl, "keydown", (event) => {
+    // The keyboard is in use: the focus ring comes back.
+    delete hitEl.dataset.pointerFocus
     if (event.altKey || event.metaKey || event.ctrlKey) return
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); step(event.key === "ArrowRight" ? 1 : -1) }
     if (event.key === "Home" || event.key === "End") {
@@ -401,7 +546,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (turn && turn.mode !== "hover") return
     const direction = hit ? hit.side : fallbackSide
     pointer = { id: event.pointerId, type: event.pointerType, x0: event.clientX, y0: event.clientY, time: performance.now(), dragging: false, direction, hit }
-    hitEl.focus({ preventScroll: true })
+    // Focus for the arrow keys, without a focus ring: a ring is for keyboard
+    // users, and after a drag it drew a blue line along the stage. Browsers
+    // without focusVisible get the same from data-pointer-focus in the CSS.
+    hitEl.dataset.pointerFocus = ""
+    hitEl.focus({ preventScroll: true, focusVisible: false })
   })
   on(hitEl, "pointermove", (event) => {
     const [x, y] = stagePoint(event)
@@ -459,6 +608,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
   on(canvas, "webglcontextlost", (event) => {
     event.preventDefault()
+    hideRise()
     renderer?.destroy()
     renderer = null
     root.dataset.renderer = "flat"
@@ -479,12 +629,13 @@ export function mountPrintMockup(host, publication, options = {}) {
   on(document, "visibilitychange", () => {
     if (document.hidden) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
   })
-  const resize = new ResizeObserver(([entry]) => {
-    stage = { width: entry.contentRect.width, height: entry.contentRect.height }
-    renderer?.setSize(stage.width * (1 + 2 * OVERSCAN_X), stage.height * (1 + 2 * OVERSCAN_Y))
+  const resize = new ResizeObserver((entries) => {
+    for (const entry of entries) if (entry.target === stageEl) stage = { width: entry.contentRect.width, height: entry.contentRect.height }
+    layoutCanvas()
     invalidate()
   })
   resize.observe(stageEl)
+  if (bleed) resize.observe(bleed)
   const intersection = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     if (!visible) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
@@ -504,6 +655,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       if (Object.hasOwn(backgrounds, preset.background)) settings.background = preset.background
       if (["auto", "high", "economy"].includes(preset.quality)) settings.quality = preset.quality
       rebuildLayout()
+      layoutCanvas()
       if (preset.view) setView(preset.view)
       syncSettings()
       invalidate()
@@ -542,6 +694,9 @@ export function mountPrintMockup(host, publication, options = {}) {
       clear() { turn = null; render() },
       camera: () => cameraFor(),
       stage: () => ({ ...stage }),
+      // World point [x, y, z] (page widths) to stage-relative px.
+      project: (point) => projectToStage(cameraFor(), point, stage.width, stage.height),
+      canvas: () => ({ ...canvasSize, overscan: { ...overscan } }),
     },
     destroy() {
       if (destroyed) return
@@ -554,6 +709,8 @@ export function mountPrintMockup(host, publication, options = {}) {
       renderer = null
       turn = null
       pointer = null
+      if (bleed) bleed.style.overflowX = bleedClip
+      hideRise()
       if (host.printMockup === api) { delete host.printMockup; host.replaceChildren() }
     },
   }

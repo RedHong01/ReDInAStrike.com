@@ -74,6 +74,10 @@ uniform float uFlipU, uNormalSign, uAspect;
 uniform vec3 uTint, uEye;
 uniform float uGrain, uRoughness, uInkGloss, uShowThrough, uInkBlack, uInkSaturation;
 uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTransmit, uSoftness, uInset;
+// Rising pass (uRise.x = 1): only paper above the plane z = uRise.y, which
+// lies just above the book, so the turning page's risen part can be drawn
+// over the page's sticky chrome (see PaperRenderer.render).
+uniform vec2 uRise;
 ${shadowMask}
 ${color}
 // Distance to an edge in pixels, from how fast the coordinate changes on screen.
@@ -99,6 +103,8 @@ void main() {
   // whose top leaf still lies over it, so the two edges never add up.
   float coverage = clamp(pixelsTo(1.0 - vUV.x, vUV.x) - uInset, 0.0, 1.0)
                  * clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y) - uInset, 0.0, 1.0);
+  float risen = clamp((vWorld.z - uRise.y) / max(fwidth(vWorld.z), 1e-6) + 0.5, 0.0, 1.0);
+  coverage *= mix(1.0, risen, uRise.x);
   vec3 n = normalize(vNormal) * uNormalSign;
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);

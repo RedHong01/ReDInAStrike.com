@@ -386,7 +386,7 @@
 .sbh-g.is-s { background: var(--sbh-s); color: #ffffff; }
 .sbh-g.is-a { background: var(--sbh-a); color: #ffffff; }
 .sbh-g.is-b { background: var(--sbh-b); color: #ffffff; }
-.sbh-g.is-c { background: var(--sbh-c); color: #0b1a2e; }
+.sbh-g.is-c { background: var(--sbh-c); color: var(--rich-black); }
 
 .sbh-g.is-dropped {
   background: transparent;

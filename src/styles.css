@@ -86,7 +86,15 @@
 
 :root {
   --ink: rgb(69, 69, 69);
-  --rule: #111111;
+  /* One rich black for every black on the site: rules, strong type, card
+     text, focus, header seam, case ink. It is the deep ink the case studies
+     already used (from the original Framer design), a black with depth
+     rather than flat #000/#111. Translucent blacks tint from the same ink.
+     Backgrounds behind video and embedded builds stay true black so they
+     meet the media's own black without a seam. */
+  --rich-black: rgb(0, 17, 34);
+  --rich-black-rgb: 0, 17, 34;
+  --rule: var(--rich-black);
   --paper: #f8f7f5;
   --paper-rgb: 248, 247, 245;
   /* Text selection is part of the site's colour language: a warm signal
@@ -97,7 +105,7 @@
   --selection-ink: #001eff;
   /* Keep metadata quiet without letting it fall below readable contrast on
      the warm paper background. */
-  --muted: rgba(0, 0, 0, 0.62);
+  --muted: rgba(var(--rich-black-rgb), 0.62);
   --header-height: 200px;
   --logo-size: 150px;
   --nav-scale: 1;
@@ -142,7 +150,7 @@
   --type-body-size: clamp(14px, 0.93vw, 16px);
   --type-body-leading: calc(var(--type-body-size) + 3px);
   --type-bilingual-gap: 5px;
-  --type-strong-color: #000000;
+  --type-strong-color: var(--rich-black);
   --type-latin-strong-weight: 650;
   --type-zh-body-size: 15px;
   --type-zh-body-leading: 17px;
@@ -594,7 +602,7 @@ html[data-project-detail-scroll-motion="moving"] body {
 
 .nav-item:hover .nav-title,
 .nav-item:focus-visible .nav-title {
-  color: #111;
+  color: var(--rich-black);
 }
 
 .nav-item::after {
@@ -745,7 +753,7 @@ body[data-nav-density="full"] .nav-item:focus-visible .nav-detail {
   right: 0;
   bottom: 0;
   height: 1px;
-  background: rgba(17, 17, 17, var(--header-rule-alpha));
+  background: rgba(var(--rich-black-rgb), var(--header-rule-alpha));
   pointer-events: none;
 }
 
@@ -1003,7 +1011,7 @@ body[data-layout-transition="true"] .about-section {
 .project-card {
   display: block;
   min-width: 0;
-  color: #0d1a2c;
+  color: var(--rich-black);
   opacity: 1;
   transform: translate3d(0, 0, 0);
   clip-path: inset(0 0 0 0);
@@ -1242,6 +1250,13 @@ body[data-layout-transition="true"] .about-section {
 .project-preview-source-layer *::before,
 .project-preview-source-layer *::after {
   content: none !important;
+}
+
+/* A closing snapshot's rules are drawn by the rule overlay, which retracts
+   them to the card's side; the snapshot's own copies would be cut by its clip. */
+.project-card.project-preview-exit-ghost[data-project-preview-rules-overlaid="true"]::before,
+.project-card.project-preview-exit-ghost[data-project-preview-rules-overlaid="true"]::after {
+  visibility: hidden !important;
 }
 
 .project-preview-expand-ghost {
@@ -1923,7 +1938,7 @@ body[data-layout-transition="true"] .about-section {
   flex: 0 0 var(--gallery-tile-width);
   height: 100%;
   min-width: 0;
-  color: #0d1a2c;
+  color: var(--rich-black);
 }
 
 .footer-gallery-media {
@@ -2945,7 +2960,7 @@ body[data-layout-transition="true"] .about-section {
   font-family: var(--type-subtitle-font);
   font-size: var(--type-detail-subtitle-size);
   line-height: var(--type-detail-subtitle-leading);
-  color: rgba(13, 26, 44, 0.72);
+  color: rgba(var(--rich-black-rgb), 0.72);
 }
 
 .detail-heading h1 {
@@ -3032,8 +3047,8 @@ body[data-layout-transition="true"] .about-section {
 }
 
 .framer-derived-page {
-  --derived-ink: rgb(0, 17, 34);
-  --derived-muted: rgba(0, 17, 34, 0.52);
+  --derived-ink: var(--rich-black);
+  --derived-muted: rgba(var(--rich-black-rgb), 0.52);
   --derived-soft: var(--surface-soft);
   --body-latin-font: var(--serif);
   color: var(--derived-ink);
@@ -3190,7 +3205,7 @@ body[data-layout-transition="true"] .about-section {
 }
 
 .framer-case-page {
-  --case-ink: rgb(0, 17, 34);
+  --case-ink: var(--rich-black);
   --case-muted: rgb(96, 96, 96);
   --case-copy: rgb(76, 76, 76);
 }
@@ -6037,7 +6052,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    visible next decision. Videos remain intentional, user-controlled evidence.
 ------------------------------------------------------------------------- */
 .case-study-shell {
-  --case-ink: rgb(0, 17, 34);
+  --case-ink: var(--rich-black);
   --case-copy: rgb(76, 76, 76);
 }
 
@@ -6206,12 +6221,12 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 [data-case-accent-contrast="light"] .case-study-flow-arrow {
-  -webkit-text-stroke: 1.2px var(--case-accent-stroke, #111111);
+  -webkit-text-stroke: 1.2px var(--case-accent-stroke, var(--rich-black));
   text-shadow:
-    -0.55px 0 var(--case-accent-stroke, #111111),
-     0.55px 0 var(--case-accent-stroke, #111111),
-     0 -0.55px var(--case-accent-stroke, #111111),
-     0  0.55px var(--case-accent-stroke, #111111);
+    -0.55px 0 var(--case-accent-stroke, var(--rich-black)),
+     0.55px 0 var(--case-accent-stroke, var(--rich-black)),
+     0 -0.55px var(--case-accent-stroke, var(--rich-black)),
+     0  0.55px var(--case-accent-stroke, var(--rich-black));
 }
 
 .case-study-callout {

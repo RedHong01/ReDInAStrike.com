@@ -680,6 +680,30 @@ function startBodyState(block) {
   }, sequenceDelay)
 }
 
+// Explicit entry for text that arrives as part of a motion rather than by
+// scrolling into view, e.g. an opened catalogue preview. The block is
+// restored to its full text, reset, and typed again from the first
+// character, with the same caret and timeline as every other body block.
+// Returns false (and leaves the text visible) under reduced motion.
+function retypeBlock(block) {
+  if (!(block instanceof Element) || !block.isConnected) return false
+  const existing = bodyStates.get(block)
+  if (existing) {
+    if (existing.frame) cancelAnimationFrame(existing.frame)
+    if (existing.records) setVisibleCharacterCount(existing, existing.total)
+    bodyStates.delete(block)
+  }
+  bodyObserver?.unobserve(block)
+  block.removeAttribute("data-typewriter-body")
+  block.removeAttribute("aria-busy")
+  block.style.removeProperty("min-height")
+  if (prefersReducedMotion()) return false
+  startBodyState(block)
+  return block.dataset.typewriterBody === "typing"
+}
+
+window.__redTypewriter = Object.freeze({ retype: retypeBlock })
+
 function handleBodyIntersections(entries) {
   const entering = entries
     .filter((entry) => entry.isIntersecting)

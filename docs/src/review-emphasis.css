@@ -58,7 +58,7 @@
   transform-origin: left center;
 }
 
-[data-case-accent-contrast="light"] .case-section-tag::before { background: var(--case-accent-stroke, #111111); }
+[data-case-accent-contrast="light"] .case-section-tag::before { background: var(--case-accent-stroke, var(--rich-black)); }
 
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {

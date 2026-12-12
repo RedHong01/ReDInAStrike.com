@@ -28,10 +28,13 @@ export function enhancePrintMockups(root = document) {
         const { mountPrintMockup, printPublications } = await loadRuntime()
         if (record.cancelled || !host.isConnected) return
         // In a case study the object is embedded, frameless; its paper and
-        // light controls live in the studio, opened on the same page.
+        // light controls live in the studio, opened on the same page. Its
+        // canvas may run to the full width of the drawer's lead, padding
+        // included, so a lifted page's shadow is never cut at the sides.
         const id = host.dataset.printMockup
         record.engine = mountPrintMockup(host, printPublications[id], {
           mode: "embed",
+          bleed: host.closest(".case-print-lead"),
           start: Number(host.dataset.printStart || 0),
           onOpenStudio: (config) => openWorkbench(id, config).catch(() => {}),
         })

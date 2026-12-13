@@ -21,7 +21,8 @@ function jpegSize(bytes) {
 const sources = new Set()
 let adapted = 0
 for (const [id, book] of Object.entries(printPublications)) {
-  assert.equal(book.pages.length, id === "pitchfork" ? 20 : 16, `${id}: complete publication`)
+  // OFF SCREEN is six French-folded sheets: twelve pages, covers included.
+  assert.equal(book.pages.length, { pitchfork: 20, offscreen: 12 }[id] ?? 16, `${id}: complete publication`)
   for (const page of book.pages) {
     const { width, height } = jpegSize(await readFile(`public/${page.src}`))
     const crop = page.crop || [0, 1]

@@ -8,7 +8,7 @@ import {
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
   leafLanding, leafRest, liftWeight,
 } from "../src/print-paper-model.js"
-import { makePaperFibre, artworkSize } from "../src/print-paper-renderer.js"
+import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, artworkSize } from "../src/print-paper-renderer.js"
 
 const PI = Math.PI
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
@@ -21,7 +21,11 @@ assert(Math.abs(thick.stiffness / thin.stiffness - 8) < 1e-9, "Bending stiffness
 const light = paperMechanics({ caliper: 150, gsm: 80 }), heavy = paperMechanics({ caliper: 150, gsm: 240 })
 assert(light.stiffness === heavy.stiffness && heavy.bendLength < light.bendLength, "Weight changes the bending length, not the stiffness")
 assert(heavy.omegaFollow < light.omegaFollow, "Heavier stock follows the hand with more inertia")
-console.log(`PASS material: bending length newsprint ${mech.newsprint.bendLengthMm.toFixed(0)} mm < coated ${mech.coated.bendLengthMm.toFixed(0)} < uncoated ${mech.uncoated.bendLengthMm.toFixed(0)} < card ${mech.card.bendLengthMm.toFixed(0)} mm`)
+// The 70 gsm washi is thin and soft but has more body than newsprint.
+assert(mech.newsprint.bendLength < mech.washi.bendLength && mech.washi.bendLength < mech.coated.bendLength, "Washi drapes between newsprint and silk coated")
+// 28 lb colour-copy bond is crisper than washi and softer than 120 gsm uncoated.
+assert(mech.washi.bendLength < mech.laserBond.bendLength && mech.laserBond.bendLength < mech.uncoated.bendLength, "Laser bond sits between washi and uncoated")
+console.log(`PASS material: bending length newsprint ${mech.newsprint.bendLengthMm.toFixed(0)} mm < washi ${mech.washi.bendLengthMm.toFixed(0)} < coated ${mech.coated.bendLengthMm.toFixed(0)}, laser bond ${mech.laserBond.bendLengthMm.toFixed(0)} < uncoated ${mech.uncoated.bendLengthMm.toFixed(0)} < card ${mech.card.bendLengthMm.toFixed(0)} mm`)
 
 /* Geometry: length-preserving, never below the paper it lies on, continuous at both ends. */
 let worstLength = 0, worstGap = Infinity, worstEndpoint = 0, poses = 0, samples = 0, worstGapAt = null
@@ -216,7 +220,29 @@ for (const [w, h, dpr, quality] of [[1764, 820, 2, "auto"], [2404, 820, 2, "auto
 }
 for (const dims of [[1700, 1100], [5000, 8000]]) { const [w, h] = artworkSize(...dims, 4096); assert(w * h * 4 * 4 / 3 <= 112 * 1024 * 1024 / 10 + 1) }
 assert.deepEqual(makePaperFibre(64), makePaperFibre(64), "Paper fibre is deterministic")
-console.log("PASS native-pixel framebuffer within budget (no fractional resample), overscan fitted to the budget, bounded artwork textures, deterministic fibre")
+assert.deepEqual(makeKozoFibre(64), makeKozoFibre(64), "Kozo fibre is deterministic")
+{
+  // Rough newsprint: deterministic, with its pits a few per cent of the sheet
+  // and its specks rare, and a French-folded leaf stiffer than one ply.
+  const a = makeGroundwoodFibre(128), b = makeGroundwoodFibre(128)
+  assert.deepEqual(a, b, "Groundwood fibre is deterministic")
+  let pits = 0, specks = 0
+  for (let i = 0; i < 128 * 128; i++) { if (a.marks[i * 4 + 1] > 127) pits++; if (a.marks[i * 4] > 127) specks++ }
+  assert(pits / 128 ** 2 > 0.01 && pits / 128 ** 2 < 0.06, `Newsprint pits cover a few per cent of the sheet (${(pits / 128 ** 2 * 100).toFixed(1)} %)`)
+  assert(specks / 128 ** 2 < 0.002, "Newsprint specks are rare")
+  const one = bookLayout({ ...printPublications.offscreen, plies: 1 }, paperStocks.inkjetMatte, paperStocks.inkjetMatte).inner
+  const folded = bookLayout(printPublications.offscreen, paperStocks.inkjetMatte, paperStocks.inkjetMatte).inner
+  assert(printPublications.offscreen.plies === 2 && folded.bendLength > one.bendLength * 1.2 && folded.bendLength < one.bendLength * 1.35 && Math.abs(folded.thickness / one.thickness - 2) < 1e-9, "A French-folded leaf is two plies thick and bends between loose and bonded plies")
+}
+{
+  // Every fibre tile tiles, and the kozo sheet keeps the average density of
+  // the pulp sheet (its strands are centred, so the look-through averages 1).
+  const alphaMean = (bytes) => { let sum = 0; for (let i = 3; i < bytes.length; i += 4) sum += bytes[i]; return sum / (bytes.length / 4) / 255 }
+  const kozo = makeKozoFibre(128)
+  assert(Math.abs(alphaMean(kozo) - 0.5) < 0.02, "Kozo density centred on 0.5")
+  for (const bytes of [makePaperFibre(64), kozo]) assert(bytes.every((value) => Number.isFinite(value)) && bytes.some((value, i) => i % 4 === 3 && value !== bytes[3]), "Fibre tile is finite and varies")
+}
+console.log("PASS native-pixel framebuffer within budget (no fractional resample), overscan fitted to the budget, bounded artwork textures, deterministic fibre (pulp, kozo and groundwood), newsprint pits and specks in range, French-folded leaves")
 
 {
   const book = printPublications.pitchfork, A = book.aspect, m = paperMechanics(paperStocks.coated)

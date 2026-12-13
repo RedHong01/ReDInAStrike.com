@@ -38,6 +38,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   const { pages } = publication
   const aspect = clamp(Number(publication.aspect) || 1.294, 0.4, 3)
   const book = { ...publication, aspect }
+  // A French-folded publication (plies 2): see bookLayout.
+  const plies = Math.max(1, Math.round(publication.plies || 1))
   const stockId = Object.hasOwn(paperStocks, publication.stock) ? publication.stock : "uncoated"
   const stockSettings = (id) => Object.fromEntries(stockKeys.map((key) => [key, paperStocks[id][key]]))
   const defaults = { stock: stockId, ...stockSettings(stockId), light: -0.52, lightElevation: 55, softness: 0.6, exposure: 1, tilt: 0, background: "stone", quality: "auto" }
@@ -76,13 +78,24 @@ export function mountPrintMockup(host, publication, options = {}) {
   const bleedClip = bleed?.style.overflowX
   if (bleed) { bleed.style.overflowX = "clip"; root.style.overflowX = "visible" }
   let overscan = { left: 0, right: 0, top: 0, bottom: 0 }, canvasSize = { width: 0, height: 0 }, layoutRatio = 0
-  const rise = { layer: null, canvas: null, context: null, shown: false, left: 0, top: 0, key: "", rows: 0, fade: 0 }
+  // options.lift (embedded): the magazine is drawn above the page's sticky
+  // chrome at all times, not only while a page turns (see liftCanvas).
+  // lift.container, if given, is the drawer the mockup sits in: its
+  // data-drawer-state ("open" while it opens, "settled", "closing") decides
+  // when the canvas may leave it.
+  const liftContainer = embed && options.lift && options.lift.container instanceof Element ? options.lift.container : null
+  const liftEnabled = embed && Boolean(options.lift)
+  const lift = { layer: null, active: false, left: 0, top: 0, frame: 0, inset: 0, wipe: null }
+  let canvasOffset = { left: 0, top: 0 }
   const fallback = root.querySelector(".pm-fallback"), error = root.querySelector(".pm-error")
   const counter = root.querySelector(".pm-counter"), original = root.querySelector("[data-original]")
   const on = (target, name, callback, options = {}) => target.addEventListener(name, callback, { ...options, signal: events.signal })
 
   /* ---------------- state helpers ---------------- */
   const stock = () => paperStocks[settings.stock]
+  // A French-folded leaf is printed outside only, two plies thick: next to
+  // nothing shows through from its reverse, and little light passes.
+  const frameSettings = () => (plies > 1 ? { ...settings, showThrough: settings.showThrough * 0.06 } : settings)
   const currentPage = () => (view === "sheet" ? sheet : Math.min(spread * 2, pages.length - 1))
   const bounds = () => (view === "sheet" ? [sheet, pages.length - 1] : [spread, layout.maxSpread])
   const withReverse = (stack) => {
@@ -174,87 +187,100 @@ export function mountPrintMockup(host, publication, options = {}) {
     const height = Math.round((stage.height + fit.top + fit.bottom) * fit.scale) / fit.scale
     overscan = { left: fit.left / stage.width, right: (width - stage.width - fit.left) / stage.width, top: fit.top / stage.height, bottom: (height - stage.height - fit.top) / stage.height }
     canvasSize = { width, height }
-    Object.assign(canvas.style, { left: `${-fit.left}px`, top: `${-fit.top}px`, width: `${width}px`, height: `${height}px` })
+    canvasOffset = { left: fit.left, top: fit.top }
+    Object.assign(canvas.style, { left: lift.active ? "0px" : `${-fit.left}px`, top: lift.active ? "0px" : `${-fit.top}px`, width: `${width}px`, height: `${height}px` })
+    placeLift()
     renderer?.setSize(width, height)
   }
-  /* ---------------- rising above the page chrome ---------------- */
-  // While a page turns, the magazine comes out over the page's own sticky
-  // chrome (the site header, the drawer's title bar): the turning page and
-  // both pages under it, which gives the object its presence on the page.
-  // The WebGL canvas stays where it is and draws the frame as always. The rows
-  // that chrome covers are copied into a 2D canvas in a layer at the top of
-  // the document (z-index --pm-lift-z, under the custom cursor), placed on the
-  // canvas in document coordinates so it scrolls with the page:
-  // - the part of the leaf risen above the book, drawn once more on its own,
-  //   always (it is above the chrome as soon as it lifts);
-  // - beneath it, the whole frame, faded in as the page lifts off (the first
-  //   0.1–0.5 rad of the turn) and out as it lands (the last 0.5–0.1 rad), so
-  //   the book comes out with the motion, never in a jump.
-  // At the start and the end of a turn the overlay is empty, so it appears
-  // and goes without a visible change; a hover lift stays under the chrome.
-  // Embedded mode only: the studio is a modal dialog, already above the page.
-  function riseFrame() {
-    if (!(embed && turn && view === "book")) { hideRise(); return null }
+  /* ---------------- above the page chrome ---------------- */
+  // The magazine is an object on the page, so it is drawn over the page's own
+  // sticky chrome (the site header, the drawer's title bar) all the time, at
+  // rest as well as while a page turns. A layer can only rise above that
+  // chrome from the top of the document: the WebGL canvas itself moves into
+  // body > .pm-lift (z-index --pm-lift-z, just above the site header and under
+  // the lightbox, page-transition overlays and cursor). The layer is placed
+  // in document coordinates, so it scrolls with the page on the compositor;
+  // placeLift() only corrects layout shifts. The frame and its pixels do not
+  // change when the canvas moves, only what may cover it.
+  // In a drawer it lifts once the drawer has settled, and returns before the
+  // drawer closes, so the drawer opens and closes over it as it always did.
+  // Whatever the chrome hid at that moment is never switched in one frame: it
+  // rises out from under the chrome's edge (LIFT_RISE_MS), or sinks back under
+  // it before the canvas returns (LIFT_SINK_MS), while the closing drawer's
+  // edge cuts the canvas as it cuts its own content.
+  const LIFT_RISE_MS = 360, LIFT_SINK_MS = 260
+  function liftWanted() {
+    // Only a complete frame leaves the stage: until the pages are ready the
+    // canvas is hidden there behind the flat fallback.
+    if (!liftEnabled || destroyed || !renderer || root.dataset.renderer !== "webgl" || root.dataset.ready !== "true") return false
+    return !liftContainer || liftContainer.dataset.drawerState === "settled"
+  }
+  function updateLift() {
+    const want = liftWanted()
+    if (want && !lift.active) liftCanvas()
+    else if (want && lift.wipe?.sink) wipeTo(false, LIFT_RISE_MS)
+    else if (!want && lift.active && !lift.wipe?.sink) {
+      if (!liftEnabled || destroyed || !renderer) dropCanvas()
+      else wipeTo(true, LIFT_SINK_MS)
+    }
+  }
+  function liftCanvas() {
+    if (!lift.layer) {
+      lift.layer = document.createElement("div")
+      lift.layer.className = "pm-lift"
+      lift.layer.setAttribute("aria-hidden", "true")
+    }
+    // Measured in the stage: what the chrome covers now stays covered on the
+    // first lifted frame, then rises.
+    const bars = findChrome(), covered = coveredBy(bars)
+    Object.assign(lift.layer.style, { left: "0px", top: "0px" }); lift.left = lift.top = 0
+    document.body.append(lift.layer)
+    lift.layer.append(canvas)
+    lift.active = true
+    lift.inset = covered
+    root.dataset.lifted = "true"
+    Object.assign(canvas.style, { left: "0px", top: "0px" })
+    placeLift()
+    clipLift()
+    render()
+    if (covered > 0.5) {
+      // A rise starts from the live chrome edge (from: null), not a number.
+      lift.wipe = { from: null, bars, start: performance.now(), duration: LIFT_RISE_MS, sink: false }
+      if (!lift.frame) lift.frame = requestAnimationFrame(stepLift)
+    }
+  }
+  function dropCanvas() {
+    lift.active = false
+    lift.wipe = null
+    lift.inset = 0
+    if (lift.frame) { cancelAnimationFrame(lift.frame); lift.frame = 0 }
+    canvas.style.clipPath = ""
+    Object.assign(canvas.style, { left: `${-canvasOffset.left}px`, top: `${-canvasOffset.top}px` })
+    stageEl.insertBefore(canvas, stageEl.firstChild)
+    lift.layer?.remove()
+    delete root.dataset.lifted
+    if (renderer && !destroyed) render()
+  }
+  // Put the lifted canvas exactly where it sits in the stage. The layer's
+  // containing block may not start at the document origin, so move it by the
+  // measured difference.
+  function placeLift() {
+    if (!lift.active) return
+    const s = stageEl.getBoundingClientRect(), c = lift.layer.getBoundingClientRect()
+    const dx = s.left - canvasOffset.left - c.left, dy = s.top - canvasOffset.top - c.top
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return
+    lift.left += dx; lift.top += dy
+    lift.layer.style.left = `${lift.left}px`; lift.layer.style.top = `${lift.top}px`
+  }
+  // The fixed or sticky page chrome over the canvas, found by hit-testing
+  // down the middle of the stage, so it needs no knowledge of the site's
+  // markup. The canvas never takes pointer events, so it is never the hit.
+  function findChrome() {
+    if (!(stage.width > 0)) return []
     const s = stageEl.getBoundingClientRect()
-    // A transformed stage (a drawer opening or closing) does not rise.
-    if (!(stage.width > 0) || Math.abs(s.width - stage.width) > 0.5 || Math.abs(s.height - stage.height) > 0.5) { hideRise(); return null }
-    const key = [s.left, s.top, innerWidth, innerHeight, overscan.top, canvasSize.width, canvasSize.height].join("|")
-    if (key !== rise.key) { rise.key = key; rise.rows = coveredRows(s) }
-    if (!(rise.rows >= 1)) { hideRise(); return null }
-    if (!rise.layer) {
-      rise.layer = document.createElement("div"); rise.layer.className = "pm-lift"; rise.layer.setAttribute("aria-hidden", "true")
-      rise.canvas = document.createElement("canvas"); rise.canvas.className = "pm-rise"; rise.canvas.width = rise.canvas.height = 0
-      rise.context = rise.canvas.getContext("2d")
-      rise.layer.append(rise.canvas)
-    }
-    if (!rise.context) return null
-    if (!rise.shown) {
-      Object.assign(rise.layer.style, { left: "0px", top: "0px" }); rise.left = rise.top = 0
-      document.body.append(rise.layer); rise.shown = true; root.dataset.risen = "true"
-    }
-    // On the canvas's top-left; the layer's containing block may not start at
-    // the document origin, so measure it.
-    const l = rise.layer.getBoundingClientRect()
-    const left = s.left - overscan.left * stage.width - (l.left - rise.left), top = s.top - overscan.top * stage.height - (l.top - rise.top)
-    if (Math.abs(left - rise.left) > 0.01 || Math.abs(top - rise.top) > 0.01) {
-      rise.left = left; rise.top = top
-      Object.assign(rise.layer.style, { left: `${left}px`, top: `${top}px` })
-    }
-    rise.fade = smoothstep(0.1, 0.5, Math.min(turn.theta, PI - turn.theta))
-    return { rows: rise.rows, copy: copyRise, under: rise.fade > 0.002 ? underRise : null }
-  }
-  function underRise(source, rows) {
-    const c = rise.canvas
-    if (!c.width || c.height !== rows) return
-    rise.context.save()
-    rise.context.globalCompositeOperation = "destination-over"
-    rise.context.globalAlpha = rise.fade
-    rise.context.drawImage(source, 0, 0, source.width, rows, 0, 0, source.width, rows)
-    rise.context.restore()
-  }
-  function copyRise(source, rows) {
-    const c = rise.canvas, scale = source ? source.height / canvasSize.height : 1
-    if (!source || !rows) { if (c.width) c.width = c.height = 0; return }
-    if (c.width !== source.width || c.height !== rows) { c.width = source.width; c.height = rows } else rise.context.clearRect(0, 0, c.width, c.height)
-    rise.context.drawImage(source, 0, 0, source.width, rows, 0, 0, source.width, rows)
-    Object.assign(c.style, { width: `${canvasSize.width}px`, height: `${rows / scale}px` })
-  }
-  function hideRise() {
-    if (!rise.shown) return
-    rise.layer.remove()
-    rise.canvas.width = rise.canvas.height = 0
-    rise.shown = false
-    delete root.dataset.risen
-  }
-  // How many CSS px at the top of the canvas are under fixed or sticky page
-  // chrome. Found by hit-testing down the middle of the stage, so it needs no
-  // knowledge of the site's markup. Two px more cover a hairline under the
-  // chrome that hit-testing cannot see (the drawer's difference-blended rule
-  // has pointer-events: none).
-  function coveredRows(s) {
-    const canvasTop = s.top - overscan.top * stage.height
+    const canvasTop = s.top - canvasOffset.top
     const x = clamp(s.left + s.width / 2, 0, innerWidth - 1)
-    const chromeOf = new Map()
+    const chromeOf = new Map(), bars = new Set()
     const chrome = (el) => {
       if (!el || root.contains(el) || el.contains(root)) return null
       if (!chromeOf.has(el)) {
@@ -271,10 +297,55 @@ export function mountPrintMockup(host, publication, options = {}) {
     for (let y = Math.max(0, canvasTop) + 0.5; y < Math.min(innerHeight, s.top + s.height * 0.6); y += 6) {
       const bar = chrome(document.elementFromPoint(x, y))
       if (!bar) continue
+      bars.add(bar)
       bottom = Math.max(bottom, bar.getBoundingClientRect().bottom)
       y = Math.max(y, bottom - 6.5)
     }
-    return bottom > -Infinity ? Math.max(0, bottom + 2 - canvasTop) : 0
+    return [...bars]
+  }
+  // How far down from the canvas's top edge that chrome covers it (CSS px),
+  // read live: the page may scroll while the book rises or sinks.
+  function coveredBy(bars) {
+    if (!bars.length) return 0
+    const canvasTop = stageEl.getBoundingClientRect().top - canvasOffset.top
+    let bottom = -Infinity
+    for (const bar of bars) if (bar.isConnected) bottom = Math.max(bottom, bar.getBoundingClientRect().bottom)
+    return bottom > -Infinity ? Math.max(0, bottom - canvasTop) : 0
+  }
+  // Animate the hidden band at the canvas's top edge: a rise from what the
+  // chrome covers to nothing, a sink from where it is to what the chrome
+  // covers, after which the canvas returns to the stage. The chrome's end is
+  // measured every frame, so a page that scrolls meanwhile cannot leave a
+  // step at the hand-over.
+  function wipeTo(sink, duration) {
+    lift.wipe = { from: lift.inset, bars: findChrome(), start: performance.now(), duration, sink }
+    if (!lift.frame) lift.frame = requestAnimationFrame(stepLift)
+  }
+  function stepLift(time) {
+    lift.frame = 0
+    if (!lift.active || destroyed) return
+    placeLift()
+    const w = lift.wipe
+    if (w) {
+      const t = clamp((time - w.start) / w.duration), k = smoothstep(0, 1, t), covered = coveredBy(w.bars)
+      lift.inset = w.sink ? w.from + (covered - w.from) * k : (w.from === null ? covered : w.from) * (1 - k)
+      if (t >= 1) {
+        lift.wipe = null
+        if (w.sink) { dropCanvas(); return }
+      }
+    }
+    clipLift()
+    if (lift.wipe || liftContainer?.dataset.drawerState === "closing") lift.frame = requestAnimationFrame(stepLift)
+  }
+  // The band still under the chrome at the top, and while the drawer closes,
+  // everything below its retreating bottom edge.
+  function clipLift() {
+    let bottom = 0
+    if (liftContainer?.dataset.drawerState === "closing") {
+      bottom = Math.max(0, canvas.getBoundingClientRect().bottom - liftContainer.getBoundingClientRect().bottom)
+    }
+    const top = lift.inset > 0.01 ? lift.inset : 0
+    canvas.style.clipPath = top > 0 || bottom > 0.01 ? `inset(${top.toFixed(2)}px 0px ${bottom.toFixed(2)}px 0px)` : ""
   }
   function createRenderer() {
     try {
@@ -284,6 +355,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       root.dataset.renderer = "webgl"
       error.hidden = true
       showFallback()
+      updateLift()
     } catch {
       renderer = null
       root.dataset.renderer = "flat"
@@ -293,7 +365,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
   }
   function mechanicsReadout() {
-    const m = paperMechanics({ caliper: settings.caliper, gsm: settings.gsm, modulus: stock().modulus, curl: settings.curl, pageWidthMm: publication.pageWidthMm || 215.9 })
+    const m = paperMechanics({ caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: stock().modulus / plies, curl: settings.curl, pageWidthMm: publication.pageWidthMm || 215.9 })
     const feel = m.softness > 0.58 ? "drapes from the hand" : m.softness > 0.42 ? "peels, then swings" : m.softness > 0.3 ? "swings with a soft bow" : "swings as a plate"
     return `Bending length ${Math.round(m.bendLengthMm)} mm · ${feel}`
   }
@@ -445,10 +517,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     const light = lighting()
     const ready = renderer.render({
       camera: cameraFor(), aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner,
-      settings, stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
-      rise: riseFrame(),
+      settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
     })
-    if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true }
+    placeLift()
+    if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true; updateLift() }
     root.dataset.frames = String(++renderCount)
   }
 
@@ -608,10 +680,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
   on(canvas, "webglcontextlost", (event) => {
     event.preventDefault()
-    hideRise()
     renderer?.destroy()
     renderer = null
     root.dataset.renderer = "flat"
+    if (lift.active) dropCanvas()
     turn = null
     pointer = null
     announce()
@@ -636,6 +708,17 @@ export function mountPrintMockup(host, publication, options = {}) {
   })
   resize.observe(stageEl)
   if (bleed) resize.observe(bleed)
+  // Lifted: follow the drawer's state, and keep the canvas on its stage when
+  // the layout around it shifts (a header that changes height on scroll, late
+  // images above). Scrolling itself moves the layer with the page.
+  const liftWatch = liftContainer ? new MutationObserver(() => updateLift()) : null
+  liftWatch?.observe(liftContainer, { attributes: true, attributeFilter: ["data-drawer-state"] })
+  const shift = liftEnabled ? new ResizeObserver(() => placeLift()) : null
+  shift?.observe(document.body)
+  if (liftEnabled) {
+    on(window, "scroll", () => { placeLift(); requestAnimationFrame(placeLift) }, { passive: true })
+    on(window, "resize", () => placeLift())
+  }
   const intersection = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     if (!visible) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
@@ -697,6 +780,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       // World point [x, y, z] (page widths) to stage-relative px.
       project: (point) => projectToStage(cameraFor(), point, stage.width, stage.height),
       canvas: () => ({ ...canvasSize, overscan: { ...overscan } }),
+      lifted: () => lift.active,
     },
     destroy() {
       if (destroyed) return
@@ -710,7 +794,11 @@ export function mountPrintMockup(host, publication, options = {}) {
       turn = null
       pointer = null
       if (bleed) bleed.style.overflowX = bleedClip
-      hideRise()
+      liftWatch?.disconnect()
+      shift?.disconnect()
+      if (lift.frame) cancelAnimationFrame(lift.frame)
+      lift.active = false
+      lift.layer?.remove()
       if (host.printMockup === api) { delete host.printMockup; host.replaceChildren() }
     },
   }

@@ -1,10 +1,152 @@
 # Handoff: print mockup engine (Pitchfork, Untitled Sans)
 
-> Last checked: 12 December 2026, about 04:05 PST, by Claude in the main session, after reviewing, auditing and building the third pass (below).
+> Last checked: 12 December 2026, about 21:30 PST, by Claude in the "Mockup shadow" side session, after making rough newsprint the stock of Enlargements and French-folded matte inkjet the stock of OFF SCREEN (below). Before that, the main session made colour laser on bond the stock of Pitchfork and Untitled Sans. `docs/` is not rebuilt.
 > Next agent: read **Status** and **How to continue** first. Update this file whenever you hand off.
 > The full research, the Paper Mono teardown and the physics are in `reference/print-mockup-research.md`.
 
 ## Status
+
+### Rough newsprint and inkjet matte, the stocks of Enlargements and OFF SCREEN (12 Dec, about 20:50–21:30 PST)
+
+Red, with a screenshot of Jerry's Artarama's listing for **Strathmore 300 Series Newsprint Pad, Rough, 18 × 24 in, 50 sheets** (item 47724): 「另外几个对话正在研究不同纸张类型的质感和纹理，我需要你也研究both 图1中这个材质的 news print 纸张的质感，把它用在我type 3 的第一个项目里 / 然后第二个是regular ink jet matt paper」. Type 3's first project is Enlargements and its second is OFF SCREEN, in `type3Projects` order. Done by Claude in the "Mockup shadow" side session.
+
+What the sources give:
+- **Strathmore 300 Newsprint, Rough** (Jerry's, Blick and Utrecht listings):
+  - 32 lb (52 g/m²), rough surface, natural tone;
+  - for charcoal, graphite, coloured pencil and sketching stick: an economical paper for practice and preliminary drawing.
+  - Newsprint is groundwood, so it is acidic and yellows. On a rough grade, dry media catch only the high points of the fibre.
+- **Newsprint mill sheets, 45 gsm:**
+  - ISO brightness 57–58 % (improved grades 65–68 %);
+  - opacity 92–94 %;
+  - PPS roughness 2.5–4.5 µm, calendered;
+  - density 600–830 kg/m³.
+  - Strathmore's rough grade is left uncalendered, so it is rougher and bulkier.
+- **A macro photograph of plain newsprint:** a warm light grey, a dense crinkle of short fibre bundles and occasional dark specks.
+- **Epson Presentation Paper Matte**, the regular matte inkjet sheet (Epson spec pages):
+  - 27 lb / 102 g/m², 4.9 mil (124 µm);
+  - ISO brightness 90, opacity 90 %;
+  - "bright white coated paper" with a smooth matte finish.
+  - Its heavier sibling, Premium Presentation Matte, is 165 g/m², 9 mil, brightness 97 and opacity 94 %.
+- **Matte inkjet coatings** are microporous silica (particles of 1–10 µm). SEM images of coated and uncoated sheets show the coating hiding the fibre.
+- **How OFF SCREEN was printed** (`type3-HANDOFF.md`): each leaf is one 11 × 11 in sheet, printed on one side and French-folded at the fore-edge.
+- **Not on record:**
+  - the weight of matte paper Red used (the regular 102 g/m² is assumed);
+  - Strathmore's caliper, brightness and opacity.
+
+What changed:
+- **`print-mockup-data.js`:**
+  - **`newsprintRough`, "Newsprint rough 52 gsm":**
+    - tint 0.898/0.875/0.824 (about L* 88, b* +7); grain 0.8; roughness 0.93; ink gloss 0.02; show-through 0.07;
+    - caliper 86 µm, 52 gsm, modulus 2.8 GPa, curl 0.55: bending length 63 mm, the same as newsprint;
+    - ink black 0.07; ink saturation 0.78;
+    - `fibre: "groundwood"`, `formation: 0.35`;
+    - three new optional fields: `flecks: 0.7`, `pits: 0.15`, `spread: 0.5`.
+  - **`inkjetMatte`, "Inkjet matte 102 gsm":**
+    - tint 0.96/0.964/0.985 (bright, faintly cool); grain 0.1; roughness 0.84; ink gloss 0.03; show-through 0.05;
+    - caliper 124 µm, 102 gsm, modulus 4.6 GPa: bending length 90 mm;
+    - ink black 0.024 (Dmax about 1.6); ink saturation 0.97; the pulp fibre.
+  - **Publications:** Enlargements uses `newsprintRough`. OFF SCREEN uses `inkjetMatte` with `plies: 2`.
+  - The generic `newsprint` stock is unchanged, because the fixture uses it.
+- **`print-paper-renderer.js`:**
+  - New fibre recipe `groundwood` (`makeGroundwoodFibre`): 512 px, 2.1 tiles per page width, so 5 texels per mm. Its layers are formation and tooth noise, short curving fibre fragments, sparse shives (raised and slightly darker) and specks.
+  - It also returns a marks tile: R is speck darkness, G the deepest 1.2–5 % of the tooth. The marks are bound to unit 4 (`uMarks`), because unit 3 holds the shadow mask.
+  - `fibreTexture` uploads `{ fibre, marks }` recipes.
+  - `fibreTexture` now activates unit 2 (the fibre's own unit) before it creates a texture. **Before:** the first frame that used a new fibre drew one paper surface with the fibre texture standing in for the shadow mask on unit 3.
+- **`print-paper-shaders.js`:** new `uFlecks`, `uPits`, `uSpread` and `uMarks`. All three effects are exactly 0 on the other stocks.
+  - **Pits:** a solid shows bare paper in the deepest pits (`reach`), and ink and film coverage drop there.
+  - **Flecks:** darken the sheet, brown-grey, wherever nothing covers it.
+  - **Spread:** dot gain: tints print darker, +6 % at a 50 % tint for spread 0.5.
+- **`print-paper-model.js` and `print-mockup.js`:** `publication.plies`, for a French fold.
+  - A leaf is plies × the caliper thick and plies × the weight.
+  - Its plies are locked together only at the fold and the binding. So its stiffness is taken as plies² × one ply (modulus ÷ plies), between loose plies (×2) and one bonded sheet (×8).
+  - Show-through and back light are ×0.06, because the reverse print is on the other ply.
+  - OFF SCREEN's leaves bend at 113 mm, against 90 mm for a single sheet.
+- **`audit-print-physics.mjs`:**
+  - groundwood is deterministic;
+  - its pits cover 1–6 % and its specks are rare;
+  - a French-folded leaf is two plies thick and bends between loose and bonded.
+
+What it looks like, in the real drawers at 1440 × 900 (2× and 1×) and 390 × 844 at 3×:
+- **Enlargements:**
+  - a warm grey sheet;
+  - type a soft greyish black, a little heavier (dot gain); at 1× it is as sharp as on the old stock;
+  - the fibre crinkle shows at the default light and strongly under a low raking light;
+  - dark photographs carry a faint grain where ink skipped the deepest pits.
+- **OFF SCREEN:**
+  - flat, smooth and bright;
+  - the red flood deeper and cleaner than on uncoated;
+  - no tooth, even under a raking light;
+  - nothing shows through on a turning leaf;
+  - the leaves swing stiffly, as a folded sheet does.
+
+Tuned on the way:
+- The first pits (45 %, over the lowest 9 %) read as white snow in dark photographs. They are now 15 %, over the lowest 1.2–5 %.
+- A mip-level bias for ink spread blurred type at 1×, so I dropped it. Real ink spread is about 0.1 mm, under a texel.
+
+Verified:
+- **All four audits pass:**
+  - `audit-print-physics`, now with the new stocks and plies;
+  - `audit-print-render-budget`;
+  - `audit-print-assets`;
+  - `audit-print-mockup` (40 checks, WebGL unavailable, reduced motion, focus, chrome).
+- Both drawers load on WebGL with no console errors.
+- **Cost:** the groundwood tile takes about 70 ms in Chromium (kozo 63 ms), once, on the first render of a book that uses it.
+
+Open:
+- **Fibre scale.** It is set per page width, not per millimetre. On the 139.7 mm pages of OFF SCREEN and Hohhot, a tile's texels are 1.55× finer than on a 216 mm page. That doesn't matter for the coated sheet, but it shrinks the washi's kozo strands if Hohhot ever uses it.
+- **Enlargements covers.** The real covers are a vellum sheet over the solid sheet; in the mockup they are newsprint too.
+
+### Colour laser bond, now the stock of Pitchfork and Untitled Sans (12 Dec, about 20:55–21:00 PST)
+
+Red: the washi is fine as its own stock, but Untitled Sans was not printed on it. Both booklets were printed on a regular colour laser on bond with a slight sheen, every black as rich black: 「我需要你给我去研究 regular color laser，并且所有打印的黑色用的都是rich black的情况下的bond 纸（稍微有一点点glossy）的那种质感，然后给他aply到untitled sans + Pitchfork magazine上」.
+
+What the sources give:
+- Dry-toner (electrophotographic) prints carry a slight relief from the toner build-up, seen as differential gloss: fused toner is glossy, plain paper matte, and the contrast is stronger on uncoated stock (RIT DP3 glossary; Xerox patents). Gloss rises with the toner laid down and the fusing.
+- Printer drivers: a CMYK-built black prints shinier than K-only black (Oki's "Glossy" black finish), and improves dark gradation (Canon). Kyocera's rich black is 100 K with 50 C.
+- The usual premium colour-laser bond: 28 lb / 105 gsm. Hammermill Premium Color Copy lists 100 brightness, 94 opacity, 4.7 mil (119 µm) caliper and "40" smoothness, with an ultra-smooth finish; HP Premium28 lists CIE whiteness 163 (optically brightened, so a cool white).
+- The weight Red actually used is not on record; 28 lb is the assumption.
+
+What changed:
+- `print-mockup-data.js`: stock `laserBond`, "Color laser bond 105 gsm": tint 0.975/0.983/1 (a cool, brightened white), grain 0.16, roughness 0.56 (the faint sheen), ink gloss 0.85, show-through 0.035 (94 opacity), caliper 119 µm, 105 gsm, modulus 5.4 GPa (bending length 90 mm, beside silk coated 89), ink black 0.01 (the deep rich black), ink saturation 1 (toner stays on top), `toner: 1`. Pitchfork and Untitled Sans now default to it; the Type 3 booklets keep their own stocks.
+- `print-paper-shaders.js`: `uToner`. On a toner stock the gloss, the fibre flattening and the Fresnel term follow the toner film (`film`): how much toner covers the paper (its darkest channel, so a yellow solid is a full layer) and how thick it piles (all channels, so a rich black is the thickest), instead of how dark the print looks. With `uToner` 0, `film` is exactly `ink`.
+- `print-mockup-fixture.mjs`: the three checks that hard-coded "coated" and "uncoated" now read each publication's own stock.
+- `audit-print-physics.mjs`: laser bond sits between washi and uncoated.
+
+What it looks like (studio renders): at the default light, a cool white with deep, saturated print and no visible tooth; where the light reaches the mirror angle (a tilted view, a curling leaf), the black type and dark photographs flash with a toner sheen while the paper stays matte. The reverse print shows faintly.
+
+### Washi sketch stock (12 Dec, about 20:30–20:55 PST)
+
+Red: 「我需要你调研这个纸，然后把它做到我们的这个engine里做一个preset」, with a screenshot of Blick's listing for **Yasutomo Japanese Sketch Paper, 48 sheets, 9 × 12 in** (item 12236-1023).
+
+What the sources give:
+- Blick item page: white, 47 lb (70 gsm), glue-bound pad, 48 sheets. Family page: strong and absorbent, made from paper mulberry (kozo) fibre, acid-free, does not shrink or tear easily; for pencil, crayon, charcoal, pen and ink, block printing.
+- Other retailers list the matching 9 × 12 Yasutomo Hosho pad as 70 gsm, unsized and bleached, one side smooth and the reverse rough; some say not acid-free. Machine-made Hosho is typically kozo blended with sulphite pulp.
+- Blick reviews of the 70 gsm pad: thin but very strong; a smooth side and a rougher side; very absorbent (sumi feathers); slightly too translucent to paste on brown card; becomes transparent when wet; a flat surface that dents under a mechanical pencil; keeps folds. A reviewer warns the 12 × 18 in, 45 gsm pad in the same listing is a different, weaker paper.
+- Blick's swatch photograph reads neutral (R, G and B within 1 level).
+- No caliper, opacity or modulus is published. Caliper assumes the bulk of a lightly pressed washi (about 1.6 cm³/g); modulus assumes an unsized sheet as dense as newsprint.
+
+What changed:
+- `print-mockup-data.js`: stock `washi`, "Washi sketch 70 gsm": tint 0.985/0.982/0.976, grain 0.42, roughness 0.86, ink gloss 0.02, show-through 0.11, caliper 115 µm, 70 gsm, modulus 2.8 GPa, curl 0.55 (bending length 76 mm, between newsprint 63 and silk coated 89), ink black 0.042, ink saturation 0.86. Three optional stock fields, all absent on the other stocks: `fibre: "kozo"`, `formation: 0.85`, `back: { grain: 1.6, roughness: 1.05 }`.
+- `print-paper-renderer.js`: fibre tiles are named recipes (`FIBRES`), uploaded on first use. `pulp` is the old tile, byte-identical (checked against HEAD). `kozo` (`makeKozoFibre`, 512 px, 2.1 tiles per page width, so the same 5 texels per mm) has larger formation clouds, the pulp share as short strokes, and long, gently curving strands, which count fully in density and at 45% in relief. Versos of a stock with `back` get the rougher side.
+- `print-paper-shaders.js`: `uFormation` scales the reverse show-through and the light through a backlit leaf by the local density, so thin places look through more. With 0 the factor is exactly 1, so the other stocks render as before.
+- `audit-print-physics.mjs`: washi drapes between newsprint and silk coated; the kozo tile is deterministic, finite and centred on 0.5 density. The pose sweep now covers five stocks.
+- No publication uses the stock by default. It is in the studio's Paper stock list (Paper & light).
+
+### Fourth pass (12 Dec, about 04:10–04:35 PST): always over the headers
+
+Red, after the third pass: 「我希望它一直都是bleed out而不是只有在翻页的时候才会bleed out，显得很怪」. At rest the book was cut flat by the drawer's title bar and only came out over it while a page turned.
+
+- **The canvas itself is lifted.** With `options.lift` (embedded), once the pages are ready the WebGL canvas moves into `body > .pm-lift`. That layer is placed on the stage in document coordinates, so it scrolls with the page on the compositor. `placeLift()` corrects layout shifts on scroll, resize and body resize. The frame and its pixels are unchanged; only what can cover it changes. This replaces the third pass's turn-only overlay (the 2D copy of the covered rows, the renderer's rising pass and `uRise`), which is removed.
+- **Level:** `--pm-lift-z` now defaults to 21: above the site header (20) and the drawer row (≤ 18), below the lightbox (1000), page-transition snow (70), preview snapshots (60/80) and the cursor.
+- **Drawer life cycle:** `lift.container`, the drawer, gates the lift through its `data-drawer-state`.
+  - It lifts only when the drawer is `settled`, so the drawer still opens and reveals the book in its stage.
+  - On `closing` it sinks back and returns to the stage, so the drawer's own clip closes over it as before.
+  - With no drawer (a direct route) it is always lifted.
+- **No switch in one frame:** what the chrome hides at that moment rises out from under its edge (360 ms) when lifting, and sinks back under it (260 ms) before returning. The edge is read live from the chrome found by hit-testing, so a page that scrolls during the close leaves no step. While the drawer closes, its bottom edge also cuts the lifted canvas.
+- **Checked:**
+  - In the real drawer at 1440 and 390: the canvas is placed to within 0.01 px of its stage position. The book covers the title bar at rest and the nav while turning. Escape closes cleanly with the page scrolling.
+  - `audit-print-mockup` "chrome" now checks lifting at rest and while turning, and that lift, sink, rise and destroy change no pixel that nothing covers.
+  - All four print audits pass; `docs/` is rebuilt. Not committed.
 
 ### Third pass (12 Dec, about 02:50–03:55 PST): shadow extent, seamless hand-over, focus line, out over the headers
 
@@ -33,7 +175,7 @@ What Red asked, and what changed:
 
    **After: identical geometry hands over with 0 levels in every region** (cover open and close, inner turns, last leaf, both ways). In live turns the floor and the area below the book change by 0 at the finish; page interiors change no more than one frame of the settling motion.
 3. **Blue line under the mockup after dragging.** It was the stage's focus ring (`:focus-visible`, 2 px `#1746d1`). The press now focuses with `focusVisible: false`, plus a `data-pointer-focus` fallback. The keyboard ring stays, inside the stage.
-4. **Out over the headers while turning** (Red, mid-session): 「翻页时也能够压在内页header和header的上面」, then 「左右页应该都出画」.
+4. **Out over the headers while turning** (Red, mid-session): 「翻页时也能够压在内页header和header的上面」, then 「左右页应该都出画」. *Superseded by the fourth pass: the canvas itself is now lifted, at rest as well. The mechanism below was removed.*
    - The WebGL canvas stays put. During a turn, the rows that sticky or fixed chrome covers (found by hit-testing, plus 2 px for the drawer's invert rule) are copied into a 2D canvas in `body > .pm-lift` (z-index `var(--pm-lift-z, 1000)`, under the custom cursor).
    - The copy holds the leaf's part above the book, plus, beneath it, the whole frame faded in over θ 0.1–0.5 rad and out over the last 0.5–0.1 rad of the landing.
    - The overlay is empty at both ends of a turn, so it comes and goes with 0 levels of change (checked in the real drawer at 1440 and 390 px, including with the book scrolled behind the transparent site nav).
@@ -64,12 +206,16 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 | about 01:20–02:10 | Claude | Took Paper Mono apart. Diagnosed version 1's shimmer: shadow-map acne, a resampled canvas, coplanar faces, a sliding camera, foreshortening. Rewrote the model, renderer, shaders and controller, rewrote the audits and ran all of them, and ran the build. |
 | about 02:50–03:55 | Claude, "Mockup shadow" session | Third pass (above): full-width canvas and shadow, seamless hand-over at both ends of a turn, no focus line after a drag, the book out over the headers while turning. |
 | about 03:55–04:05 | Claude, main session | Reviewed the third pass, ran the four print audits (all pass), built `docs/` and checked it at 1440 and 390 px. Asked the recording session to re-record the HD clips on the final engine; its earlier takes predate the 03:45–03:51 edits. |
+| about 04:10–04:35 | Claude, main session | Fourth pass (above): the canvas itself lifted over the headers at all times, gated by the drawer's state, with rise and sink wipes at the chrome's edge; the turn-only copy overlay removed; audits updated and passing; `docs/` rebuilt. |
+| about 20:30–20:55 | Claude, main session | Researched Yasutomo's Japanese Sketch Paper and added it as the `washi` stock with a kozo fibre tile, look-through formation and a rougher back (above). Physics, render-budget and mockup audits pass. `docs/` not rebuilt: another session is adding the Type 3 booklets to the same data file. |
+| about 20:55–21:00 | Claude, main session | Researched colour laser toner on bond with rich black; added the `laserBond` stock with toner-film gloss and made it the stock of Pitchfork and Untitled Sans (above). Physics, render-budget, assets and mockup audits pass; both drawers on the dev site render it without errors. `docs/` not rebuilt (Type 3 work in progress in the same files). |
+| about 20:50–21:30 | Claude, "Mockup shadow" side session | Researched Strathmore 300 rough newsprint and regular matte inkjet paper; added `newsprintRough` (groundwood fibre with specks, pits and dot gain) and `inkjetMatte`, and French-folded leaves (`plies`). Enlargements and OFF SCREEN use them (above). All four audits pass; both drawers render without errors. `docs/` not rebuilt and nothing committed. |
 
 ## Verified
 
 - `node scripts/audit-print-physics.mjs`: all pass. Length error is at most 0.021% over 162k poses. The leaf never dips into a stack. A corner grip lifts its own corner; an inner grip swings. Pointer pinning error is below 0.0001 page widths. Motion is the same at 30, 60, 120 and 144 Hz.
 - `node scripts/audit-print-render-budget.mjs`: passes, with 5 draws at rest, at most 8 during a turn, and every resource released.
-- `node scripts/audit-print-assets.mjs`: passes.
+- `node scripts/audit-print-assets.mjs`: passes again at 21:00 (71 JPEGs, including the Type 3 booklets); at 20:50 it briefly stopped on the OFF SCREEN booklet another session was adding.
 - `node scripts/audit-print-mockup.mjs`: headless Chromium, 34 checks at each of 1440, 390 and 320 px (including embed mode), plus forced WebGL failure and reduced motion. All pass. (Third pass: 40 checks, adding pixel-exact turn start and end, the bleed and overscan, and real-input focus and sticky-header checks.)
 - In the real drawer:
   - 1440 px: the lead is first in the body, a 1325×700 stage at the plates' 58 px edge, no border or backdrop, and the page does not scroll sideways.
@@ -96,8 +242,8 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 ## Decisions for Red
 
 - Which spread each drawer opens on. This is `printMockup.start` in `src/main.js`: Pitchfork 2 (contents), Untitled Sans 1.
-- ~~Whether a lifted page may overlap the caption and the drawer header area while it turns.~~ Red decided: yes, and the whole magazine comes out over both headers while a page turns (third pass). The room is `EMBED_OVERSCAN` in `print-mockup.js`; the layer's level is `--pm-lift-z`.
-- Default stocks: Pitchfork is "Silk coated 150 gsm" and Untitled Sans "Uncoated 120 gsm". Both are art direction, not a record of how the pieces were printed.
+- ~~Whether a lifted page may overlap the caption and the drawer header area while it turns.~~ Red decided: yes, and then that the magazine is over both headers all the time, not only while turning (fourth pass). The room is `EMBED_OVERSCAN` in `print-mockup.js`; the layer's level is `--pm-lift-z` (21).
+- Default stocks: Pitchfork and Untitled Sans are "Color laser bond 105 gsm", which is how Red printed them (colour laser, bond with a slight sheen, rich black). The bond's weight (28 lb assumed) is not on record; if Red names it, change `gsm`, `caliper` and the label. "Washi sketch 70 gsm" is a stock of its own that no booklet uses. Enlargements is "Newsprint rough 52 gsm" and OFF SCREEN "Inkjet matte 102 gsm", French-folded (Red's picks): if Red printed OFF SCREEN on a heavier matte (Premium Presentation Matte is 165 gsm, 9 mil), change `gsm`, `caliper` and the label.
 
 ## How to continue
 

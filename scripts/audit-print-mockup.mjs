@@ -94,43 +94,60 @@ try {
   assert(focusState.focused && focusState.style === "solid" && focusState.offset === "-3px", `keyboard focus shows the ring inside the stage (${JSON.stringify(focusState)})`)
   console.log("PASS focus: a drag turns the page without a focus ring; keyboard focus shows it inside the stage")
   await focus.close()
-  // While a page turns, its risen part is drawn over the page's sticky header;
-  // the overlay that carries it is empty when it appears and when it goes.
+  // Lifted (options.lift): the magazine is drawn over the page's sticky
+  // chrome at rest and while a page turns. In its drawer it leaves the stage
+  // only once the drawer has settled and returns before it closes; neither
+  // move changes a pixel that nothing covers, and what the chrome covers
+  // rises out from under its edge and sinks back under it.
   const chrome = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   await openFixture(chrome)
   const band = await chrome.evaluate(async () => {
     const header = document.createElement("header")
     header.style.cssText = "position:sticky;top:0;z-index:20;height:150px;background:#fff;border-bottom:1px solid #222"
     document.body.prepend(header)
-    const engine = window.__embed = PrintMockup.mountPrintMockup(document.getElementById("fixture"), PrintMockup.printPublications.pitchfork, { mode: "embed", start: 2, bleed: document.getElementById("lead") })
+    const drawer = document.getElementById("lead")
+    drawer.dataset.drawerState = "open"
+    const engine = window.__embed = PrintMockup.mountPrintMockup(document.getElementById("fixture"), PrintMockup.printPublications.pitchfork, { mode: "embed", start: 2, bleed: drawer, lift: { container: drawer } })
     for (let i = 0; i < 450 && !(engine.getState().ready && engine.getDiagnostics()?.pendingTextures === 0); i++) await new Promise((r) => setTimeout(r, 20))
-    const stage = document.querySelector(".pm-stage").getBoundingClientRect()
-    scrollBy(0, stage.top - 110)
     return Math.ceil(header.getBoundingClientRect().bottom)
   })
-  const pose = (state) => chrome.evaluate((state) => {
-    const engine = window.__embed, A = PrintMockup.printPublications.pitchfork.aspect
-    if (state) engine.test.pose({ direction: 1, grip: [1, A / 2], ...state }); else engine.test.clear()
-    engine.test.renderNow()
-    return { overlay: !!document.querySelector("body > .pm-lift > .pm-rise"), canvasInStage: document.querySelector(".pm-canvas").parentElement.classList.contains("pm-stage"), rows: engine.getDiagnostics().riseRows }
-  }, state)
-  const shoot = (height = band) => chrome.screenshot({ clip: { x: 0, y: 0, width: 1440, height } })
-  let at = await pose(null)
-  assert(!at.overlay && at.canvasInStage, "no overlay at rest")
-  const rest = await shoot(900)
-  at = await pose({ theta: 0, bend: 0 })
-  assert(at.overlay && at.rows > 0 && at.canvasInStage, `a turning page gets an overlay above the header (${JSON.stringify(at)})`)
-  assert.deepEqual(await shoot(900), rest, "the overlay appears at the start of a turn without a pixel changing")
-  await pose({ theta: 1.75 })
-  const risen = await shoot()
-  await pose(null)
-  assert.notDeepEqual(risen, await shoot(), "the rising page is drawn over the sticky header")
-  await pose({ theta: Math.PI, bend: 0 })
-  const landed = await shoot()
-  await pose(null)
-  await chrome.evaluate(() => { window.__embed.next(); window.__embed.test.advance(3) })
-  assert.equal(await chrome.evaluate(() => !!document.querySelector(".pm-lift")), false, "the overlay goes when the page has landed")
-  assert.deepEqual(await shoot(), landed, "the overlay goes without a pixel changing")
-  console.log("PASS chrome: a turning magazine comes out over a sticky header; its overlay comes and goes without a pixel changing")
+  const at = () => chrome.evaluate(() => ({
+    lifted: window.__embed.test.lifted(),
+    layer: !!document.querySelector("body > .pm-lift > canvas.pm-canvas"),
+    inStage: document.querySelector(".pm-canvas").parentElement.classList.contains("pm-stage"),
+    clip: document.querySelector(".pm-canvas").style.clipPath,
+  }))
+  const setState = (state) => chrome.evaluate((state) => { document.getElementById("lead").dataset.drawerState = state }, state)
+  const render = () => chrome.evaluate(() => { window.__embed.test.renderNow() })
+  const shoot = (clip) => chrome.screenshot({ clip: clip || { x: 0, y: 0, width: 1440, height: 900 } })
+  let liftState = await at()
+  assert(!liftState.lifted && liftState.inStage, `in a drawer that is still opening the canvas stays in its stage (${JSON.stringify(liftState)})`)
+  await render()
+  const inStage = await shoot()
+  await setState("settled"); await chrome.waitForTimeout(450)
+  liftState = await at()
+  assert(liftState.lifted && liftState.layer && !liftState.clip, `a settled drawer's canvas is lifted above the page chrome (${JSON.stringify(liftState)})`)
+  await render()
+  assert.deepEqual(await shoot(), inStage, "lifting changes no pixel that nothing covers")
+  // Scroll the book's top under the sticky header.
+  await chrome.evaluate((band) => { const stage = document.querySelector(".pm-stage").getBoundingClientRect(); scrollBy(0, stage.top - (band - 90)) }, band)
+  await chrome.waitForTimeout(100); await render()
+  const headerBand = { x: 0, y: 0, width: 1440, height: band }
+  const lifted = await shoot(headerBand)
+  await setState("closing"); await chrome.waitForTimeout(450)
+  liftState = await at()
+  assert(!liftState.lifted && liftState.inStage, `a closing drawer takes its canvas back once it has sunk under the chrome (${JSON.stringify(liftState)})`)
+  await render()
+  const under = await shoot(headerBand)
+  assert.notDeepEqual(lifted, under, "lifted, the book is drawn over the sticky header")
+  await setState("settled"); await chrome.waitForTimeout(450)
+  await render()
+  assert.deepEqual(await shoot(headerBand), lifted, "it rises back over the header to exactly the same pixels")
+  await chrome.evaluate(() => { const A = PrintMockup.printPublications.pitchfork.aspect; window.__embed.test.pose({ direction: 1, grip: [1, A / 2], theta: 1.75 }) })
+  assert.notDeepEqual(await shoot(headerBand), lifted, "a turning page is drawn over the header too")
+  await chrome.evaluate(() => window.__embed.test.clear())
+  await chrome.evaluate(() => window.__embed.destroy())
+  assert.equal(await chrome.evaluate(() => !!document.querySelector(".pm-lift")), false, "destroy removes the lifted layer")
+  console.log("PASS chrome: lifted over a sticky header at rest and while turning; lifts and returns with its drawer without a pixel changing that nothing covers")
   await chrome.close()
 } finally { await browser.close() }

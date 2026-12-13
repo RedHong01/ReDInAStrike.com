@@ -112,6 +112,8 @@ A flat page at rest reproduces the artwork's own values: ambient and key light a
 - **Fibre.** A deterministic, tileable fibre and formation texture, applied in page coordinates. It perturbs lighting only, never the artwork, and is weaker where there is ink.
 - **Ink on stock.** Each stock sets the deepest black ink can reach and how much colour survives absorption into it. Newsprint is visibly duller; silk coated is untouched.
 - **Show-through and transmission.** The reverse page shows faintly through thin stock. A leaf lit from behind glows with the reverse print.
+- **Rough and absorbent stocks.** A stock can name its fibre tile. The groundwood tile of rough newsprint also carries marks: specks of bark and shive that darken bare paper, and the deepest pits of the tooth, where a solid shows bare paper. Ink spreading into an absorbent sheet darkens tints (dot gain); the spread itself, about 0.1 mm, is below a texel and is not drawn.
+- **French fold.** A publication's `plies: 2` makes each leaf one sheet folded at the fore-edge and printed outside only: twice as thick and heavy, stiffer than one ply but less than a bonded sheet, with nothing showing through from the reverse.
 - **Binding.** The binding valley receives less ambient light, and highlights roll off instead of clipping.
 
 These are art-directed approximations, not a calibrated paper BRDF or an ICC soft proof. Foil and translucent film would need their own material models.

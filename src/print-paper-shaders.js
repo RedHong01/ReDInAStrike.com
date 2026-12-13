@@ -72,12 +72,12 @@ uniform sampler2D uFace, uReverse, uFiber;
 uniform vec2 uFaceCrop, uFaceFit, uReverseCrop, uReverseFit, uFiberScale;
 uniform float uFlipU, uNormalSign, uAspect;
 uniform vec3 uTint, uEye;
-uniform float uGrain, uRoughness, uInkGloss, uShowThrough, uInkBlack, uInkSaturation;
+uniform float uGrain, uRoughness, uInkGloss, uShowThrough, uInkBlack, uInkSaturation, uFormation, uToner;
 uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTransmit, uSoftness, uInset;
-// Rising pass (uRise.x = 1): only paper above the plane z = uRise.y, which
-// lies just above the book, so the turning page's risen part can be drawn
-// over the page's sticky chrome (see PaperRenderer.render).
-uniform vec2 uRise;
+// Rough and absorbent stocks: the sheet's specks (R) and pits (G), and how
+// far ink spreads into it. All 0 on other stocks.
+uniform sampler2D uMarks;
+uniform float uFlecks, uPits, uSpread;
 ${shadowMask}
 ${color}
 // Distance to an edge in pixels, from how fast the coordinate changes on screen.
@@ -103,33 +103,53 @@ void main() {
   // whose top leaf still lies over it, so the two edges never add up.
   float coverage = clamp(pixelsTo(1.0 - vUV.x, vUV.x) - uInset, 0.0, 1.0)
                  * clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y) - uInset, 0.0, 1.0);
-  float risen = clamp((vWorld.z - uRise.y) / max(fwidth(vWorld.z), 1e-6) + 0.5, 0.0, 1.0);
-  coverage *= mix(1.0, risen, uRise.x);
   vec3 n = normalize(vNormal) * uNormalSign;
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
   vec3 art = artwork(uFace, uv, uFaceCrop, uFaceFit).rgb;
+  // Ink sinking into an absorbent sheet spreads, so tints print darker (dot
+  // gain). The spread itself, about a tenth of a millimetre, is under a texel.
+  art = 1.0 - min(vec3(1.0), (1.0 - art) * (1.0 + uSpread * 0.5 * art));
   // Ink coverage from the printed value: unprinted paper is 0.
   float ink = clamp((1.0 - luma(art)) * 1.04, 0.0, 1.0);
+  // Fused toner lies on the sheet as a film, and what makes it gloss is how
+  // much toner is down, not how dark the print looks: a solid of any toner (a
+  // yellow too) covers the paper, and a rich black, four toners deep, is the
+  // thickest film. With uToner 0 (ink in the paper) film is exactly ink.
+  float cover = clamp((1.0 - min(min(art.r, art.g), art.b)) * 1.1, 0.0, 1.0);
+  float pile = clamp((3.0 - art.r - art.g - art.b) / 3.0, 0.0, 1.0);
+  float film = mix(ink, cover * (0.7 + 0.3 * pile), uToner);
+  // Paper fibre: mipmapped unit normals in RGB, formation in A. The averaged
+  // normal shortens where fibres are too fine to resolve; that lost length is
+  // returned as roughness (Toksvig), so grain never sparkles at a distance.
+  vec4 fibre = texture(uFiber, vec2(vUV.x, vUV.y * uAspect) * uFiberScale);
+  // Look-through: thin places in a cloudy formation pass more light and more
+  // of the reverse print, dense flocs and strands less. Exactly 1 on stocks
+  // with an even formation (uFormation 0).
+  float cloud = 1.0 + uFormation * (0.5 - fibre.a) * 1.6;
   vec3 printed = toLinear(art);
   printed = mix(vec3(luma(printed)), printed, uInkSaturation);
   printed = uInkBlack + (1.0 - uInkBlack) * printed;
+  // The deepest pits of a rough sheet lie out of the ink's reach (uMarks G):
+  // there a solid shows bare paper. Its specks (uMarks R) darken the sheet
+  // wherever nothing covers them (below).
+  vec4 marks = texture(uMarks, vec2(vUV.x, vUV.y * uAspect) * uFiberScale);
+  float reach = 1.0 - uPits * marks.g;
+  printed = mix(vec3(1.0), printed, reach);
+  ink *= reach; film *= reach;
   float reverseInk = 0.0;
   if (uShowThrough > 0.0005 || uTransmit > 0.0005) {
     vec3 reverse = toLinear(artwork(uReverse, vec2(1.0 - uv.x, uv.y), uReverseCrop, uReverseFit).rgb);
     reverseInk = 1.0 - luma(reverse);
   }
-  printed *= 1.0 - uShowThrough * reverseInk * (1.0 - 0.7 * ink);
+  printed *= 1.0 - uShowThrough * cloud * reverseInk * (1.0 - 0.7 * ink);
   vec3 albedo = printed * uTint;
+  albedo *= 1.0 - uFlecks * marks.r * (1.0 - ink) * vec3(0.8, 0.84, 0.92);
 
-  // Paper fibre: mipmapped unit normals in RGB, formation in A. The averaged
-  // normal shortens where fibres are too fine to resolve; that lost length is
-  // returned as roughness (Toksvig), so grain never sparkles at a distance.
-  vec4 fibre = texture(uFiber, vec2(vUV.x, vUV.y * uAspect) * uFiberScale);
   vec3 fn = fibre.rgb * 2.0 - 1.0;
   float fl = max(length(fn), 1e-3);
-  float g = uGrain * (1.0 - 0.65 * ink);
-  albedo *= 1.0 + (fibre.a - 0.5) * uGrain * 0.08 * (1.0 - ink);
+  float g = uGrain * (1.0 - 0.65 * film);
+  albedo *= 1.0 + (fibre.a - 0.5) * uGrain * 0.08 * (1.0 - film);
   vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
   vec2 duv1 = dFdx(vUV), duv2 = dFdy(vUV);
   vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
@@ -150,10 +170,10 @@ void main() {
   vec3 diffuse = albedo * (uAmbient * hemisphere * valley + uKey * max(ndl, 0.0) * (1.0 - shadow));
   // Light through a thin leaf lit from behind, carrying the reverse print.
   float behind = max(-dot(n, l), 0.0);
-  diffuse += uTransmit * behind * uKey * uTint * (1.0 - 0.85 * reverseInk) * (1.0 - 0.6 * ink);
+  diffuse += uTransmit * cloud * behind * uKey * uTint * (1.0 - 0.85 * reverseInk) * (1.0 - 0.6 * ink);
 
   // Broad GGX lobe: a softbox on paper, not a point light on plastic.
-  float rough = clamp(uRoughness - uInkGloss * ink * 0.32, 0.12, 1.0);
+  float rough = clamp(uRoughness - uInkGloss * film * 0.32, 0.12, 1.0);
   float a2 = rough * rough; a2 *= a2;
   a2 += uGrain * uGrain * 0.81 * (1.0 - fl) / fl;
   vec3 dn1 = dFdx(n), dn2 = dFdy(n);
@@ -163,7 +183,7 @@ void main() {
   float nh = max(dot(np, h), 0.0), nv = max(dot(np, v), 1e-3), nl = max(ndl, 0.0);
   float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
   float vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-4);
-  float f0 = 0.035 + 0.03 * uInkGloss * ink;
+  float f0 = 0.035 + 0.03 * uInkGloss * film;
   float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
   float spec = min(d * vis * fresnel * nl * uKey * uSpecular * (1.0 - shadow), 0.4);
 

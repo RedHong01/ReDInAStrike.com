@@ -72,14 +72,14 @@ window.runPrintVerification=async function(){
   engine.configure({gsm:240,caliper:100,roughness:0.45,quality:'economy'});await delay(100);engine.test.renderNow();
   check(engine.getConfig().gsm===240&&engine.getConfig().caliper===100,'Weight, thickness and roughness adjust independently');
   check(engine.getDiagnostics().pixels<=2e6||engine.getDiagnostics().backing[0]<=Math.ceil(host.querySelector('canvas').getBoundingClientRect().width)+1,'Economy mode respects the framebuffer budget');
-  host.querySelector('[data-reset]').click();check(engine.getConfig().stock==='coated','Reset restores publication preset');
+  host.querySelector('[data-reset]').click();check(engine.getConfig().stock===PrintMockup.printPublications.pitchfork.stock,'Reset restores publication preset');
   const hit=host.querySelector('.pm-hit');hit.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
   check(engine.getState().page===20,'End reaches final back cover');check(host.querySelector('[data-step="1"]').disabled,'No blank turn beyond last page');
   hit.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));check(engine.getState().page===1,'Home returns to cover');
   check(document.documentElement.scrollWidth<=innerWidth+1,'Preview fits the viewport without horizontal overflow');
   const first=engine;first.destroy();check(!host.printMockup&&host.children.length===0,'Destroy removes canvas, observers and public instance');
   engine=PrintMockup.mountPrintMockup(host,PrintMockup.printPublications.specimen);await ready();
-  check(engine.getState().renderer==='webgl'&&engine.getConfig().stock==='uncoated','Second publication mounts with its own preset');
+  check(engine.getState().renderer==='webgl'&&engine.getConfig().stock===PrintMockup.printPublications.specimen.stock,'Second publication mounts with its own preset');
   engine.next();await settled();check(engine.getState().page===3,'Specimen pages turn in reading order');
   engine.destroy();window.__studio=null;
   const lead=document.getElementById('lead');
@@ -87,7 +87,7 @@ window.runPrintVerification=async function(){
   check(!host.querySelector('.pm-title')&&!host.querySelector('.pm-controls')&&getComputedStyle(host.querySelector('.print-mockup')).borderTopWidth==='0px','Embedded mode has no frame, title or settings panel');
   check(getComputedStyle(host.querySelector('.pm-stage')).backgroundColor==='rgba(0, 0, 0, 0)','Embedded stage has no backdrop of its own');
   check(engine.getState().page===5,'Embedded mode opens on its start spread');
-  host.querySelector('[data-studio]').click();check(window.__studio&&window.__studio.spread===2&&window.__studio.stock==='coated','Paper & light hands the current page and stock to the studio');
+  host.querySelector('[data-studio]').click();check(window.__studio&&window.__studio.spread===2&&window.__studio.stock===PrintMockup.printPublications.pitchfork.stock,'Paper & light hands the current page and stock to the studio');
   check(document.documentElement.scrollWidth<=innerWidth+1,'Embedded overscan never scrolls the page sideways');
   {const c=host.querySelector('canvas').getBoundingClientRect(),l=lead.getBoundingClientRect(),st=host.querySelector('.pm-stage').getBoundingClientRect(),o=engine.test.canvas().overscan;
    check(Math.abs(c.left-l.left)<=1&&Math.abs(c.right-l.right)<=1&&getComputedStyle(lead).overflowX==='clip','Embedded canvas runs the full width of its bleed element, which clips sideways');

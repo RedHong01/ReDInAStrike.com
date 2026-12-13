@@ -607,6 +607,191 @@ async function checkPushContinuity() {
   console.log("PASS push open and close")
 }
 
+// Click a card and wait until its preview has fully opened. settlePreview()
+// alone can return during the centring glide that runs before the push.
+async function openPreviewFully(page, index) {
+  const card = page.locator(`[data-project-card][data-index="${index}"]`)
+  await card.scrollIntoViewIfNeeded()
+  await card.click({ position: { x: 80, y: 80 } })
+  await page.waitForFunction((i) =>
+    document.querySelector(`[data-project-card][data-index="${i}"]`)?.getAttribute("data-project-preview-ready") === "true",
+  index)
+  await settlePreview(page)
+  return card
+}
+
+// A second card clicked while a preview is open. The open preview leaves first,
+// by its own push played backwards, and only then does the clicked card push
+// in: never both at once, and the old bar never vanishes in a frame. The
+// clicked card holds still while the returning row changes height above it,
+// and its copy is pushed out from exactly where it stood (a scroll between the
+// copy and the bar once lifted the picture over the bar's top rule).
+async function checkSwitchRetractsFirst(width, from, to) {
+  const label = `switch ${width} ${from}->${to}`
+  const page = await open(width, 900)
+  await openPreviewFully(page, from)
+  const target = page.locator(`[data-project-card][data-index="${to}"]`)
+  await target.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    window.scrollTo({ top: window.scrollY + rect.top - innerHeight * 0.4, behavior: "instant" })
+  })
+  await page.waitForTimeout(250)
+  const { before, frames } = await target.evaluate((element) => new Promise((resolve) => {
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    const mediaTop = () => element.querySelector(".project-media").getBoundingClientRect().top
+    const before = mediaTop()
+    const frames = []
+    const started = performance.now()
+    const sample = () => {
+      const exit = document.querySelector(".project-preview-exit-ghost")
+      const expand = document.querySelector(".project-preview-expand-ghost")
+      const copy = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
+      const copyIndex = [...(copy?.querySelectorAll(".project-card") || [])]
+        .findIndex((card) => card.getAttribute("aria-label") === element.getAttribute("aria-label"))
+      const copyCard = copyIndex >= 0 ? copy.querySelectorAll(".project-card")[copyIndex] : null
+      frames.push({
+        exit: Boolean(exit),
+        exitAnimation: exit ? getComputedStyle(exit).animationName : "",
+        expand: Boolean(expand),
+        mediaTop: mediaTop(),
+        copyMediaTop: copyCard?.querySelector(".project-media")?.getBoundingClientRect().top ?? null,
+      })
+      const opened = element.classList.contains("is-project-preview") && frames.some((frame) => frame.expand) && !expand
+      if (opened || performance.now() - started > 5000) resolve({ before, frames })
+      else afterFrame(sample)
+    }
+    element.click()
+    afterFrame(sample)
+  }))
+  assert(frames.some((frame) => frame.exit && frame.exitAnimation.startsWith("project-preview-stage-retract")),
+    `${label}: the open preview retracts by its reverse push`)
+  assert(frames.some((frame) => frame.expand), `${label}: the clicked card then pushes in`)
+  assert(!frames.some((frame) => frame.exit && frame.expand), `${label}: the retract lands before the push starts`)
+  assert(Math.abs(frames[0].mediaTop - before) <= 3, `${label}: the clicked card holds still as the returning row reflows`)
+  const pushStart = frames.findIndex((frame) => frame.expand && frame.copyMediaTop !== null)
+  assert(pushStart > 0, `${label}: the pushed copy carries the clicked card`)
+  assert(Math.abs(frames[pushStart].copyMediaTop - frames[pushStart - 1].mediaTop) <= 1,
+    `${label}: the copy is pushed out from where the card stood`)
+  assert.equal(await page.locator(".project-preview-exit-ghost, .project-preview-expand-ghost").count(), 0,
+    `${label}: no snapshot is left behind`)
+  await page.close()
+  console.log(`PASS ${label}`)
+}
+
+// One column: the open pushes out only the clicked card's band and leaves the
+// sibling standing, so the close pulls back only that card. Pulling the whole
+// row threw the sibling off the far edge for a frame and slid it back in.
+async function checkCloseKeepsSibling(width) {
+  const page = await open(width, 900)
+  await openPreviewFully(page, 2)
+  await page.waitForTimeout(200)
+  await page.evaluate(() => {
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    const sibling = document.querySelector('[data-project-card][data-index="3"]')
+    const closing = document.querySelector('[data-project-card][data-index="2"]')
+    window.__siblingClose = { frames: [], done: false }
+    let seen = false
+    const sample = () => {
+      const exit = document.querySelector(".project-preview-exit-ghost")
+      if (!exit && seen) { window.__siblingClose.done = true; return }
+      if (exit) {
+        seen = true
+        window.__siblingClose.frames.push({
+          siblingLeft: sibling.getBoundingClientRect().left,
+          cardShift: new DOMMatrixReadOnly(getComputedStyle(closing).transform).m41,
+        })
+      }
+      afterFrame(sample)
+    }
+    window.__siblingClose.left = sibling.getBoundingClientRect().left
+    afterFrame(sample)
+  })
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => window.__siblingClose?.done)
+  const closed = await page.evaluate(() => window.__siblingClose)
+  assert(closed.frames.length > 3, `close ${width}: sampled the retract`)
+  assert(closed.frames.every((frame) => Math.abs(frame.siblingLeft - closed.left) <= 0.5), `close ${width}: the sibling stays in place`)
+  assert(closed.frames.some((frame) => Math.abs(frame.cardShift) > 20), `close ${width}: the closing card is pulled back in`)
+  await page.close()
+  console.log(`PASS close keeps sibling ${width}`)
+}
+
+// The rule the clicked row sat under belongs to the row above, and the open
+// hides it (the bar's top rule takes that seam). It leaves with the pushed row
+// instead of vanishing on the click frame, and the close carries it back in.
+async function checkRuleAboveTravels() {
+  const page = await open(1280, 900)
+  const card = page.locator('[data-project-card][data-index="4"]')
+  await card.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    window.scrollTo({ top: window.scrollY + rect.top - 260, behavior: "instant" })
+  })
+  await page.waitForTimeout(400)
+  // The rule's height above the card's picture. The click glides the card to
+  // the middle before the push, so positions move; this distance does not.
+  const ruleAboveRest = await card.evaluate((element) => {
+    const previous = element.closest(".project-row").previousElementSibling
+    const style = getComputedStyle(previous, "::after")
+    if (style.display === "none" || Number(style.opacity) <= 0) return null
+    const ruleTop = previous.getBoundingClientRect().bottom - (parseFloat(style.bottom) || 0) - (parseFloat(style.height) || 1)
+    return element.querySelector(".project-media").getBoundingClientRect().top - ruleTop
+  })
+  assert(Number.isFinite(ruleAboveRest), "rule above: the row above draws a visible rule at rest")
+  const pushed = await card.evaluate((element) => new Promise((resolve) => {
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    const started = performance.now()
+    const sample = () => {
+      const copy = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
+      const copyCard = [...(copy?.querySelectorAll(".project-card") || [])]
+        .find((node) => node.getAttribute("aria-label") === element.getAttribute("aria-label"))
+      const lines = [...document.querySelectorAll(".project-preview-source-lines > span")]
+      if (document.querySelector(".project-preview-expand-ghost") && copyCard && lines.length) {
+        const mediaTop = copyCard.querySelector(".project-media").getBoundingClientRect().top
+        resolve(lines.map((line) => mediaTop - line.getBoundingClientRect().top))
+        return
+      }
+      if (performance.now() - started > 4000) resolve([])
+      else afterFrame(sample)
+    }
+    element.click()
+    afterFrame(sample)
+  }))
+  assert(pushed.some((gap) => Math.abs(gap - ruleAboveRest) <= 1), "rule above: it leaves with the pushed row")
+  await page.waitForFunction(() =>
+    document.querySelector('[data-project-card][data-index="4"]')?.getAttribute("data-project-preview-ready") === "true")
+  await settlePreview(page)
+  await page.waitForTimeout(200)
+  const carried = page.evaluate(() => new Promise((resolve) => {
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    const started = performance.now()
+    const sample = () => {
+      const lines = [...document.querySelectorAll(".project-preview-carried-rules > span")]
+      if (lines.length) { resolve(lines.map((line) => line.getBoundingClientRect().top)); return }
+      if (performance.now() - started > 3000) resolve([])
+      else afterFrame(sample)
+    }
+    afterFrame(sample)
+  }))
+  await page.keyboard.press("Escape")
+  const returned = await carried
+  await settlePreview(page)
+  // The close does not scroll, so the carried copy lands on the live rule.
+  const landed = await card.evaluate((element) => {
+    const previous = element.closest(".project-row").previousElementSibling
+    const style = getComputedStyle(previous, "::after")
+    return {
+      ruleTop: previous.getBoundingClientRect().bottom - (parseFloat(style.bottom) || 0) - (parseFloat(style.height) || 1),
+      carriedLeft: document.querySelectorAll(".project-preview-carried-rules").length,
+      held: previous.hasAttribute("data-project-preview-rule-carried"),
+    }
+  })
+  assert(returned.some((top) => Math.abs(top - landed.ruleTop) <= 1), "rule above: the close carries it back in")
+  assert.equal(landed.carriedLeft, 0, "rule above: the carried copy is gone once the row lands")
+  assert.equal(landed.held, false, "rule above: the live rule shows again once the row lands")
+  await page.close()
+  console.log("PASS rule above travels with the row")
+}
+
 try {
   for (const width of [430, 940, 1280]) await checkHeaderSeam(width)
   for (const width of [430, 940, 1280]) await checkAboutSeam(width)
@@ -619,6 +804,14 @@ try {
   }
   await checkRapidSwitching()
   await checkPushContinuity()
+  // Rows of one column (940) and two (1280); clicked card below and above.
+  await checkSwitchRetractsFirst(940, 1, 2)
+  await checkSwitchRetractsFirst(940, 2, 3)
+  await checkSwitchRetractsFirst(940, 3, 2)
+  await checkSwitchRetractsFirst(1280, 4, 6)
+  await checkSwitchRetractsFirst(1280, 7, 4)
+  await checkCloseKeepsSibling(940)
+  await checkRuleAboveTravels()
   await checkDesktopMediaGeometry()
   assert.deepEqual(errors, [], "page errors")
 } finally {

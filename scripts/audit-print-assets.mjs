@@ -18,7 +18,7 @@ function jpegSize(bytes) {
   throw new Error("JPEG dimensions not found")
 }
 
-const sources = new Set()
+const sources = new Set(), details = new Set()
 let adapted = 0
 for (const [id, book] of Object.entries(printPublications)) {
   // OFF SCREEN is six French-folded sheets: twelve pages, covers included.
@@ -35,7 +35,18 @@ for (const [id, book] of Object.entries(printPublications)) {
     assert(page.alt.length > 0, `${page.src}: accessible description`)
     if (Math.abs(artworkAspect - book.aspect) > 0.003) adapted++
     sources.add(page.src)
+    // A detail image (page.hd) is the same artwork, larger: the same framing
+    // within half a percent, so swapping it in moves nothing, and no larger
+    // than the renderer's 4096 px texture limit.
+    if (page.hd) {
+      const hd = jpegSize(await readFile(`public/${page.hd}`))
+      assert(Math.abs(hd.height / hd.width - height / width) / (height / width) < 0.005, `${page.hd}: same framing as ${page.src}`)
+      assert(hd.width > width && hd.height > height, `${page.hd}: larger than ${page.src}`)
+      assert(Math.max(hd.width, hd.height) <= 4096, `${page.hd}: within the texture limit`)
+      details.add(page.hd)
+    }
   }
   console.log(`PASS ${id}: ${book.pages.length} pages, source files, UV bounds and undistorted proportions`)
 }
 console.log(`PASS ${sources.size} JPEGs; ${adapted} page faces fit differing export proportions without stretching`)
+console.log(`PASS ${details.size} detail JPEGs: same framing as their base images, larger, within the texture limit`)

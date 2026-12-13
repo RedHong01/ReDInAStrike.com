@@ -1,10 +1,75 @@
 # Handoff: print mockup engine (Pitchfork, Untitled Sans)
 
-> Last checked: 12 December 2026, about 21:30 PST, by Claude in the "Mockup shadow" side session, after making rough newsprint the stock of Enlargements and French-folded matte inkjet the stock of OFF SCREEN (below). Before that, the main session made colour laser on bond the stock of Pitchfork and Untitled Sans. `docs/` is not rebuilt.
+> Last checked: 12 December 2026, about 23:45 PST, by Claude in a side session of the engine session, after adding zoom (pinch, Ctrl/⌘-scroll, touch) and detail textures, and fixing a 1× fallback (below). Before that, the "Mockup shadow" side session made rough newsprint and French-folded matte inkjet the stocks of Enlargements and OFF SCREEN. `docs/` is not rebuilt; nothing is committed.
 > Next agent: read **Status** and **How to continue** first. Update this file whenever you hand off.
 > The full research, the Paper Mono teardown and the physics are in `reference/print-mockup-research.md`.
 
 ## Status
+
+### Zoom and sharpness (12 Dec, about 22:50–23:45 PST)
+
+Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在上面的话可以对其进行放大和缩小（包括mac的时触控板的放大和缩小。以及我希望你保证high resolution，目前很多mockup的 resolution比较模糊」. Done by Claude in a side session of the engine session. Not built into `docs/`, not committed.
+
+**Why the books looked soft (measured at 2× DPR):**
+1. **A 1× fallback at some window widths.** `fitOverscan` sized the canvas to exactly the 10 MP budget. Rounding to whole device pixels then pushed it a few pixels over, and `framebufferSize` fell to 1×. A 2048 px window rendered at 1977×1265 and was stretched to 2×; 1440, 1728 and 2560 happened to land just under the budget.
+2. **Page images smaller than the page on screen.** A drawer page is up to 560 CSS px wide (1120 device px). Pitchfork's pages are halves of 1700 px spreads, so 850 px.
+3. **Trilinear filtering.** At a slight minification (a 1700 px page drawn at 1300 px), about a third of the half-size mip was blended in.
+
+**What changed:**
+- **`print-paper-model.js`:**
+  - `framebufferSize` allows 1% over the budget before it drops scale, and `fitOverscan` aims at 99.5% of it. Every window from 1440 to 2560 now renders at 2×.
+  - `bookCamera({ zoom })`: a 2D magnification `{ s, x, y }` applied to `stageViewProjection`. It is a loupe, not a camera move, so light and sheen stay put, and rays, hits and `test.project` follow it.
+- **`print-mockup.js`, the zoom (up to 3×, about the point under the pointer):**
+  - **Input:** Ctrl/⌘ + wheel (which is what a trackpad pinch sends in Chrome, Firefox and Edge; a mouse wheel step animates), Safari's `gesture*` events, two-finger pinch on touch, `+` `−` `0`. Escape (without also closing the drawer or the studio, checked in both) or a double click zooms back out, and just above 1× after a gesture settles to 1×.
+  - **While zoomed:** a drag, a plain scroll or the arrow keys move the view instead of turning pages. A scroll that reaches the book's edge goes on to scroll the page, and the caption arrows zoom out and turn.
+  - **Clip:** between 1× and 1.12× the canvas closes in on the stage (`clipLift`, combined with the lift's own clip), so the enlarged book never covers the drawer copy or the headers.
+  - **Elsewhere:** `.pm-hit[data-zoomed]` sets `touch-action: none` and the grab cursor. `getState().zoom` and `test.zoom()` / `test.zoomAt()` expose it. The caption help says "Pinch or Ctrl/⌘-scroll to zoom." The controller passes `frame.detail = { zoomed, pagePixels }`.
+- **`print-paper-renderer.js`, detail textures:**
+  - `page.hd` is a sharper copy of a page image. It is loaded only for the faces on screen (never the show-through reverses), while zoomed past 1.02× or where a page is drawn more than 5% larger than its base texture.
+  - Memory: at most 4 at a time (2 on a coarse pointer), each up to 48 MiB with mips, separate from the 112 MiB page budget. The least recently wanted goes first.
+  - The base texture stays underneath until the detail is ready, and the rule of one upload per frame holds.
+  - Stats: `detailTextures`, `detailBytes` and `detailPending`.
+- **`print-paper-shaders.js`:** artwork lookups carry a −0.35 LOD bias.
+- **`print-mockup-data.js`:** every page has `hd: assets/booklets/hd/<book>-NN.jpg`, except Pitchfork's covers, whose originals are smaller than the site's.
+- **`public/assets/booklets/hd/`:** 69 JPEGs, 41 MB, each with the same framing as its base image.
+  - **Pitchfork:** the original spread exports (up to 3400 × 2200), checked as the same edit as the site's spreads.
+  - **Untitled Sans:** rendered from the colour-fixed final PDF at 3072 px. That PDF has deeper blacks than the site's images, so each page was colour-matched to its base image (a per-channel tone curve fitted on aligned pixels).
+  - **Type 3:** rendered from the same PDFs at 3072 px.
+  - The exact source paths and the build script are outside the repo, in `~/Downloads/print-mockup-hd/README.md`.
+- **`scripts/audit-print-assets.mjs`:** also checks every detail image: same framing (within 0.5%), larger, and at most 4096 px.
+
+**Verified (dev server, Chromium):**
+- All four print audits pass, including 69 detail JPEGs.
+- **Real input at 1440 × 900 (2×):**
+  - a Ctrl+wheel pinch reaches 1.93×, and the point under the cursor moves under 1 px;
+  - a drag pans without turning;
+  - a plain scroll pans to the edge, then scrolls the page;
+  - a Ctrl+wheel step animates to 2.94×;
+  - `0`, `=` and a double click work, and a click at 1× still turns;
+  - no console errors.
+- **Phone (390 × 844, 3×, CDP multi-touch):** pinch out to 3×; a one-finger drag pans without scrolling the page; pinch in settles at 1×; a tap turns.
+- **All five drawers at 2.5×:** detail loads (33–74 MB) with no errors. At rest at 1440, only Pitchfork loads detail.
+- **A 2048 window, before and after:** before, backing 1977 × 1265 (1×); after, 3951 × 2518 with Pitchfork's detail spread. The type is visibly sharper.
+
+**Not verified:**
+- Safari's gesture events: there is no WebKit here.
+- A real trackpad, mouse and phone, by hand.
+- Very wide studio windows.
+
+### Laser bond surface: options, nothing applied (12 Dec, about 22:20–22:45 PST)
+
+Red asked what the laser-printed brochures' surface looks like now, and for ways to improve it. Renders of Pitchfork found two things:
+- **At rest, laser bond reads as uncoated** with a cooler white and a deeper black. Toner shows only near the mirror angle.
+- **Where it shows, the sheen is wrong.** The toner gloss carries the pulp tile's millimetre-scale normals, so black areas and dark photos look like canvas or a hammered sheet. It is visible at rest in the band where a right-hand page curves up into the gutter.
+
+Options, prototyped by swapping the shader in a test browser only:
+- **A.** The toner film levels the fibre in the specular (recommended; fixes the gutter band).
+- **B.** A soft room reflection in the toner film. 0.06–0.12 lifts a rich black from about 42 to 46–50 of 255.
+- **C.** Toner cracking along the spine fold. The prototype's dashes are too regular, and it depends on whether the real copies cracked.
+- **D.** A shallower black (`inkBlack` 0.01 → 0.022).
+- **E.** Toner relief at edges, and halftone screens. Both are invisible at drawer scale, so not recommended without a loupe. The zoom now provides one, so E could be revisited.
+
+Prototype code and comparison boards are in `~/Downloads/print-mockup-laser-surface/`. Waiting on Red's pick.
 
 ### Rough newsprint and inkjet matte, the stocks of Enlargements and OFF SCREEN (12 Dec, about 20:50–21:30 PST)
 
@@ -210,6 +275,7 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 | about 20:30–20:55 | Claude, main session | Researched Yasutomo's Japanese Sketch Paper and added it as the `washi` stock with a kozo fibre tile, look-through formation and a rougher back (above). Physics, render-budget and mockup audits pass. `docs/` not rebuilt: another session is adding the Type 3 booklets to the same data file. |
 | about 20:55–21:00 | Claude, main session | Researched colour laser toner on bond with rich black; added the `laserBond` stock with toner-film gloss and made it the stock of Pitchfork and Untitled Sans (above). Physics, render-budget, assets and mockup audits pass; both drawers on the dev site render it without errors. `docs/` not rebuilt (Type 3 work in progress in the same files). |
 | about 20:50–21:30 | Claude, "Mockup shadow" side session | Researched Strathmore 300 rough newsprint and regular matte inkjet paper; added `newsprintRough` (groundwood fibre with specks, pits and dot gain) and `inkjetMatte`, and French-folded leaves (`plies`). Enlargements and OFF SCREEN use them (above). All four audits pass; both drawers render without errors. `docs/` not rebuilt and nothing committed. |
+| about 22:20–23:45 | Claude, side session of the engine session | Laser bond surface options A–E, prototyped but not applied. Zoom: pinch, Ctrl/⌘-scroll, touch pinch, keys, up to 3×, clipped to the stage. Detail textures (69 HD JPEGs, 41 MB). Fixed the 1× framebuffer fallback and added a −0.35 LOD bias (above). All four audits pass. `docs/` not rebuilt and nothing committed. |
 
 ## Verified
 
@@ -229,7 +295,7 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 ## Gaps
 
 1. **No human feel test yet.** The animation loop was verified in headless Chromium. In the app's built-in browser pane, which throttles animation frames when hidden, it was driven through the `test` hooks instead. Someone should drag corners, edges and the middle of a page on a mouse, a trackpad and a phone. Tuning values live in `print-paper-model.js` (`paperMechanics`, `restingBend`, `foldTilt`, the `want` arc in `leafPose`) and in `stepTurn` in `print-mockup.js`.
-2. **Pitchfork texture resolution.** Each page is half of a 1700×1100 spread JPEG, so 850 px wide. That is slightly soft on a 2× screen once the page is wider than about 425 CSS px.
+2. ~~**Pitchfork texture resolution.**~~ Fixed on 12 Dec by the detail textures (Zoom and sharpness, above): the original spread exports load whenever a page is drawn wider than its 850 px base, or while zoomed. The covers still have only their base images.
    - `~/Desktop/ArtCenter/ArtWorks/PitchforkMagazinePageByPage/*.png` are 2550×3300, but they are a **different edit**: file numbers are not page numbers and layouts differ (file 10 is printed page 4). Do not swap them in without Red confirming which version is final.
    - Higher-resolution exports of the final spreads would fix it; `artworkSize` already allows up to 4096 px.
 3. **Not implemented:**

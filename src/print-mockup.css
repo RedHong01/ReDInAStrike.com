@@ -52,6 +52,9 @@
 .pm-lift { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; z-index: var(--pm-lift-z, 21); pointer-events: none; }
 .pm-hit[data-over="paper"] { cursor: grab; }
 .pm-hit[data-over="paper"]:active { cursor: grabbing; }
+/* Zoomed (the loupe), a drag moves the view, on a touch screen too. */
+.pm-hit[data-zoomed] { touch-action: none; cursor: grab; }
+.pm-hit[data-zoomed]:active { cursor: grabbing; }
 .pm-fallback { position: absolute; inset: 8% 10%; display: flex; align-items: center; justify-content: center; gap: 0; pointer-events: none; z-index: 1; }
 .pm-fallback img { display: block; width: 50%; height: 100%; object-fit: contain; object-position: right center; }
 .pm-fallback img:only-child { width: 70%; object-position: center; }

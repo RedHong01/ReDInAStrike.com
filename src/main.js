@@ -8761,9 +8761,25 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   ghost.style.setProperty("--project-preview-ghost-width", `${sourceRect.width}px`)
   ghost.style.setProperty("--project-preview-ghost-height", `${sourceRect.height}px`)
 
+  // Read while the card is still expanded, i.e. as the open left things. A
+  // row whose other cards sat hidden behind the bar was pushed out whole and
+  // comes back whole; a sibling that stayed on screen (one column) was never
+  // pushed, so the close leaves it standing and pulls back the card alone.
+  const siblingsStay = Boolean(sourceRow && [...sourceRow.children].some((child) =>
+    child !== card && child.classList.contains("project-card") &&
+    getComputedStyle(child).display !== "none" && child.getBoundingClientRect().height > 0))
+  // The rules the bar stood in for. The compact commit draws them again; the
+  // close carries them in with the returning card instead (see
+  // carryProjectPreviewRules).
+  const previousRow = sourceRow?.previousElementSibling?.classList?.contains("project-row")
+    ? sourceRow.previousElementSibling
+    : null
+  const hiddenRules = [[previousRow, "::after"], [sourceRow, "::after"]]
+    .filter(([element, pseudo]) => element && !projectPreviewRuleLine(element, pseudo))
+
   document.body.appendChild(ghost)
   siteState.projectPreviewExitGhosts.add(ghost)
-  return { ghost, viewportPinned, sourceRect }
+  return { ghost, viewportPinned, sourceRect, siblingsStay, hiddenRules }
 }
 
 function projectPreviewRect(rect) {
@@ -9257,6 +9273,85 @@ const PROJECT_PREVIEW_SOURCE_PROPERTIES = [
   "opacity", "visibility", "overflow", "clip-path", "transform", "transform-origin", "filter",
 ]
 
+// A 1-2px rule drawn by a pseudo-element, as painted: its page rect, colour,
+// opacity, transform and origin, or null when it is not on screen. Rules sit
+// on `left: 0; right: 0` with a `top` or a `bottom`, so an edge the browser
+// reports as `auto` is resolved from the containing block (reading it as 0
+// would put a row's bottom rule on its top edge).
+function projectPreviewRuleLine(element, pseudo) {
+  if (!element?.isConnected) return null
+  const ps = getComputedStyle(element, pseudo)
+  if (ps.content === "none" || ps.display === "none" || ps.visibility === "hidden" || Number(ps.opacity) <= 0) return null
+  let block = element
+  if (ps.position === "absolute" || ps.position === "fixed") {
+    while (block && block !== document.body && getComputedStyle(block).position === "static") block = block.parentElement
+    if (!block || block === document.body) block = document.documentElement
+  }
+  const box = block.getBoundingClientRect()
+  const blockStyle = getComputedStyle(block)
+  const length = (value) => Number.parseFloat(value)
+  const innerWidth = block.clientWidth || box.width
+  const innerHeight = block.clientHeight || box.height
+  const left = Number.isFinite(length(ps.left)) ? length(ps.left) : 0
+  const top = Number.isFinite(length(ps.top)) ? length(ps.top) : null
+  let width = length(ps.width)
+  if (!(width > 0)) width = innerWidth - left - (length(ps.right) || 0)
+  let height = length(ps.height)
+  if (!(height > 0)) height = innerHeight - (top ?? 0) - (length(ps.bottom) || 0)
+  if (!(width > 0 && height > 0) || Math.min(width, height) > 2) return null
+  const y = top ?? innerHeight - (length(ps.bottom) || 0) - height
+  return {
+    rect: {
+      left: box.left + (length(blockStyle.borderLeftWidth) || 0) + left + window.scrollX,
+      top: box.top + (length(blockStyle.borderTopWidth) || 0) + y + window.scrollY,
+      width,
+      height,
+    },
+    color: ps.backgroundColor,
+    opacity: ps.opacity,
+    transform: ps.transform,
+    origin: ps.transformOrigin,
+  }
+}
+
+// One rule as a plain element at its painted page rect, for a body-level layer.
+function projectPreviewRuleElement(line, offset = { left: 0, top: 0 }) {
+  const element = document.createElement("span")
+  element.style.cssText = `position:absolute;display:block;margin:0;left:${line.rect.left - offset.left}px;top:${line.rect.top - offset.top}px;width:${line.rect.width}px;height:${line.rect.height}px;background:${line.color};opacity:${line.opacity};transform-origin:${line.origin || "center"};transform:${line.transform || "none"}`
+  return element
+}
+
+// The close's half of the rule hand-over. The open pushes the rules the bar
+// stands in for out with the row (createProjectPreviewSourceLayer); the close
+// brings them back the same way: each one the compact commit draws again
+// (`[element, pseudo]`, an ::after) is copied onto a body-level layer that
+// rides in with the returning card, and the live rule stays hidden until the
+// card has landed on it. Page coordinates, so a scroll moves them with the row.
+function carryProjectPreviewRules(rules) {
+  const lines = []
+  for (const [element, pseudo] of rules || []) {
+    if (pseudo !== "::after") continue
+    const line = projectPreviewRuleLine(element, pseudo)
+    if (!line) continue
+    element.setAttribute("data-project-preview-rule-carried", "true")
+    lines.push({ element, line })
+  }
+  if (!lines.length) return null
+  const layer = document.createElement("div")
+  layer.className = "project-preview-carried-rules"
+  layer.setAttribute("aria-hidden", "true")
+  layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;margin:0;padding:0;overflow:visible;pointer-events:none;z-index:19"
+  for (const { line } of lines) layer.append(projectPreviewRuleElement(line))
+  document.body.append(layer)
+  return {
+    shift(transform) { layer.style.transform = transform },
+    remove() {
+      layer.remove()
+      for (const { element } of lines) element.removeAttribute("data-project-preview-rule-carried")
+    },
+  }
+}
+
 // The row as it was clicked. Committing the expanded layout hides the clicked
 // card, its caption and rules and, in paired columns, its sibling, all on the
 // click frame. This copy keeps them on screen (z 19: above the catalogue,
@@ -9267,19 +9362,12 @@ function createProjectPreviewSourceLayer(card) {
   const row = card?.closest(".project-row")
   const rowRect = row?.getBoundingClientRect()
   if (!row || !rowRect || rowRect.width <= 0 || rowRect.height <= 0) return null
-  const side = card.dataset.cardSide === "right" ? "right" : "left"
   const page = { left: rowRect.left + window.scrollX, top: rowRect.top + window.scrollY, width: rowRect.width, height: rowRect.height }
   const body = row.cloneNode(true)
   // Pair children now: the commit may add or move children of the live row.
   const childPairs = [...row.children].map((child, index) => [child, body.children[index]])
   const originals = [row, ...row.querySelectorAll("*")]
   const clones = [body, ...body.querySelectorAll("*")]
-  const containingBlock = (element) => {
-    for (let node = element; node && node !== document.body; node = node.parentElement) {
-      if (getComputedStyle(node).position !== "static") return node
-    }
-    return document.documentElement
-  }
   const lines = []
   originals.forEach((original, index) => {
     const clone = clones[index]
@@ -9294,25 +9382,17 @@ function createProjectPreviewSourceLayer(card) {
     // Rules are pseudo-elements, and catalogue selectors do not reach <body>:
     // carry each 1-2px line over as an element at its painted position.
     for (const pseudo of ["::before", "::after"]) {
-      const ps = getComputedStyle(original, pseudo)
-      if (ps.content === "none" || ps.display === "none" || ps.visibility === "hidden" || Number(ps.opacity) <= 0) continue
-      const width = parseFloat(ps.width)
-      const height = parseFloat(ps.height)
-      if (!(width > 0 && height > 0) || Math.min(width, height) > 2) continue
-      const block = ps.position === "absolute" ? containingBlock(original) : original
-      const blockRect = block.getBoundingClientRect()
-      const blockStyle = getComputedStyle(block)
-      const left = blockRect.left + (parseFloat(blockStyle.borderLeftWidth) || 0) + (parseFloat(ps.left) || 0)
-      const top = blockRect.top + (parseFloat(blockStyle.borderTopWidth) || 0) + (parseFloat(ps.top) || 0)
-      lines.push({
-        owner: clone,
-        rect: { left: left + window.scrollX, top: top + window.scrollY, width, height },
-        color: ps.backgroundColor,
-        opacity: ps.opacity,
-        transform: ps.transform,
-      })
+      const line = projectPreviewRuleLine(original, pseudo)
+      if (line) lines.push({ ...line, owner: clone, original, pseudo })
     }
   })
+  // The rule above the row belongs to the row before it, and the commit hides
+  // it (the bar's own top rule takes over that seam). It is the rule the
+  // clicked card sat under, so it leaves with the pushed row, edge against the
+  // bar, instead of vanishing on the click frame.
+  const previousRow = row.previousElementSibling?.classList?.contains("project-row") ? row.previousElementSibling : null
+  const ruleAbove = previousRow ? projectPreviewRuleLine(previousRow, "::after") : null
+  if (ruleAbove) lines.push({ ...ruleAbove, owner: null, original: previousRow, pseudo: "::after" })
   for (const node of clones) {
     node.removeAttribute("id")
     node.removeAttribute("data-project-card")
@@ -9343,10 +9423,8 @@ function createProjectPreviewSourceLayer(card) {
   place(lineLayer)
   lineLayer.style.setProperty("overflow", "visible", "important")
   for (const line of lines) {
-    const element = document.createElement("span")
-    element.style.cssText = `position:absolute;display:block;margin:0;left:${line.rect.left - page.left}px;top:${line.rect.top - page.top}px;width:${line.rect.width}px;height:${line.rect.height}px;background:${line.color};opacity:${line.opacity};transform-origin:${side} center;transform:${line.transform === "none" ? "none" : line.transform}`
-    line.element = element
-    lineLayer.append(element)
+    line.element = projectPreviewRuleElement(line, page)
+    lineLayer.append(line.element)
   }
   document.body.append(body, lineLayer)
 
@@ -9359,12 +9437,20 @@ function createProjectPreviewSourceLayer(card) {
         const rect = child.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0 || getComputedStyle(child).visibility === "hidden") return
         for (const line of lines) {
-          if (line.owner === clone || clone.contains(line.owner)) line.element.remove()
+          if (line.owner && (line.owner === clone || clone.contains(line.owner))) line.element.remove()
         }
         // Every node carries an inline `visibility: visible` from the copy,
         // so hiding the card alone would leave its children painting.
         for (const node of [clone, ...clone.querySelectorAll("*")]) node.style.setProperty("visibility", "hidden", "important")
       })
+      // Likewise for rules: one the commit leaves on screen stays live (a
+      // second, pushed copy of it would slide over it); only the rules the
+      // commit hid leave with the row. The clicked card's own are under the
+      // clone either way.
+      for (const line of lines) {
+        if (!line.element.isConnected || line.original === card || card.contains(line.original)) continue
+        if (projectPreviewRuleLine(line.original, line.pseudo)) line.element.remove()
+      }
     },
     // Pushed by the opening bar: the copied row and its rules slide together.
     push(shift) {
@@ -9619,13 +9705,31 @@ function runProjectPreviewExitGhost(
     const carried = [ghost.querySelector(".project-media > img"), ghost.querySelector(".project-preview-copy")].filter(Boolean)
     // A drawer's pinned lead has no compact row nearby to pull back in.
     const row = exitMotion.viewportPinned ? null : targetCard?.closest?.(".project-row") || null
-    const rowTransform = row
-      ? { value: row.style.getPropertyValue("transform"), priority: row.style.getPropertyPriority("transform") }
+    // What the open pushed out is what comes back: the whole row, or, where a
+    // sibling stayed on screen beside the bar (one column), the card alone.
+    const pulled = row && exitMotion.siblingsStay && targetCard ? targetCard : row
+    const inline = []
+    const holdInline = (element, name, value) => {
+      inline.push([element, name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)])
+      if (value !== undefined) element.style.setProperty(name, value, "important")
+    }
+    if (pulled) holdInline(pulled, "transform")
+    if (pulled && pulled !== row) {
+      // The card travels outside its row's box, which paint containment would
+      // cut; and the card's own transform transition would trail every frame.
+      holdInline(row, "contain", "layout")
+      holdInline(pulled, "transition", "none")
+    }
+    // The rules the bar stood in for come back with the returning card, edge
+    // against the retreating bar, rather than being drawn at once. A row
+    // pulled whole already carries its own bottom rule.
+    const rules = pulled
+      ? carryProjectPreviewRules((exitMotion.hiddenRules || []).filter(([element]) => !(pulled === row && element === row)))
       : null
     let pushFrame = 0
     // The live row is on screen under the retract from its first frame, set
     // out on the far side below before that frame paints.
-    if (row) releaseProjectPreviewExitSource(ghost)
+    if (pulled) releaseProjectPreviewExitSource(ghost)
     const push = () => {
       pushFrame = 0
       if (!ghost.isConnected) return
@@ -9633,16 +9737,23 @@ function runProjectPreviewExitGhost(
       const travelled = side === "right" ? clip.left : clip.right
       const shift = `translate3d(${(sign * travelled).toFixed(2)}px, 0, 0)`
       for (const node of carried) node.style.setProperty("transform", shift, "important")
-      row?.style.setProperty("transform", `translate3d(${(-sign * (exitWidth - travelled)).toFixed(2)}px, 0, 0)`, "important")
+      const back = `translate3d(${(-sign * (exitWidth - travelled)).toFixed(2)}px, 0, 0)`
+      pulled?.style.setProperty("transform", back, "important")
+      rules?.shift(back)
       pushFrame = window.requestAnimationFrame(push)
     }
     push()
     ghost.__projectPreviewExitImageCleanup = () => {
       if (pushFrame) window.cancelAnimationFrame(pushFrame)
       pushFrame = 0
-      if (!row) return
-      if (rowTransform.value || rowTransform.priority) row.style.setProperty("transform", rowTransform.value, rowTransform.priority)
-      else row.style.removeProperty("transform")
+      // In the order held: the transform lands while `transition: none` still
+      // stands, so the card's own transform transition has nothing to play.
+      for (const [element, name, value, priority] of inline) {
+        if (value || priority) element.style.setProperty(name, value, priority)
+        else element.style.removeProperty(name)
+      }
+      inline.length = 0
+      rules?.remove()
     }
   }
 
@@ -9908,7 +10019,81 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
   siteState.projectPreviewScrollFrame = requestAnimationFrame(frame)
 }
 
+// Scroll so `element` paints at `top` again after a reflow above it, and
+// return how far the page moved. This is structural compensation, not a
+// gesture: both scroll owners are rebased so the header, dither and magnet do
+// not play it as one.
+function holdProjectPreviewScreenTop(element, top) {
+  if (!element?.isConnected || !Number.isFinite(top)) return 0
+  const drift = element.getBoundingClientRect().top - top
+  if (Math.abs(drift) < 0.5) return 0
+  const before = window.scrollY || window.pageYOffset || 0
+  window.scrollTo({ top: clamp(before + drift, 0, pageMaxScrollY()), left: 0, behavior: "instant" })
+  const moved = (window.scrollY || window.pageYOffset || 0) - before
+  siteState.lastScrollY = window.scrollY
+  siteState.pendingScrollDelta = 0
+  window.__RED_SCROLL_FRAME__?.rebase?.()
+  syncScrollDrivenVisuals({ syncHeader: false, publishMoving: false })
+  return moved
+}
+
+// Another card clicked while a preview is open. The open preview leaves the
+// way it came first, its own push played backwards (a right-hand bar slides
+// back out to the right and pulls its row in from the left), while the page
+// glides the clicked card into the reading band; only then does the clicked
+// card open with its push. One motion owner at a time, so the old bar never
+// vanishes in a frame. The catalogue stays muted through the hand-over (the
+// open that follows mutes it again; restoring colour in between would flash
+// every card), and the clicked card's picture holds still on screen while the
+// returning row changes height above it.
+function retractProjectPreviewBeforeSwitch(current, card) {
+  cancelProjectPreviewAnchor()
+  cancelProjectPreviewScrollMotion()
+  const motionId = ++siteState.projectPreviewMotionId
+  clearProjectPreviewExitGhosts()
+  const held = card.querySelector(".project-media") || card
+  const heldTop = held.getBoundingClientRect().top
+  current.setAttribute("data-project-preview-motion", "collapsing")
+  const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(current)
+  clearProjectPreviewExpandMotion(current)
+  clearProjectPreviewHeightLock(current)
+  current.removeAttribute("data-project-preview-ready")
+  if (exitMotion) document.documentElement.dataset.projectPreviewTransition = "exiting"
+  // Commit the compact row under the snapshot, as a direct close does.
+  commitProjectPreviewState(current, false, { refresh: false, keepMuted: true })
+  const moved = holdProjectPreviewScreenTop(held, heldTop)
+  if (exitMotion && moved && !exitMotion.viewportPinned) {
+    // The snapshot sits in page coordinates: keep it where it was painted.
+    const ghostTop = parseFloat(exitMotion.ghost.style.getPropertyValue("--project-preview-ghost-top")) || 0
+    exitMotion.ghost.style.setProperty("--project-preview-ghost-top", `${ghostTop + moved}px`)
+  }
+  // The open waits on the queue: it runs once the retract has landed and the
+  // centring has stopped, and a later click replaces it.
+  scheduleProjectPreviewTransitionIntent(card, true)
+  if (exitMotion) {
+    runProjectPreviewExitGhost(exitMotion, current, {
+      clearTransition: true,
+      motionId,
+      onCleaned: () => {
+        clearProjectPreviewExpandGhostState(current)
+        clearProjectPreviewHeightLock(current)
+        flushProjectPreviewTransitionIntent()
+      },
+    })
+  } else {
+    clearProjectPreviewExpandGhostState(current)
+    refreshAfterProjectPreviewChange()
+  }
+  smoothScrollProjectPreviewCardToCenter(card, flushProjectPreviewTransitionIntent)
+}
+
 function requestProjectPreviewExpansion(card) {
+  const current = activeProjectPreview()
+  if (current && current !== card && !activeProjectDetailDrawer() &&
+      !document.documentElement.dataset.projectPreviewTransition) {
+    retractProjectPreviewBeforeSwitch(current, card)
+    return
+  }
   smoothScrollProjectPreviewCardToCenter(card, () => {
     if (!card.isConnected || card.classList.contains("is-project-preview")) return
     // A second click while centring still means "open the article". Keep

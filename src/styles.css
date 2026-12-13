@@ -1259,6 +1259,12 @@ body[data-layout-transition="true"] .about-section {
   visibility: hidden !important;
 }
 
+/* A rule the close carries back in with the returning card (main.js,
+   carryProjectPreviewRules) is drawn by that copy until the card lands on it. */
+.project-row[data-project-preview-rule-carried="true"]::after {
+  visibility: hidden !important;
+}
+
 .project-preview-expand-ghost {
   position: fixed !important;
   /* The sticky project row paints a paper backdrop at z-index 15. Keep the

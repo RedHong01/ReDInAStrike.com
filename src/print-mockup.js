@@ -13,6 +13,8 @@ const PI = Math.PI
 // which falls away from a light above the book.
 const EMBED_OVERSCAN = { top: 0.3, bottom: 0.7 }
 const STUDIO_OVERSCAN = { left: 0.08, right: 0.08, top: 0.2, bottom: 0.2 }
+// The loupe (see zoom): up to 3×, which the detail textures still resolve.
+const ZOOM_MAX = 3
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const toLinear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
 const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
@@ -46,6 +48,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   let settings = { ...defaults }
   let layout = bookLayout(book, settings, paperStocks[settings.stock])
   let view = "book", spread = 0, sheet = 0, turn = null, pointer = null
+  let zoom = { s: 1, x: 0, y: 0 }, zoomGoal = null, pinch = null, gesture = null, zoomSettle = 0, lastClip = ""
+  const touches = new Map()
   let frame = 0, lastTime = 0, visible = true, destroyed = false, renderer = null, renderCount = 0, stage = { width: 0, height: 0 }
   const events = new AbortController()
   const reduced = matchMedia("(prefers-reduced-motion: reduce)")
@@ -54,11 +58,11 @@ export function mountPrintMockup(host, publication, options = {}) {
   const stageMarkup = `<div class="pm-stage"><canvas class="pm-canvas" aria-hidden="true"></canvas><div class="pm-hit" tabindex="0" role="img" aria-describedby="${uid}-help"></div><div class="pm-fallback" hidden></div><div class="pm-error" role="status" hidden></div></div>`
   host.innerHTML = embed ? `<div class="print-mockup print-mockup--embed" id="${uid}">
     ${stageMarkup}
-    <div class="pm-caption"><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><span class="pm-meta" id="${uid}-help">Hold any point of a page and drag. Where you hold it shapes the fold.</span><span class="pm-caption-actions"><button type="button" data-step="-1" aria-label="Previous page">←</button><button type="button" data-step="1" aria-label="Next page">→</button><span class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></span>${options.onOpenStudio ? `<button type="button" data-studio>Paper &amp; light ↗</button>` : ""}</span></div>
+    <div class="pm-caption"><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><span class="pm-meta" id="${uid}-help">Hold any point of a page and drag. Where you hold it shapes the fold. Pinch or Ctrl/⌘-scroll to zoom.</span><span class="pm-caption-actions"><button type="button" data-step="-1" aria-label="Previous page">←</button><button type="button" data-step="1" aria-label="Next page">→</button><span class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></span>${options.onOpenStudio ? `<button type="button" data-studio>Paper &amp; light ↗</button>` : ""}</span></div>
   </div>` : `<div class="print-mockup" id="${uid}">
     <div class="pm-head"><div><span class="pm-eyebrow">An interactive print study</span><h3 class="pm-title">${escape(publication.title)}</h3></div><div class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></div></div>
     ${stageMarkup}
-    <div class="pm-footer"><span class="pm-meta" id="${uid}-help">Hold a page anywhere and drag. Where you hold it shapes the fold. ← → while focused</span><div class="pm-navigation"><button type="button" data-step="-1" aria-label="Previous page">←</button><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><button type="button" data-step="1" aria-label="Next page">→</button></div></div>
+    <div class="pm-footer"><span class="pm-meta" id="${uid}-help">Hold a page anywhere and drag. Where you hold it shapes the fold. Pinch or Ctrl/⌘-scroll to zoom. ← → while focused</span><div class="pm-navigation"><button type="button" data-step="-1" aria-label="Previous page">←</button><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><button type="button" data-step="1" aria-label="Next page">→</button></div></div>
     <details class="pm-controls"><summary>Paper &amp; light</summary><div class="pm-settings">
       <h4 class="pm-setting-group">01 / Paper</h4>
       <label class="pm-setting"><span>Paper stock</span><select data-setting="stock" aria-label="Paper stock">${Object.entries(paperStocks).map(([key, value]) => `<option value="${key}">${value.label}</option>`).join("")}</select></label>
@@ -254,7 +258,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     lift.wipe = null
     lift.inset = 0
     if (lift.frame) { cancelAnimationFrame(lift.frame); lift.frame = 0 }
-    canvas.style.clipPath = ""
+    canvas.style.clipPath = ""; lastClip = ""
     Object.assign(canvas.style, { left: `${-canvasOffset.left}px`, top: `${-canvasOffset.top}px` })
     stageEl.insertBefore(canvas, stageEl.firstChild)
     lift.layer?.remove()
@@ -339,13 +343,25 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   // The band still under the chrome at the top, and while the drawer closes,
   // everything below its retreating bottom edge.
+  // Zoomed, the canvas also closes in on the stage, continuously from 1× to
+  // 1.12×, so the enlarged book never spreads over the page around it.
   function clipLift() {
-    let bottom = 0
-    if (liftContainer?.dataset.drawerState === "closing") {
-      bottom = Math.max(0, canvas.getBoundingClientRect().bottom - liftContainer.getBoundingClientRect().bottom)
+    let bottom = 0, top = 0, left = 0, right = 0
+    if (lift.active) {
+      if (liftContainer?.dataset.drawerState === "closing") {
+        bottom = Math.max(0, canvas.getBoundingClientRect().bottom - liftContainer.getBoundingClientRect().bottom)
+      }
+      top = lift.inset > 0.01 ? lift.inset : 0
     }
-    const top = lift.inset > 0.01 ? lift.inset : 0
-    canvas.style.clipPath = top > 0 || bottom > 0.01 ? `inset(${top.toFixed(2)}px 0px ${bottom.toFixed(2)}px 0px)` : ""
+    const t = smoothstep(1, 1.12, zoom.s)
+    if (t > 0) {
+      top = Math.max(top, canvasOffset.top * t)
+      bottom = Math.max(bottom, Math.max(0, canvasSize.height - stage.height - canvasOffset.top) * t)
+      left = canvasOffset.left * t
+      right = Math.max(0, canvasSize.width - stage.width - canvasOffset.left) * t
+    }
+    const clip = top > 0.01 || bottom > 0.01 || left > 0.01 || right > 0.01 ? `inset(${top.toFixed(2)}px ${right.toFixed(2)}px ${bottom.toFixed(2)}px ${left.toFixed(2)}px)` : ""
+    if (clip !== lastClip || canvas.style.clipPath === "" !== (clip === "")) { canvas.style.clipPath = clip; lastClip = clip }
   }
   function createRenderer() {
     try {
@@ -390,13 +406,70 @@ export function mountPrintMockup(host, publication, options = {}) {
   /* ---------------- camera & lighting ---------------- */
   function cameraFor(theta = turn?.theta ?? 0) {
     const center = view === "sheet" ? 0.5 : turn ? turnCenter(turn.scene, theta) : layout.centerFor(spread)
-    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscan, single: view === "sheet" })
+    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscan, single: view === "sheet", zoom })
   }
   function lighting() {
     const elevation = settings.lightElevation * PI / 180, azimuth = settings.light * 1.35
     const direction = [Math.sin(azimuth) * Math.cos(elevation), Math.cos(azimuth) * Math.cos(elevation), Math.sin(elevation)]
     // Normalised so a flat page at rest shows the artwork's own values.
     return { direction, ambient: 0.45, key: 0.55 / direction[2], specular: 2.5, tint: stock().tint.map(toLinear) }
+  }
+  /* ---------------- zoom ---------------- */
+  // A loupe over the book: pinch on a trackpad or a touch screen, or hold
+  // Ctrl/⌘ and scroll, about the point under the pointer; + − 0 on the keys.
+  // zoom.s magnifies the stage view, (zoom.x, zoom.y) shifts it, in stage
+  // device coordinates (bookCamera). While zoomed, a drag, a scroll or the
+  // arrow keys move the view instead of turning pages; a double click, 0 or
+  // Escape zooms back out. The view never leaves the book.
+  const identityZoom = { s: 1, x: 0, y: 0 }
+  const zoomed = () => zoom.s > 1.001 || (zoomGoal?.s ?? 1) > 1.001
+  function clampZoom(z) {
+    const s = clamp(z.s, 1, ZOOM_MAX), room = s - 1
+    return { s, x: clamp(z.x, -room, room), y: clamp(z.y, -room, room) }
+  }
+  function setZoom(next, immediate) {
+    if (immediate || reduced.matches) { zoom = next; zoomGoal = null } else zoomGoal = next
+    // The loupe and the hover lift do not mix: the corner settles back.
+    if (next.s > 1.001 && turn?.mode === "hover") { turn.goal = 0; turn.resting = false }
+    syncZoom()
+    invalidate()
+  }
+  // factor about a client point (the stage centre without one).
+  function zoomAround(factor, clientX, clientY, immediate) {
+    const from = zoomGoal || zoom, r = stageEl.getBoundingClientRect()
+    const px = clientX === undefined ? 0 : (clientX - r.left) / r.width * 2 - 1
+    const py = clientY === undefined ? 0 : 1 - (clientY - r.top) / r.height * 2
+    const s = clamp(from.s * factor, 1, ZOOM_MAX), k = s / from.s
+    setZoom(clampZoom({ s, x: px - (px - from.x) * k, y: py - (py - from.y) * k }), immediate)
+  }
+  // Moves the enlarged book by (dx, dy) CSS px; false when it is already at
+  // its edge that way, so the page may scroll on instead.
+  function panBy(dx, dy) {
+    const from = zoomGoal || zoom
+    const next = clampZoom({ s: from.s, x: from.x + dx * 2 / stage.width, y: from.y - dy * 2 / stage.height })
+    if (Math.abs(next.x - from.x) + Math.abs(next.y - from.y) < 1e-6) return false
+    setZoom(next, true)
+    return true
+  }
+  // Just above 1× after a gesture means "back to the whole book".
+  function settleZoom() {
+    const z = zoomGoal || zoom
+    if (z.s < 1.06 && (z.s !== 1 || z.x || z.y)) setZoom(identityZoom, false)
+  }
+  function stepZoom(dt) {
+    if (!zoomGoal) return
+    const k = 1 - Math.exp(-dt / 0.085)
+    zoom = { s: Math.exp(Math.log(zoom.s) + Math.log(zoomGoal.s / zoom.s) * k), x: zoom.x + (zoomGoal.x - zoom.x) * k, y: zoom.y + (zoomGoal.y - zoom.y) * k }
+    if (Math.abs(Math.log(zoom.s / zoomGoal.s)) < 2e-4 && Math.abs(zoom.x - zoomGoal.x) < 2e-4 && Math.abs(zoom.y - zoomGoal.y) < 2e-4) { zoom = zoomGoal; zoomGoal = null }
+    syncZoom()
+  }
+  function syncZoom() {
+    const active = zoomed()
+    if (active !== ("zoomed" in hitEl.dataset)) { if (active) hitEl.dataset.zoomed = ""; else delete hitEl.dataset.zoomed }
+  }
+  function pinchPoints() {
+    const [a, b] = [...touches.values()]
+    return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }
   }
   const stagePoint = (event) => { const r = stageEl.getBoundingClientRect(); return [event.clientX - r.left, event.clientY - r.top] }
   const rayAt = (x, y, theta) => cameraRay(cameraFor(theta), x, y, stage.width, stage.height)
@@ -496,10 +569,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     lastTime = time
     advance(dt)
     render()
-    if (turn && !turn.resting) invalidate()
+    if ((turn && !turn.resting) || zoomGoal) invalidate()
     else lastTime = 0
   }
-  function advance(dt) { if (turn) stepTurn(dt) }
+  function advance(dt) { if (turn) stepTurn(dt); stepZoom(dt) }
   function preloadList() {
     const base = view === "sheet" ? sheet : spread * 2
     return [1, 2, 3, -2, -3, -4, 4, 5, -1, -5, -6, 6, 7].map((offset) => pages[base + offset]).filter(Boolean)
@@ -514,12 +587,17 @@ export function mountPrintMockup(host, publication, options = {}) {
       stacks = turn.scene.stacks; leaf = turn.leaf; pose = poseOf(turn)
       key = [turn.direction, spread, turn.theta, turn.bend, turn.tilt, ...turn.grip, settings.caliper, settings.gsm, settings.curl].join("/")
     } else stacks = sceneFor(spread).stacks
-    const light = lighting()
+    const light = lighting(), camera = cameraFor()
+    // How many device px one page spans as drawn: past its base image (a
+    // large window), or zoomed in, the renderer swaps in the page's detail.
+    const [p0, p1] = [[0, 0, 0], [1, 0, 0]].map((point) => projectToStage(camera, point, stage.width, stage.height))
+    const detail = { zoomed: zoom.s > 1.02, pagePixels: Math.abs(p1[0] - p0[0]) * (globalThis.devicePixelRatio || 1) }
     const ready = renderer.render({
-      camera: cameraFor(), aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner,
+      camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner, detail,
       settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
     })
     placeLift()
+    clipLift()
     if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true; updateLift() }
     root.dataset.frames = String(++renderCount)
   }
@@ -527,6 +605,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   /* ---------------- navigation ---------------- */
   function step(direction, grip = null) {
     if (turn && turn.mode !== "hover") return
+    // A turn asked for while zoomed (the caption's arrows) zooms back out.
+    if (zoomed()) setZoom(identityZoom, false)
     const [index, max] = bounds()
     if (index + direction < 0 || index + direction > max) return
     if (view === "sheet") { sheet += direction; announce(); invalidate(); return }
@@ -542,6 +622,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (!["book", "sheet"].includes(next) || next === view) return
     turn = null
     pointer = null
+    zoom = { ...identityZoom }; zoomGoal = null; syncZoom()
     if (next === "sheet") sheet = Math.min(spread * 2, pages.length - 1)
     else spread = Math.floor((sheet + 1) / 2)
     view = next
@@ -598,6 +679,16 @@ export function mountPrintMockup(host, publication, options = {}) {
     // The keyboard is in use: the focus ring comes back.
     delete hitEl.dataset.pointerFocus
     if (event.altKey || event.metaKey || event.ctrlKey) return
+    if (event.key === "+" || event.key === "=") { event.preventDefault(); zoomAround(1.5, undefined, undefined, false); return }
+    if (event.key === "-" || event.key === "_") { event.preventDefault(); zoomAround(1 / 1.5, undefined, undefined, false); settleZoom(); return }
+    // Escape while zoomed only zooms out: it must not also close the drawer or studio.
+    if (event.key === "0" || (event.key === "Escape" && zoomed())) { event.preventDefault(); event.stopPropagation(); setZoom(identityZoom, false); return }
+    if (zoomed() && event.key.startsWith("Arrow")) {
+      event.preventDefault(); event.stopPropagation()
+      const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key]
+      if (d) panBy(d[0] * stage.width * 0.12, d[1] * stage.height * 0.12)
+      return
+    }
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); step(event.key === "ArrowRight" ? 1 : -1) }
     if (event.key === "Home" || event.key === "End") {
       event.preventDefault()
@@ -610,7 +701,26 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
   })
   on(hitEl, "pointerdown", (event) => {
-    if (event.button !== 0 || pointer) return
+    // A second finger makes a pinch, unless the first is already turning.
+    if (event.pointerType === "touch") {
+      touches.set(event.pointerId, [event.clientX, event.clientY])
+      if (touches.size === 2 && (!pointer?.dragging || pointer.pan)) {
+        if (pointer?.pan && hitEl.hasPointerCapture?.(pointer.id)) hitEl.releasePointerCapture(pointer.id)
+        pointer = null
+        if (turn?.mode === "hover") turn = null
+        pinch = pinchPoints()
+        return
+      }
+    }
+    if (event.button !== 0 || pointer || pinch) return
+    if (zoomed()) {
+      // Zoomed, the hand moves the view.
+      pointer = { id: event.pointerId, type: event.pointerType, pan: true, x: event.clientX, y: event.clientY, dragging: true }
+      try { hitEl.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
+      hitEl.dataset.pointerFocus = ""
+      hitEl.focus({ preventScroll: true, focusVisible: false })
+      return
+    }
     const [x, y] = stagePoint(event)
     const hit = hitAt(x, y)
     const fallbackSide = x > stage.width / 2 ? 1 : -1
@@ -625,6 +735,21 @@ export function mountPrintMockup(host, publication, options = {}) {
     hitEl.focus({ preventScroll: true, focusVisible: false })
   })
   on(hitEl, "pointermove", (event) => {
+    if (touches.has(event.pointerId)) touches.set(event.pointerId, [event.clientX, event.clientY])
+    if (pinch) {
+      if (touches.size < 2) return
+      const next = pinchPoints()
+      zoomAround(next.d / pinch.d, next.m[0], next.m[1], true)
+      panBy(next.m[0] - pinch.m[0], next.m[1] - pinch.m[1])
+      pinch = next
+      return
+    }
+    if (pointer?.pan) {
+      if (pointer.id !== event.pointerId) return
+      panBy(event.clientX - pointer.x, event.clientY - pointer.y)
+      pointer.x = event.clientX; pointer.y = event.clientY
+      return
+    }
     const [x, y] = stagePoint(event)
     if (!pointer) {
       // Hover: the corner of the paper rises where the pointer rests near
@@ -632,6 +757,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       // over paper; the stage around the book is just the page.
       const over = view === "sheet" || !renderer || root.dataset.ready !== "true" ? "paper" : hitAt(x, y) ? "paper" : ""
       if (hitEl.dataset.over !== over) hitEl.dataset.over = over
+      if (zoomed()) return
       if (!renderer || reduced.matches || view !== "book" || event.pointerType !== "mouse") return
       if (turn && turn.mode !== "hover") return
       const hit = hitAt(x, y)
@@ -668,14 +794,49 @@ export function mountPrintMockup(host, publication, options = {}) {
     const held = pointer
     pointer = null
     if (hitEl.hasPointerCapture?.(event.pointerId)) hitEl.releasePointerCapture(event.pointerId)
+    if (held.pan) return
     if (held.dragging && turn?.mode === "held") { release(turn, cancel); return }
     if (cancel) return
     // A click turns from the point that was clicked.
     const hit = held.hit
     step(held.direction, hit ? [Math.max(0.6, hit.s), hit.y] : null)
   }
-  on(hitEl, "pointerup", (event) => releasePointer(event))
-  on(hitEl, "pointercancel", (event) => releasePointer(event, true))
+  function endTouch(event) {
+    if (!touches.delete(event.pointerId) || !pinch || touches.size >= 2) return
+    pinch = null
+    settleZoom()
+  }
+  on(hitEl, "pointerup", (event) => { endTouch(event); releasePointer(event) })
+  on(hitEl, "pointercancel", (event) => { endTouch(event); releasePointer(event, true) })
+  // Ctrl/⌘ + wheel is a pinch on a trackpad (Chrome, Firefox, Edge) or a
+  // stepped zoom on a mouse wheel; Safari pinches with gesture events. A
+  // plain scroll pans a zoomed book and scrolls the page otherwise, or once
+  // the book is at its edge.
+  on(hitEl, "wheel", (event) => {
+    if (!renderer || root.dataset.ready !== "true") return
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.height : 1
+    const dx = event.deltaX * unit, dy = event.deltaY * unit
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault()
+      if (gesture) return
+      const stepped = event.deltaMode !== 0 || Math.abs(dy) >= 40
+      if (stepped) zoomAround(Math.exp(-Math.sign(dy) * 0.42), event.clientX, event.clientY, false)
+      else zoomAround(Math.exp(-dy * 0.011), event.clientX, event.clientY, true)
+      clearTimeout(zoomSettle)
+      zoomSettle = setTimeout(settleZoom, 220)
+      return
+    }
+    if (zoomed() && !pointer && panBy(-dx, -dy)) event.preventDefault()
+  }, { passive: false })
+  on(hitEl, "gesturestart", (event) => { event.preventDefault(); gesture = { scale: 1 } })
+  on(hitEl, "gesturechange", (event) => {
+    if (!gesture || !renderer || root.dataset.ready !== "true") return
+    event.preventDefault()
+    zoomAround(event.scale / gesture.scale, event.clientX, event.clientY, true)
+    gesture.scale = event.scale
+  })
+  on(hitEl, "gestureend", (event) => { event.preventDefault(); gesture = null; settleZoom() })
+  on(hitEl, "dblclick", (event) => { if (zoomed()) { event.preventDefault(); setZoom(identityZoom, false) } })
   on(hitEl, "lostpointercapture", (event) => { if (pointer?.dragging) releasePointer(event) })
   on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
   on(canvas, "webglcontextlost", (event) => {
@@ -747,6 +908,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     getState: () => ({
       view, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
       mode: turn?.mode ?? null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
+      zoom: { ...zoom }, zooming: !!zoomGoal,
     }),
     getDiagnostics: () => renderer?.getStats() || null,
     // Deterministic hooks for audits and for driving the engine when the
@@ -774,6 +936,9 @@ export function mountPrintMockup(host, publication, options = {}) {
         return trace
       },
       release(cancel = false) { if (turn) release(turn, cancel); return api.getState() },
+      // Loupe: zoom({ s, x, y }) sets it at once; zoomAt(factor, clientX, clientY) as a pinch would.
+      zoom(state) { if (state) setZoom(clampZoom({ ...identityZoom, ...state }), true); render(); return { ...zoom } },
+      zoomAt(factor, clientX, clientY) { zoomAround(factor, clientX, clientY, true); render(); return { ...zoom } },
       clear() { turn = null; render() },
       camera: () => cameraFor(),
       stage: () => ({ ...stage }),
@@ -785,6 +950,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     destroy() {
       if (destroyed) return
       destroyed = true
+      clearTimeout(zoomSettle)
       events.abort()
       resize.disconnect()
       intersection.disconnect()

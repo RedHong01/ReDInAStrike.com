@@ -91,7 +91,9 @@ vec4 artwork(sampler2D image, vec2 uv, vec2 crop, vec2 fit) {
   vec2 edge = fwidth(p) * 0.75 + 1e-5;
   vec2 inside2 = smoothstep(-edge, edge, p) * (1.0 - smoothstep(1.0 - edge, 1.0 + edge, p));
   float inside = inside2.x * inside2.y;
-  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, 1.0 - clamp(p.y, 0.0, 1.0))).rgb;
+  // A small negative LOD bias: a page drawn a little smaller than its image
+  // would otherwise blend in a third of the next, half-size mip and go soft.
+  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, 1.0 - clamp(p.y, 0.0, 1.0)), -0.35).rgb;
   return vec4(mix(vec3(1.0), c, inside), inside);
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -148,7 +150,12 @@ void main() {
 
   vec3 fn = fibre.rgb * 2.0 - 1.0;
   float fl = max(length(fn), 1e-3);
-  float g = uGrain * (1.0 - 0.65 * film);
+  // Fused toner flows into the fibre and levels it: under a toner film the
+  // sheen is a smooth satin, not the sheet's tooth (which, at the mirror
+  // angle, read as canvas or a hammered sheet over every dark area). Exactly
+  // 1 with uToner 0, so ink-in-paper stocks are unchanged.
+  float level = 1.0 - 0.85 * uToner * film;
+  float g = uGrain * (1.0 - 0.65 * film) * level;
   albedo *= 1.0 + (fibre.a - 0.5) * uGrain * 0.08 * (1.0 - film);
   vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
   vec2 duv1 = dFdx(vUV), duv2 = dFdy(vUV);
@@ -173,9 +180,11 @@ void main() {
   diffuse += uTransmit * cloud * behind * uKey * uTint * (1.0 - 0.85 * reverseInk) * (1.0 - 0.6 * ink);
 
   // Broad GGX lobe: a softbox on paper, not a point light on plastic.
-  float rough = clamp(uRoughness - uInkGloss * film * 0.32, 0.12, 1.0);
+  // What the formation still leaves under the film is a soft gloss mottle,
+  // millimetres across, in the gloss rather than in the relief.
+  float rough = clamp(uRoughness - uInkGloss * film * 0.32 + uToner * film * (fibre.a - 0.5) * 0.22, 0.12, 1.0);
   float a2 = rough * rough; a2 *= a2;
-  a2 += uGrain * uGrain * 0.81 * (1.0 - fl) / fl;
+  a2 += uGrain * uGrain * 0.81 * (1.0 - fl) / fl * level;
   vec3 dn1 = dFdx(n), dn2 = dFdy(n);
   a2 += min(2.0 * (dot(dn1, dn1) + dot(dn2, dn2)), 0.18);
   a2 = clamp(a2 + uSoftness * 0.02, 0.002, 1.0);

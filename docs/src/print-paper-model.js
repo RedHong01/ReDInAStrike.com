@@ -184,7 +184,13 @@ export function bookLayout(publication, settings, stock) {
   const pages = publication.pages, aspect = publication.aspect
   const leafCount = Math.ceil(pages.length / 2), maxSpread = Math.floor(pages.length / 2)
   const pageWidthMm = publication.pageWidthMm || 215.9
-  const common = { caliper: settings.caliper, gsm: settings.gsm, modulus: stock.modulus ?? 4.5, curl: settings.curl, pageWidthMm }
+  // A French-folded leaf (publication.plies 2) is one sheet folded at the
+  // fore-edge and printed outside only: twice as thick and as heavy. Its
+  // plies are locked together only at the fold and the binding, so it bends
+  // between two loose sheets (twice one ply's stiffness) and one bonded
+  // sheet twice as thick (eight times): taken as plies² (the modulus over plies).
+  const plies = Math.max(1, Math.round(publication.plies || 1))
+  const common = { caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: settings.curl, pageWidthMm }
   const inner = paperMechanics(common), cover = paperMechanics({ ...common, cover: true })
   const isCover = (leaf) => leafCount > 1 && (leaf === 0 || leaf === leafCount - 1)
   // Rendered stack thickness is exaggerated so a 20-page magazine still reads

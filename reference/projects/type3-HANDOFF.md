@@ -1,0 +1,67 @@
+# Handoff: the three Type 3 projects on the site (Enlargements, OFF SCREEN, Hohhot)
+
+> Written 12 December 2026, about 21:15 PST, by Claude (the print-mockup recording session), at Red's word: 「放到网站上」.
+> Next agent: read **Status**, then **How to rebuild**. Update this file when you hand off.
+
+## Status
+
+Three new project cards in the Graphic category. Each drawer opens on its booklet in the print mockup engine and then shows the pages and posters as plates. Checked in the real drawer, opened from the home card, at 1440 × 900 and 390 × 844. In each drawer the engine mounts on WebGL with every texture loaded, the canvas is lifted over the headers, every plate image loads, the page never scrolls sideways, and nothing is logged to the console. `audit-print-assets` passes for all five books.
+
+**Built into `docs/` (12 Dec, about 20:58 PST, at Red's word 「现在构建」; 24 routes), not committed.** The build took the working tree as it stood. That includes the engine session's `laserBond` stock and renderer edits of 20:55, which now apply to Pitchfork and Untitled Sans. On the built site (`redinastrike-docs`, port 4178), all five book drawers were opened from their cards at 1440, and the three new ones at 390. Each mounted on WebGL with no errors. `/enlargements/`, `/off-screen/` and `/hohhot/` open their drawers when loaded directly.
+
+| Route | Card | Opens on | Book | Plates |
+|---|---|---|---|---|
+| `/enlargements` | Biographical Brochure, 10/12/2026 | spread 1 (C2 · 01, LOOK UP) | 16 pp, US Letter | the 16 pages (48 spans) |
+| `/off-screen` | Film Series Poster and Brochure, 12/12/2026 | spread 1 (C2 · 01) | 12 pp, 5.5 × 11 in | the poster, C1, C4, then the 10 inside pages (36 spans) |
+| `/hohhot` | Typeface and Conference Identity, 12/7/2026 | spread 2 (pp. 4–5, spine to shoulder) | 16 pp, 5.5 × 8.5 in | the 16 pages (48 spans); the four posters (12 spans) |
+
+## Files
+
+- `src/type3-cases.js` (new): the three cards (`type3Projects`) and drawers (`type3CaseStudies`). The copy is in English and Simplified Chinese.
+- `src/main.js`: three hooks only:
+  - the import;
+  - `...type3Projects` at the end of `projects`;
+  - `Object.assign(caseStudyDetails, type3CaseStudies)` after the SBH line.
+- `src/print-mockup-data.js`: `enlargements`, `offscreen` and `hohhot` in `printPublications`. Enlargements uses rough newsprint (`newsprintRough`) and OFF SCREEN regular matte inkjet paper (`inkjetMatte`, with `plies: 2` for its French fold), Red's picks on 12 Dec (see `print-mockup-HANDOFF.md`); Hohhot keeps the uncoated stock (art direction).
+- `scripts/build.mjs`: three routes.
+- `scripts/audit-print-assets.mjs`: the page count per book (OFF SCREEN has 12).
+- `public/assets/booklets/{enlargements,offscreen,hohhot}-NN.jpg`: one image per page, reading order. Sizes: Enlargements 1304 × 1688, OFF SCREEN 1048 × 2096, Hohhot 1192 × 1842. Each is at the renderer's per-texture budget, so none is resampled on upload.
+- `public/assets/case-study/type3/`: `offscreen-poster.jpg` and `hohhot-poster-1…4.jpg`, rendered from the trim.
+
+## Sources
+
+All three are in Red's local Type 3 project folder. The exact source paths are listed in the README beside the builder, outside the repo (`~/Downloads/print-mockup-type3/`); they are kept out of this public file.
+
+- **Enlargements:** the final brochure PDF. It has 9 Tabloid spreads:
+  - spread 1 is the vellum cover sheet, spread 2 the solid cover sheet;
+  - then C2 · 01 to 12 · C3.
+  - The engine has no translucent leaf, so pages 1 and 16 composite the two sheets: the base at 32 % of its contrast, the vellum's ink on top. The lifted phrases land exactly on their gaps.
+- **OFF SCREEN:** the two-ink (charcoal ink, red shadows) final-size Tabloid brochure PDF, Red's two-ink pick of 12 Dec.
+  - Each Tabloid page holds one 11 × 11 in sheet at y 3–14 in.
+  - The left half is the leaf's front, the right half its back.
+  - The poster is the matching two-ink 22 × 33 in PDF beside it.
+- **Hohhot:** the print-ready specimen booklet in reader spreads, 11 × 8.5 in with bleed (the 7 Dec print, cut to the trim box). The posters are the chosen 36 × 72 in poster PDF (4 pages).
+
+## Gaps and decisions for Red
+
+1. **Hohhot is not final.**
+   - The booklet is the 7 Dec print. On 12 Dec evening Red was reordering spreads, rewriting the inside cover and adding maps in the open `.indd`, unsaved since 10 Dec.
+   - The posters are also still being refined, and the badge is waiting on a pick.
+   - When the final PDF exists, re-render (below) and check the page order and the `start` spread.
+2. **Card dates** are the dates of each final file. The cards come last in the grid (the `projects` array order).
+3. **Card images** are the work itself:
+   - the Enlargements cover (the composite);
+   - the OFF SCREEN poster;
+   - the Hohhot booklet cover.
+4. **Not shown:** the Hohhot T-shirt and badge, and OFF SCREEN's studio and hand mock-ups. The engine has no geometry for single sheets, garments or badges.
+5. **Seen in Red's PDF, not changed:** the Enlargements final carries the same caption text ("The Red Shawl…") under picture A on p. 01 and picture D on p. 03.
+
+## How to rebuild a page set
+
+The builder and the studio preview live outside the repo, in `~/Downloads/print-mockup-type3/scripts/` (`make_pages.py`; it needs PyMuPDF, installed for `/usr/bin/python3`):
+
+```bash
+/usr/bin/python3 make_pages.py hohhot /tmp/hohhot "<final reader-spreads PDF>"
+```
+
+Then copy `NN.jpg` to `public/assets/booklets/hohhot-NN.jpg` and run `node scripts/audit-print-assets.mjs`.

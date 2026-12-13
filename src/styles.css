@@ -1286,9 +1286,10 @@ body[data-layout-transition="true"] .about-section {
   will-change: clip-path;
 }
 
-/* Geometry is FLIP'd from source to full bleed through fixed-coordinate
-   interpolation. The reading edge is already represented by the source clone
-   orientation and can stay visually aligned with the live card side. */
+/* The snapshot is the expanded bar at its final, fixed geometry; the open
+   pushes it in from the card's side by its clip alone (main.js,
+   createProjectPreviewExpandGhost), and its content is carried by the same
+   edge. */
 .project-preview-expand-ghost .project-media {
   height: 100% !important;
   min-height: 0 !important;
@@ -1343,18 +1344,12 @@ body[data-layout-transition="true"] .about-section {
 
 .project-card.project-preview-exit-ghost[data-project-preview-exiting="true"] {
   /* `.is-project-preview` disables the live card animation with !important;
-     the snapshot must explicitly win that rule while it retracts. */
-  animation: project-preview-stage-retract var(--project-preview-surface-retract-duration) var(--project-preview-ease) both !important;
+     the snapshot must explicitly win that rule while it retracts. The close is
+     the open's push played backwards: one edge sliding back to the card's
+     side on the surface curve (main.js, applyProjectPreviewExitTarget). */
+  animation: project-preview-stage-retract var(--project-preview-surface-retract-duration) var(--project-preview-surface-ease) both !important;
   will-change: clip-path, opacity;
   opacity: 1;
-}
-
-.project-card.project-preview-exit-ghost[data-project-preview-motion-side="left"] {
-  animation-name: project-preview-stage-retract-left !important;
-}
-
-.project-card.project-preview-exit-ghost[data-project-preview-motion-side="right"] {
-  animation-name: project-preview-stage-retract-right !important;
 }
 
 .project-card.project-preview-exit-ghost[data-project-preview-exit-mode="switching"] {
@@ -1362,11 +1357,6 @@ body[data-layout-transition="true"] .about-section {
   transition: opacity var(--project-preview-exit-fade-duration, 180ms) cubic-bezier(0.22, 0.61, 0.36, 1);
   transition-delay: 0ms;
   will-change: opacity;
-}
-
-.project-card.project-preview-exit-ghost[data-project-preview-exit-mode="edge"] {
-  animation-name: project-preview-stage-retract !important;
-  animation-timing-function: var(--project-preview-surface-ease) !important;
 }
 
 .project-card.is-project-preview[data-card-side="left"] .project-media,
@@ -1539,56 +1529,6 @@ body[data-layout-transition="true"] .about-section {
     clip-path: inset(0 0 0 0);
   }
   to {
-    clip-path: inset(
-      var(--project-preview-exit-top, 0px)
-      var(--project-preview-exit-right, 0px)
-      var(--project-preview-exit-bottom, 0px)
-      var(--project-preview-exit-left, 0px)
-    );
-  }
-}
-
-/* The retract is the expand played backwards. The expand sends the far edge
-   out first and then fills the near margin, so the retract takes the short
-   near margin (and the vertical settle) first and sweeps the far edge back
-   last. Ending on the far edge means the surface arrives as one slab; the
-   old order left a strip of the full-bleed surface in the near margin that
-   crept in after the card had visibly landed. */
-@keyframes project-preview-stage-retract-left {
-  0% {
-    clip-path: inset(0 0 0 0);
-  }
-  44% {
-    clip-path: inset(
-      var(--project-preview-exit-top, 0px)
-      0px
-      var(--project-preview-exit-bottom, 0px)
-      var(--project-preview-exit-left, 0px)
-    );
-  }
-  100% {
-    clip-path: inset(
-      var(--project-preview-exit-top, 0px)
-      var(--project-preview-exit-right, 0px)
-      var(--project-preview-exit-bottom, 0px)
-      var(--project-preview-exit-left, 0px)
-    );
-  }
-}
-
-@keyframes project-preview-stage-retract-right {
-  0% {
-    clip-path: inset(0 0 0 0);
-  }
-  44% {
-    clip-path: inset(
-      var(--project-preview-exit-top, 0px)
-      var(--project-preview-exit-right, 0px)
-      var(--project-preview-exit-bottom, 0px)
-      0px
-    );
-  }
-  100% {
     clip-path: inset(
       var(--project-preview-exit-top, 0px)
       var(--project-preview-exit-right, 0px)

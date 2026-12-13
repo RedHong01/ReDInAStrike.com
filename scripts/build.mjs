@@ -33,6 +33,9 @@ const routes = [
   "to-be-chosen",
   "ongoing-game-project",
   "narrative-design-document",
+  "enlargements",
+  "off-screen",
+  "hohhot",
 ]
 
 function baseFor(route) {

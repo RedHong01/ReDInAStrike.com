@@ -43,11 +43,13 @@
    are only the defaults before it does. It never takes input. */
 .pm-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; pointer-events: none; z-index: 2; transition: opacity .28s ease; }
 .pm-hit { position: absolute; inset: 0; z-index: 3; touch-action: pan-y; outline-offset: -3px; }
-/* While a page turns (embedded), the magazine also comes out here, at the
-   top of the document, over the page's sticky headers (riseFrame in
-   print-mockup.js). Under the site's custom cursor; --pm-lift-z moves it. */
-.pm-lift { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; z-index: var(--pm-lift-z, 1000); pointer-events: none; }
-.pm-rise { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
+/* Embedded with options.lift, the WebGL canvas itself lives here once the
+   pages are ready (liftCanvas in print-mockup.js): a layer at the top of the
+   document, placed on the stage in document coordinates, so the magazine is
+   always drawn over the page's sticky chrome. Just above the site header
+   (z-index 20); under the lightbox, page-transition overlays, preview
+   snapshots and the custom cursor. --pm-lift-z moves it. */
+.pm-lift { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; z-index: var(--pm-lift-z, 21); pointer-events: none; }
 .pm-hit[data-over="paper"] { cursor: grab; }
 .pm-hit[data-over="paper"]:active { cursor: grabbing; }
 .pm-fallback { position: absolute; inset: 8% 10%; display: flex; align-items: center; justify-content: center; gap: 0; pointer-events: none; z-index: 1; }

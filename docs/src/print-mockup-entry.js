@@ -31,10 +31,13 @@ export function enhancePrintMockups(root = document) {
         // light controls live in the studio, opened on the same page. Its
         // canvas may run to the full width of the drawer's lead, padding
         // included, so a lifted page's shadow is never cut at the sides.
+        // It is drawn over the site header and the drawer's title bar at all
+        // times (lift), leaving the drawer only once the drawer has settled.
         const id = host.dataset.printMockup
         record.engine = mountPrintMockup(host, printPublications[id], {
           mode: "embed",
           bleed: host.closest(".case-print-lead"),
+          lift: { container: host.closest(".project-detail-drawer") },
           start: Number(host.dataset.printStart || 0),
           onOpenStudio: (config) => openWorkbench(id, config).catch(() => {}),
         })

@@ -354,58 +354,79 @@ async function checkRapidSwitching() {
   console.log("PASS rapid preview switching")
 }
 
+// Runs in the page: the painted bitmap of an <img> (its object-fit applied to
+// its transformed box), so a clone and the live card compare like for like,
+// and a computed `inset()` clip as four px edges.
+function installPaintedBitmap() {
+  window.__clipInset = (value) => {
+    const parts = (value.match(/inset\(([^)]+)\)/)?.[1] || "0").trim().split(/\s+/).map(Number.parseFloat)
+    const [top = 0, right = top, bottom = top, left = right] = parts
+    return { top, right, bottom, left }
+  }
+  window.__paintedBitmap = (image) => {
+    const rect = image.getBoundingClientRect()
+    const style = getComputedStyle(image)
+    const fit = style.objectFit
+    if ((fit !== "contain" && fit !== "cover") || !image.naturalWidth || !image.naturalHeight) {
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+    }
+    const scale = (fit === "cover" ? Math.max : Math.min)(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
+    const width = image.naturalWidth * scale
+    const height = image.naturalHeight * scale
+    const [x = "50%", y = "50%"] = style.objectPosition.split(" ")
+    const offset = (value, space) => (value.endsWith("%") ? space * Number.parseFloat(value) / 100 : Number.parseFloat(value) || 0)
+    return { left: rect.left + offset(x, rect.width - width), top: rect.top + offset(y, rect.height - height), width, height }
+  }
+}
+
 async function checkDesktopMediaGeometry() {
   const page = await open(1280, 900)
   const card = page.locator('[data-project-card]').first()
-  const before = await card.locator('.project-media > img').evaluate((image) => {
-    const rect = image.getBoundingClientRect()
-    const style = getComputedStyle(image)
-    const scale = style.objectFit === 'contain' && image.naturalWidth && image.naturalHeight
-      ? Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
-      : null
-    const width = scale ? image.naturalWidth * scale : rect.width
-    const height = scale ? image.naturalHeight * scale : rect.height
-    return {
-      left: rect.left + (rect.width - width) / 2,
-      top: rect.top + (rect.height - height) / 2,
-      width,
-      height,
-    }
-  })
-
-  // Observe the detached snapshot in the mutation microtask before its first
-  // target RAF. This verifies that a per-project thumbnail scale stays at the
-  // exact painted source bitmap while the full-bleed surface starts opening.
+  // The open is a push: the bar enters from the viewport edge on the card's
+  // side and pushes the clicked row out. Observe the detached snapshot in the
+  // mutation microtask before its first target RAF: the bar is a zero-width
+  // full-height strip on that edge, the row copy has not moved, and the
+  // picture is already at its final size, one bar width back.
+  await page.evaluate(installPaintedBitmap)
   const firstFrame = await card.evaluate((element) => new Promise((resolve) => {
+    const paintedBitmap = window.__paintedBitmap
     const observer = new MutationObserver(() => {
       const ghost = document.querySelector('.project-preview-expand-ghost')
       const image = ghost?.querySelector('.project-media > img')
       if (!image) return
       observer.disconnect()
-      const rect = image.getBoundingClientRect()
-      const style = getComputedStyle(image)
-      const scale = style.objectFit === 'contain' && image.naturalWidth && image.naturalHeight
-        ? Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
-        : null
-      const width = scale ? image.naturalWidth * scale : rect.width
-      const height = scale ? image.naturalHeight * scale : rect.height
+      const { top, right, bottom, left } = window.__clipInset(getComputedStyle(ghost).clipPath)
+      const row = document.querySelector('.project-preview-source-layer:not(.project-preview-source-lines)')
+      const shift = row ? new DOMMatrixReadOnly(getComputedStyle(row).transform).m41 : null
       resolve({
-        left: rect.left + (rect.width - width) / 2,
-        top: rect.top + (rect.height - height) / 2,
-        width,
-        height,
+        side: ghost.dataset.projectPreviewMotionSide,
+        width: ghost.getBoundingClientRect().width,
+        inset: { top, right, bottom, left },
+        image: paintedBitmap(image),
+        rowShift: shift,
       })
     })
     observer.observe(document.body, { childList: true })
     element.click()
   }))
-  for (const property of ['left', 'top', 'width', 'height']) {
-    assert(
-      Math.abs(firstFrame[property] - before[property]) <= 1,
-      `desktop media geometry: first-frame ${property} remains at clicked thumbnail`,
-    )
-  }
   await settlePreview(page)
+  await page.evaluate(installPaintedBitmap)
+  const landed = await card.locator('.project-media > img').evaluate((image) => window.__paintedBitmap(image))
+  const sign = firstFrame.side === 'right' ? 1 : -1
+  const lead = firstFrame.side === 'right' ? firstFrame.inset.left : firstFrame.inset.right
+  assert(Math.abs(lead - firstFrame.width) <= 1, 'push: the bar starts as a zero-width strip on the card side')
+  assert(firstFrame.inset.top <= 0.5 && firstFrame.inset.bottom <= 0.5, 'push: the bar is full height from its first frame')
+  assert(firstFrame.rowShift !== null && Math.abs(firstFrame.rowShift) <= 0.5, 'push: the clicked row has not moved on the first frame')
+  // The clone's image box differs from the live one (no catalogue inset in
+  // <body>); what must match is the painted bitmap, which the push only moves.
+  assert(
+    Math.abs(firstFrame.image.width - landed.width) <= 1 && Math.abs(firstFrame.image.height - landed.height) <= 1,
+    'push: the picture is not resized between its first frame and the hand-off',
+  )
+  assert(
+    sign * (firstFrame.image.left - landed.left) >= firstFrame.width * 0.9,
+    'push: the picture starts one bar width back toward the card side',
+  )
   const snapshot = async () => card.evaluate((element) => {
     const image = element.querySelector('.project-media > img')
     const media = element.querySelector('.project-media')
@@ -486,6 +507,106 @@ async function checkDesktopMediaGeometry() {
   console.log("PASS responsive preview content bounds")
 }
 
+// The push, sampled on every frame. Open: the copied row sits the bar's width
+// minus the edge's remaining travel out on the far side, and the picture rides
+// the edge without changing size. Close: the live row is pulled back in by the
+// same rule and keeps no transform once the snapshot is gone.
+async function checkPushContinuity() {
+  const page = await open(1280, 900)
+  await page.evaluate(installPaintedBitmap)
+  const card = page.locator('[data-project-card][data-index="4"]')
+  await card.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(150)
+  const opened = await card.evaluate((element) => new Promise((resolve) => {
+    // Read each frame after all of its callbacks have run (a task queued from
+    // the frame), so the order of rAF callbacks cannot pair this frame's clip
+    // with last frame's row. The animation clock holds until the next frame.
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    const parse = window.__clipInset
+    const frames = []
+    const started = performance.now()
+    const sample = () => {
+      const ghost = document.querySelector(".project-preview-expand-ghost")
+      if (!ghost) {
+        // A click without hover runs the card's colour hand-off first, so the
+        // snapshot can mount a few frames after the click.
+        if (frames.length || performance.now() - started > 3000) resolve(frames)
+        else afterFrame(sample)
+        return
+      }
+      const row = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
+      frames.push({
+        side: ghost.dataset.projectPreviewMotionSide,
+        width: ghost.getBoundingClientRect().width,
+        clip: parse(getComputedStyle(ghost).clipPath),
+        rowShift: row ? new DOMMatrixReadOnly(getComputedStyle(row).transform).m41 : null,
+        picture: window.__paintedBitmap(ghost.querySelector(".project-media > img")),
+      })
+      afterFrame(sample)
+    }
+    element.click()
+    sample()
+  }))
+  await settlePreview(page)
+  const landed = await card.locator(".project-media > img").evaluate((image) => window.__paintedBitmap(image))
+  assert(opened.length > 20, "push open: sampled the motion")
+  const sign = opened[0].side === "right" ? 1 : -1
+  let lastTravel = Infinity
+  for (const [index, frame] of opened.entries()) {
+    const travel = frame.side === "right" ? frame.clip.left : frame.clip.right
+    assert(travel <= lastTravel + 0.5, `push open ${index}: the edge only advances`)
+    lastTravel = travel
+    assert(Math.abs(frame.rowShift + sign * (frame.width - travel)) <= 1.5, `push open ${index}: the row is pushed edge against edge`)
+    assert(Math.abs(frame.picture.width - landed.width) <= 1 && Math.abs(frame.picture.height - landed.height) <= 1, `push open ${index}: the picture keeps its size`)
+    assert(Math.abs(frame.picture.left - landed.left - sign * travel) <= 1.5, `push open ${index}: the picture rides the edge`)
+  }
+
+  await page.evaluate(() => {
+    const parse = window.__clipInset
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    window.__pushClose = { frames: [], done: false }
+    const row = document.querySelector('[data-project-card][data-index="4"]').closest(".project-row")
+    let seen = false
+    const sample = () => {
+      const ghost = document.querySelector(".project-preview-exit-ghost")
+      if (!ghost) {
+        if (seen) {
+          window.__pushClose.rowTransform = row.style.transform
+          window.__pushClose.done = true
+          return
+        }
+        afterFrame(sample)
+        return
+      }
+      seen = true
+      window.__pushClose.frames.push({
+        side: ghost.dataset.projectPreviewMotionSide,
+        width: ghost.getBoundingClientRect().width,
+        clip: parse(getComputedStyle(ghost).clipPath),
+        rowShift: new DOMMatrixReadOnly(getComputedStyle(row).transform).m41,
+        picture: window.__paintedBitmap(ghost.querySelector(".project-media > img")),
+      })
+      afterFrame(sample)
+    }
+    afterFrame(sample)
+  })
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => window.__pushClose?.done)
+  const closed = await page.evaluate(() => window.__pushClose)
+  assert(closed.frames.length > 5, "push close: sampled the motion")
+  let lastTravelled = -Infinity
+  for (const [index, frame] of closed.frames.entries()) {
+    const travelled = frame.side === "right" ? frame.clip.left : frame.clip.right
+    assert(travelled + 0.5 >= lastTravelled, `push close ${index}: the edge only retreats`)
+    lastTravelled = travelled
+    assert(Math.abs(frame.rowShift + sign * (frame.width - travelled)) <= 1.5, `push close ${index}: the row is pulled back edge against edge`)
+    assert(Math.abs(frame.picture.width - closed.frames[0].picture.width) <= 0.5, `push close ${index}: the picture keeps its size`)
+  }
+  assert.equal(closed.rowTransform, "", "push close: the row keeps no transform")
+  await page.close()
+  console.log("PASS push open and close")
+}
+
 try {
   for (const width of [430, 940, 1280]) await checkHeaderSeam(width)
   for (const width of [430, 940, 1280]) await checkAboutSeam(width)
@@ -497,6 +618,7 @@ try {
     }
   }
   await checkRapidSwitching()
+  await checkPushContinuity()
   await checkDesktopMediaGeometry()
   assert.deepEqual(errors, [], "page errors")
 } finally {

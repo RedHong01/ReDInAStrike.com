@@ -171,7 +171,15 @@ export const paperStocks = {
   // strands (fibre "rice"); a smooth front and a brushed back; it drapes like
   // cloth. Printed with the newsprint, by laser (toner); its print shows
   // through to its back as a mirror image.
-  ricePaper: { label: "Rice paper 45 gsm", tint: [0.68, 0.672, 0.645], grain: 0.3, roughness: 0.9, inkGloss: 0.25, showThrough: 0.42, seeThrough: 0.27, transmit: 0.6, caliper: 95, gsm: 45, modulus: 1.2, curl: 0.6, inkBlack: 0.06, inkSaturation: 0.85, fibre: "rice", formation: 0.8, toner: 1, back: { grain: 1.3, roughness: 1.02 } },
+  // In hand it is far limper than its caliper says: long kozo fibres, loosely
+  // bonded and unsized, slide past each other when it bends, so its effective
+  // modulus is a fraction of a pressed sheet's. Red found the first value
+  // (1.2, a 52 mm bending length beside the newsprint's 68) 「太硬了，太有韧性了」,
+  // then 0.37 (35 mm) 「还要再软一些」, then 0.18 (28 mm) 「比目前的还需要两倍软即可」:
+  // 0.09, half that stiffness, gives about 22 mm, as limp as a thin cotton.
+  // drape (0..1) takes the spring out of its bend and lets it roll over and
+  // droop like cloth (see paperMechanics).
+  ricePaper: { label: "Rice paper 45 gsm", tint: [0.68, 0.672, 0.645], grain: 0.3, roughness: 0.9, inkGloss: 0.25, showThrough: 0.42, seeThrough: 0.27, transmit: 0.6, caliper: 95, gsm: 45, modulus: 0.09, curl: 0.6, drape: 1, inkBlack: 0.06, inkSaturation: 0.85, fibre: "rice", formation: 0.8, toner: 1, back: { grain: 1.3, roughness: 1.02 } },
   inkjetMatte: { label: "Inkjet matte 102 gsm", tint: [0.96, 0.964, 0.985], grain: 0.1, roughness: 0.84, inkGloss: 0.03, showThrough: 0.05, caliper: 124, gsm: 102, modulus: 4.6, curl: 0.5, inkBlack: 0.024, inkSaturation: 0.97 },
   // After Yasutomo's Japanese Sketch Paper pad (9 × 12 in, 47 lb / 70 gsm,
   // white; Blick 12236-1023): machine-made, unsized, bleached, of paper

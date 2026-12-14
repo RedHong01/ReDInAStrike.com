@@ -17,7 +17,7 @@
 //   coverage all hand over continuously as the leaf lifts and lands.
 // - Every texture lookup on the paper is mipmapped, anisotropic and in page
 //   coordinates; nothing samples per screen pixel noise.
-import { createGrid, fillLeaf, fillFold, foldReach, stackFoldPose, stackEdges, stackPose, framebufferSize, leafLanding, leafRest, mix } from "./print-paper-model.js"
+import { createGrid, fillLeaf, fillFold, stackFoldPose, stackEdges, stackPose, framebufferSize, leafLanding, leafRest, mix, smoothstep } from "./print-paper-model.js"
 import { surfaceVertex, paperFragment, edgeFragment, floorFragment, maskVertex, maskFragment } from "./print-paper-shaders.js"
 
 const MIB = 1024 * 1024
@@ -817,12 +817,22 @@ export class PaperRenderer {
     // far as their curl reaches (curl), not as a page would.
     const landing = frame.leafPose && frame.leaf ? (frame.leafFold ? { from: 0, to: 0 } : leafLanding(frame.leafPose, frame.leaf)) : null
     const weight = { [-1]: 0, [1]: 0 }, block = { [-1]: 0, [1]: 0 }
+    // A sheet folding (the pages behind, unfolding or folding away; a leaf
+    // going round) shadows the table as a curl as far as its roll reaches,
+    // and as a page lying open only while it still lies almost flat: folding,
+    // it goes down behind the page, where its footprint on the table is no
+    // longer under it as seen, so that shadow would stand out beside it.
     let curl = 0
+    const folding = (fold, radius, top) => {
+      curl = Math.max(curl, radius * Math.sin(Math.min(fold, 0.5) * Math.PI))
+      const flat = 1 - smoothstep(0, 0.15, fold)
+      if (flat > weight[-1]) { weight[-1] = flat; block[-1] = top }
+    }
     for (const stack of frame.stacks) {
-      if (stack.fold > 0) { curl = Math.max(curl, foldReach(stack.fold, stack.radius)); continue }
+      if (stack.fold > 0) { folding(stack.fold, stack.radius, stack.top); continue }
       weight[stack.side] = 1; block[stack.side] = stack.top
     }
-    if (frame.leafFold) curl = Math.max(curl, foldReach(frame.leafFold.fold, frame.leafFold.radius))
+    if (frame.leafFold) folding(frame.leafFold.fold, frame.leafFold.radius, frame.leafFold.z0)
     if (landing) {
       const leaf = frame.leaf
       for (const [side, share, top] of [[leaf.side, landing.from, leaf.startTop], [-leaf.side, landing.to, leaf.endTop]]) {

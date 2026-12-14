@@ -5,7 +5,7 @@ A separate, local 1080 × 1920 recording environment for the six full-flip mocku
 ## Design
 
 - Original vector logo from `public/assets/logo-vector.svg`, self-hosted Minion Pro and Courier Prime, the site's ink and warm paper tones. The red film edition carries its own gray surface and red title accent.
-- A common editorial hierarchy, title and date, material description, folio and turn-progress rule. Top 218 px and bottom 362 px are deliberately left free of essential content; small metadata is inset from the right.
+- A common editorial hierarchy, title and date, material description, folio and turn-progress rule. Top 194 px and bottom 299 px are deliberately left free of essential content; small metadata is inset from the right.
 - Open two-page spread (not the website's narrow folded single-page mode), centered and scaled in a purpose-built portrait stage. Real stock properties, wrapper, film shader, grip solver, drag response, and gravity/spring settling remain live.
 - All pages and covers, not a highlight excerpt. Pauses between turns are shortened for social video. Source clips are silent; no music is added.
 

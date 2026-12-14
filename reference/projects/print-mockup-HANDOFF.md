@@ -88,6 +88,16 @@ Red, on the Enlargements wrapper: 「第一张纸是这个雪的这个就是 ric
   - `stepTurn` (`src/print-mockup.js`): the air catches a draping sheet twice as much (the trailing curl in free flight), and a quick pull curls it half as much again.
   - Tried and dropped: letting the bend carry more of the turn (`restingBend` × 1.35). The paper then stretched by up to 6.9 % (`audit:print-physics`, "Paper keeps its dimensions").
   - Checked: the physics audit passes. Recordings side by side with the first round: `米纸-再软-*.mp4` in the same folder. Release to hand-over: 1.25 s for a full turn, 1.78 s for a lift, sway and let go.
+- Third round (about 22:30 PST), Red: 「比目前的还需要两倍软即可」. The newsprint is still untouched.
+  - modulus 0.18 → 0.09, half the bending stiffness: bending length 22 mm, softness 0.91.
+  - `drape` is stronger again:
+    - the bend's extra stretch is 0.5 page widths, so the sheet rolls into a broad curve where it is held and its flat part shrinks;
+    - the air catches it three times as much;
+    - the release is 35 % slower.
+  - **Geometry fix in `leafPoint`:** a curl that rolls back over the gutter now hangs from its fold instead of being wrapped round the gutter's curve. The wrap had stretched the paper by up to 15 % in such poses. Every other pose is computed exactly as before; the first try at this fix did change them, and the audit caught a 0.0007 page-width snap at turn ends.
+  - **Tried and dropped:** holding a draping sheet in its bend longer (`restingBend` × 1.2 to 1.5). It then leaves the cover all at once, and the shadow hand-over jumps (0.44–0.57 per frame against the audit's 0.3). Every boost failed, so the bend's share of the turn is the one knob not to push.
+  - **Checked:** the physics audit passes. Recordings: `米纸-两倍软-*.mp4`. Release to hand-over: 1.47 s for a full turn, 2.07 s for a lift, sway and let go.
+  - **Red's commit `516068e` (22:20)** and its `docs/` build hold the second round plus the first try at the geometry fix. Rebuild `docs/` from the working tree to ship the third round.
 
 ### The rice paper lifts off a still cover (13 Dec, about 19:05–19:20 PST)
 

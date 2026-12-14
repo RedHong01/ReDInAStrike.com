@@ -54,13 +54,15 @@ export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl =
     omegaFlex: mix(clamp(modal * 1.7, 7, 26), 13, limp),
     zetaFlex: mix(0.4 + 0.42 * (1 - softness), 1, limp),
     omegaFollow: clamp(34 / Math.sqrt(Math.max(0.45, areal / 0.12)), 20, 40),
-    omegaRelease: clamp((9.5 + 4 * (1 - softness)) * (areal / 0.12) ** 0.08, 8, 15) * (1 - 0.25 * limp),
+    omegaRelease: clamp((9.5 + 4 * (1 - softness)) * (areal / 0.12) ** 0.08, 8, 15) * (1 - 0.35 * limp),
   }
 }
 
 // How much of the grip's rotation is carried by the bend rather than the
 // hinge. Soft paper peels from where it is held while the rest still lies on
 // the stack; card swings from the spine as a plate with a shallow bow.
+// (Holding a draping sheet in its bend for longer than this was tried: it
+// then leaves the cover all at once, and its shadow hands over in a jump.)
 export function restingBend(theta, mech) {
   const q = theta / PI
   return Math.min(theta, 1.55 * mech.softness * theta * (1 - q * q))
@@ -100,7 +102,7 @@ export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect,
   // A sheet that drapes (rice paper) does not rise from the spine as a board
   // when the hand pulls it over: it rolls over in a loose loop where it is
   // held, so its bend takes a longer stretch of the sheet.
-  const want = clamp(0.62 * mech.bendLength + 0.07 + 0.3 * (mech.drape || 0), 0.14, 1.1)
+  const want = clamp(0.62 * mech.bendLength + 0.07 + 0.5 * (mech.drape || 0), 0.14, 1.1)
   const available = Math.max(0, gripN - guard)
   const arc = Math.min(want, available)
   // A grip close to the spine has no lever to bend the sheet with, so the
@@ -164,17 +166,16 @@ export function leafPoint(pose, s, y, out, normal) {
   }
   const x = a * cphi - across * sphi, yy = a * sphi + across * cphi
   // Base centreline at x (linear interpolation; extrapolated along the last
-  // tangent). A point beyond the fold hangs from the fold line: it is placed
-  // off the base's tangent there, not wrapped round the base at its own x, so
-  // a curl that rolls back over the gutter is not bent round the gutter's
-  // curve (which would stretch it). Elsewhere the two are the same.
-  const xb = d > 0 ? fold * cphi - across * sphi : x
-  const f = xb / pose.step
+  // tangent). A curl that rolls back over the gutter (a point beyond a fold
+  // that lies on the flat part, carried back to x < GUTTER) hangs from the
+  // fold: it stays on the flat part's plane rather than being wrapped round
+  // the gutter's curve, which would stretch it. Nothing else changes.
+  const hang = d > 0 && x < GUTTER && fold * cphi - across * sphi >= GUTTER
+  const f = x / pose.step
   let px, pz, psi
-  if (f <= 0) { psi = pose.bp[0]; px = xb * Math.cos(psi); pz = pose.bz[0] + xb * Math.sin(psi) }
-  else if (f >= LUT) { psi = pose.bp[LUT]; const r = xb - LUT * pose.step; px = pose.bx[LUT] + r * Math.cos(psi); pz = pose.bz[LUT] + r * Math.sin(psi) }
+  if (hang || f >= LUT) { psi = pose.bp[LUT]; const r = x - LUT * pose.step; px = pose.bx[LUT] + r * Math.cos(psi); pz = pose.bz[LUT] + r * Math.sin(psi) }
+  else if (f <= 0) { psi = pose.bp[0]; px = x * Math.cos(psi); pz = pose.bz[0] + x * Math.sin(psi) }
   else { const i = Math.floor(f), t = f - i; px = mix(pose.bx[i], pose.bx[i + 1], t); pz = mix(pose.bz[i], pose.bz[i + 1], t); psi = mix(pose.bp[i], pose.bp[i + 1], t) }
-  if (xb !== x) { px += (x - xb) * Math.cos(psi); pz += (x - xb) * Math.sin(psi) }
   const c = Math.cos(psi), sn = Math.sin(psi)
   out[0] = pose.side * (px - lift * sn); out[1] = yy; out[2] = pz + lift * c
   if (normal) {

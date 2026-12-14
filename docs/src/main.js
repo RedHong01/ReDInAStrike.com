@@ -3182,43 +3182,8 @@ function mediaStyle(project) {
     `--media-bg: ${background}`,
     `--preview-ink: ${rgb === null ? "var(--ink)" : previewInkForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
     `--preview-rule: ${rgb === null ? "var(--rule)" : previewRuleForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
-    ...(project.mediaSurface ? [`--media-surface-image: url(${asset(project.mediaSurface)})`] : []),
-    ...(project.mediaSheen ? [`--media-sheen-image: url(${asset(project.mediaSheen)})`] : []),
   ].join("; ")
 }
-
-// What a glossy surface mirrors (OFF SCREEN's film: a softbox and a strip
-// light) belongs to the room, not to the surface: the light and the viewer
-// stay put while the film scrolls, so the reflections hold still on screen
-// and slide over the film. The layer is screen-sized and moved by transform
-// alone (no layout, no repaint); its offset is a function of the card's
-// position, so scrolling back retraces it exactly.
-function projectMediaSheenMarkup(project) {
-  return project.mediaSheen ? `<span class="project-media-sheen" aria-hidden="true"></span>` : ""
-}
-
-function syncProjectMediaSheens() {
-  for (const card of document.querySelectorAll(".project-card.is-project-preview[data-media-surface]")) {
-    const sheen = card.querySelector(":scope > .project-media-sheen")
-    // getClientRects, not getBoundingClientRect: the performance prelude may
-    // answer the latter with a projected rect for rule targets.
-    const top = card.getClientRects()[0]?.top
-    if (!sheen || !Number.isFinite(top)) continue
-    const transform = `translate3d(0, ${(-top).toFixed(1)}px, 0)`
-    if (sheen.style.transform !== transform) sheen.style.transform = transform
-  }
-}
-
-// Last in the scroll frame (the header and layout sync write first), so the
-// one position read sees the frame's final layout.
-if (window.__RED_SCROLL_FRAME__?.subscribe) {
-  window.__RED_SCROLL_FRAME__.subscribe((snapshot) => {
-    if (!snapshot || snapshot.windowScroll) syncProjectMediaSheens()
-  }, { priority: 90 })
-} else {
-  window.addEventListener("scroll", syncProjectMediaSheens, { passive: true })
-}
-window.addEventListener("resize", syncProjectMediaSheens, { passive: true })
 
 function projectPreviewSummary(project) {
   if (project.path === "/serialdeminer") {
@@ -3278,8 +3243,8 @@ function projectLeadMarkup(project, { detail = false } = {}) {
   const leadLabel = detail ? `${title} project introduction` : `${title} project preview`
 
   return `
-    <section class="project-lead project-card is-project-preview" data-card-side="${side}" data-media-bg-mode="${project.mediaBackground ? "fixed" : "image"}"${project.mediaSurface ? " data-media-surface" : ""} aria-label="${escapeHtml(leadLabel)}" style="${mediaStyle(project)}">
-      ${projectMediaSheenMarkup(project)}<figure class="project-media${project.mediaBackground ? " has-media-background" : ""}">
+    <section class="project-lead project-card is-project-preview" data-card-side="${side}" data-media-bg-mode="${project.mediaBackground ? "fixed" : "image"}" aria-label="${escapeHtml(leadLabel)}" style="${mediaStyle(project)}">
+      <figure class="project-media${project.mediaBackground ? " has-media-background" : ""}">
         <img
           ${imageSourceAttrs(project.image)}
           alt="${escapeHtml(title)}"
@@ -3321,8 +3286,8 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
   const cardSide = loadingIndex % 2 === 0 ? "left" : "right"
 
   return `
-    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${project.mediaSurface ? " data-media-surface" : ""} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
-      ${projectMediaSheenMarkup(project)}<figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
+    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}" aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
+      <figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
           alt="${escapeHtml(project.pageTitle)}"
@@ -10347,7 +10312,6 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   if (expanded) applyDominantMediaBackground(card)
 
   card.classList.toggle("is-project-preview", expanded)
-  if (expanded) syncProjectMediaSheens()
   card.setAttribute("aria-expanded", expanded ? "true" : "false")
   card.querySelector(".project-preview-copy")?.setAttribute("aria-hidden", expanded ? "false" : "true")
   syncProjectPreviewRows(card, expanded)

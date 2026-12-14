@@ -5,10 +5,12 @@ source_dir=${1:-"$HOME/Downloads"}
 out="$here/exports"
 mkdir -p "$out/covers" "$out/reports"
 for name in 01-pitchfork 02-untitled-sans 03-enlargements 04-off-screen-red-film 05-off-screen-paper 06-hohhot; do
-  [ -f "$source_dir/$name-reel.h264" ] || { printf '%s\n' "Missing H.264: $name" >&2; exit 1; }
-  ffmpeg -hide_banner -loglevel error -y -r 30 -i "$source_dir/$name-reel.h264" -c:v copy -movflags +faststart -video_track_timescale 30000 "$out/$name-reel-1080x1920.mp4"
-  cp "$source_dir/$name-cover.png" "$out/covers/"
-  cp "$source_dir/$name-report.json" "$out/reports/"
+  suffix=""
+  if [ -f "$source_dir/$name-v2-reel.h264" ]; then suffix="-v2"; fi
+  [ -f "$source_dir/$name$suffix-reel.h264" ] || { printf '%s\n' "Missing H.264: $name" >&2; exit 1; }
+  ffmpeg -hide_banner -loglevel error -y -r 30 -i "$source_dir/$name$suffix-reel.h264" -c:v copy -movflags +faststart -video_track_timescale 30000 "$out/$name-reel-1080x1920.mp4"
+  cp "$source_dir/$name$suffix-cover.png" "$out/covers/$name-cover.png"
+  cp "$source_dir/$name$suffix-report.json" "$out/reports/$name-report.json"
 done
 python3 - "$out" <<'PY'
 import json,subprocess,sys

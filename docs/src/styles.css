@@ -1123,48 +1123,6 @@ body[data-layout-transition="true"] .about-section {
   clip-path: inset(0 0 0 0);
 }
 
-/* A project can wear its colour as a material instead of a flat swatch
-   (mediaSurface; OFF SCREEN: the red PET film of its print mockup, baked
-   with its softbox reflection, glint and fall-off). The image is sized from
-   the viewport, not the card, and pinned to the card's top, so it neither
-   zooms nor slides while the drawer's lead narrows over it. The figure is
-   see-through so the film runs unbroken behind the poster. The flat colour
-   stays underneath, as the fallback and as the drawer's theme. Every state
-   rule repaints this surface with the background shorthand, hence the
-   !important on the longhands. */
-.project-card.is-project-preview[data-media-surface] {
-  background-image: var(--media-surface-image) !important;
-  background-size: max(100vw, 150vh) auto !important;
-  background-position: center top !important;
-  background-repeat: no-repeat !important;
-}
-
-.project-card.is-project-preview[data-media-surface] .project-media {
-  background-color: transparent !important;
-}
-
-/* What the film mirrors, screened over it: one screen-sized layer that
-   syncProjectMediaSheens (main.js) holds at the top of the viewport while
-   the card scrolls, clipped by the card. Above the film, under the poster
-   and the copy. */
-.project-media-sheen {
-  display: none;
-}
-
-.project-card.is-project-preview[data-media-surface] > .project-media-sheen {
-  display: block;
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100vh;
-  background: var(--media-sheen-image) center top / cover no-repeat;
-  mix-blend-mode: screen;
-  pointer-events: none;
-  will-change: transform;
-}
-
 /* The detail page starts with the same lead surface as the home preview. It
    is intentionally full bleed, while the content below remains constrained. */
 .project-lead {

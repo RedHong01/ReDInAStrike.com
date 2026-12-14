@@ -45,17 +45,10 @@ export const type3Projects = [
     image: "assets/case-study/type3/offscreen-poster.jpg",
     imagePosition: "center top",
     // Red's picks (13 Dec): the card, and the drawer's lead, wear the red PET
-    // film of the print mockup, not the paper poster's brighter red: not as a
-    // flat swatch but as the film itself, its bare red (offscreen-film-*.jpg)
-    // lit like the mockup, with a softbox reflection, a glint, a darker
-    // fall-off and the sheet's slight waves (scripts/bake-film-surface.mjs).
-    // The film (mediaSurface) moves with the card; what it mirrors
-    // (mediaSheen) holds still on screen, so the reflections slide over the
-    // film as it scrolls (Red: 「试一下」). The flat red stays the theme
-    // colour. The drawer under it is the poster's own light grey.
+    // film of the print mockup: the bare film red of the film pages
+    // (offscreen-film-*.jpg), not the paper poster's brighter red. The drawer
+    // under it is the poster's own light grey.
     mediaBackground: "#b0141f",
-    mediaSurface: "assets/case-study/type3/offscreen-film-surface.jpg",
-    mediaSheen: "assets/case-study/type3/offscreen-film-sheen.jpg",
     drawerSurface: "#dadada",
   },
   {

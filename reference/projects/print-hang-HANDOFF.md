@@ -47,7 +47,7 @@ Red lifted the top rule's hold on the pole scene (above). Done by Claude in the 
 - **Zoomed 2× near the top:** the scene runs out over the text and the title bar, and zooming out returns it to `.ph-over`.
 - **Real drawer close:** the sink starts with `closing`, the canvas follows the sliding drawer every frame, and the layer is gone once the stage is off screen.
 - **No console errors.**
-- **`scripts/audit-print-hang.mjs`:** updated for the new rules. At rest only the finial may be drawn past the stage, the pole scene must run out above the rule when zoomed, the badges must not, and destroy removes `.ph-over`. Its result is below.
+- **`scripts/audit-print-hang.mjs`:** updated for the new rules. At rest only the finial may be drawn past the stage, the pole scene must run out above the rule when zoomed, the badges must not, and destroy removes `.ph-over`. It passes in full (exit 0) at 1440 and 390 px, with reduced motion, the badges' own drop trigger and WebGL unavailable. At 1440, at rest, only the finial shows past the stage (1,071 device px); zoomed, the pole scene runs out above the rule. At 390 the composition is inside the taller stage, so nothing reaches above the rule, though its regions are open.
 
 ### What is on the site
 

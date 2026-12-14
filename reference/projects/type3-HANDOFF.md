@@ -78,6 +78,11 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
      - Pinch, ⌘/Ctrl + scroll, or + − to come closer (1.5–5.2 m).
      - Double-click or 0 returns to the still's view; arrows also turn the view.
    - **Stage:** 3:2 at most, capped at the window's height minus 180 px, so the whole scene fits under the drawer's title bar.
+   - **Full bleed (13 Dec):** Red: 「这个横向两边应该是full bleed」.
+     - The stage runs to both side edges of the window. It takes back `.gdd-plates`' side padding (`clamp(20px, 4vw, 78px)`); its caption keeps the inset.
+     - Its width is set, not auto. With `width: auto`, `aspect-ratio` turns `max-height` into a max-width and the stage stops short of the right edge.
+     - The camera keeps its vertical angle, so a stage wider than 3:2 shows more of the scene's sides.
+     - Checked on the dev server at 390, 844, 1000, 1440, 1512 and 2200 px wide, and at the orbit's four corners at 2200: the set reaches every edge, with no sideways scroll. The 4.6 MP budget still caps the canvas.
    - **Test hooks:** `host.printScene.test` offers `ready()`, `state()`, `look(yaw, pitch, dist)`, `frames()`, `clearFrames()` and `draw()`.
    - **The section copy is a draft for Red to check.**
    - **Built into `docs/` at Red's word 「构建一下网站」 (13 Dec, about 20:05 PST). Not committed.**

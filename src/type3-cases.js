@@ -44,6 +44,12 @@ export const type3Projects = [
     navHash: "graphic",
     image: "assets/case-study/type3/offscreen-poster.jpg",
     imagePosition: "center top",
+    // Red's picks (13 Dec): the card, and the drawer's lead, wear the red PET
+    // film of the print mockup: the bare film red of the film pages
+    // (offscreen-film-*.jpg), not the paper poster's brighter red. The drawer
+    // under it is the poster's own light grey.
+    mediaBackground: "#b0141f",
+    drawerSurface: "#dadada",
   },
   {
     pageTitle: "Hohhot",

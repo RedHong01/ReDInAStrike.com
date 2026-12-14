@@ -138,14 +138,211 @@ uniform float uAmbient;
 uniform float uLmGain;
 out vec4 frag;
 vec3 lm(sampler2D t, vec2 uv) { return uLmGain * uLmRange * pow(texture(t, uv).rgb, vec3(2.2)); }
-// The paving of the stills: 600 × 300 mm concrete pavers, stack bond, 4 mm joints, a tint per paver.
-vec3 pavers(vec2 b) {
-  vec2 g = b / vec2(0.6, 0.3);
-  float tint = mix(1.0, 0.9, step(0.5, hash12(floor(g) + 7.0)));
-  float joint = max(lines(b.x, 0.6, 0.004), lines(b.y, 0.3, 0.004));
-  float n = fbm(b * 4.0);
-  vec3 c = vec3(0.16, 0.16, 0.157) * tint;
-  c = mix(c, c * 0.6, smoothstep(0.3, 0.7, n) * 0.25);
+// The paving, one of several (uPaving), drawn here rather than baked: the lightmap holds only light.
+// Each pattern gives the distance from the point to its tile's nearest edge (m) and the tile's id; the joint
+// is that distance under half the joint's width, filtered to the pixel so it never shimmers.
+uniform int uPaving;
+struct Tile { float e; vec2 id; };
+Tile grid(vec2 b, vec2 size, float offset) {
+  float row = floor(b.y / size.y);
+  float x = b.x + offset * size.x * mod(row, 2.0);
+  vec2 cell = vec2(floor(x / size.x), row);
+  vec2 l = vec2(x - cell.x * size.x, b.y - row * size.y);
+  return Tile(min(min(l.x, size.x - l.x), min(l.y, size.y - l.y)), cell);
+}
+Tile basket(vec2 b, float u) {
+  vec2 blk = floor(b / (2.0 * u));
+  vec2 l = b - blk * 2.0 * u;
+  bool across = mod(blk.x + blk.y, 2.0) < 0.5;
+  vec2 q = across ? l : l.yx;
+  float r = floor(q.y / u);
+  vec2 ll = vec2(q.x, q.y - r * u);
+  return Tile(min(min(ll.x, 2.0 * u - ll.x), min(ll.y, u - ll.y)), blk * 2.0 + vec2(r, across ? 0.0 : 1.0));
+}
+Tile hexagon(vec2 b, float s) {
+  vec2 uv = b / s;
+  vec2 r = vec2(1.0, 1.7320508), h = r * 0.5;
+  vec2 a = mod(uv, r) - h, c = mod(uv - h, r) - h;
+  vec2 gv = dot(a, a) < dot(c, c) ? a : c;
+  vec2 q = abs(gv);
+  float d = max(dot(q, vec2(0.5, 0.8660254)), q.x);
+  return Tile((0.5 - d) * s, floor((uv - gv) * 4.0 + 0.5));
+}
+// Detail finer than a pixel fades to its average, so specks and brush lines never shimmer as the view moves.
+float lod(float freq) { return smoothstep(0.35, 1.2, max(max(fwidth(vPos.x), fwidth(vPos.z)), 1e-5) * freq); }
+float detail(vec2 p, float freq) { return mix(vnoise(p * freq), 0.5, lod(freq)); }
+float jointOf(Tile t, float width, float avg) {
+  float px = max(max(fwidth(vPos.x), fwidth(vPos.z)), 1e-5);
+  float cov = 1.0 - smoothstep(width * 0.5 - px * 0.5, width * 0.5 + px * 0.5, t.e);
+  return mix(cov, avg, smoothstep(0.6, 2.4, px / width));
+}
+// Round pits, one at most per cell of size s (m): present with probability p, radius r0–r1 of the cell, the pit
+// inside its cell. Its soft edge can spill over the cell's side, so the four cells nearest the point are drawn:
+// with only its own cell, that edge would be cut where the next cell begins and flip pixels as the view moves.
+// Once a cell is under a pixel the pits fade to their mean cover.
+float pits(vec2 b, float s, float p, float r0, float r1, float seed) {
+  vec2 g = b / s;
+  float px = max(max(fwidth(g.x), fwidth(g.y)), 1e-5);
+  float avg = min(p, 1.0) * 3.14159 * (r0 * r0 + r0 * r1 + r1 * r1) / 3.0;
+  float fade = smoothstep(0.25, 0.9, px);
+  if (fade >= 1.0) return avg;
+  vec2 near = floor(g - 0.5);
+  float cov = 0.0;
+  for (int j = 0; j < 2; j++) {
+    for (int i = 0; i < 2; i++) {
+      vec2 id = near + vec2(float(i), float(j));
+      if (hash12(id + seed) < p) {
+        float r = mix(r0, r1, hash12(id + seed + 7.1));
+        vec2 c = id + vec2(hash12(id + seed + 2.3), hash12(id + seed + 4.7)) * (1.0 - 2.0 * r) + r;
+        cov = max(cov, 1.0 - smoothstep(r - px * 0.7, r + px * 0.7, length(g - c)));
+      }
+    }
+  }
+  return mix(cov, avg, fade);
+}
+// The porous concrete of Red's reference (13 Dec): ground or shot-blasted so the fine sand shows ("salt and
+// pepper") and the trapped air opens as pores, pits and the odd bug hole; satin, not polished. Red then asked
+// for it a little coarser: larger pores at much the same count, sand and grit large enough to read as grains,
+// dark stone among them, a rough grain and deeper clouding. Sizes are diameters.
+vec3 porous(vec2 b, float tone, float blast) {
+  float salt = pits(b, 0.005, 0.6, 0.12, 0.28, 31.0);                // pale sand, 1–3 mm
+  float grit = pits(b, 0.012, 0.4, 0.12, 0.26, 17.0);                // pale grit, 3–6 mm
+  float pepper = pits(b, 0.008, 0.45, 0.12, 0.28, 23.0);             // dark stone, 2–4.5 mm
+  float fine = pits(b, 0.005, min(0.65 * blast, 1.0), 0.1, 0.24, 11.0); // pinholes, 1–2.5 mm
+  float mid = pits(b, 0.02, 0.4 * blast, 0.08, 0.2, 5.0);            // pits, 3–8 mm
+  float bug = pits(b, 0.12, 0.18 * blast, 0.03, 0.07, 3.0);          // bug holes, 7–17 mm
+  vec3 c = vec3(tone, tone, tone * 1.01) * mix(0.82, 1.14, fbm(b * 0.8)) * mix(0.92, 1.07, fbm(b * 2.6));
+  c *= mix(0.9, 1.1, detail(b, 220.0));
+  c *= (1.0 + 0.6 * salt) * (1.0 + 0.35 * grit) * (1.0 - 0.25 * pepper);
+  c *= (1.0 - 0.5 * fine) * (1.0 - 0.62 * mid) * (1.0 - 0.78 * bug);
+  return c;
+}
+// A thin line that stays a line: the share of the pixel the band covers (box filter), so a 3 mm strip seen from
+// far off is a faint one-pixel line rather than nothing. For widely spaced lines only (the period ≫ a pixel).
+float stripOf(Tile t, float width) {
+  float px = max(max(fwidth(vPos.x), fwidth(vPos.z)), 1e-5);
+  float lo = max(t.e - px * 0.5, -width * 0.5), hi = min(t.e + px * 0.5, width * 0.5);
+  return clamp((hi - lo) / px, 0.0, 1.0);
+}
+vec3 paving(vec2 b, out float joint, out float polish) {
+  polish = 0.0;
+  if (uPaving == 12) {          // porous concrete with 3 mm metal strips on a 2.4 m grid (Red's reference)
+    Tile t = grid(b, vec2(2.4, 2.4), 0.0);
+    float strip = stripOf(t, 0.004);
+    joint = 0.0;
+    polish = -0.55;
+    return mix(porous(b, 0.19, 1.0), vec3(0.72, 0.72, 0.73), strip);
+  }
+  if (uPaving == 13) {          // the same, blasted harder, darker, no strips
+    joint = 0.0;
+    polish = -0.7;
+    return porous(b, 0.15, 1.5);
+  }
+  if (uPaving == 1) {           // large slabs, 1200 × 600, stack bond
+    Tile t = grid(b, vec2(1.2, 0.6), 0.0);
+    joint = jointOf(t, 0.003, 0.0075);
+    vec3 c = vec3(0.2, 0.2, 0.197) * mix(0.95, 1.05, hash12(t.id + 3.0));
+    c *= mix(0.88, 1.06, fbm(b * 1.5));
+    return mix(c, c * 0.3, joint);
+  }
+  if (uPaving == 2) {           // 400 × 200 pavers, running bond
+    Tile t = grid(b, vec2(0.4, 0.2), 0.5);
+    joint = jointOf(t, 0.005, 0.037);
+    vec3 c = vec3(0.14, 0.14, 0.138) * mix(0.88, 1.08, hash12(t.id + 11.0));
+    c *= mix(0.85, 1.05, fbm(b * 4.0));
+    return mix(c, c * 0.25, joint);
+  }
+  if (uPaving == 3) {           // granite setts, 100 × 100, running bond, wide dark joints
+    Tile t = grid(b, vec2(0.1, 0.1), 0.5);
+    joint = jointOf(t, 0.009, 0.17);
+    float speck = detail(b, 420.0) * 0.6 + detail(b, 1300.0) * 0.4;
+    vec3 c = vec3(0.085, 0.085, 0.088) * mix(0.78, 1.2, hash12(t.id + 5.0)) * mix(0.6, 1.5, speck);
+    return mix(c, vec3(0.02), joint);
+  }
+  if (uPaving == 4) {           // charcoal brick, 200 × 100, basketweave
+    Tile t = basket(b, 0.1);
+    joint = jointOf(t, 0.006, 0.09);
+    vec3 c = vec3(0.11, 0.105, 0.102) * mix(0.8, 1.15, hash12(t.id + 9.0));
+    c *= mix(0.85, 1.08, detail(b, 30.0));
+    return mix(c, c * 0.3, joint);
+  }
+  if (uPaving == 5) {           // hexagonal pavers, 300 mm across the flats
+    Tile t = hexagon(b, 0.3);
+    joint = jointOf(t, 0.005, 0.039);
+    vec3 c = vec3(0.13, 0.13, 0.128) * mix(0.88, 1.1, hash12(t.id + 2.0));
+    c *= mix(0.86, 1.05, fbm(b * 3.0));
+    return mix(c, c * 0.25, joint);
+  }
+  if (uPaving == 6) {           // poured concrete pavement, saw-cut every 1.5 m, broom finish
+    Tile t = grid(b, vec2(1.5, 1.5), 0.0);
+    joint = jointOf(t, 0.006, 0.008);
+    float broom = mix(vnoise(vec2(b.x * 2.5, b.y * 160.0)), 0.5, lod(160.0));
+    vec3 c = vec3(0.22, 0.218, 0.212) * mix(0.93, 1.06, broom) * mix(0.86, 1.06, fbm(b * 0.9));
+    return mix(c, c * 0.35, joint);
+  }
+  if (uPaving == 7) {           // polished black terrazzo with pale aggregate, steel strips every 2 m
+    Tile t = grid(b, vec2(2.0, 2.0), 0.0);
+    joint = jointOf(t, 0.003, 0.003);
+    float big = mix(smoothstep(0.8, 0.83, vnoise(b * 45.0)), 0.06, lod(45.0));
+    float fine = mix(smoothstep(0.82, 0.85, vnoise(b * 120.0 + 7.0)), 0.05, lod(120.0));
+    float chip = clamp(big + fine * 0.6, 0.0, 1.0);
+    vec3 c = mix(vec3(0.03, 0.03, 0.032), vec3(0.27, 0.27, 0.265), chip);
+    polish = 1.0;
+    return mix(c, vec3(0.3), joint);
+  }
+  if (uPaving == 8) {           // the A-board's concrete floor: 600 × 600 light grey concrete pavers
+    Tile t = grid(b, vec2(0.6, 0.6), 0.0);
+    joint = jointOf(t, 0.004, 0.013);
+    vec3 c = vec3(0.3, 0.3, 0.295) * mix(0.93, 1.05, hash12(t.id + 13.0));
+    c *= mix(0.86, 1.04, fbm(b * 2.2)) * mix(0.95, 1.03, detail(b, 40.0));
+    return mix(c, c * 0.3, joint);
+  }
+  if (uPaving == 11) {          // Balenciaga's Raw Architecture floor (Berlin, 2021): large cast slabs, cool light grey,
+                                // matte, cloudy with trowel marks and dust, worn pale edges, a few cracks
+    Tile t = grid(b, vec2(1.25, 1.25), 0.0);
+    joint = jointOf(t, 0.005, 0.008);
+    float cloud = fbm(b * 0.9 + t.id * 1.7) * 0.6 + fbm(b * 3.1) * 0.4;
+    float a = fbm(b * 0.45) * 6.2831;
+    vec2 dir = vec2(cos(a), sin(a));
+    float trowel = mix(vnoise(vec2(dot(b, dir), dot(b, vec2(-dir.y, dir.x))) * vec2(1.4, 16.0)), 0.5, lod(16.0));
+    float stain = smoothstep(0.66, 0.84, fbm(b * 1.6 + 9.0));
+    float edge = 1.0 - smoothstep(0.0, 0.035, t.e);
+    // cracks: thin wandering lines where a ridged noise crosses zero, kept to a few slabs
+    vec2 warp = vec2(fbm(b * 11.0), fbm(b * 11.0 + 3.7)) * 0.09 + vec2(vnoise(b * 37.0), vnoise(b * 37.0 + 1.3)) * 0.018;
+    float rn = vnoise((b + warp) * 1.9 + 4.0) - 0.5;
+    float cw = max(fwidth(rn), 1e-4);
+    float crack = (1.0 - smoothstep(0.0, cw * 1.15, abs(rn))) * step(0.86, hash12(t.id + 21.0)) * (1.0 - lod(80.0));
+    vec3 c = vec3(0.3, 0.302, 0.305) * mix(0.94, 1.05, hash12(t.id + 17.0));
+    c *= mix(0.76, 1.1, cloud) * mix(0.95, 1.04, trowel) * (1.0 - stain * 0.22) * (1.0 + edge * 0.07);
+    c = mix(c, c * 0.45, crack * 0.8);
+    polish = -0.85;               // matte: the rain hardly shows in it
+    return mix(c, c * 0.45, joint);
+  }
+  if (uPaving == 9 || uPaving == 10) {   // seamless cement: troweled (9), or ground and polished (10)
+    // trowel arcs: noise stretched along a slowly turning direction
+    float a = fbm(b * 0.35) * 6.2831;
+    vec2 dir = vec2(cos(a), sin(a));
+    vec2 q = vec2(dot(b, dir), dot(b, vec2(-dir.y, dir.x)));
+    float trowel = mix(vnoise(q * vec2(1.6, 22.0)), 0.5, lod(22.0));
+    float mottle = fbm(b * 0.8) * 0.6 + fbm(b * 4.5) * 0.4;
+    float tone = uPaving == 9 ? 0.21 : 0.15;
+    vec3 c = vec3(tone, tone * 0.99, tone * 0.965) * mix(0.78, 1.12, mottle) * mix(0.95, 1.04, trowel);
+    if (uPaving == 10) {
+      // control joints every 3 m, cut thin
+      Tile t = grid(b, vec2(3.0, 3.0), 0.0);
+      joint = jointOf(t, 0.003, 0.002);
+      polish = 0.9;
+      return mix(c, c * 0.35, joint);
+    }
+    joint = 0.0;
+    polish = 0.15;
+    return c;
+  }
+  // 0: the stills' paving, 600 × 300 concrete pavers, stack bond, 4 mm joints
+  Tile t = grid(b, vec2(0.6, 0.3), 0.0);
+  joint = jointOf(t, 0.004, 0.02);
+  vec3 c = vec3(0.16, 0.16, 0.157) * mix(1.0, 0.9, step(0.5, hash12(t.id + 7.0)));
+  c = mix(c, c * 0.6, smoothstep(0.3, 0.7, fbm(b * 4.0)) * 0.25);
   return mix(c, c * 0.25, joint);
 }
 void main() {
@@ -154,11 +351,12 @@ void main() {
   vec3 V = normalize(uCam - vPos);
   vec2 b = vec2(vPos.x, -vPos.z);   // Blender's ground coordinates
   vec3 col;
+  float joint = 0.0, polish = 0.0;
   if (vMat == 6) {
     col = vEmit;
   } else if (vMat <= 1) {
     vec3 L = vMat == 0 ? lm(uLm0, vUv) : lm(uLm1, vUv);
-    col = pavers(b) * L;
+    col = paving(b, joint, polish) * L;
   } else if (vMat == 2) {
     float n = fbm(vec2(vPos.x, vPos.y) * 0.5) * 0.55 + fbm(vec2(vPos.x, vPos.y) * 5.0) * 0.45;
     vec3 alb = vec3(0.07, 0.069, 0.067) * mix(0.82, 1.12, n);
@@ -175,15 +373,15 @@ void main() {
   if (uReflectPass == 0 && (vMat <= 1 || vMat == 5)) {
     // wet paving: puddles mirror sharply, damp paving softly, joints and dry patches hardly at all
     float pud = vnoise(b * 0.7 + 3.1) * 0.6 + vnoise(b * 1.9) * 0.4;
-    float wet = smoothstep(0.42, 0.56, pud);
-    float joint = max(lines(b.x, 0.6, 0.004), lines(b.y, 0.3, 0.004));
+    float matte = max(-polish, 0.0), pol = max(polish, 0.0);
+    float wet = max(smoothstep(0.42, 0.56, pud) * (1.0 - matte), pol * 0.8);
     vec2 suv = gl_FragCoord.xy / uViewport;
     vec2 wob = (vec2(vnoise(b * 9.0), vnoise(b * 9.0 + 5.3)) - 0.5) * 0.004;
     vec3 sharp = texture(uRefl, suv + wob).rgb;
     vec3 soft = texture(uReflBlur, suv + wob * 2.0).rgb;
     float nv = max(dot(N, V), 0.0);
     float F = 0.03 + 0.97 * pow(1.0 - nv, 5.0);
-    float k = mix(0.35, 1.0, wet) * (1.0 - joint * 0.85) * (vMat == 5 ? 0.8 : 1.0);
+    float k = mix(0.35, 1.0, wet) * (1.0 - joint * 0.85) * (vMat == 5 ? 0.8 : 1.0) * (1.0 + pol * 0.5) * mix(1.0, 0.16, matte);
     outc += mix(soft, sharp, wet) * clamp(F * 2.2 + 0.06, 0.0, 1.0) * k;
   }
   frag = vec4(outc, 1.0);
@@ -397,6 +595,7 @@ export class SceneRenderer {
     this.targets = null
     this.size = [0, 0]
     this.reflections = true
+    this.paving = 0
     // what the paving shows when it is not mirrored (a slow device): nothing
     this.black = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, this.black)
@@ -584,6 +783,7 @@ export class SceneRenderer {
     gl.uniform2f(u.uViewport, this.size[0], this.size[1])
     gl.uniform1f(u.uLmRange, this.scene.lmRange)
     gl.uniform1f(u.uLmGain, 0.62)
+    gl.uniform1i(u.uPaving, this.paving | 0)
     if (this.panel) {
       gl.uniform4fv(u.uPanelC, this.panel.C)
       gl.uniform3fv(u.uPanelU, this.panel.U)

@@ -299,6 +299,7 @@ export function mountPrintScene(host, config) {
       await renderer.load(data, resolveUrl)
       if (destroyed) return
       renderer.setPrintLights(printLights(data))
+      renderer.paving = config.paving | 0
       const c = data.camera
       vfov = 2 * Math.atan((c.sensor / 2) / c.lens / 1.5)
       target = config.orbit.target
@@ -346,6 +347,7 @@ export function mountPrintScene(host, config) {
       },
       frames: () => [...frameLog],
       renderer: () => renderer,
+      paving: (n) => { renderer.paving = n | 0; draw() },
       clearFrames: () => { frameLog.length = 0 },
       draw,
     },

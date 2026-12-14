@@ -121,6 +121,14 @@
    that element clips sideways instead (set inline by the controller). */
 .print-mockup--embed { margin: 0; border: 0; background: none; overflow-x: clip; font-family: inherit; }
 .print-mockup--embed .pm-stage { background: none; aspect-ratio: auto; height: var(--pm-lead-height, min(56vw, 78svh)); max-height: none; min-height: 240px; }
+/* A phone folds the book: one page faces the viewer, the others are folded
+   round the spine behind it (foldWanted in print-mockup.js, which folds a
+   stage about as tall as it is wide or more). So a phone's lead stage is
+   portrait. The drawer reserves the lead's height from the same variable
+   (styles.css); it belongs there, so it holds before the engine loads. */
+@media (max-width: 640px) {
+  .case-print-lead { --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) * 1.25), calc(100svh - 160px)); }
+}
 .print-mockup--embed .pm-fallback { inset: 6% 14%; }
 .pm-caption { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; min-height: 44px; padding-top: 10px; text-align: left; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; letter-spacing: .015em; }
 .pm-caption .pm-counter { min-width: 0; text-align: left; font-variant-numeric: tabular-nums; color: var(--pm-ink); }

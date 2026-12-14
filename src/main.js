@@ -327,6 +327,11 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
+// The nav switches layout (full ↔ titles) around 0.7 of the header's interior
+// progress, with a dead band, so a scroll resting near the threshold cannot
+// flip it back and forth.
+const HEADER_COMPACT_ENTER = 0.74
+const HEADER_COMPACT_EXIT = 0.66
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-height",
   "--logo-size",
@@ -1261,6 +1266,7 @@ function isSectionScrollMotionActive() {
 function isHeaderMotionActive() {
   return Boolean(siteState.followFrame) ||
     Boolean(siteState.headerTrackSettleTimer) ||
+    Boolean(siteState.headerInteriorFrame) ||
     Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
 }
 
@@ -1335,8 +1341,11 @@ function clearHomeReturnTransitionPhase() {
 }
 
 function currentHeaderHeight() {
+  // The painted bottom, not the box: while the browser draws the edge from
+  // the scroll (syncHeaderEdgeMode) the box keeps its full height and its top
+  // runs above the viewport.
   const headerRect = siteState.dom.header?.getBoundingClientRect()
-  if (headerRect?.height > 0) return headerRect.height
+  if (headerRect?.height > 0) return Math.max(0, headerRect.bottom)
   if (siteState.headerVisualBottom > 0) return siteState.headerVisualBottom
   return readHeaderMetrics().fullHeight
 }
@@ -5050,6 +5059,113 @@ function syncHeaderFlowGap(height = siteState.headerVisualBottom) {
   setRootStyleProperty("--header-flow-gap", `${flowGap.toFixed(2)}px`)
 }
 
+// Who draws the masthead's edge. On the scroll mapping the browser does
+// (html[data-header-edge="scroll"], styles.css): the header box keeps its full
+// height and sticks at `compact - full`, so its lower edge scrolls up with the
+// content one pixel per pixel, on the content's own frame, the way the drawer
+// lead's native sticky edge does. A height written from script painted one
+// frame late in Safari, which scrolls on its own thread, and a flick that
+// moved 138px in one frame (more than the whole collapse) showed full, then
+// mini. Anything that holds the header where the scroll position would not
+// put it (a drawer's compact lock, the home-return cover, a direct jump)
+// draws the edge from --header-height, with the flow-gap backfill, as before.
+// Where both agree they draw the same edge and the same flow footprint.
+function syncHeaderEdgeMode(progress, coverProgress = 0) {
+  const scrollY = Math.max(0, window.scrollY || window.pageYOffset || 0)
+  const fromScroll =
+    coverProgress === 0 &&
+    !isHomeReturnTransitionActive() &&
+    !isProjectDetailStickyHeaderLocked() &&
+    Math.abs(progress - clamp(scrollY / readHeaderMetrics().distance, 0, 1)) < 0.002
+  const root = document.documentElement
+  if (fromScroll) {
+    if (root.dataset.headerEdge !== "scroll") root.dataset.headerEdge = "scroll"
+  } else if (root.dataset.headerEdge) {
+    delete root.dataset.headerEdge
+  }
+}
+
+// The masthead's interior: the logo, the nav's scale and the nav's layout. On
+// the scroll mapping it trails the edge a beat (easeHeaderInterior), so a
+// flick that collapses the edge between two frames still shows the lockup
+// being compressed into the bar; everywhere else it moves with the edge. It is
+// drawn inside the fixed-height header box only (styles.css scopes
+// --logo-size to it while the browser draws the edge), so nothing outside the
+// header moves after the scroll stops.
+function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
+  const height = quantizeHeaderHeight(
+    metrics.fullHeight + (metrics.compactHeight - metrics.fullHeight) * interior,
+  )
+  const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * interior
+  const navScale = 1 + (0.88 - 1) * interior
+  setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
+  setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
+  setRootStyleProperty("--nav-scale", navScale.toFixed(4))
+
+  const wasCompact = document.body.dataset.headerCompact === "true"
+  const isCompact = interior > (wasCompact ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
+  const density =
+    metrics.width < 560
+      ? "tiny"
+      : metrics.width < 760
+        ? "mobile"
+        : isCompact
+          ? "titles"
+          : "full"
+  const headerCompact = isCompact ? "true" : "false"
+  setBodyDatasetValue("navDensity", density)
+  setBodyDatasetValue("headerCompact", headerCompact)
+  const navMetricKey = `${density}:${headerCompact}`
+  if (siteState.navMetricKey !== navMetricKey) {
+    siteState.navMetricKey = navMetricKey
+    setupNavHoverSpacing()
+  }
+}
+
+function settleHeaderInterior(progress) {
+  if (siteState.headerInteriorFrame) cancelAnimationFrame(siteState.headerInteriorFrame)
+  siteState.headerInteriorFrame = 0
+  siteState.headerInteriorTime = 0
+  siteState.headerInteriorProgress = progress
+}
+
+// Carry the interior toward the progress the edge has already reached, with
+// the drawer lead's settle (easeProjectDetailHeaderInterior): the same speed,
+// and never more than the same trail behind.
+function easeHeaderInterior(time) {
+  siteState.headerInteriorFrame = 0
+  const target = siteState.visualProgress
+  if (
+    !Number.isFinite(target) ||
+    !Number.isFinite(siteState.headerInteriorProgress) ||
+    isHomeReturnTransitionActive() ||
+    isProjectDetailStickyHeaderLocked()
+  ) {
+    settleHeaderInterior(target)
+    return
+  }
+
+  const elapsed = siteState.headerInteriorTime
+    ? Math.min(0.05, (time - siteState.headerInteriorTime) / 1000)
+    : 1 / 60
+  siteState.headerInteriorTime = time
+
+  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
+  let interior = siteState.headerInteriorProgress + (target - siteState.headerInteriorProgress) * amount
+  if (Math.abs(target - interior) < PROJECT_DETAIL_HEADER_EASE_EPSILON) interior = target
+  siteState.headerInteriorProgress = interior
+  applyHeaderInterior(interior)
+
+  // The header reports "moving" until its interior has settled too.
+  siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
+  if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
+  if (interior === target) {
+    siteState.headerInteriorTime = 0
+    return
+  }
+  siteState.headerInteriorFrame = requestAnimationFrame(easeHeaderInterior)
+}
+
 function applyHeaderProgress(progress, options = {}) {
   const metrics = readHeaderMetrics()
   const coverProgress = clamp(options.coverProgress || 0, 0, 1)
@@ -5061,7 +5177,13 @@ function applyHeaderProgress(progress, options = {}) {
   const baseHeight = metrics.fullHeight + (metrics.compactHeight - metrics.fullHeight) * progress
   const height = quantizeHeaderHeight(baseHeight + (viewportHeight - baseHeight) * coverProgress)
   const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * progress
-  const navScale = 1 + (0.88 - 1) * progress
+  // `progress` is the edge: the painted bottom, the flow footprint and every
+  // value read outside the header (--header-height and --logo-size feed the
+  // catalogue's layout through layout-surface-sync.js) follow it, as a
+  // function of the scroll. `interior` is the lockup inside that edge; only
+  // the scroll mapping lets it trail (trackHeaderProgress).
+  const interior = Number.isFinite(options.interior) ? clamp(options.interior, 0, 1) : progress
+  if (!Number.isFinite(options.interior)) settleHeaderInterior(progress)
   const detailOpacity = 1
   const glassAlpha = 0.76 + (1 - 0.76) * coverProgress
   const glassBlur = 18 + (26 - 18) * coverProgress
@@ -5070,7 +5192,8 @@ function applyHeaderProgress(progress, options = {}) {
 
   setRootStyleProperty("--header-height", `${height.toFixed(2)}px`)
   setRootStyleProperty("--logo-size", `${logo.toFixed(2)}px`)
-  setRootStyleProperty("--nav-scale", navScale.toFixed(4))
+  setRootStyleProperty("--header-full-height", `${metrics.fullHeight}px`)
+  setRootStyleProperty("--header-compact-height", `${metrics.compactHeight}px`)
   setRootStyleProperty("--detail-opacity", detailOpacity.toFixed(4))
   setRootStyleProperty("--glass-alpha", glassAlpha.toFixed(4))
   setRootStyleProperty("--glass-blur", `${glassBlur.toFixed(2)}px`)
@@ -5090,24 +5213,8 @@ function applyHeaderProgress(progress, options = {}) {
   siteState.detailHeaderLiveBottom = pinnedStickyTop > 0 ? pinnedStickyTop : height
   siteState.detailHeaderLiveBottomDirty = false
   syncHeaderFlowGap(height)
-
-  const isCompact = progress > 0.7
-  const density =
-    metrics.width < 560
-      ? "tiny"
-      : metrics.width < 760
-        ? "mobile"
-        : isCompact
-          ? "titles"
-          : "full"
-  const headerCompact = isCompact ? "true" : "false"
-  setBodyDatasetValue("navDensity", density)
-  setBodyDatasetValue("headerCompact", headerCompact)
-  const navMetricKey = `${density}:${headerCompact}`
-  if (siteState.navMetricKey !== navMetricKey) {
-    siteState.navMetricKey = navMetricKey
-    setupNavHoverSpacing()
-  }
+  applyHeaderInterior(interior, metrics)
+  syncHeaderEdgeMode(progress, coverProgress)
   requestProjectDetailHeaderUpdate()
   requestLayoutEffectsUpdate({
     rules: siteState.hasProjectRuleTargets,
@@ -8086,6 +8193,9 @@ function lockProjectDetailStickyHeader() {
   )
   siteState.detailStickyHeaderBottom = height
   setRootStyleProperty("--project-preview-sticky-top", `${height.toFixed(2)}px`)
+  // Locked, the edge is the snapped height, not the scroll: an upward scroll
+  // inside the drawer must not reopen the header over the pinned lead.
+  syncHeaderEdgeMode(1, 0)
 }
 
 function unlockProjectDetailStickyHeader() {
@@ -8122,15 +8232,39 @@ function trackHeaderProgress(progress) {
   siteState.followFrame = 0
   siteState.lastFrameTime = 0
   siteState.targetProgress = progress
-  if (Math.abs(progress - siteState.visualProgress) < 0.0005) return
+  if (Math.abs(progress - siteState.visualProgress) < 0.0005) {
+    // Already there (e.g. past the collapse, or just unlocked by a closing
+    // drawer): hand the edge back to the browser all the same.
+    syncHeaderEdgeMode(progress, 0)
+    return
+  }
   siteState.visualProgress = progress
+  // The interior trails the edge, never by more than the drawer lead's cap, so
+  // the lockup is never still laid out for a tall header inside a bar that has
+  // already collapsed around it.
+  const interior =
+    prefersReducedMotion() || !Number.isFinite(siteState.headerInteriorProgress)
+      ? progress
+      : clamp(
+          siteState.headerInteriorProgress,
+          progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
+          progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
+        )
   // Publish "moving" before touching the header: it switches overflow-anchor
   // off, and applyHeaderProgress forces a layout between writing the header
   // height and its flow-gap backfill. With anchoring still on, that layout
   // pulled scrollY back by the header's height change (Home stopped short,
   // jumps landed a full header delta off). Settles once the scroll stops.
   publishHeaderMotionState(true)
-  applyHeaderProgress(progress)
+  applyHeaderProgress(progress, { interior })
+  siteState.headerInteriorProgress = interior
+  if (
+    !siteState.headerInteriorFrame &&
+    Math.abs(progress - interior) >= PROJECT_DETAIL_HEADER_EASE_EPSILON
+  ) {
+    siteState.headerInteriorTime = 0
+    siteState.headerInteriorFrame = requestAnimationFrame(easeHeaderInterior)
+  }
   // One live deadline timer: further changes extend the deadline instead of
   // replacing the timer on every scroll frame.
   siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
@@ -10539,6 +10673,9 @@ function openProjectDetailDrawer(card, target) {
     // Lead header colour owns case accents for this drawer only.
     applyCaseAccentToScope(drawer, detailTheme)
   }
+  // A project may give its drawer a surface of its own (OFF SCREEN: the
+  // poster's grey) in place of the paper tinted with the lead's colour.
+  if (project.drawerSurface) drawer.style.setProperty("--project-detail-surface", project.drawerSurface)
   drawer.innerHTML = `<div class="project-detail-drawer-inner">${projectDetailBodyMarkup(project)}</div>`
   drawer.querySelectorAll(".framer-case-footer, .case-study-footer, .framer-derived-footer").forEach((footer) => footer.remove())
   enhanceProjectTables(drawer)

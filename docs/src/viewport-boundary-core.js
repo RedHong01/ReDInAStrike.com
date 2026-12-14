@@ -88,7 +88,10 @@ function previewMeetsHeaderEdge(cardRect, headerEdge) {
 function pinnedPreviewBoundary(expandedRow, cardRect, headerEdge, viewportBottom, expandedCard = null) {
   if (!expandedRow || !cardRect) return null
   const rowSticky = getComputedStyle(expandedRow).position === "sticky"
-  const cardSticky = expandedCard?.dataset?.projectDetailOpen === "true" &&
+  // A drawer lead, or a preview pinned by compare variant B
+  // (src/mini-header-compare.js), sticks as the card rather than the row.
+  const cardSticky = (expandedCard?.dataset?.projectDetailOpen === "true" ||
+      expandedCard?.dataset?.previewMini === "true") &&
     getComputedStyle(expandedCard).position === "sticky"
   if (!rowSticky && !cardSticky) return null
 

@@ -365,7 +365,11 @@ const mat = {
 // height), so a lifted page and its whole shadow are never clipped by the
 // frame: the canvas projection is the stage frustum widened off-centre, which
 // keeps every stage pixel exactly where it was.
-export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false }) {
+// zoom ({ s, x, y }) magnifies the stage view by s about the stage centre,
+// then shifts it by (x, y) in stage device coordinates: a loupe over the
+// photograph, not a camera move, so light, sheen and shadows stay put. Rays,
+// hits and projections all go through stageViewProjection, so they follow.
+export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false, zoom = null }) {
   const o = overscan || { left: overscanX, right: overscanX, top: overscanY, bottom: overscanY }
   const ratio = stageWidth / Math.max(1, stageHeight)
   const halfBookW = single ? 0.68 : 1.12
@@ -378,7 +382,8 @@ export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt =
   const eye = [target[0], -distance * Math.sin(angle), distance * Math.cos(angle)]
   const projection = mat.perspective(fovy, ratio, distance * 0.25, distance * 4)
   const view = mat.lookAt(eye, target, [0, 1, 0])
-  const stageViewProjection = mat.multiply(projection, view)
+  let stageViewProjection = mat.multiply(projection, view)
+  if (zoom && (zoom.s !== 1 || zoom.x || zoom.y)) stageViewProjection = mat.multiply([zoom.s, 0, 0, 0, 0, zoom.s, 0, 0, 0, 0, 1, 0, zoom.x, zoom.y, 0, 1], stageViewProjection)
   // The canvas window in the stage's normalised device coordinates.
   const l = -1 - 2 * o.left, r = 1 + 2 * o.right, b = -1 - 2 * o.bottom, t = 1 + 2 * o.top
   const window = [2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, 1, 0, -(r + l) / (r - l), -(t + b) / (t - b), 0, 1]
@@ -506,16 +511,23 @@ export function stackEdges(pose, top, leaves, columns = 40) {
 // canvas (a fractional resample was softening type and shimmering in motion).
 // Without MSAA a pixel costs about a third of what it did, so the budgets
 // cover a full-width canvas with room above and below the book.
-export function framebufferBudget(quality = "auto") {
+// Zoomed in a drawer (loupe), the canvas covers the whole window so the
+// enlarged book runs out over the page: a 2560 × 1440 window at 2× is 14.7 MP,
+// so the loupe has its own, larger budget while it lasts.
+export function framebufferBudget(quality = "auto", loupe = false) {
+  if (loupe) return quality === "economy" ? { cap: 1, pixels: 4e6 } : quality === "high" ? { cap: 3, pixels: 24e6 } : { cap: 3, pixels: 18e6 }
   return quality === "economy" ? { cap: 1, pixels: 2e6 } : quality === "high" ? { cap: 3, pixels: 14e6 } : { cap: 3, pixels: 10e6 }
 }
-export function framebufferSize(width, height, dpr, quality = "auto") {
-  const { cap, pixels } = framebufferBudget(quality)
+export function framebufferSize(width, height, dpr, quality = "auto", loupe = false) {
+  const { cap, pixels } = framebufferBudget(quality, loupe)
   const device = Math.min(dpr || 1, cap)
   let scale = device
   // Over budget, drop to a whole fraction of the device scale (every canvas
   // pixel covers k×k device pixels) rather than a fractional resample.
-  if (width * height * scale * scale > pixels) scale = Math.max(Math.min(1, device), device / Math.ceil(device / Math.sqrt(pixels / (width * height))))
+  // The tolerance covers the canvas being rounded to whole device pixels
+  // after fitOverscan fitted it to the budget: a few pixels over must not
+  // halve the resolution (a 2048 px window used to render at 1×).
+  if (width * height * scale * scale > pixels * 1.01) scale = Math.max(Math.min(1, device), device / Math.ceil(device / Math.sqrt(pixels / (width * height))))
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), scale]
 }
 
@@ -526,7 +538,7 @@ export function framebufferSize(width, height, dpr, quality = "auto") {
 export function fitOverscan(stageWidth, stageHeight, want, dpr, quality = "auto") {
   const { cap, pixels } = framebufferBudget(quality)
   const scale = Math.min(dpr || 1, cap)
-  const budget = pixels / (scale * scale)
+  const budget = pixels * 0.995 / (scale * scale)
   const across = want.left + want.right, down = want.top + want.bottom
   let k = 1
   if ((stageWidth + across) * (stageHeight + down) > budget) {
@@ -535,4 +547,19 @@ export function fitOverscan(stageWidth, stageHeight, want, dpr, quality = "auto"
     k = clamp(k)
   }
   return { left: want.left * k, right: want.right * k, top: want.top * k, bottom: want.bottom * k, scale, fitted: k }
+}
+
+// The loupe's canvas (px beyond the stage on each side; negative where the
+// window cuts into the stage or lies away from it): `need` covers the
+// visible window and is always kept; `extra` (top and bottom) is room for the
+// page to scroll before the canvas must be laid out again, and gives way to
+// the loupe budget. A window too large even for `need` renders at a lower
+// scale (framebufferSize) rather than show an edge.
+export function fitLoupe(stageWidth, stageHeight, need, extra, dpr, quality = "auto") {
+  const { cap, pixels } = framebufferBudget(quality, true)
+  const scale = Math.min(dpr || 1, cap)
+  const width = stageWidth + need.left + need.right, height = stageHeight + need.top + need.bottom
+  const room = pixels * 0.995 / (scale * scale) / width - height, wanted = extra.top + extra.bottom
+  const k = wanted > 1e-9 ? clamp(room / wanted) : 1
+  return { left: need.left, right: need.right, top: need.top + extra.top * k, bottom: need.bottom + extra.bottom * k, scale, fitted: k }
 }

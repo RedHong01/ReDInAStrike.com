@@ -23,6 +23,11 @@ import { surfaceVertex, paperFragment, edgeFragment, floorFragment, maskVertex, 
 const MIB = 1024 * 1024
 const TEXTURE_LIMIT = 10
 const TEXTURE_BUDGET = 112 * MIB
+// Detail textures (page.hd): sharper copies of the pages on screen, apart
+// from the budget above. A few at a time (fewer on a phone), each at most
+// 48 MiB with its mips: a 3072 px page or a 3400 × 2200 spread.
+const DETAIL_LIMIT = 4, DETAIL_LIMIT_COARSE = 2
+const DETAIL_BUDGET = 48 * MIB
 const MASK_SIZE = 512
 // One tessellation for the turning leaf and the stack tops. A leaf lying on
 // its stack is then the very same triangles as the stack top it hands over
@@ -279,6 +284,10 @@ export class PaperRenderer {
     Object.assign(this, { canvas, resolveUrl, invalidate, onError })
     this.textures = new Map()
     this.urls = new Map()
+    this.detail = new Map()
+    this.detailUrls = new Map()
+    this.detailClock = 0
+    this.detailLimit = globalThis.matchMedia?.("(pointer: coarse)").matches ? DETAIL_LIMIT_COARSE : DETAIL_LIMIT
     this.queue = []
     this.destroyed = false
     this.size = { width: 0, height: 0 }
@@ -292,7 +301,7 @@ export class PaperRenderer {
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskTexel", "MaskZ", "Penumbra", "ShadowStrength"]
-    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset"])
+    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film"])
     this.edge = program(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
     this.floor = program(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect"])
     this.mask = program(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
@@ -395,7 +404,82 @@ export class PaperRenderer {
     return this.urls.get(page.src)
   }
   entry(page) { return this.textures.get(this.url(page)) }
-  texture(page) { return this.entry(page)?.texture || this.blank }
+  texture(page) { return this.detailEntry(page)?.texture || this.entry(page)?.texture || this.blank }
+  // The detail texture of a page once it is ready, else null.
+  detailUrl(page) {
+    if (!page?.hd) return null
+    if (!this.detailUrls.has(page.hd)) this.detailUrls.set(page.hd, this.resolveUrl(page.hd))
+    return this.detailUrls.get(page.hd)
+  }
+  detailEntry(page) {
+    const url = this.detailUrl(page), item = url && this.detail.get(url)
+    return item?.state === "ready" ? item : null
+  }
+  // Detail for the pages being drawn that want it (frame.detail): while
+  // zoomed in, or where a page is drawn larger than its base image. The base
+  // texture stays underneath until the detail is ready and stays loaded, so
+  // nothing ever goes blank; the least recently wanted detail goes first.
+  prepareDetail(pages, mayUpload = true) {
+    const wanted = new Set(pages.map((p) => this.detailUrl(p)).filter(Boolean))
+    const now = ++this.detailClock
+    for (const url of wanted) {
+      let item = this.detail.get(url)
+      if (!item) { item = { state: "queued", texture: null, image: null, width: 0, height: 0, bytes: 0, used: now }; this.detail.set(url, item) }
+      item.used = now
+    }
+    const spare = [...this.detail].filter(([url]) => !wanted.has(url)).sort((a, b) => a[1].used - b[1].used)
+    while (this.detail.size > this.detailLimit && spare.length) this.removeDetail(...spare.shift())
+    const busy = [...this.detail.values()].some((i) => i.state === "loading")
+    const next = busy ? null : [...this.detail].find(([url, i]) => wanted.has(url) && i.state === "queued")
+    if (next) this.loadDetail(...next)
+    const decoded = mayUpload && [...this.detail.values()].find((i) => i.state === "decoded")
+    if (decoded) this.uploadDetail(decoded)
+    else if (!mayUpload && [...this.detail.values()].some((i) => i.state === "decoded")) this.invalidate()
+  }
+  loadDetail(url, item) {
+    item.state = "loading"
+    const image = item.image = new Image()
+    if (!/^(data|blob):/.test(url)) image.crossOrigin = "anonymous"
+    image.decoding = "async"
+    image.src = url
+    image.decode().then(() => {
+      if (this.destroyed || this.detail.get(url) !== item) return
+      item.width = image.naturalWidth; item.height = image.naturalHeight; item.state = "decoded"
+      this.invalidate()
+    }, () => {
+      // A detail image that cannot load just leaves the base texture.
+      if (this.destroyed || this.detail.get(url) !== item) return
+      item.state = "failed"; item.image = null
+    })
+  }
+  uploadDetail(item) {
+    const gl = this.gl
+    try {
+      const [w, h] = artworkSize(item.width, item.height, this.maxTextureSize, DETAIL_BUDGET)
+      let source = item.image
+      if (w !== item.width || h !== item.height) {
+        const resized = document.createElement("canvas"); resized.width = w; resized.height = h
+        const ctx = resized.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(source, 0, 0, w, h); source = resized
+      }
+      gl.activeTexture(gl.TEXTURE0)
+      item.texture = this.makeTexture(true)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      if (gl.getError() !== gl.NO_ERROR) throw new Error("Detail texture upload failed")
+      item.width = w; item.height = h; item.bytes = Math.ceil(w * h * 4 * 4 / 3); item.state = "ready"
+    } catch {
+      if (item.texture) gl.deleteTexture(item.texture)
+      item.texture = null; item.state = "failed"
+    } finally { item.image = null }
+    this.invalidate()
+  }
+  removeDetail(url, item) {
+    if (item.image) { item.image.src = "" }
+    if (item.texture) this.gl.deleteTexture(item.texture)
+    this.detail.delete(url)
+  }
   removeTexture(url, item) {
     if (item.image) { item.image.onload = null; item.image.onerror = null; item.image.src = "" }
     if (item.texture) this.gl.deleteTexture(item.texture)
@@ -503,7 +587,7 @@ export class PaperRenderer {
     const gl = this.gl
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.texture(face))
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.texture(reverse))
-    const f = this.entry(face), r = this.entry(reverse)
+    const f = this.detailEntry(face) || this.entry(face), r = this.detailEntry(reverse) || this.entry(reverse)
     gl.uniform2fv(u.FaceCrop, face?.crop || [0, 1]); gl.uniform2fv(u.FaceFit, pageTextureFit(f?.width, f?.height, face?.crop, aspect))
     gl.uniform2fv(u.ReverseCrop, reverse?.crop || [0, 1]); gl.uniform2fv(u.ReverseFit, pageTextureFit(r?.width, r?.height, reverse?.crop, aspect))
   }
@@ -516,11 +600,24 @@ export class PaperRenderer {
     const { width, height } = this.size
     if (width < 1 || height < 1) return false
     const settings = frame.settings, stock = frame.stock, aspect = frame.aspect
-    const [w, h] = framebufferSize(width, height, globalThis.devicePixelRatio || 1, settings.quality)
+    const [w, h] = framebufferSize(width, height, globalThis.devicePixelRatio || 1, settings.quality, Boolean(frame.loupe))
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h }
     const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
     this.prepareTextures(required, frame.preload || [])
+    const uploads = this.totalUploads
     this.uploadOne(required)
+    // frame.detail: device px across one page as drawn, and whether zoomed.
+    if (frame.detail) {
+      // The faces seen, not the reverses that only show through.
+      const seen = [...frame.stacks.map((stack) => stack.page), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
+      const want = seen.filter((page) => {
+        const base = this.entry(page)
+        if (!page.hd || base?.state !== "ready") return false
+        return frame.detail.zoomed || frame.detail.pagePixels > base.width * (page.crop?.[1] ?? 1) * 1.05
+      })
+      // Still one upload per frame: a detail waits for a frame without a base one.
+      this.prepareDetail(want, this.totalUploads === uploads)
+    }
     this.stats.drawCalls = 0; this.stats.triangles = 0
     const camera = frame.camera
 
@@ -574,6 +671,8 @@ export class PaperRenderer {
       gl.uniform1f(u.Grain, settings.grain); gl.uniform1f(u.Roughness, settings.roughness); gl.uniform1f(u.InkGloss, settings.inkGloss)
       gl.uniform1f(u.InkBlack, stock.inkBlack ?? 0.02); gl.uniform1f(u.InkSaturation, stock.inkSaturation ?? 1)
       gl.uniform1f(u.Formation, stock.formation ?? 0); gl.uniform1f(u.Toner, stock.toner ?? 0)
+      // Red PET film with one metallic silver: the shader's film path (filmShade).
+      gl.uniform1f(u.Film, stock.film ? 1 : 0)
       gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular)
       gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
     }
@@ -673,6 +772,9 @@ export class PaperRenderer {
       pendingTextures: items.filter((i) => ["queued", "loading", "decoded"].includes(i.state)).length,
       maskPasses: this.maskPasses, pixels: w * h, totalUploads: this.totalUploads, webgl: 2, ready, cpuMs: performance.now() - started,
       backing: [w, h], anisotropy: this.anisotropyLevel,
+      detailTextures: [...this.detail.values()].filter((i) => i.state === "ready").length,
+      detailBytes: [...this.detail.values()].reduce((sum, i) => sum + i.bytes, 0),
+      detailPending: [...this.detail.values()].filter((i) => ["queued", "loading", "decoded"].includes(i.state)).length,
     })
     return ready
   }
@@ -689,7 +791,8 @@ export class PaperRenderer {
     this.destroyed = true
     const gl = this.gl
     for (const [url, item] of this.textures) this.removeTexture(url, item)
-    this.urls.clear()
+    for (const [url, item] of this.detail) this.removeDetail(url, item)
+    this.urls.clear(); this.detailUrls.clear()
     for (const entry of this.stackBuffers.values()) { this.deleteBuffer(entry.top); this.deleteBuffer(entry.edges) }
     this.deleteBuffer(this.leafBuffer); this.deleteBuffer(this.floorBuffer)
     for (const texture of [this.blank, ...[...this.fibres.values()].flatMap((entry) => [entry.texture, entry.marks].filter(Boolean)), this.maskTexture]) gl.deleteTexture(texture)

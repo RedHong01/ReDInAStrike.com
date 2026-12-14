@@ -2,7 +2,7 @@ import { printPublications, paperStocks } from "./print-mockup-data.js"
 import { PaperRenderer, pageTextureFit } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  turnCenter, springStep, paperMechanics, fitOverscan, clamp, smoothstep,
+  turnCenter, springStep, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep,
 } from "./print-paper-model.js"
 export { printPublications }
 
@@ -15,6 +15,10 @@ const EMBED_OVERSCAN = { top: 0.3, bottom: 0.7 }
 const STUDIO_OVERSCAN = { left: 0.08, right: 0.08, top: 0.2, bottom: 0.2 }
 // The loupe (see zoom): up to 3×, which the detail textures still resolve.
 const ZOOM_MAX = 3
+// Lifted and zoomed, the canvas covers the window and this much more above and
+// below it (of the window's height), so the page can scroll a little before
+// the canvas is laid out again (see loupeLayout).
+const LOUPE_SCROLL_ROOM = 0.35
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const toLinear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
 const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
@@ -37,12 +41,20 @@ export function mountPrintMockup(host, publication, options = {}) {
   host.printMockup?.destroy()
   const embed = options.mode === "embed"
   const uid = `print-mockup-${++instanceId}`
-  const { pages } = publication
+  // publication.versions: the same sheets printed another way (OFF SCREEN on
+  // red film). Each brings its own pages and stock; the caption switches
+  // between them (setVersion). The page count is the same in every version.
+  const versions = Array.isArray(publication.versions) && publication.versions.length > 1 ? publication.versions : null
+  const versionOf = (id) => versions?.find((entry) => entry.id === id) || null
+  const versionPages = (id) => (versionOf(id)?.pages?.length === publication.pages.length ? versionOf(id).pages : publication.pages)
+  let variant = versions ? versions[0].id : null, pendingVariant = null
+  let pages = versionPages(variant)
   const aspect = clamp(Number(publication.aspect) || 1.294, 0.4, 3)
-  const book = { ...publication, aspect }
+  const book = { ...publication, aspect, pages }
   // A French-folded publication (plies 2): see bookLayout.
   const plies = Math.max(1, Math.round(publication.plies || 1))
   const stockId = Object.hasOwn(paperStocks, publication.stock) ? publication.stock : "uncoated"
+  const versionStock = (id) => (Object.hasOwn(paperStocks, versionOf(id)?.stock) ? versionOf(id).stock : stockId)
   const stockSettings = (id) => Object.fromEntries(stockKeys.map((key) => [key, paperStocks[id][key]]))
   const defaults = { stock: stockId, ...stockSettings(stockId), light: -0.52, lightElevation: 55, softness: 0.6, exposure: 1, tilt: 0, background: "stone", quality: "auto" }
   let settings = { ...defaults }
@@ -55,12 +67,13 @@ export function mountPrintMockup(host, publication, options = {}) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)")
   const resolveUrl = (src) => (/^(data:|blob:)/.test(src) ? src : new URL(src, document.body.dataset.base || new URL("../", location.href).href).href)
   const range = (name, label, min, max, step = 1) => `<label class="pm-setting"><span>${label}<output data-value="${name}"></output></span><input type="range" data-setting="${name}" min="${min}" max="${max}" step="${step}" aria-label="${label}" /></label>`
+  const versionMarkup = versions ? `<span class="pm-versions" role="group" aria-label="Printed on">${versions.map((entry, i) => `<button type="button" data-version="${escape(entry.id)}" aria-pressed="${i === 0}">${escape(entry.label)}</button>`).join("")}</span>` : ""
   const stageMarkup = `<div class="pm-stage"><canvas class="pm-canvas" aria-hidden="true"></canvas><div class="pm-hit" tabindex="0" role="img" aria-describedby="${uid}-help"></div><div class="pm-fallback" hidden></div><div class="pm-error" role="status" hidden></div></div>`
   host.innerHTML = embed ? `<div class="print-mockup print-mockup--embed" id="${uid}">
     ${stageMarkup}
-    <div class="pm-caption"><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><span class="pm-meta" id="${uid}-help">Hold any point of a page and drag. Where you hold it shapes the fold. Pinch or Ctrl/⌘-scroll to zoom.</span><span class="pm-caption-actions"><button type="button" data-step="-1" aria-label="Previous page">←</button><button type="button" data-step="1" aria-label="Next page">→</button><span class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></span>${options.onOpenStudio ? `<button type="button" data-studio>Paper &amp; light ↗</button>` : ""}</span></div>
+    <div class="pm-caption"><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><span class="pm-meta" id="${uid}-help">Hold any point of a page and drag. Where you hold it shapes the fold. Pinch or Ctrl/⌘-scroll to zoom.</span><span class="pm-caption-actions"><button type="button" data-step="-1" aria-label="Previous page">←</button><button type="button" data-step="1" aria-label="Next page">→</button><span class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></span>${versionMarkup}${options.onOpenStudio ? `<button type="button" data-studio>Paper &amp; light ↗</button>` : ""}</span></div>
   </div>` : `<div class="print-mockup" id="${uid}">
-    <div class="pm-head"><div><span class="pm-eyebrow">An interactive print study</span><h3 class="pm-title">${escape(publication.title)}</h3></div><div class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></div></div>
+    <div class="pm-head"><div><span class="pm-eyebrow">An interactive print study</span><h3 class="pm-title">${escape(publication.title)}</h3></div><div class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button>${versionMarkup}</div></div>
     ${stageMarkup}
     <div class="pm-footer"><span class="pm-meta" id="${uid}-help">Hold a page anywhere and drag. Where you hold it shapes the fold. Pinch or Ctrl/⌘-scroll to zoom. ← → while focused</span><div class="pm-navigation"><button type="button" data-step="-1" aria-label="Previous page">←</button><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><button type="button" data-step="1" aria-label="Next page">→</button></div></div>
     <details class="pm-controls"><summary>Paper &amp; light</summary><div class="pm-settings">
@@ -91,6 +104,11 @@ export function mountPrintMockup(host, publication, options = {}) {
   const liftEnabled = embed && Boolean(options.lift)
   const lift = { layer: null, active: false, left: 0, top: 0, frame: 0, inset: 0, wipe: null }
   let canvasOffset = { left: 0, top: 0 }
+  // The loupe's canvas window (see loupeLayout); hit: the enlarged book's
+  // own input surface where it has run out past the stage (see liftHit).
+  const loupe = { on: false, room: 0, outline: "" }
+  const liftHit = liftEnabled ? document.createElement("div") : null
+  if (liftHit) liftHit.className = "pm-lift-hit"
   const fallback = root.querySelector(".pm-fallback"), error = root.querySelector(".pm-error")
   const counter = root.querySelector(".pm-counter"), original = root.querySelector("[data-original]")
   const on = (target, name, callback, options = {}) => target.addEventListener(name, callback, { ...options, signal: events.signal })
@@ -176,25 +194,116 @@ export function mountPrintMockup(host, publication, options = {}) {
   // budget (the margins give way before the resolution does).
   function layoutCanvas() {
     if (!(stage.width > 0 && stage.height > 0)) return
-    const want = embed ? { left: 0, right: 0, top: stage.height * EMBED_OVERSCAN.top, bottom: stage.height * EMBED_OVERSCAN.bottom }
-      : { left: stage.width * STUDIO_OVERSCAN.left, right: stage.width * STUDIO_OVERSCAN.right, top: stage.height * STUDIO_OVERSCAN.top, bottom: stage.height * STUDIO_OVERSCAN.bottom }
-    if (bleed) {
-      // Client rects carry transforms (a drawer opening); the stage's layout
-      // size does not, so measure the bleed in stage units.
-      const s = stageEl.getBoundingClientRect(), b = bleed.getBoundingClientRect(), k = s.width / stage.width || 1
-      want.left = Math.max(0, (s.left - b.left) / k)
-      want.right = Math.max(0, (b.right - s.right) / k)
-    }
     layoutRatio = globalThis.devicePixelRatio || 1
-    const fit = fitOverscan(stage.width, stage.height, want, layoutRatio, settings.quality)
+    let fit
+    if (loupe.on) fit = loupeLayout()
+    else {
+      const want = embed ? { left: 0, right: 0, top: stage.height * EMBED_OVERSCAN.top, bottom: stage.height * EMBED_OVERSCAN.bottom }
+        : { left: stage.width * STUDIO_OVERSCAN.left, right: stage.width * STUDIO_OVERSCAN.right, top: stage.height * STUDIO_OVERSCAN.top, bottom: stage.height * STUDIO_OVERSCAN.bottom }
+      if (bleed) {
+        // Client rects carry transforms (a drawer opening); the stage's layout
+        // size does not, so measure the bleed in stage units.
+        const s = stageEl.getBoundingClientRect(), b = bleed.getBoundingClientRect(), k = s.width / stage.width || 1
+        want.left = Math.max(0, (s.left - b.left) / k)
+        want.right = Math.max(0, (b.right - s.right) / k)
+      }
+      fit = fitOverscan(stage.width, stage.height, want, layoutRatio, settings.quality)
+    }
+    // Lifted, the canvas's top-left corner sits on the device pixel grid (the
+    // stage itself may sit between pixels): the compositor never resamples
+    // it, and the resting and loupe windows sample the book at the same phase,
+    // so the switch between them at 1× is not even a sub-pixel shift. The
+    // studio has no such switch and keeps its plain fit.
+    const r = stageEl.getBoundingClientRect(), k = r.width / stage.width || 1
+    if (liftEnabled && Math.abs(k - 1) < 1e-3) {
+      const off = (v) => v * layoutRatio - Math.floor(v * layoutRatio + 1e-4)
+      fit = { ...fit, left: fit.left + off(r.left - fit.left) / layoutRatio, top: fit.top + off(r.top - fit.top) / layoutRatio }
+    }
     const width = Math.round((stage.width + fit.left + fit.right) * fit.scale) / fit.scale
     const height = Math.round((stage.height + fit.top + fit.bottom) * fit.scale) / fit.scale
+    // The band still hidden under the chrome is measured from the canvas's
+    // top edge: keep it on the same line of the page when that edge moves.
+    const moved = fit.top - canvasOffset.top
+    if (lift.inset > 0.01) lift.inset = Math.max(0, lift.inset + moved)
+    if (typeof lift.wipe?.from === "number" && lift.wipe.from > 0.01) lift.wipe.from = Math.max(0, lift.wipe.from + moved)
     overscan = { left: fit.left / stage.width, right: (width - stage.width - fit.left) / stage.width, top: fit.top / stage.height, bottom: (height - stage.height - fit.top) / stage.height }
     canvasSize = { width, height }
     canvasOffset = { left: fit.left, top: fit.top }
     Object.assign(canvas.style, { left: lift.active ? "0px" : `${-fit.left}px`, top: lift.active ? "0px" : `${-fit.top}px`, width: `${width}px`, height: `${height}px` })
+    if (liftHit) Object.assign(liftHit.style, { width: `${width}px`, height: `${height}px` })
     placeLift()
     renderer?.setSize(width, height)
+  }
+  /* ---------------- the loupe runs out over the page ---------------- */
+  // Zoomed in a drawer, the enlarged book is not held inside the stage: like
+  // a page lifted in a turn, it runs out over the drawer's copy, its title
+  // bar and the site header, as far as the window. For that the lifted
+  // canvas covers the window while the loupe is on (it scrolls with the page,
+  // with LOUPE_SCROLL_ROOM to spare above and below), and returns to its own
+  // overscan at 1×. Either change happens while the whole book is inside both
+  // windows, at the first and last frames of a zoom, so no pixel changes then:
+  // the book grows out from the stage and shrinks back into it.
+  function loupeWanted() {
+    if (!liftEnabled || (zoom.s <= 1 && !zoom.x && !zoom.y && !zoomGoal)) return false
+    // It starts only on a settled, lifted book; once on it lasts until 1×,
+    // through a drawer that closes meanwhile (the zoom eases out then).
+    return loupe.on || (lift.active && !lift.wipe)
+  }
+  // The page around the stage, in client px. Across: the window. Down: the
+  // window, as far as the book can reach (zoomed to ZOOM_MAX and panned to
+  // an edge, with the room its shadow has at 1×), never past the end of the
+  // page (the canvas would lengthen it). The stage itself need not be inside:
+  // scrolled far from the book, the canvas stays the window's size.
+  function loupeEdges() {
+    const s = stageEl.getBoundingClientRect()
+    const width = document.documentElement.clientWidth || innerWidth, height = innerHeight
+    const end = Math.max(height, document.body.getBoundingClientRect().bottom)
+    const reachTop = s.top - ((1 + EMBED_OVERSCAN.top) * ZOOM_MAX - 1) * s.height
+    const reachBottom = Math.min(end, s.bottom + ((1 + EMBED_OVERSCAN.bottom) * ZOOM_MAX - 1) * s.height)
+    return { s, width, height, reachTop, reachBottom, room: height * LOUPE_SCROLL_ROOM }
+  }
+  // [top, bottom] of the window with `room` px more above and below, within
+  // reach; out of reach, a sliver at the reach's edge (there is nothing to draw).
+  function loupeSpan(e, room) {
+    let top = Math.max(e.reachTop, -room), bottom = Math.min(e.reachBottom, e.height + room)
+    if (bottom - top < 1) { top = clamp(top, e.reachTop, e.reachBottom - 1); bottom = top + 1 }
+    return [top, bottom]
+  }
+  function loupeLayout() {
+    const e = loupeEdges(), k = e.s.width / stage.width || 1, px = (v) => v / k
+    const [needTop, needBottom] = loupeSpan(e, 0), [top, bottom] = loupeSpan(e, e.room)
+    const need = { left: px(e.s.left), right: px(e.width - e.s.right), top: px(e.s.top - needTop), bottom: px(needBottom - e.s.bottom) }
+    const fit = fitLoupe(stage.width, stage.height, need, { top: px(Math.max(0, needTop - top)), bottom: px(Math.max(0, bottom - needBottom)) }, layoutRatio, settings.quality)
+    loupe.room = e.room * fit.fitted
+    return fit
+  }
+  // Whether the loupe canvas still covers what it must with some scroll room
+  // left; when it runs low, the next frame lays it out again.
+  function loupeShort() {
+    if (!loupe.on) return false
+    const e = loupeEdges(), k = e.s.width / stage.width || 1
+    const [wantTop, wantBottom] = loupeSpan(e, loupe.room * 0.4)
+    if (wantBottom - wantTop <= 1) return false
+    const top = e.s.top - canvasOffset.top * k, bottom = top + canvasSize.height * k, left = e.s.left - canvasOffset.left * k, right = left + canvasSize.width * k
+    return top > wantTop + 0.5 || bottom < wantBottom - 0.5 || left > 0.5 || right < e.width - 0.5
+  }
+  // Over the bled-out book, input goes to the book: a surface in the lift
+  // layer, clipped to the outline of the book as drawn, takes the same
+  // pointer, wheel and gesture input as the stage while zoomed. Elsewhere
+  // (the page beside an edge of the book) input passes through to the page.
+  function outlineLiftHit(camera, stacks) {
+    if (!liftHit) return
+    let x0 = Infinity, x1 = -Infinity, z = 0
+    for (const stack of stacks) { x0 = Math.min(x0, stack.side < 0 ? -1.02 : 0); x1 = Math.max(x1, stack.side < 0 ? 0 : 1.02); z = Math.max(z, stack.top || 0) }
+    let outline = ""
+    if (loupe.on && x1 > x0) {
+      const h = aspect / 2 + 0.02
+      outline = `polygon(${[[x0, -h], [x1, -h], [x1, h], [x0, h]].map((point) => {
+        const [x, y] = projectToStage(camera, [point[0], point[1], z], stage.width, stage.height)
+        return `${(x + canvasOffset.left).toFixed(1)}px ${(y + canvasOffset.top).toFixed(1)}px`
+      }).join(", ")})`
+    }
+    if (outline !== loupe.outline) { liftHit.style.clipPath = outline || "inset(50%)"; loupe.outline = outline }
   }
   /* ---------------- above the page chrome ---------------- */
   // The magazine is an object on the page, so it is drawn over the page's own
@@ -225,7 +334,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     else if (want && lift.wipe?.sink) wipeTo(false, LIFT_RISE_MS)
     else if (!want && lift.active && !lift.wipe?.sink) {
       if (!liftEnabled || destroyed || !renderer) dropCanvas()
-      else wipeTo(true, LIFT_SINK_MS)
+      else {
+        // The enlarged book shrinks back into the stage as it sinks.
+        if (zoomed()) setZoom(identityZoom, false)
+        wipeTo(true, LIFT_SINK_MS)
+      }
     }
   }
   function liftCanvas() {
@@ -240,11 +353,15 @@ export function mountPrintMockup(host, publication, options = {}) {
     Object.assign(lift.layer.style, { left: "0px", top: "0px" }); lift.left = lift.top = 0
     document.body.append(lift.layer)
     lift.layer.append(canvas)
+    if (liftHit) lift.layer.append(liftHit)
     lift.active = true
     lift.inset = covered
     root.dataset.lifted = "true"
     Object.assign(canvas.style, { left: "0px", top: "0px" })
     placeLift()
+    // The drawer has settled: put the canvas back on the device pixel grid
+    // if the stage came to rest between pixels after it was last laid out.
+    if (offGrid()) layoutCanvas()
     clipLift()
     render()
     if (covered > 0.5) {
@@ -264,6 +381,14 @@ export function mountPrintMockup(host, publication, options = {}) {
     lift.layer?.remove()
     delete root.dataset.lifted
     if (renderer && !destroyed) render()
+  }
+  // Whether the canvas's corner has come off the device pixel grid (see
+  // layoutCanvas), measured where the stage is not being transformed.
+  function offGrid() {
+    const r = stageEl.getBoundingClientRect(), k = r.width / stage.width || 1
+    if (!liftEnabled || !(stage.width > 0) || Math.abs(k - 1) >= 1e-3) return false
+    const off = (v) => { const d = v * layoutRatio; return Math.abs(d - Math.round(d)) > 0.02 }
+    return off(r.left - canvasOffset.left) || off(r.top - canvasOffset.top)
   }
   // Put the lifted canvas exactly where it sits in the stage. The layer's
   // containing block may not start at the document origin, so move it by the
@@ -299,7 +424,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
     let bottom = -Infinity
     for (let y = Math.max(0, canvasTop) + 0.5; y < Math.min(innerHeight, s.top + s.height * 0.6); y += 6) {
-      const bar = chrome(document.elementFromPoint(x, y))
+      const bar = chrome(document.elementsFromPoint(x, y).find((el) => !lift.layer?.contains(el)))
       if (!bar) continue
       bars.add(bar)
       bottom = Math.max(bottom, bar.getBoundingClientRect().bottom)
@@ -343,8 +468,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   // The band still under the chrome at the top, and while the drawer closes,
   // everything below its retreating bottom edge.
-  // Zoomed, the canvas also closes in on the stage, continuously from 1× to
-  // 1.12×, so the enlarged book never spreads over the page around it.
+  // Without a lift (the studio), a zoomed canvas closes in on the stage,
+  // continuously from 1× to 1.12×: there the stage is a visible backdrop with
+  // the controls around it, and the loupe is a window onto the book. Lifted,
+  // the enlarged book runs out over the page instead (see loupeWanted).
   function clipLift() {
     let bottom = 0, top = 0, left = 0, right = 0
     if (lift.active) {
@@ -353,7 +480,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       }
       top = lift.inset > 0.01 ? lift.inset : 0
     }
-    const t = smoothstep(1, 1.12, zoom.s)
+    const t = liftEnabled ? 0 : smoothstep(1, 1.12, zoom.s)
     if (t > 0) {
       top = Math.max(top, canvasOffset.top * t)
       bottom = Math.max(bottom, Math.max(0, canvasSize.height - stage.height - canvasOffset.top) * t)
@@ -396,6 +523,12 @@ export function mountPrintMockup(host, publication, options = {}) {
     // An embedded object sits on the page itself; only the studio has a backdrop.
     if (!embed) stageEl.style.background = backgrounds[settings.background]
     root.dataset.stock = settings.stock
+    // A film stock reads its pages as silver coverage: it is offered only with
+    // a film version's pages, and paper stocks only with paper pages.
+    const film = Boolean(paperStocks[settings.stock]?.film)
+    root.querySelectorAll('[data-setting="stock"] option').forEach((option) => { option.hidden = option.disabled = Boolean(paperStocks[option.value]?.film) !== film })
+    root.querySelectorAll("[data-version]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.version === (pendingVariant ?? variant))))
+    if (variant) root.dataset.variant = variant
   }
   function rebuildLayout() {
     layout = bookLayout(book, settings, stock())
@@ -418,9 +551,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   // A loupe over the book: pinch on a trackpad or a touch screen, or hold
   // Ctrl/⌘ and scroll, about the point under the pointer; + − 0 on the keys.
   // zoom.s magnifies the stage view, (zoom.x, zoom.y) shifts it, in stage
-  // device coordinates (bookCamera). While zoomed, a drag, a scroll or the
-  // arrow keys move the view instead of turning pages; a double click, 0 or
-  // Escape zooms back out. The view never leaves the book.
+  // device coordinates (bookCamera). Zoomed, the pages turn as at 1× (hold
+  // and drag, click, ← →) and keep the magnification; a scroll, ↑ ↓, a drag
+  // beside the book or (on touch) a finger drawn up or down moves the view.
+  // 0, − or Escape zooms back out. The view never leaves the book.
   const identityZoom = { s: 1, x: 0, y: 0 }
   const zoomed = () => zoom.s > 1.001 || (zoomGoal?.s ?? 1) > 1.001
   function clampZoom(z) {
@@ -434,8 +568,12 @@ export function mountPrintMockup(host, publication, options = {}) {
     syncZoom()
     invalidate()
   }
+  // In a drawer the loupe starts only on a lifted, settled book (loupeWanted);
+  // zooming back out is always allowed.
+  const canZoom = () => !liftEnabled || loupe.on || (lift.active && !lift.wipe)
   // factor about a client point (the stage centre without one).
   function zoomAround(factor, clientX, clientY, immediate) {
+    if (factor > 1 && !zoomed() && !canZoom()) return
     const from = zoomGoal || zoom, r = stageEl.getBoundingClientRect()
     const px = clientX === undefined ? 0 : (clientX - r.left) / r.width * 2 - 1
     const py = clientY === undefined ? 0 : 1 - (clientY - r.top) / r.height * 2
@@ -443,10 +581,13 @@ export function mountPrintMockup(host, publication, options = {}) {
     setZoom(clampZoom({ s, x: px - (px - from.x) * k, y: py - (py - from.y) * k }), immediate)
   }
   // Moves the enlarged book by (dx, dy) CSS px; false when it is already at
-  // its edge that way, so the page may scroll on instead.
+  // its edge that way, so the page may scroll on instead. panRest: the
+  // vertical px its edge held back.
+  let panRest = 0
   function panBy(dx, dy) {
     const from = zoomGoal || zoom
     const next = clampZoom({ s: from.s, x: from.x + dx * 2 / stage.width, y: from.y - dy * 2 / stage.height })
+    panRest = dy + (next.y - from.y) * stage.height / 2
     if (Math.abs(next.x - from.x) + Math.abs(next.y - from.y) < 1e-6) return false
     setZoom(next, true)
     return true
@@ -465,7 +606,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   function syncZoom() {
     const active = zoomed()
-    if (active !== ("zoomed" in hitEl.dataset)) { if (active) hitEl.dataset.zoomed = ""; else delete hitEl.dataset.zoomed }
+    if (active === ("zoomed" in hitEl.dataset)) return
+    for (const el of [hitEl, liftHit]) if (el) { if (active) el.dataset.zoomed = ""; else delete el.dataset.zoomed }
   }
   function pinchPoints() {
     const [a, b] = [...touches.values()]
@@ -558,13 +700,15 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
 
   /* ---------------- frame loop ---------------- */
+  // A loupe may cover the window while its stage has scrolled away: it
+  // keeps drawing then.
   function invalidate() {
-    if (destroyed || frame || !visible || document.hidden) return
+    if (destroyed || frame || (!visible && !loupe.on) || document.hidden) return
     frame = requestAnimationFrame(tick)
   }
   function tick(time) {
     frame = 0
-    if (destroyed || !visible || document.hidden) return
+    if (destroyed || (!visible && !loupe.on) || document.hidden) return
     const dt = lastTime ? Math.min(0.05, Math.max(0, (time - lastTime) / 1000)) : 1 / 60
     lastTime = time
     advance(dt)
@@ -575,11 +719,43 @@ export function mountPrintMockup(host, publication, options = {}) {
   function advance(dt) { if (turn) stepTurn(dt); stepZoom(dt) }
   function preloadList() {
     const base = view === "sheet" ? sheet : spread * 2
-    return [1, 2, 3, -2, -3, -4, 4, 5, -1, -5, -6, 6, 7].map((offset) => pages[base + offset]).filter(Boolean)
+    return [...variantWanted(), ...[1, 2, 3, -2, -3, -4, 4, 5, -1, -5, -6, 6, 7].map((offset) => pages[base + offset])].filter(Boolean)
+  }
+  /* ---------------- printed on (versions) ---------------- */
+  // A version swaps the pages and the stock together. It waits for the pages
+  // of the spread on screen to be uploaded, so the book never shows a blank
+  // page; then it changes in one frame, as Book and Sheet do.
+  function variantWanted() {
+    if (!pendingVariant) return []
+    const next = versionPages(pendingVariant), base = view === "sheet" ? sheet : spread * 2
+    return [base - 2, base - 1, base, base + 1].map((index) => next[index]).filter(Boolean)
+  }
+  function setVariant(id, immediate = false) {
+    if (!versionOf(id) || (id === variant && !pendingVariant)) return
+    pendingVariant = id === variant ? null : id
+    syncSettings()
+    if (pendingVariant && (immediate || !renderer || root.dataset.ready !== "true")) applyVariant()
+    invalidate()
+  }
+  function applyVariant() {
+    variant = pendingVariant
+    pendingVariant = null
+    pages = book.pages = versionPages(variant)
+    // A turn in progress belongs to the pages it started with.
+    turn = null
+    pointer = null
+    settings.stock = versionStock(variant)
+    Object.assign(settings, stockSettings(settings.stock))
+    rebuildLayout()
+    syncSettings()
+    announce()
   }
   function render() {
     if (!renderer || destroyed) return
-    if ((globalThis.devicePixelRatio || 1) !== layoutRatio) layoutCanvas()
+    if (pendingVariant && renderer.areReady(variantWanted())) applyVariant()
+    const wantLoupe = loupeWanted()
+    if (wantLoupe !== loupe.on) { loupe.on = wantLoupe; layoutCanvas() }
+    else if ((globalThis.devicePixelRatio || 1) !== layoutRatio || loupeShort()) layoutCanvas()
     let stacks, leaf = null, pose = null, key = ""
     if (view === "sheet") {
       stacks = [{ side: 1, page: pages[sheet], pageIndex: sheet, reverse: null, leaves: 1, top: 0.0015, rise: 0, base: 0.0015, cover: false }]
@@ -593,11 +769,15 @@ export function mountPrintMockup(host, publication, options = {}) {
     const [p0, p1] = [[0, 0, 0], [1, 0, 0]].map((point) => projectToStage(camera, point, stage.width, stage.height))
     const detail = { zoomed: zoom.s > 1.02, pagePixels: Math.abs(p1[0] - p0[0]) * (globalThis.devicePixelRatio || 1) }
     const ready = renderer.render({
-      camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner, detail,
+      camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, mech: layout.inner, detail, loupe: loupe.on,
       settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
     })
+    // The last page a waiting version needs may have gone up in this very
+    // frame, after the check above: swap on the next one.
+    if (pendingVariant && renderer.areReady(variantWanted())) invalidate()
     placeLift()
     clipLift()
+    outlineLiftHit(camera, stacks)
     if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true; updateLift() }
     root.dataset.frames = String(++renderCount)
   }
@@ -605,8 +785,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   /* ---------------- navigation ---------------- */
   function step(direction, grip = null) {
     if (turn && turn.mode !== "hover") return
-    // A turn asked for while zoomed (the caption's arrows) zooms back out.
-    if (zoomed()) setZoom(identityZoom, false)
+    // A turn keeps the loupe: the next spread lands under the same magnification.
     const [index, max] = bounds()
     if (index + direction < 0 || index + direction > max) return
     if (view === "sheet") { sheet += direction; announce(); invalidate(); return }
@@ -641,7 +820,8 @@ export function mountPrintMockup(host, publication, options = {}) {
     const button = event.target.closest("button")
     if (button?.dataset.step) step(Number(button.dataset.step))
     if (button?.dataset.view) setView(button.dataset.view)
-    if (button?.hasAttribute("data-reset")) { settings = { ...defaults }; rebuildLayout(); syncSettings(); announce(); invalidate() }
+    if (button?.dataset.version) setVariant(button.dataset.version)
+    if (button?.hasAttribute("data-reset")) { settings = { ...defaults, stock: versionStock(variant), ...stockSettings(versionStock(variant)) }; rebuildLayout(); syncSettings(); announce(); invalidate() }
     if (button?.hasAttribute("data-studio")) options.onOpenStudio?.({ ...api.getConfig(), spread, sheet })
     if (button?.hasAttribute("data-save")) {
       const blob = new Blob([JSON.stringify(api.getConfig(), null, 2)], { type: "application/json" })
@@ -683,10 +863,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (event.key === "-" || event.key === "_") { event.preventDefault(); zoomAround(1 / 1.5, undefined, undefined, false); settleZoom(); return }
     // Escape while zoomed only zooms out: it must not also close the drawer or studio.
     if (event.key === "0" || (event.key === "Escape" && zoomed())) { event.preventDefault(); event.stopPropagation(); setZoom(identityZoom, false); return }
-    if (zoomed() && event.key.startsWith("Arrow")) {
+    // Zoomed, ← → still turn; ↑ ↓ move the view.
+    if (zoomed() && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault(); event.stopPropagation()
-      const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key]
-      if (d) panBy(d[0] * stage.width * 0.12, d[1] * stage.height * 0.12)
+      panBy(0, (event.key === "ArrowUp" ? 1 : -1) * stage.height * 0.12)
       return
     }
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); step(event.key === "ArrowRight" ? 1 : -1) }
@@ -700,12 +880,28 @@ export function mountPrintMockup(host, publication, options = {}) {
       invalidate()
     }
   })
-  on(hitEl, "pointerdown", (event) => {
+  // Pointer, wheel and gesture input, on the stage and on the lift layer's
+  // hit surface over the bled-out book (see outlineLiftHit).
+  const onHit = (name, callback, options) => { on(hitEl, name, callback, options); if (liftHit) on(liftHit, name, callback, options) }
+  // A press on the bled-out book is not a click on the page outside the drawer
+  // (which would close it).
+  if (liftHit) on(liftHit, "click", (event) => event.stopPropagation())
+  // Nor does it take the focus from the stage (a press on a surface that
+  // cannot take focus would hand it to the page), so the keys still reach it.
+  if (liftHit) on(liftHit, "mousedown", (event) => event.preventDefault())
+  // While the loupe covers the window, Escape anywhere zooms back out first:
+  // it must not close the drawer under the enlarged book.
+  if (liftHit) on(window, "keydown", (event) => {
+    if (event.key !== "Escape" || !loupe.on || !zoomed() || event.defaultPrevented) return
+    event.preventDefault(); event.stopPropagation()
+    setZoom(identityZoom, false)
+  }, { capture: true })
+  onHit("pointerdown", (event) => {
     // A second finger makes a pinch, unless the first is already turning.
     if (event.pointerType === "touch") {
       touches.set(event.pointerId, [event.clientX, event.clientY])
       if (touches.size === 2 && (!pointer?.dragging || pointer.pan)) {
-        if (pointer?.pan && hitEl.hasPointerCapture?.(pointer.id)) hitEl.releasePointerCapture(pointer.id)
+        if (pointer?.pan && pointer.el.hasPointerCapture?.(pointer.id)) pointer.el.releasePointerCapture(pointer.id)
         pointer = null
         if (turn?.mode === "hover") turn = null
         pinch = pinchPoints()
@@ -713,28 +909,29 @@ export function mountPrintMockup(host, publication, options = {}) {
       }
     }
     if (event.button !== 0 || pointer || pinch) return
-    if (zoomed()) {
-      // Zoomed, the hand moves the view.
-      pointer = { id: event.pointerId, type: event.pointerType, pan: true, x: event.clientX, y: event.clientY, dragging: true }
-      try { hitEl.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
+    const [x, y] = stagePoint(event)
+    const hit = hitAt(x, y)
+    // Zoomed, the paper still turns as it does at 1× (hold it and drag, or
+    // click it); a press beside the book, or on a single sheet, moves the view.
+    if (zoomed() && (!hit || view !== "book")) {
+      pointer = { id: event.pointerId, el: event.currentTarget, type: event.pointerType, pan: true, x: event.clientX, y: event.clientY, dragging: true }
+      try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
       hitEl.dataset.pointerFocus = ""
       hitEl.focus({ preventScroll: true, focusVisible: false })
       return
     }
-    const [x, y] = stagePoint(event)
-    const hit = hitAt(x, y)
     const fallbackSide = x > stage.width / 2 ? 1 : -1
     if (renderer && root.dataset.ready === "true" && view === "book" && !hit) return
     if (turn && turn.mode !== "hover") return
     const direction = hit ? hit.side : fallbackSide
-    pointer = { id: event.pointerId, type: event.pointerType, x0: event.clientX, y0: event.clientY, time: performance.now(), dragging: false, direction, hit }
+    pointer = { id: event.pointerId, el: event.currentTarget, type: event.pointerType, x0: event.clientX, y0: event.clientY, time: performance.now(), dragging: false, direction, hit }
     // Focus for the arrow keys, without a focus ring: a ring is for keyboard
     // users, and after a drag it drew a blue line along the stage. Browsers
     // without focusVisible get the same from data-pointer-focus in the CSS.
     hitEl.dataset.pointerFocus = ""
     hitEl.focus({ preventScroll: true, focusVisible: false })
   })
-  on(hitEl, "pointermove", (event) => {
+  onHit("pointermove", (event) => {
     if (touches.has(event.pointerId)) touches.set(event.pointerId, [event.clientX, event.clientY])
     if (pinch) {
       if (touches.size < 2) return
@@ -747,6 +944,9 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (pointer?.pan) {
       if (pointer.id !== event.pointerId) return
       panBy(event.clientX - pointer.x, event.clientY - pointer.y)
+      // A finger that drags the book on past its edge carries the page with
+      // it, so a book that fills a phone's screen never traps the scroll.
+      if (pointer.type === "touch" && Math.abs(panRest) > 0.5) scrollBy({ top: -panRest, behavior: "instant" })
       pointer.x = event.clientX; pointer.y = event.clientY
       return
     }
@@ -757,7 +957,6 @@ export function mountPrintMockup(host, publication, options = {}) {
       // over paper; the stage around the book is just the page.
       const over = view === "sheet" || !renderer || root.dataset.ready !== "true" ? "paper" : hitAt(x, y) ? "paper" : ""
       if (hitEl.dataset.over !== over) hitEl.dataset.over = over
-      if (zoomed()) return
       if (!renderer || reduced.matches || view !== "book" || event.pointerType !== "mouse") return
       if (turn && turn.mode !== "hover") return
       const hit = hitAt(x, y)
@@ -775,12 +974,18 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (pointer.id !== event.pointerId) return
     const dx = event.clientX - pointer.x0, dy = event.clientY - pointer.y0
     if (!pointer.dragging) {
-      if (pointer.type === "touch" && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 9) { pointer = null; return }
+      // Zoomed, a drag that will not turn a page moves the view instead: a
+      // finger drawn up or down (at 1× it scrolls the page), or a page that
+      // cannot turn that way.
+      const panInstead = () => {
+        Object.assign(pointer, { pan: true, dragging: true, x: event.clientX, y: event.clientY })
+        try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
+      }
+      if (pointer.type === "touch" && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 9) { if (zoomed()) panInstead(); else pointer = null; return }
       if (Math.hypot(dx, dy) < 5) return
-      if (!canTurn(pointer.direction) || view !== "book" || reduced.matches || !renderer) return
-      if (!turnReady(pointer.direction)) return
+      if (!canTurn(pointer.direction) || view !== "book" || reduced.matches || !renderer || !turnReady(pointer.direction)) { if (zoomed()) panInstead(); return }
       pointer.dragging = true
-      try { hitEl.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
+      try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
       const hit = pointer.hit
       const grip = [Math.max(0.18, hit?.s ?? 0.95), hit?.y ?? -aspect * 0.3]
       // A hovering corner is already in hand: keep its lift and take hold.
@@ -793,7 +998,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (!pointer || pointer.id !== event.pointerId) return
     const held = pointer
     pointer = null
-    if (hitEl.hasPointerCapture?.(event.pointerId)) hitEl.releasePointerCapture(event.pointerId)
+    if (held.el.hasPointerCapture?.(event.pointerId)) held.el.releasePointerCapture(event.pointerId)
     if (held.pan) return
     if (held.dragging && turn?.mode === "held") { release(turn, cancel); return }
     if (cancel) return
@@ -806,13 +1011,13 @@ export function mountPrintMockup(host, publication, options = {}) {
     pinch = null
     settleZoom()
   }
-  on(hitEl, "pointerup", (event) => { endTouch(event); releasePointer(event) })
-  on(hitEl, "pointercancel", (event) => { endTouch(event); releasePointer(event, true) })
+  onHit("pointerup", (event) => { endTouch(event); releasePointer(event) })
+  onHit("pointercancel", (event) => { endTouch(event); releasePointer(event, true) })
   // Ctrl/⌘ + wheel is a pinch on a trackpad (Chrome, Firefox, Edge) or a
   // stepped zoom on a mouse wheel; Safari pinches with gesture events. A
   // plain scroll pans a zoomed book and scrolls the page otherwise, or once
   // the book is at its edge.
-  on(hitEl, "wheel", (event) => {
+  onHit("wheel", (event) => {
     if (!renderer || root.dataset.ready !== "true") return
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.height : 1
     const dx = event.deltaX * unit, dy = event.deltaY * unit
@@ -828,16 +1033,15 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
     if (zoomed() && !pointer && panBy(-dx, -dy)) event.preventDefault()
   }, { passive: false })
-  on(hitEl, "gesturestart", (event) => { event.preventDefault(); gesture = { scale: 1 } })
-  on(hitEl, "gesturechange", (event) => {
+  onHit("gesturestart", (event) => { event.preventDefault(); gesture = { scale: 1 } })
+  onHit("gesturechange", (event) => {
     if (!gesture || !renderer || root.dataset.ready !== "true") return
     event.preventDefault()
     zoomAround(event.scale / gesture.scale, event.clientX, event.clientY, true)
     gesture.scale = event.scale
   })
-  on(hitEl, "gestureend", (event) => { event.preventDefault(); gesture = null; settleZoom() })
-  on(hitEl, "dblclick", (event) => { if (zoomed()) { event.preventDefault(); setZoom(identityZoom, false) } })
-  on(hitEl, "lostpointercapture", (event) => { if (pointer?.dragging) releasePointer(event) })
+  onHit("gestureend", (event) => { event.preventDefault(); gesture = null; settleZoom() })
+  onHit("lostpointercapture", (event) => { if (pointer?.dragging) releasePointer(event) })
   on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
   on(canvas, "webglcontextlost", (event) => {
     event.preventDefault()
@@ -877,12 +1081,12 @@ export function mountPrintMockup(host, publication, options = {}) {
   const shift = liftEnabled ? new ResizeObserver(() => placeLift()) : null
   shift?.observe(document.body)
   if (liftEnabled) {
-    on(window, "scroll", () => { placeLift(); requestAnimationFrame(placeLift) }, { passive: true })
-    on(window, "resize", () => placeLift())
+    on(window, "scroll", () => { placeLift(); requestAnimationFrame(placeLift); if (loupeShort()) invalidate() }, { passive: true })
+    on(window, "resize", () => { placeLift(); if (loupe.on) invalidate() })
   }
   const intersection = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
-    if (!visible) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
+    if (!visible && !loupe.on) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
   }, { rootMargin: "120px" })
   intersection.observe(stageEl)
 
@@ -901,12 +1105,20 @@ export function mountPrintMockup(host, publication, options = {}) {
       rebuildLayout()
       layoutCanvas()
       if (preset.view) setView(preset.view)
+      if (versions && versionOf(preset.variant) && preset.variant !== variant) setVariant(preset.variant, true)
+      // A film stock reads silver-coverage pages; a paper stock, printed ones.
+      if (Boolean(paperStocks[settings.stock]?.film) !== Boolean(paperStocks[versionStock(variant)]?.film)) {
+        settings.stock = versionStock(variant)
+        Object.assign(settings, stockSettings(settings.stock))
+        rebuildLayout()
+        syncSettings()
+      }
       syncSettings()
       invalidate()
     },
-    getConfig: () => ({ version: 2, ...settings, view }),
+    getConfig: () => ({ version: 2, ...settings, view, ...(variant ? { variant } : {}) }),
     getState: () => ({
-      view, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
+      view, variant, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
       mode: turn?.mode ?? null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
       zoom: { ...zoom }, zooming: !!zoomGoal,
     }),
@@ -946,6 +1158,8 @@ export function mountPrintMockup(host, publication, options = {}) {
       project: (point) => projectToStage(cameraFor(), point, stage.width, stage.height),
       canvas: () => ({ ...canvasSize, overscan: { ...overscan } }),
       lifted: () => lift.active,
+      // The loupe's canvas window: on, the scroll room it kept, its hit outline.
+      loupe: () => ({ on: loupe.on, room: loupe.room, outline: loupe.outline, canvasOffset: { ...canvasOffset } }),
     },
     destroy() {
       if (destroyed) return

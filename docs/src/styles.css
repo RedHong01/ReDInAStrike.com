@@ -236,21 +236,28 @@
   text-shadow: none;
 }
 
-/* Text-aware hover cursor painted from the active paragraph line box. */
+/* Text-aware hover cursor painted from the active paragraph line box.
+   It is a manual popover (top layer, over modal dialogs): inset, margin,
+   padding, border and overflow undo the browser's popover box. It swaps
+   with the square cursor in one frame on purpose: at both hand-overs the
+   two are the same 14px square in the same place, and a fade showed a
+   dimmed or doubled pointer instead. */
 [data-paragraph-hover-caret] {
   position: fixed;
   z-index: 2147483000;
-  left: 0;
-  top: 0;
+  inset: 0 auto auto 0;
   width: var(--paragraph-caret-height, 1em);
   height: var(--paragraph-caret-height, 1em);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
   background: transparent;
   color: var(--ink);
   pointer-events: none;
   opacity: 0;
   transform-origin: 50% 50%;
   transform: translate3d(calc(var(--paragraph-caret-x, -10px) - var(--paragraph-caret-height, 1em) / 2), var(--paragraph-caret-y, -10px), 0);
-  transition: opacity 120ms ease;
 }
 
 [data-paragraph-hover-caret] .paragraph-hover-caret__mark {
@@ -268,7 +275,9 @@
   opacity: 1;
 }
 
-[data-paragraph-hover-caret][data-visible="true"][data-mode="cursor"] {
+/* Blinks only once the pointer has rested on the copy (main.js sets
+   data-resting after 600ms still); a moving pointer never blinks off. */
+[data-paragraph-hover-caret][data-visible="true"][data-mode="cursor"][data-resting="true"] {
   animation: paragraph-hover-caret-blink 920ms steps(1, end) infinite;
 }
 
@@ -1256,6 +1265,12 @@ body[data-layout-transition="true"] .about-section {
    them to the card's side; the snapshot's own copies would be cut by its clip. */
 .project-card.project-preview-exit-ghost[data-project-preview-rules-overlaid="true"]::before,
 .project-card.project-preview-exit-ghost[data-project-preview-rules-overlaid="true"]::after {
+  visibility: hidden !important;
+}
+
+/* A rule the close carries back in with the returning card (main.js,
+   carryProjectPreviewRules) is drawn by that copy until the card lands on it. */
+.project-row[data-project-preview-rule-carried="true"]::after {
   visibility: hidden !important;
 }
 
@@ -6773,6 +6788,53 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 @media (max-width: 640px) {
   .case-print-lead { --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) / 1.45), calc(100svh - 160px)); }
+}
+
+/* Hanging print scenes (src/print-hang.js): Hohhot's badge on its cords and
+   on a lanyard, and its posters as banners on a street pole. Each stage hangs
+   from the plates' ink rule: cords, straps and the pole run out of the stage
+   under a rule, so no edge of a scene is an invisible line, and the page
+   itself is the wall. Heights are set here so the drawer can reserve them
+   before the runtime loads. */
+.case-hang-row {
+  --hang-pad: clamp(20px, 4vw, 78px);
+  --hang-width: calc(100vw - var(--page-gutter, 0px) - 2 * var(--hang-pad));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: calc(100vw - var(--page-gutter, 0px));
+  max-width: none;
+  margin-left: calc(50% - (100vw - var(--page-gutter, 0px)) / 2);
+  padding: 0 var(--hang-pad);
+}
+.case-hang { margin: 0; min-width: 0; }
+.case-hang-stage {
+  position: relative;
+  height: var(--hang-height);
+  border-top: 3px solid var(--case-accent, var(--case-ink));
+}
+.case-hang-row--badges { --hang-height: clamp(300px, min(calc(var(--hang-width) / 2 / 1.06), calc(100svh - 230px)), 660px); }
+.case-hang-row--banners { grid-template-columns: minmax(0, 1fr); --hang-height: clamp(360px, min(calc(var(--hang-width) * 0.98), calc(100svh - 150px)), 980px); }
+.case-hang-row--banners .case-hang-stage { border-bottom: 3px solid var(--case-accent, var(--case-ink)); }
+.case-hang-caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  min-height: 40px;
+  margin: 0;
+  padding: 10px 0 0;
+  font-family: var(--type-subtitle-font);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--case-muted);
+}
+.case-hang-title { color: var(--case-ink); }
+.case-hang-row + .gdd-plates { margin-top: clamp(18px, 3vw, 36px); }
+@media (prefers-reduced-motion: reduce) {
+  .case-hang-help { display: none; }
+}
+@media (max-width: 720px) {
+  .case-hang-row--badges { grid-template-columns: minmax(0, 1fr); row-gap: 14px; --hang-height: clamp(260px, calc(var(--hang-width) / 1.06), 520px); }
 }
 
 .gdd-plate {

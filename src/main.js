@@ -15,7 +15,7 @@ import { slowSections } from "./slow-sections.js"
 import { butterSections } from "./butter-sections.js"
 import { pitchforkPlates, specimenPlates } from "./booklet-plates.js"
 import { type3Projects, type3CaseStudies } from "./type3-cases.js"
-import { enhancePrintMockups, destroyPrintMockups } from "./print-mockup-entry.js"
+import { enhancePrintMockups, destroyPrintMockups, printSectionRenderers } from "./print-mockup-entry.js"
 import { tbcSections } from "./tbc-sections.js"
 import { myfridgeSections } from "./myfridge-sections.js"
 import { shroomSections } from "./shroom-sections.js"
@@ -974,6 +974,8 @@ Object.assign(caseStudyDetails, type3CaseStudies)
 caseStudyDetails["/service-game-ui"] = extendInstrumentCase(caseStudyDetails["/service-game-ui"])
 Object.assign(extraSectionRenderers, instrumentSectionRenderers)
 Object.assign(extraSectionRenderers, sbhSectionRenderers)
+// Hanging print scenes (Hohhot's badges and pole banners): print-mockup-entry.js.
+Object.assign(extraSectionRenderers, printSectionRenderers)
 framerProjectDetails["/uiux-prototype"] = framerProjectDetails["/assethub"]
 
 const app = document.querySelector("#app")
@@ -4856,7 +4858,12 @@ function readHeaderMetrics() {
   const compactHeight = width < 560 ? 84 : width < 760 ? 88 : 78
   const fullLogo = 150
   const compactLogo = width < 760 ? 52 : 48
-  const distance = width < 680 ? 150 : 205
+  // Compare variant A (src/mini-header-compare.js, ?mini=a): collapse 1:1 with
+  // the scroll, the drawer lead's mapping, so the masthead's painted bottom
+  // stays welded to the content under it. Default: a fixed 150/205px.
+  const distance = headerCollapsesOneToOne()
+    ? Math.max(1, fullHeight - compactHeight)
+    : width < 680 ? 150 : 205
   const metrics = { width, fullHeight, compactHeight, fullLogo, compactLogo, distance }
   siteState.headerMetricsWidth = width
   siteState.headerMetrics = metrics
@@ -8287,6 +8294,18 @@ function setupHeader() {
       requestVisibleCatalogHalftones()
     })
   })
+
+  // The compare switch flips variant A at runtime: drop the cached mapping and
+  // re-read the scroll position (a drawer keeps its own locked header).
+  window.addEventListener("red:mini-header-change", () => {
+    siteState.headerMetricsWidth = -1
+    siteState.headerMetrics = null
+    if (!isHomeReturnTransitionActive() && !isProjectDetailStickyHeaderLocked()) updateHeaderFromScroll()
+  })
+}
+
+function headerCollapsesOneToOne() {
+  return /(^|\s)a(\s|$)/.test(document.documentElement.dataset.miniHeader || "")
 }
 
 function setupHoverEmbeds() {
@@ -10819,30 +10838,68 @@ function installParagraphHoverCaret() {
   caretMark.className = "paragraph-hover-caret__mark"
   caretMark.setAttribute("aria-hidden", "true")
   caret.appendChild(caretMark)
+  // A manual popover sits in the browser's top layer, so the caret is drawn
+  // over modal dialogs and fullscreen elements too (invert-cursor.js raises
+  // it again whenever one of those opens above it).
+  caret.popover = "manual"
   document.body.appendChild(caret)
+  try { caret.showPopover?.() } catch { /* no popover support: a fixed layer as before */ }
+  // Keep the marker the same physical height as the normal 14px square
+  // cursor.  Do not use a multi-line Range rectangle here: Safari can
+  // report the whole paragraph as one tall rect, which previously made the
+  // marker cover several rows.
+  const visualLineHeight = 14
   let activeParagraph = null
   let hideTimer = 0
+  let restTimer = 0
+  let pointerX = NaN
+  let pointerY = NaN
+  let recheckFrame = 0
+  // Position follows the pointer continuously; snapping Y to the nearest
+  // line made the caret feel magnetised while moving through a paragraph.
+  const place = (x, y) => {
+    caret.style.setProperty("--paragraph-caret-x", `${x.toFixed(2)}px`)
+    caret.style.setProperty("--paragraph-caret-y", `${(y - visualLineHeight / 2).toFixed(2)}px`)
+  }
+  // A text caret blinks only while the hand rests, as an editor's does: a
+  // pointer that blinks off while it moves reads as a lost cursor.
+  const rest = () => {
+    window.clearTimeout(restTimer)
+    caret.removeAttribute("data-resting")
+    restTimer = window.setTimeout(() => caret.setAttribute("data-resting", "true"), 600)
+  }
   const hide = () => {
     activeParagraph?.classList.remove("is-paragraph-hovering")
     activeParagraph = null
-    window.clearTimeout(hideTimer)
+    window.clearTimeout(restTimer)
+    caret.removeAttribute("data-resting")
     if (!caret.hasAttribute("data-visible")) {
+      window.clearTimeout(hideTimer)
       document.documentElement.removeAttribute("data-paragraph-caret-transition")
       return
     }
+    // One return per exit. Restarting it on every move kept the square
+    // cursor hidden for as long as the pointer kept moving off the copy.
+    if (caret.getAttribute("data-mode") === "restoring") return
     // The square cursor must wait for the vertical marker's reverse squeeze;
     // otherwise the two independent pointer surfaces are visible together for
     // the 240ms return window.
     document.documentElement.setAttribute("data-paragraph-caret-transition", "true")
     caret.setAttribute("data-mode", "restoring")
+    window.clearTimeout(hideTimer)
     hideTimer = window.setTimeout(() => {
       caret.removeAttribute("data-visible")
       caret.removeAttribute("data-mode")
       document.documentElement.removeAttribute("data-paragraph-caret-transition")
     }, 240)
   }
-  document.addEventListener("pointermove", (event) => {
-    const node = document.elementFromPoint(event.clientX, event.clientY)
+  // What lies under the pointer decides the caret, whether the pointer
+  // moved or the page moved under a still pointer.
+  const update = (x, y) => {
+    // The squeeze back follows the hand, so the square it becomes is where
+    // the square cursor takes over.
+    if (caret.getAttribute("data-mode") === "restoring") place(x, y)
+    const node = document.elementFromPoint(x, y)
     const paragraph = node?.closest?.("p")
     if (!paragraph || paragraph.closest(".project-preview-copy, .project-meta, [aria-hidden='true']")) {
       hide()
@@ -10859,28 +10916,42 @@ function installParagraphHoverCaret() {
     const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0)
     if (!rects.length) { hide(); return }
     document.documentElement.removeAttribute("data-paragraph-caret-transition")
-    // Keep the marker the same physical height as the normal 14px square
-    // cursor.  Do not use a multi-line Range rectangle here: Safari can
-    // report the whole paragraph as one tall rect, which previously made the
-    // marker cover several rows.
-    const visualLineHeight = 14
-    // Position follows the pointer continuously; snapping Y to the nearest
-    // line made the caret feel magnetised while moving through a paragraph.
-    const lineTop = event.clientY - visualLineHeight / 2
     if (activeParagraph !== paragraph) {
       activeParagraph?.classList.remove("is-paragraph-hovering")
       activeParagraph = paragraph
       activeParagraph.classList.add("is-paragraph-hovering")
     }
     window.clearTimeout(hideTimer)
-    caret.style.setProperty("--paragraph-caret-x", `${event.clientX.toFixed(2)}px`)
-    caret.style.setProperty("--paragraph-caret-y", `${lineTop.toFixed(2)}px`)
+    place(x, y)
     caret.style.setProperty("--paragraph-caret-height", `${visualLineHeight.toFixed(2)}px`)
     caret.setAttribute("data-visible", "true")
     caret.setAttribute("data-mode", "cursor")
+  }
+  document.addEventListener("pointermove", (event) => {
+    pointerX = event.clientX
+    pointerY = event.clientY
+    update(pointerX, pointerY)
+    if (caret.getAttribute("data-mode") === "cursor") rest()
   }, { passive: true })
-  window.addEventListener("scroll", hide, { passive: true })
-  document.addEventListener("pointerleave", hide, { passive: true })
+  // A scroll moves the page, not the pointer: look again at what is under
+  // it on the next frame instead of hiding the caret (the square cursor
+  // stayed hidden over copy until the mouse moved again).
+  window.addEventListener("scroll", () => {
+    if (!Number.isFinite(pointerX) || recheckFrame) return
+    recheckFrame = requestAnimationFrame(() => {
+      recheckFrame = 0
+      if (!Number.isFinite(pointerX)) return
+      update(pointerX, pointerY)
+      if (caret.getAttribute("data-mode") === "cursor") rest()
+    })
+  }, { passive: true, capture: true })
+  const leave = () => {
+    pointerX = NaN
+    pointerY = NaN
+    hide()
+  }
+  document.addEventListener("pointerleave", leave, { passive: true })
+  document.documentElement.addEventListener("mouseleave", leave, { passive: true })
 }
 
 document.addEventListener("click", handleRouteLinkClick, { capture: true })

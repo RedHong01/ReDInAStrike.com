@@ -1,6 +1,11 @@
 // Pages are in reading order, not printer's imposition order. UV crops reuse
 // the original spread files without recompressing the artwork.
 const image = (book, index) => `assets/booklets/${book}-${String(index).padStart(2, "0")}.jpg`
+// hd: the same image at up to 3072 px on its long edge (Pitchfork: the
+// original spread exports), loaded only for pages on screen while zoomed in
+// or when a page is drawn larger than its base image (see the renderer's
+// detail textures).
+const detail = (book, index) => `assets/booklets/hd/${book}-${String(index).padStart(2, "0")}.jpg`
 
 export const printPublications = {
   pitchfork: {
@@ -13,8 +18,8 @@ export const printPublications = {
     pages: [
       { src: image("pitchfork", 1), alt: "Pitchfork front cover" },
       ...Array.from({ length: 9 }, (_, i) => [
-        { src: image("pitchfork", i + 2), crop: [0, 0.5], alt: `Pitchfork page ${i * 2 + 2}` },
-        { src: image("pitchfork", i + 2), crop: [0.5, 0.5], alt: `Pitchfork page ${i * 2 + 3}` },
+        { src: image("pitchfork", i + 2), hd: detail("pitchfork", i + 2), crop: [0, 0.5], alt: `Pitchfork page ${i * 2 + 2}` },
+        { src: image("pitchfork", i + 2), hd: detail("pitchfork", i + 2), crop: [0.5, 0.5], alt: `Pitchfork page ${i * 2 + 3}` },
       ]).flat(),
       { src: image("pitchfork", 11), alt: "Pitchfork back cover" },
     ],
@@ -27,7 +32,7 @@ export const printPublications = {
     // Printed like Pitchfork: colour laser on bond, every black as rich black.
     stock: "laserBond",
     pages: Array.from({ length: 16 }, (_, i) => ({
-      src: image("specimen", i + 1), alt: `Untitled Sans specimen page ${i + 1}`,
+      src: image("specimen", i + 1), hd: detail("specimen", i + 1), alt: `Untitled Sans specimen page ${i + 1}`,
     })),
   },
   // The three Type 3 booklets (src/type3-cases.js). One image per page,
@@ -41,7 +46,7 @@ export const printPublications = {
     // Shown on rough newsprint, Red's pick (12 Dec): the paper of a drawing pad.
     stock: "newsprintRough",
     pages: ["front cover", "C2", ...Array.from({ length: 12 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
-      src: image("enlargements", i + 1), alt: `Enlargements ${label}`,
+      src: image("enlargements", i + 1), hd: detail("enlargements", i + 1), alt: `Enlargements ${label}`,
     })),
   },
   offscreen: {
@@ -54,8 +59,24 @@ export const printPublications = {
     stock: "inkjetMatte",
     plies: 2,
     pages: ["front cover", "C2", ...Array.from({ length: 8 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
-      src: image("offscreen", i + 1), alt: `OFF SCREEN brochure ${label}`,
+      src: image("offscreen", i + 1), hd: detail("offscreen", i + 1), alt: `OFF SCREEN brochure ${label}`,
     })),
+    // The silver version (Red's idea of 26 Oct): the same sheets on red PET
+    // film printed with one UV metallic silver. Its pages come from the
+    // two-ink candidate whose grey ink is the light silver itself ("light
+    // grey + red pictures", 12 Dec), the only one a real silver can print:
+    // silver = grey x (1 − red), so the red is the bare film and red over
+    // silver knocks the silver out. Each image is a flat preview, film red to
+    // silver grey; the film shader reads the silver back from its green.
+    versions: [
+      { id: "paper", label: "Paper" },
+      {
+        id: "film", label: "Red film", stock: "redPetSilver",
+        pages: ["front cover", "C2", ...Array.from({ length: 8 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
+          src: image("offscreen-film", i + 1), hd: detail("offscreen-film", i + 1), alt: `OFF SCREEN brochure ${label}, silver on red film`,
+        })),
+      },
+    ],
   },
   hohhot: {
     title: "Hohhot",
@@ -64,7 +85,7 @@ export const printPublications = {
     pageWidthMm: 139.7,
     stock: "uncoated",
     pages: Array.from({ length: 16 }, (_, i) => ({
-      src: image("hohhot", i + 1), alt: `Hohhot specimen page ${i + 1}`,
+      src: image("hohhot", i + 1), hd: detail("hohhot", i + 1), alt: `Hohhot specimen page ${i + 1}`,
     })),
   },
 }
@@ -130,4 +151,13 @@ export const paperStocks = {
   // more toner the glossier (differential gloss), so a four-toner rich black
   // is both the deepest and the shiniest thing on the page.
   laserBond: { label: "Color laser bond 105 gsm", tint: [0.975, 0.983, 1], grain: 0.16, roughness: 0.56, inkGloss: 0.85, showThrough: 0.035, caliper: 119, gsm: 105, modulus: 5.4, curl: 0.5, inkBlack: 0.01, inkSaturation: 1, toner: 1 },
+  // Red transparent PET, 100 µm, printed with one UV metallic silver (OFF
+  // SCREEN's film version; its pages are silver-coverage previews, read by
+  // the shader's film path, so the studio offers it only with that version).
+  // tint is the film's transmission for one pass, as sRGB: twice through it
+  // over white is about Exit Red, like the red gels and window films it is
+  // made like (red PET transmits 12–25 % of visible light, nearly all of it
+  // red). PET is about 1.39 g/cm³ and stiffer than paper: it springs rather
+  // than drapes. No fibre and no grain; the silver sits on the film.
+  redPetSilver: { label: "Red PET film + UV silver 100 µm", film: true, tint: [0.95, 0.38, 0.42], grain: 0, roughness: 0.18, inkGloss: 0, showThrough: 0.2, caliper: 100, gsm: 139, modulus: 4.6, curl: 0.5, inkBlack: 0, inkSaturation: 1 },
 }

@@ -301,7 +301,7 @@ export class PaperRenderer {
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskTexel", "MaskZ", "Penumbra", "ShadowStrength"]
-    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset"])
+    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film"])
     this.edge = program(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
     this.floor = program(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect"])
     this.mask = program(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
@@ -600,7 +600,7 @@ export class PaperRenderer {
     const { width, height } = this.size
     if (width < 1 || height < 1) return false
     const settings = frame.settings, stock = frame.stock, aspect = frame.aspect
-    const [w, h] = framebufferSize(width, height, globalThis.devicePixelRatio || 1, settings.quality)
+    const [w, h] = framebufferSize(width, height, globalThis.devicePixelRatio || 1, settings.quality, Boolean(frame.loupe))
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h }
     const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
     this.prepareTextures(required, frame.preload || [])
@@ -671,6 +671,8 @@ export class PaperRenderer {
       gl.uniform1f(u.Grain, settings.grain); gl.uniform1f(u.Roughness, settings.roughness); gl.uniform1f(u.InkGloss, settings.inkGloss)
       gl.uniform1f(u.InkBlack, stock.inkBlack ?? 0.02); gl.uniform1f(u.InkSaturation, stock.inkSaturation ?? 1)
       gl.uniform1f(u.Formation, stock.formation ?? 0); gl.uniform1f(u.Toner, stock.toner ?? 0)
+      // Red PET film with one metallic silver: the shader's film path (filmShade).
+      gl.uniform1f(u.Film, stock.film ? 1 : 0)
       gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular)
       gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
     }

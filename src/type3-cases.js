@@ -48,7 +48,7 @@ export const type3Projects = [
   {
     pageTitle: "Hohhot",
     displayTitle: "Typeface and Conference Identity",
-    date: "12/7/2026",
+    date: "12/13/2026",
     path: "/hohhot",
     navHash: "graphic",
     image: "assets/booklets/hohhot-01.jpg",
@@ -170,7 +170,8 @@ export const type3CaseStudies = {
     ),
     heroImage: null,
     heroAlt: "Hohhot type specimen and city guide",
-    printMockup: { publication: "hohhot", start: 2 },
+    // Spread 4 (pp. 8–9): the word on its shoulder, and from the spine to the shoulder.
+    printMockup: { publication: "hohhot", start: 4 },
     points: [
       { label: "City", ...pair("Hohhot writes in two directions: Mongolian runs down the page in columns that move left to right, Chinese runs across, and the two stand side by side on its signs.", "呼和浩特用两个方向书写：蒙古文从上往下，列从左往右推进；中文横着写。两种文字在城市的招牌上并排站着。") },
       { label: "Typeface", ...pair("Seven modules on a 5 pt pixel grid build every glyph: the stem, the taper, the cap, the bar, the turn, the turn from a stem and the diagonal. They touch and never overlap.", "每个字形都由 5 pt 像素网格上的七个模块组成：竖、收尾、帽、横、转角、从竖笔转出的转角、斜线。它们彼此相接，从不重叠。") },
@@ -200,27 +201,50 @@ export const type3CaseStudies = {
         ),
         plates: pagePlates("hohhot", hohhotLabels, SIXTEEN.spans, SIXTEEN.offsets, SIXTEEN.rotates, "Hohhot specimen"),
         note: pair(
-          "The printed draft of 7 December 2026. Photographs are credited on their pages.",
-          "2026 年 12 月 7 日的打印稿。照片出处标注在各自页面上。",
+          "The final print file of 13 December 2026. Photographs are credited on their pages.",
+          "2026 年 12 月 13 日的最终印刷文件。照片出处标注在各自页面上。",
         ),
+      },
+      // The poster and the badge as they hang (src/print-hang.js), then the
+      // print files flat.
+      {
+        kind: "hang",
+        scene: "banners",
+        title: "The Posters",
+        intro: pair(
+          "One design at 3 × 6 ft, in white on black and in black on white, hung as street banners on either side of a pole. The words run off the sheet: TYPE26 and HOHHOT continue past the trim.",
+          "一款 3 × 6 英尺的海报，黑底白字与白底黑字两个版本，做成街道横幅挂在灯杆两侧。文字跑出画面：TYPE26 和 HOHHOT 越过裁切线继续延伸。",
+        ),
+        scenes: [{ id: "hohhot-banners", title: "On a street pole", help: "Drag to turn the pole. Pinch or Ctrl/⌘-scroll to zoom" }],
+      },
+      {
+        kind: "hang",
+        scene: "badges",
+        title: "The Badge",
+        intro: pair(
+          "A 6 × 9 in name badge: the attendee’s name, role and portrait on the front, the conference, its dates and venue on the back, and on both sides the face running down the edge. Shown as badges are worn, on two cords through eyelets and on a lanyard and clip.",
+          "一张 6 × 9 英寸的胸牌：正面是参会者的名字、身份和照片，背面是大会、日期和场地，两面的边缘都有这款字体从上往下跑过。按胸牌实际佩戴的方式展示：两根圆绳穿过金属扣眼，或一条挂带加金属夹。",
+        ),
+        scenes: [
+          { id: "hohhot-badge-cord", title: "On a cord", help: "Drag a badge to turn it. Pinch or Ctrl/⌘-scroll to zoom" },
+          { id: "hohhot-badge-lanyard", title: "On a lanyard", help: "Drag a badge to turn it. Pinch or Ctrl/⌘-scroll to zoom" },
+        ],
       },
       {
         kind: "plates",
-        title: "The Posters",
+        title: "The Print Files",
         intro: pair(
-          "Two designs at 3 × 6 ft, each in black on white and white on black. The words run off the sheet: TYPE26 and HOHHOT continue past the trim.",
-          "两款 3 × 6 英尺的海报，各有白底黑字与黑底白字两个版本。文字跑出画面：TYPE26 和 HOHHOT 越过裁切线继续延伸。",
+          "The posters and the badge flat, as they were sent to print.",
+          "海报和胸牌的平面印刷文件。",
         ),
-        plates: [1, 2, 3, 4].map((n, i) => ({
-          image: `assets/case-study/type3/hohhot-poster-${n}.jpg`,
-          span: 3,
-          offset: `${[0, 56, 18, 74][i]}px`,
-          rotate: [-0.4, 0, 0.4, 0][i],
-          alt: `Hohhot conference poster ${n}`,
-          label: `POSTER ${folio(n)}`,
-        })),
+        plates: [
+          { image: "assets/case-study/type3/hohhot-poster-white-on-black.jpg", span: 3, offset: "0px", rotate: -0.4, alt: "Hohhot conference poster, white on black, 36 by 72 inches", label: "POSTER · WHITE ON BLACK" },
+          { image: "assets/case-study/type3/hohhot-poster-black-on-white.jpg", span: 3, offset: "56px", rotate: 0, alt: "Hohhot conference poster, black on white, 36 by 72 inches", label: "POSTER · BLACK ON WHITE" },
+          { image: "assets/case-study/type3/hohhot-badge-front.jpg", span: 3, offset: "18px", rotate: 0.4, alt: "Hohhot conference badge, front, 6 by 9 inches", label: "BADGE · FRONT" },
+          { image: "assets/case-study/type3/hohhot-badge-back.jpg", span: 3, offset: "74px", rotate: 0, alt: "Hohhot conference badge, back, 6 by 9 inches", label: "BADGE · BACK" },
+        ],
       },
     ],
-    access: "Rendered from the print files of 7 December 2026.",
+    access: "Rendered from the final print files of 13 December 2026.",
   },
 }

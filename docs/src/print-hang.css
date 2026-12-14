@@ -1,0 +1,28 @@
+/* Hanging print scenes (src/print-hang.js). The stage fills its host, whose
+   height and ink rule the drawer's stylesheet sets (.case-hang-stage in
+   src/styles.css) so the drawer can reserve the room before this loads. */
+.ph-stage { position: relative; width: 100%; height: 100%; }
+.ph-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; pointer-events: none; transition: opacity .28s ease; }
+.ph-stage[data-ready="false"] .ph-canvas { opacity: 0; }
+/* A horizontal drag is the scene's; a vertical one still scrolls the page
+   on a touch screen. */
+.ph-hit { position: absolute; inset: 0; touch-action: pan-y; outline-offset: -3px; }
+.ph-hit[data-over="object"] { cursor: grab; }
+.ph-hit[data-held] { cursor: grabbing; }
+.ph-hit:focus:not(:focus-visible), .ph-hit[data-pointer-focus]:focus { outline: none; }
+.ph-hit:focus-visible { outline: 2px solid #1746d1; }
+/* Zoomed, the canvas lives in this layer over the page (print-hang.js,
+   liftCanvas): placed in document coordinates so it scrolls with the page,
+   just above the site header like the book's .pm-lift, under the lightbox,
+   page transitions and the cursor. Its hit surface is clipped to the
+   objects as drawn, so the page beside them still takes clicks. */
+.ph-lift { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; z-index: var(--pm-lift-z, 21); pointer-events: none; }
+.ph-lift > .ph-canvas { pointer-events: none; }
+.ph-lift-hit { position: absolute; left: 0; top: 0; pointer-events: auto; clip-path: inset(50%); }
+.ph-hit[data-zoomed], .ph-lift-hit[data-zoomed] { touch-action: none; }
+.ph-lift-hit[data-over="object"] { cursor: grab; }
+.ph-lift-hit[data-held] { cursor: grabbing; }
+.ph-fallback { margin: 0; padding: 24px 0; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; color: #6a6c64; }
+@media print {
+  .ph-stage { display: none; }
+}

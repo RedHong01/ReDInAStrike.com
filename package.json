@@ -23,7 +23,8 @@
     "audit:print-mockup": "node scripts/audit-print-mockup.mjs",
     "audit:print-assets": "node scripts/audit-print-assets.mjs",
     "audit:print-physics": "node scripts/audit-print-physics.mjs",
-    "audit:print-render-budget": "node scripts/audit-print-render-budget.mjs"
+    "audit:print-render-budget": "node scripts/audit-print-render-budget.mjs",
+    "audit:print-hang": "node scripts/audit-print-hang.mjs"
   },
   "engines": {
     "node": ">=24"

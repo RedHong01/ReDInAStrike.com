@@ -13,7 +13,7 @@ Three new project cards in the Graphic category. Each drawer opens on its bookle
 |---|---|---|---|---|
 | `/enlargements` | Biographical Brochure, 10/12/2026 | spread 1 (C2 · 01, LOOK UP) | 16 pp, US Letter | the 16 pages (48 spans) |
 | `/off-screen` | Film Series Poster and Brochure, 12/12/2026 | spread 1 (C2 · 01) | 12 pp, 5.5 × 11 in | the poster, C1, C4, then the 10 inside pages (36 spans) |
-| `/hohhot` | Typeface and Conference Identity, 12/7/2026 | spread 2 (pp. 4–5, spine to shoulder) | 16 pp, 5.5 × 8.5 in | the 16 pages (48 spans); the four posters (12 spans) |
+| `/hohhot` | Typeface and Conference Identity, 12/13/2026 | spread 4 (pp. 8–9, the word on its shoulder; spine to shoulder) | 16 pp, 5.5 × 8.5 in | the 16 pages (48 spans); the posters as banners on a street pole and the badge on cords and on a lanyard (3D, `print-hang-HANDOFF.md`); the print files (4 plates) |
 
 ## Files
 
@@ -26,7 +26,7 @@ Three new project cards in the Graphic category. Each drawer opens on its bookle
 - `scripts/build.mjs`: three routes.
 - `scripts/audit-print-assets.mjs`: the page count per book (OFF SCREEN has 12).
 - `public/assets/booklets/{enlargements,offscreen,hohhot}-NN.jpg`: one image per page, reading order. Sizes: Enlargements 1304 × 1688, OFF SCREEN 1048 × 2096, Hohhot 1192 × 1842. Each is at the renderer's per-texture budget, so none is resampled on upload.
-- `public/assets/case-study/type3/`: `offscreen-poster.jpg` and `hohhot-poster-1…4.jpg`, rendered from the trim.
+- `public/assets/case-study/type3/`: `offscreen-poster.jpg`, and since 13 Dec Hohhot's `hohhot-poster-{white-on-black,black-on-white}.jpg` and `hohhot-badge-{front,back}.jpg`, rendered from the trim. The four earlier `hohhot-poster-1…4.jpg` are no longer used.
 
 ## Sources
 
@@ -40,20 +40,17 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
   - Each Tabloid page holds one 11 × 11 in sheet at y 3–14 in.
   - The left half is the leaf's front, the right half its back.
   - The poster is the matching two-ink 22 × 33 in PDF beside it.
-- **Hohhot:** the print-ready specimen booklet in reader spreads, 11 × 8.5 in with bleed (the 7 Dec print, cut to the trim box). The posters are the chosen 36 × 72 in poster PDF (4 pages).
+- **Hohhot (final, 13 Dec):** the final identity folder's specimen booklet, 16 single 5.5 × 8.5 in pages with bleed, cut to the trim box; the 36 × 72 in poster in black on white and in white on black; the 6 × 9 in badge, front and back. Builder and exact paths: `~/Downloads/print-hang-assets/README.md`. (Before 13 Dec: the 7 Dec print in reader spreads and a 4-page poster PDF.)
 
 ## Gaps and decisions for Red
 
-1. **Hohhot is not final.**
-   - The booklet is the 7 Dec print. On 12 Dec evening Red was reordering spreads, rewriting the inside cover and adding maps in the open `.indd`, unsaved since 10 Dec.
-   - The posters are also still being refined, and the badge is waiting on a pick.
-   - When the final PDF exists, re-render (below) and check the page order and the `start` spread.
+1. **Hohhot is final as of 13 Dec.** The booklet, the poster and the badge come from Red's final identity folder; the drawer opens on spread 4 (pp. 8–9) of the new page order.
 2. **Card dates** are the dates of each final file. The cards come last in the grid (the `projects` array order).
 3. **Card images** are the work itself:
    - the Enlargements cover (the composite);
    - the OFF SCREEN poster;
    - the Hohhot booklet cover.
-4. **Not shown:** the Hohhot T-shirt and badge, and OFF SCREEN's studio and hand mock-ups. The engine has no geometry for single sheets, garments or badges.
+4. **Not shown:** the Hohhot T-shirt (not in the final folder, still named under "Pieces") and OFF SCREEN's studio and hand mock-ups. The badge and the posters are shown hanging since 13 Dec (`print-hang-HANDOFF.md`).
 5. **Seen in Red's PDF, not changed:** the Enlargements final carries the same caption text ("The Red Shawl…") under picture A on p. 01 and picture D on p. 03.
 
 ## How to rebuild a page set
@@ -65,3 +62,5 @@ The builder and the studio preview live outside the repo, in `~/Downloads/print-
 ```
 
 Then copy `NN.jpg` to `public/assets/booklets/hohhot-NN.jpg` and run `node scripts/audit-print-assets.mjs`.
+
+Hohhot's final (13 Dec) is rebuilt instead with `~/Downloads/print-hang-assets/make_hang_assets.py`, which writes the pages, their detail copies, the banner and badge textures and the plates in one go (its README lists the sources).

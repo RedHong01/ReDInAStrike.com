@@ -78,6 +78,8 @@ uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTran
 // far ink spreads into it. All 0 on other stocks.
 uniform sampler2D uMarks;
 uniform float uFlecks, uPits, uSpread;
+// 1 on red PET film printed with one metallic silver (stock.film; see filmShade).
+uniform float uFilm;
 ${shadowMask}
 ${color}
 // Distance to an edge in pixels, from how fast the coordinate changes on screen.
@@ -91,10 +93,77 @@ vec4 artwork(sampler2D image, vec2 uv, vec2 crop, vec2 fit) {
   vec2 edge = fwidth(p) * 0.75 + 1e-5;
   vec2 inside2 = smoothstep(-edge, edge, p) * (1.0 - smoothstep(1.0 - edge, 1.0 + edge, p));
   float inside = inside2.x * inside2.y;
-  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, 1.0 - clamp(p.y, 0.0, 1.0))).rgb;
+  // A small negative LOD bias: a page drawn a little smaller than its image
+  // would otherwise blend in a third of the next, half-size mip and go soft.
+  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, 1.0 - clamp(p.y, 0.0, 1.0)), -0.35).rgb;
   return vec4(mix(vec3(1.0), c, inside), inside);
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// GGX lobe of a light (without Fresnel), as the paper's below.
+float ggx(vec3 n, vec3 l, vec3 v, float a2) {
+  vec3 h = normalize(l + v);
+  float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), nl = max(dot(n, l), 0.0);
+  float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+  return d * nl * 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-4);
+}
+// Film pages are flat previews, bare film red to silver grey: the green
+// channel is the silver's coverage (make_film_pages.py writes it so).
+const float FILM_G = 20.0 / 255.0, SILVER_G = 198.0 / 255.0;
+float silverOf(vec3 c) { return clamp((c.g - FILM_G) / (SILVER_G - FILM_G), 0.0, 1.0); }
+// Red PET film with one UV metallic silver (OFF SCREEN's film version).
+//   - The silver printed on top is a satin metal: it mirrors the room, a bright
+//     ceiling and softbox above and a dim horizon, broadly, and the key light.
+//   - Where there is no silver the film's own surface is glass-smooth plastic
+//     (PET, n 1.64: 6 % at normal incidence), a sharp glint and a faint sheen.
+//   - Through it (uTint: one pass), the other half of the French-folded sheet,
+//     print side out, so its silver faces away and reads as a mirror behind
+//     the film (reverse printing, the way a metallic ink is made to look like
+//     a mirror), mirrored left to right; under that, the rest of the book,
+//     deeper red with every film.
+//   - Lit from behind (a leaf in the air), the film glows red and the silver
+//     stands dark in it.
+// The studio a metal mirrors: a dim room, brighter towards the ceiling, and
+// the key's softbox, a broad bright patch towards the light (narrower for a
+// smoother metal). Seen from above, a flat silver sheet takes a soft gradient
+// across the page from it; a curving leaf sweeps the patch over itself.
+float studio(vec3 r, float spread, float valley) {
+  float ceiling = 0.07 + 0.2 * smoothstep(-0.2, 1.0, r.z);
+  return (ceiling + 0.85 * pow(max(dot(r, uLight), 0.0), spread)) * valley;
+}
+vec4 filmShade(vec3 art, vec2 uv, vec3 n, float s, float coverage) {
+  float silver = silverOf(art);
+  float under = uShowThrough > 0.0005 ? silverOf(artwork(uReverse, vec2(1.0 - uv.x, uv.y), uReverseCrop, uReverseFit).rgb) : 0.0;
+  vec3 T = uTint, T2 = T * T;
+  vec3 v = normalize(uEye - vWorld), l = uLight, r = reflect(-v, n);
+  float shadow = uReceive > 0.5 ? leafShadow(vWorld) : 0.0;
+  float valley = 1.0 - uSpineShade * 0.42 * exp(-s / 0.05);
+  float lit = uAmbient * (0.62 + 0.38 * n.z) * valley + uKey * max(dot(n, l), 0.0) * (1.0 - shadow);
+  vec3 dn1 = dFdx(n), dn2 = dFdy(n);
+  float wide = min(2.0 * (dot(dn1, dn1) + dot(dn2, dn2)), 0.18) + uSoftness * 0.02;
+  float key = uKey * uSpecular * (1.0 - shadow);
+  float nv = max(dot(n, v), 1e-3), hv = max(dot(normalize(l + v), v), 0.0);
+  // The metal: aluminium flakes in a cured resin, about 63 % reflective; a
+  // little of the light scatters off the flakes' edges.
+  vec3 metal = vec3(0.62, 0.63, 0.66);
+  vec3 metalF = metal + (1.0 - metal) * pow(1.0 - hv, 5.0);
+  float satin = 0.0105 + wide;                      // roughness about 0.32
+  vec3 top = metalF * (studio(r, 5.0, valley) + ggx(n, l, v, satin) * key) + 0.07 * lit;
+  // The bare film's surface: a sharp glint and the room, faintly.
+  float glass = clamp(0.0001 + wide, 0.0006, 1.0);
+  float filmF = 0.059 + 0.941 * pow(1.0 - hv, 5.0);
+  vec3 sheen = vec3(min(filmF * ggx(n, l, v, glass) * key, 2.0) + (0.059 + 0.941 * pow(1.0 - nv, 5.0)) * studio(r, 40.0, valley) * 0.5);
+  // Under the film: the mirror of the other ply's silver, or the book below.
+  float mirror = clamp(0.0012 + wide, 0.0012, 1.0); // roughness about 0.19
+  vec3 behindMirror = T2 * (metalF * (studio(r, 14.0, valley) + ggx(n, l, v, mirror) * key) + 0.05 * lit);
+  vec3 behindBook = T2 * T2 * 0.5 * lit;
+  vec3 through = T2 * mix(behindBook, behindMirror, under);
+  // A leaf lit from behind glows red through the film.
+  float back = uTransmit > 0.0005 ? max(-dot(n, l), 0.0) : 0.0;
+  through += back * uKey * T * (1.0 - under) * 1.4;
+  vec3 c = mix(sheen + through, top, silver);
+  c = shoulder(c * uExposure);
+  return vec4(toSRGB(c) * coverage, coverage);
+}
 void main() {
   // Analytic edge coverage (the canvas has no MSAA): about one pixel of fade
   // inside the fore-edge (s = 1) and the head and foot (v = 0, 1). Never at
@@ -107,6 +176,7 @@ void main() {
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
   vec3 art = artwork(uFace, uv, uFaceCrop, uFaceFit).rgb;
+  if (uFilm > 0.5) { outColor = filmShade(art, uv, n, s, coverage); return; }
   // Ink sinking into an absorbent sheet spreads, so tints print darker (dot
   // gain). The spread itself, about a tenth of a millimetre, is under a texel.
   art = 1.0 - min(vec3(1.0), (1.0 - art) * (1.0 + uSpread * 0.5 * art));
@@ -148,7 +218,12 @@ void main() {
 
   vec3 fn = fibre.rgb * 2.0 - 1.0;
   float fl = max(length(fn), 1e-3);
-  float g = uGrain * (1.0 - 0.65 * film);
+  // Fused toner flows into the fibre and levels it: under a toner film the
+  // sheen is a smooth satin, not the sheet's tooth (which, at the mirror
+  // angle, read as canvas or a hammered sheet over every dark area). Exactly
+  // 1 with uToner 0, so ink-in-paper stocks are unchanged.
+  float level = 1.0 - 0.85 * uToner * film;
+  float g = uGrain * (1.0 - 0.65 * film) * level;
   albedo *= 1.0 + (fibre.a - 0.5) * uGrain * 0.08 * (1.0 - film);
   vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
   vec2 duv1 = dFdx(vUV), duv2 = dFdy(vUV);
@@ -173,9 +248,11 @@ void main() {
   diffuse += uTransmit * cloud * behind * uKey * uTint * (1.0 - 0.85 * reverseInk) * (1.0 - 0.6 * ink);
 
   // Broad GGX lobe: a softbox on paper, not a point light on plastic.
-  float rough = clamp(uRoughness - uInkGloss * film * 0.32, 0.12, 1.0);
+  // What the formation still leaves under the film is a soft gloss mottle,
+  // millimetres across, in the gloss rather than in the relief.
+  float rough = clamp(uRoughness - uInkGloss * film * 0.32 + uToner * film * (fibre.a - 0.5) * 0.22, 0.12, 1.0);
   float a2 = rough * rough; a2 *= a2;
-  a2 += uGrain * uGrain * 0.81 * (1.0 - fl) / fl;
+  a2 += uGrain * uGrain * 0.81 * (1.0 - fl) / fl * level;
   vec3 dn1 = dFdx(n), dn2 = dFdy(n);
   a2 += min(2.0 * (dot(dn1, dn1) + dot(dn2, dn2)), 0.18);
   a2 = clamp(a2 + uSoftness * 0.02, 0.002, 1.0);

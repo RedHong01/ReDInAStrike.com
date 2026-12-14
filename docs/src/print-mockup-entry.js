@@ -3,6 +3,8 @@
 const mounted = new Map()
 let runtimePromise
 let cssPromise
+let hangPromise
+let hangCssPromise
 
 function loadRuntime() {
   cssPromise ||= new Promise((resolve, reject) => {
@@ -17,7 +19,80 @@ function loadRuntime() {
   return Promise.all([runtimePromise, cssPromise]).then(([runtime]) => runtime)
 }
 
+// The hanging scenes (src/print-hang.js: Hohhot's badges and pole banners)
+// have their own small runtime, loaded the same way.
+function loadHangRuntime() {
+  hangCssPromise ||= new Promise((resolve, reject) => {
+    const link = document.createElement("link")
+    link.rel = "stylesheet"
+    link.href = new URL("./print-hang.css", import.meta.url).href
+    link.onload = resolve
+    link.onerror = () => { hangCssPromise = null; link.remove(); reject(new Error("Hang styles could not load")) }
+    document.head.append(link)
+  })
+  hangPromise ||= import("./print-hang.js").catch((error) => { hangPromise = null; throw error })
+  return Promise.all([hangPromise, hangCssPromise]).then(([runtime]) => runtime)
+}
+
+// A drawer section of hanging scenes: stages under the drawer's ink rule,
+// each a [data-print-hang] host the runtime mounts into, then the flat
+// artwork as plates (the same markup as main.js gddPlates, so the plates
+// lift, open in the lightbox and take the dither like every other plate).
+export const printSectionRenderers = {
+  hang(section, { escapeHtml, gddPair, imageSourceAttrs }) {
+    const stages = section.scenes.map((scene) => `
+        <figure class="case-hang">
+          <div class="case-hang-stage" data-print-hang="${escapeHtml(scene.id)}"></div>
+          <figcaption class="case-hang-caption"><span class="case-hang-title">${escapeHtml(scene.title)}</span>${scene.help ? `<span class="case-hang-help">${escapeHtml(scene.help)}</span>` : ""}</figcaption>
+        </figure>`).join("")
+    const plates = (section.plates || []).map((plate) => {
+      const style = [
+        plate.span ? `--plate-span:${plate.span}` : "",
+        plate.offset ? `--plate-offset:${plate.offset}` : "",
+        plate.rotate ? `--plate-rotate:${plate.rotate}deg` : "",
+      ].filter(Boolean).join(";")
+      return `
+        <figure class="gdd-plate" style="${style}">
+          <div class="project-media">
+            <img ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt || section.title)}" loading="lazy" decoding="async" />
+          </div>
+          ${plate.label ? `<figcaption>${escapeHtml(plate.label)}</figcaption>` : ""}
+        </figure>`
+    }).join("")
+    return `
+    <section class="framer-case-section gdd-section gdd-plates-section case-hang-section" aria-label="${escapeHtml(section.title)}">
+      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
+      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
+      <div class="case-hang-row case-hang-row--${escapeHtml(section.scene)}">${stages}</div>
+      ${plates ? `<div class="gdd-plates">${plates}</div>` : ""}
+      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
+    </section>`
+  },
+}
+
 export function enhancePrintMockups(root = document) {
+  root.querySelectorAll("[data-print-hang]").forEach((host) => {
+    if (mounted.has(host)) return
+    const record = { observer: null, engine: null, cancelled: false }
+    mounted.set(host, record)
+    const start = async () => {
+      record.observer?.disconnect()
+      try {
+        const { mountHangMockup, hangScenes } = await loadHangRuntime()
+        if (record.cancelled || !host.isConnected) return
+        const config = hangScenes[host.dataset.printHang]
+        if (config) record.engine = mountHangMockup(host, config)
+      } catch {
+        if (!record.cancelled) host.innerHTML = '<p class="ph-fallback">The interactive model could not load. The flat artwork follows below.</p>'
+      }
+    }
+    if (typeof IntersectionObserver === "function") {
+      record.observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) start()
+      }, { rootMargin: "300px" })
+      record.observer.observe(host)
+    } else start()
+  })
   root.querySelectorAll("[data-print-mockup]").forEach((host) => {
     if (mounted.has(host)) return
     const record = { observer: null, engine: null, cancelled: false }

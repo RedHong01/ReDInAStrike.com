@@ -31,6 +31,13 @@
   let maskedBlocks = new Set()
   let maskFrame = 0
   let maskTrackUntil = 0
+  let recheckFrame = 0
+  // Modal dialogs and fullscreen elements live in the browser's top layer,
+  // above any z-index. The cursor is a manual popover so it can live there
+  // too; without popover support it stays a fixed layer and the native
+  // cursor comes back inside those surfaces instead (see ensureStyle).
+  const TOP_LAYER = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype
+  const NO_TOP_LAYER_CLASS = "red-cursor-no-top-layer"
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return
@@ -40,13 +47,13 @@
     style.textContent = `
       .${CURSOR_CLASS} {
         position: fixed;
-        left: 0;
-        top: 0;
+        inset: 0 auto auto 0;
         z-index: 2147483647;
         display: none;
         margin: 0;
         padding: 0;
         border: 0;
+        overflow: visible;
         background: transparent;
         opacity: 0;
         pointer-events: none;
@@ -157,6 +164,15 @@
 
         .${CURSOR_CLASS} {
           display: block;
+        }
+
+        /* No top layer for the drawn cursor: show the native one over
+           modal dialogs and fullscreen elements rather than nothing. */
+        html.${NO_TOP_LAYER_CLASS} dialog:modal,
+        html.${NO_TOP_LAYER_CLASS} dialog:modal *,
+        html.${NO_TOP_LAYER_CLASS} :fullscreen,
+        html.${NO_TOP_LAYER_CLASS} :fullscreen * {
+          cursor: auto !important;
         }
       }
     `
@@ -326,6 +342,40 @@
     scheduleRender()
   }
 
+  // The page moved under a still pointer (a scroll, a drawer opening): look
+  // again at what is under it, so the paragraph hand-over and the preview
+  // label follow the page. Before, the square stayed hidden over copy that
+  // had scrolled away until the mouse moved.
+  function recheckUnderPointer() {
+    if (!pointerVisible || recheckFrame) return
+    recheckFrame = requestAnimationFrame(() => {
+      recheckFrame = 0
+      if (!pointerVisible) return
+      const target = document.elementFromPoint(pointerX, pointerY)
+      if (!target || isForeignSurface(target)) {
+        hideCursor()
+        return
+      }
+      showCursorAt(pointerX, pointerY, target)
+    })
+  }
+
+  // Put the paragraph caret, then the square, at the top of the top layer:
+  // a modal dialog or a fullscreen element opened since is drawn over them
+  // otherwise, and the pointer vanished over the whole of it.
+  function raiseCursor() {
+    if (!TOP_LAYER) return
+    for (const element of [document.querySelector("[data-paragraph-hover-caret][popover]"), host]) {
+      if (!element?.isConnected) continue
+      try {
+        if (element.matches(":popover-open")) element.hidePopover()
+        element.showPopover()
+      } catch {
+        // An element the browser will not show as a popover stays a fixed layer.
+      }
+    }
+  }
+
   function handlePointerMove(event) {
     if (event.pointerType === "touch" || event.isPrimary === false) {
       hideCursor()
@@ -387,7 +437,17 @@
 
     chip.appendChild(label)
     host.appendChild(chip)
+    if (TOP_LAYER) host.popover = "manual"
+    else document.documentElement.classList.add(NO_TOP_LAYER_CLASS)
     document.body.appendChild(host)
+    raiseCursor()
+    // showModal() and requestFullscreen() put their element above the
+    // cursor: raise it again right after either.
+    new MutationObserver((records) => {
+      if (records.some((record) => record.target.nodeName === "DIALOG" && record.target.open)) raiseCursor()
+    }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["open"] })
+    document.addEventListener("fullscreenchange", raiseCursor, { passive: true })
+    document.addEventListener("webkitfullscreenchange", raiseCursor, { passive: true })
 
     window.addEventListener("pointermove", handlePointerMove, { passive: true })
     window.addEventListener("pointerdown", handlePointerDown, { passive: true })
@@ -395,9 +455,9 @@
     window.addEventListener("pointerout", handlePointerOut, { passive: true })
     window.addEventListener("blur", hideCursor, { passive: true })
     window.addEventListener("resize", scheduleRender, { passive: true })
-    // The hole lives in each text block's own coordinates, so a scroll under
-    // a still pointer must move it back under the chip.
-    window.addEventListener("scroll", () => { if (labelActive) scheduleRender() }, { passive: true, capture: true })
+    // A scroll under a still pointer changes what is under it (and moves the
+    // type hole, which lives in each text block's own coordinates).
+    window.addEventListener("scroll", recheckUnderPointer, { passive: true, capture: true })
     document.addEventListener("mouseleave", handleDocumentLeave, { passive: true })
     document.documentElement.addEventListener("mouseleave", hideCursor, { passive: true })
     document.addEventListener("visibilitychange", handleVisibilityChange, { passive: true })

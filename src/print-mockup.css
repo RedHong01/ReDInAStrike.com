@@ -55,6 +55,12 @@
 /* Zoomed (the loupe), a drag moves the view, on a touch screen too. */
 .pm-hit[data-zoomed] { touch-action: none; cursor: grab; }
 .pm-hit[data-zoomed]:active { cursor: grabbing; }
+/* Zoomed in a drawer, the enlarged book runs out over the page; where it does,
+   this surface (clipped to the book's outline by the controller) takes the
+   book's input. It sits over the canvas and takes nothing at 1×. */
+.pm-lift-hit { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; clip-path: inset(50%); }
+.pm-lift-hit[data-zoomed] { pointer-events: auto; touch-action: none; cursor: grab; }
+.pm-lift-hit[data-zoomed]:active { cursor: grabbing; }
 .pm-fallback { position: absolute; inset: 8% 10%; display: flex; align-items: center; justify-content: center; gap: 0; pointer-events: none; z-index: 1; }
 .pm-fallback img { display: block; width: 50%; height: 100%; object-fit: contain; object-position: right center; }
 .pm-fallback img:only-child { width: 70%; object-position: center; }
@@ -119,12 +125,19 @@
 .pm-caption { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; min-height: 44px; padding-top: 10px; text-align: left; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; letter-spacing: .015em; }
 .pm-caption .pm-counter { min-width: 0; text-align: left; font-variant-numeric: tabular-nums; color: var(--pm-ink); }
 .pm-caption .pm-meta { flex: 1 1 260px; color: #6a6c64; }
-.pm-caption-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.print-mockup--embed .pm-caption button { border: 0; min-height: 32px; padding: 4px 9px; background: none; color: inherit; }
+/* The actions wrap as whole buttons (a narrow caption with the version
+   buttons too), never a label broken word by word. */
+.pm-caption-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px; margin-left: auto; }
+.print-mockup--embed .pm-caption button { border: 0; min-height: 32px; padding: 4px 9px; background: none; color: inherit; white-space: nowrap; }
 .print-mockup--embed .pm-caption button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .print-mockup--embed .pm-caption button[aria-pressed="true"] { background: none; color: var(--pm-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .print-mockup--embed .pm-caption button[aria-pressed="false"] { color: #6a6c64; }
 .print-mockup--embed .pm-views { gap: 0; margin: 0 6px; }
+/* What the sheets are printed on, when a publication has versions (OFF
+   SCREEN: paper or red film); styled as the view buttons. */
+.pm-versions { display: flex; gap: 4px; flex-shrink: 0; }
+.pm-head .pm-versions { margin-left: 10px; }
+.print-mockup--embed .pm-versions { gap: 0; margin: 0 6px 0 0; }
 .print-mockup--embed [data-step] { font-size: 15px; line-height: 1; }
 @media (max-width: 640px) {
   .pm-caption { gap: 2px 12px; }

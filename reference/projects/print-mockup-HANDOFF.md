@@ -1,14 +1,118 @@
 # Handoff: print mockup engine (Pitchfork, Untitled Sans)
 
-> Last checked: 12 December 2026, about 23:45 PST, by Claude in a side session of the engine session, after adding zoom (pinch, Ctrl/⌘-scroll, touch) and detail textures, and fixing a 1× fallback (below). Before that, the "Mockup shadow" side session made rough newsprint and French-folded matte inkjet the stocks of Enlargements and OFF SCREEN. `docs/` is not rebuilt; nothing is committed.
+> Last checked: 13 December 2026, about 17:45 PST, by Claude in a side session of the engine session, after adding OFF SCREEN's red film + UV silver version and making a zoomed book run out over the page in drawers (both below; not committed). The zoom, detail textures and laser option A before it are in `adef70e` (not pushed). `docs/` was rebuilt from the working tree at about 17:45 PST on 13 Dec, at Red's request, so the built site on 4178 has all of it (and whatever other sessions had in the tree then).
+> Hohhot's hanging badges and pole banners are a separate engine (`src/print-hang*.js`) with its own notes in `reference/projects/print-hang-HANDOFF.md`.
 > Next agent: read **Status** and **How to continue** first. Update this file whenever you hand off.
 > The full research, the Paper Mono teardown and the physics are in `reference/print-mockup-research.md`.
 
 ## Status
 
+### OFF SCREEN on red PET film with UV silver (13 Dec, evening)
+
+Red: 「之前的Idea是用红色的胶片底片作为基本材质，然后在用UV银色作为印刷（类似于金属的质感）我需要你research这个version然后给我把它做在mock up里」. Done by Claude in a side session of the engine session; not committed.
+
+**The idea on record** (the OFF SCREEN project's own docs, outside this repo): a silver-on-red-PET print test of 26 Oct and a UV-silver simulation of 2 Nov. The 26 Oct mapping onto one silver on red film is:
+- Exit Red is the bare film;
+- the light silver prints silver;
+- dark type is knocked out, so it reads red;
+- pictures are silver where light and bare film where dark.
+
+The 12 Dec two-ink research names its "light grey + red pictures" candidate as the only one a real metallic silver can print. Its grey ink is the sheet's silver itself. The film pages are built from that candidate.
+
+**Materials, from sources:**
+- A metallic ink looks like a mirror when it is printed on the reverse of a transparent film and seen through it.
+- Red PET and polyester gels pass about 12–25 % of visible light, nearly all of it red.
+- A white underlay under silver kills the shine.
+
+**What changed:**
+- **Pages.** `public/assets/booklets/offscreen-film-01..12.jpg` (1048 × 2096) and `hd/offscreen-film-01..12.jpg` (1536 × 3072), 6.4 MB + 9.1 MB.
+  - Each is a flat preview, film red to silver grey.
+  - The silver coverage is grey × (1 − red), decomposed per pixel from the candidate's CMYK. The two-ink model fits the file within 0.009. Rendering is at 2× without anti-aliasing, then box-filtered, so edges between red and silver get their true coverage.
+  - Builder and exact source paths: `~/Downloads/print-mockup-film/README.md`.
+- **`print-mockup-data.js`:**
+  - A `redPetSilver` stock: `film: true`; tint = one pass through the film (about Exit Red twice over white); 100 µm, 139 gsm, modulus 4.6, no grain.
+  - `publication.versions` on OFF SCREEN: `paper`, and `film` with its own pages and that stock.
+- **`print-paper-shaders.js`, `filmShade`** (only with `uFilm` 1; paper stocks are untouched):
+  - **Silver on top:** a satin metal (63 %, roughness about 0.32) mirroring a studio (a dim room brighter to the ceiling, the key's softbox as a broad patch). A flat sheet takes a soft gradient, and a curving leaf sweeps the highlight.
+  - **Bare film:** a glass-smooth PET surface (6 %) with a sharp glint.
+  - **Through the film:** the other half of the French-folded sheet, mirrored. Its silver faces away, so it reads as a reverse-printed mirror, twice filtered red. Under that, the rest of the book, deeper red.
+  - **A leaf lit from behind** glows red.
+  - The renderer passes `Film` from `stock.film`.
+- **`print-mockup.js`:**
+  - **Caption:** "Paper / Red film" in the embed caption and the studio head.
+  - **Switching:** `setVariant` waits until the new spread's pages are uploaded, then swaps pages and stock in one frame, as Book / Sheet do. A check after each render catches a page uploaded late in a frame.
+  - **Config and state:** `getConfig().variant` carries the version to the studio and to presets. `getState().variant` exposes it.
+  - **Stock list:** it offers film stocks only with film pages, and paper stocks only with paper pages; a preset that mixes them is corrected.
+- **`print-mockup.css`:** `.pm-versions`. Caption actions now wrap as whole buttons, so "Paper & light ↗" is no longer broken word by word at 390 and 320.
+- **`scripts/audit-print-assets.mjs`:** checks every version's pages like the publication's, plus the page count, that the stock exists, and that a film stock has its own pages.
+
+**Verified (dev server, Chromium):**
+- **All four audits pass:**
+  - physics, which now includes the film stock: 810,000 poses;
+  - render budget;
+  - assets: 83 JPEGs and 81 detail JPEGs;
+  - mockup: 40 checks × 3 widths, plus fallback, reduced motion, focus and chrome.
+- **Film hand-over:** 0 of 8,066,880 pixels change at the start and at the landing of a turn.
+- **Studio:** it opens in the version the drawer shows, its stock list holds only the film stock, and switching back to paper restores the inkjet matte stock and all 8 paper stocks.
+- No console errors at 1440 × 900 (2×) or on a phone (390 × 844).
+- **Images:** `~/Downloads/print-mockup-film/offscreen-red-film-silver.jpg`.
+
+**Not done or not verified:**
+- A lifted leaf is opaque: through it you see its own other half, not the pages under it.
+- The film's shadow on the table is grey, not red-tinted.
+- No Safari, and no hand test.
+- The metal is a picture of a satin UV silver, not a measured ink.
+
+**Red's "remove the black" request (13 Dec).** The site's OFF SCREEN already shows the two-ink final of 12 Dec (charcoal ink, red shadows: no black ink) everywhere: the mockup pages, the poster image and the page plates, in `public/` and in `docs/` alike. The darkest tone measures RGB about (60, 1, 0), the red shadow, not black. Comparison: `~/Downloads/print-mockup-film/offscreen-site-is-two-ink-final.jpg`.
+
+### Zoom runs out over the page (13 Dec, finished about 16:30 PST)
+
+Red (13 Dec): 「继续当前的工作的同时，我还需要你在我放大的时候我希望你也能够像是翻页时那样behave，就是放大的部分可以bleed out」「而不是都想截图那样有一个隐形的边框围住它」. Red's screenshot: Enlargements at about 1440 wide, zoomed, the page cut hard at the stage's top and left edges. That was the zoom clip from `adef70e`. Done by Claude in a side session of the engine session; not committed.
+
+**What changed:**
+- **`print-mockup.js`, the loupe window.** In a drawer (`options.lift`), the zoom clip is gone. While zoomed, the lifted canvas covers the window, plus `LOUPE_SCROLL_ROOM` (35% of the window's height) above and below, so the enlarged book runs out over the drawer copy, its title bar and the site header (`loupeWanted`, `loupeLayout`).
+  - **Where it stops:** never past the end of the page (the canvas would lengthen it), and never past the farthest the book can reach at 3×. The stage need not be inside it, so a page scrolled far from the book keeps a window-sized canvas instead of growing to the stage.
+  - **Scrolling:** the canvas stays in document coordinates, so it moves with the page on the compositor. When less than 40% of the scroll room is left, the next frame lays it out again (`loupeShort`, also checked from the scroll listener). Rendering continues while the loupe is on even if the stage itself has left the viewport.
+  - **No step:** the loupe turns on at the first zoomed frame and off at the last one, while the whole book is inside both windows. Lifted canvases now sit on the device pixel grid (`layoutCanvas` and `offGrid`, re-checked when the drawer settles), so the two windows sample the book at the same phase. Measured on Enlargements at 2×, switching the window changes pixels by a mean of 1.05 levels, the same as a 0.0005× zoom step without a switch (1.04), and 0 pixels outside the stage. Before the grid fix the switch measured 1.63.
+  - **Studio:** it keeps the old clip to its stage, because there the stage is a visible backdrop with the controls around it. The grid snap is also off in the studio; it moved a coincident-edge tie in the mockup audit's 320 px run by one level.
+- **Input on the bled-out book.** `.pm-lift-hit` is a surface in the lift layer, clipped to the book's projected outline (`outlineLiftHit`). It takes the same pointer, wheel and gesture handlers as `.pm-hit`, but only while zoomed. Where the book has run out, a drag pans, a wheel pans, and a pinch zooms; beside the book, input reaches the page.
+  - A click there stops at the surface: the document's click handler would otherwise read it as a click outside the drawer and close the drawer.
+  - `mousedown` is prevented there, so focus stays on the stage and the keys keep working.
+  - While the loupe is on, Escape anywhere zooms out first (a capture listener on `window`), so it never closes the drawer under the enlarged book.
+  - On touch, a one-finger drag past the book's vertical edge scrolls the page by what the edge held back (`panRest`). A book that fills a phone screen never traps the scroll.
+- **Life cycle.** In a drawer, zooming starts only on a lifted, settled book (`canZoom`); zooming out is always allowed. When the drawer starts to close while zoomed, the zoom eases out as the lift sinks. A window that changes size during a wipe keeps the band hidden under the chrome on the same line of the page. `findChrome` looks through the lift layer (`elementsFromPoint`).
+- **`print-paper-model.js`:** `framebufferBudget(quality, loupe)`. The loupe has its own budget, because a 2560 × 1440 window at 2× is 14.7 MP. Auto 18 MP, high 24 MP, economy 4 MP; at rest the budgets are unchanged. `fitLoupe` keeps the visible window and gives way on the scroll room. `framebufferSize` takes the loupe flag, and the renderer passes `frame.loupe`.
+- **`print-mockup.css`:** `.pm-lift-hit` (no input and zero size at 1×; `pointer-events: auto`, `touch-action: none` and grab while zoomed).
+- **Layering is unchanged:** the surface is inside `.pm-lift` (z 21), under the drawer section rail (24), the lightbox, page transitions and the cursor.
+
+**Verified (dev server, Chromium; scripts in this session's scratchpad):**
+- **All four print audits pass:** physics, render budget, assets (69 detail JPEGs), and mockup (40 checks at 1440, 390 and 320, plus fallback, reduced motion, focus and chrome).
+- **All five drawers at 1440 × 900 (2×), real input:**
+  - a Ctrl+wheel pinch to 2.69× covers the window (canvas 2880 × 3060, 2×);
+  - a drag on the book above the stage pans, and the drawer stays open;
+  - a wheel pans;
+  - `=` reaches 3×;
+  - Escape zooms out and leaves the drawer open, and the canvas returns to its resting size;
+  - a click at 1× still turns;
+  - no console errors.
+- **Scrolling while zoomed** (40 wheel notches, 120 trackpad-size deltas, a fling), at 1440 × 900 and at 2560 × 1440:
+  - at every scroll event, 0 px of the visible book fell outside the canvas;
+  - the canvas stayed at 2× (2560: 5120 × 3499);
+  - 2 to 6 re-layouts over about 4000 px of scrolling.
+- **Closing the drawer while zoomed:** the zoom eases from 2× to 1.02× during the sink, the closing edge cuts the canvas, the lift layer is removed, and there are no errors.
+- **Phone (390 × 844, 3×, CDP touch):**
+  - pinch out to 3× covers the screen;
+  - a one-finger drag on the book above the stage pans without scrolling;
+  - dragging on past the edge scrolls the page 259 px with the finger;
+  - pinch in returns to 1×, and a tap turns.
+- **Cost:** GPU-synced frame time while panning, 3.1–3.5 ms at 1440 (8.8 MP) and 3.2–3.5 ms at 2560 (17.9 MP), against 2.8–3.7 ms at rest.
+- **Before and after images:** `~/Downloads/print-mockup-zoom-bleed/zoom-bleed-before-after.jpg`.
+
+**Not verified:** Safari (gesture events and layer snapping) and a real trackpad or phone by hand.
+
 ### Zoom and sharpness (12 Dec, about 22:50–23:45 PST)
 
-Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在上面的话可以对其进行放大和缩小（包括mac的时触控板的放大和缩小。以及我希望你保证high resolution，目前很多mockup的 resolution比较模糊」. Done by Claude in a side session of the engine session. Not built into `docs/`, not committed.
+Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在上面的话可以对其进行放大和缩小（包括mac的时触控板的放大和缩小。以及我希望你保证high resolution，目前很多mockup的 resolution比较模糊」. Done by Claude in a side session of the engine session. Committed by Red as `adef70e` ("1", 23:42, together with other sessions' work; not pushed). `docs/` is not rebuilt.
 
 **Why the books looked soft (measured at 2× DPR):**
 1. **A 1× fallback at some window widths.** `fitOverscan` sized the canvas to exactly the 10 MP budget. Rounding to whole device pixels then pushed it a few pixels over, and `framebufferSize` fell to 1×. A 2048 px window rendered at 1977×1265 and was stretched to 2×; 1440, 1728 and 2560 happened to land just under the budget.
@@ -22,7 +126,7 @@ Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在
 - **`print-mockup.js`, the zoom (up to 3×, about the point under the pointer):**
   - **Input:** Ctrl/⌘ + wheel (which is what a trackpad pinch sends in Chrome, Firefox and Edge; a mouse wheel step animates), Safari's `gesture*` events, two-finger pinch on touch, `+` `−` `0`. Escape (without also closing the drawer or the studio, checked in both) or a double click zooms back out, and just above 1× after a gesture settles to 1×.
   - **While zoomed:** a drag, a plain scroll or the arrow keys move the view instead of turning pages. A scroll that reaches the book's edge goes on to scroll the page, and the caption arrows zoom out and turn.
-  - **Clip:** between 1× and 1.12× the canvas closes in on the stage (`clipLift`, combined with the lift's own clip), so the enlarged book never covers the drawer copy or the headers.
+  - **Clip:** between 1× and 1.12× the canvas closes in on the stage (`clipLift`, combined with the lift's own clip), so the enlarged book never covers the drawer copy or the headers. *Replaced in drawers on 13 Dec by the loupe window (above); the studio keeps it.*
   - **Elsewhere:** `.pm-hit[data-zoomed]` sets `touch-action: none` and the grab cursor. `getState().zoom` and `test.zoom()` / `test.zoomAt()` expose it. The caption help says "Pinch or Ctrl/⌘-scroll to zoom." The controller passes `frame.detail = { zoomed, pagePixels }`.
 - **`print-paper-renderer.js`, detail textures:**
   - `page.hd` is a sharper copy of a page image. It is loaded only for the faces on screen (never the show-through reverses), while zoomed past 1.02× or where a page is drawn more than 5% larger than its base texture.
@@ -56,7 +160,7 @@ Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在
 - A real trackpad, mouse and phone, by hand.
 - Very wide studio windows.
 
-### Laser bond surface: options, nothing applied (12 Dec, about 22:20–22:45 PST)
+### Laser bond surface: option A applied (12 Dec, about 22:20–22:45 PST; A applied about 23:40)
 
 Red asked what the laser-printed brochures' surface looks like now, and for ways to improve it. Renders of Pitchfork found two things:
 - **At rest, laser bond reads as uncoated** with a cooler white and a deeper black. Toner shows only near the mirror angle.
@@ -69,7 +173,19 @@ Options, prototyped by swapping the shader in a test browser only:
 - **D.** A shallower black (`inkBlack` 0.01 → 0.022).
 - **E.** Toner relief at edges, and halftone screens. Both are invisible at drawer scale, so not recommended without a loupe. The zoom now provides one, so E could be revisited.
 
-Prototype code and comparison boards are in `~/Downloads/print-mockup-laser-surface/`. Waiting on Red's pick.
+Prototype code and comparison boards are in `~/Downloads/print-mockup-laser-surface/`.
+
+**Red picked A** (「Apply A」). Applied in `print-paper-shaders.js`:
+- On a toner stock, `level = 1 − 0.85 · uToner · film` scales the fibre's slope and its Toksvig roughness term.
+- The formation adds a soft gloss mottle to the roughness under the film: `+ uToner · film · (fibre.a − 0.5) · 0.22`.
+
+**Checks:**
+- With `uToner` 0 every term is exactly as before. Enlargements, OFF SCREEN and Hohhot render pixel-identical with and without A at rest, at the mirror angle and on a curled leaf.
+- Pitchfork and Untitled Sans change as in the prototype: the gutter band at rest is a clean satin highlight, and dark areas at the mirror angle no longer read as canvas.
+- All four print audits pass.
+- Board: `~/Downloads/print-mockup-laser-surface/option-A-applied.jpg`.
+
+B to E are not applied.
 
 ### Rough newsprint and inkjet matte, the stocks of Enlargements and OFF SCREEN (12 Dec, about 20:50–21:30 PST)
 
@@ -276,6 +392,9 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 | about 20:55–21:00 | Claude, main session | Researched colour laser toner on bond with rich black; added the `laserBond` stock with toner-film gloss and made it the stock of Pitchfork and Untitled Sans (above). Physics, render-budget, assets and mockup audits pass; both drawers on the dev site render it without errors. `docs/` not rebuilt (Type 3 work in progress in the same files). |
 | about 20:50–21:30 | Claude, "Mockup shadow" side session | Researched Strathmore 300 rough newsprint and regular matte inkjet paper; added `newsprintRough` (groundwood fibre with specks, pits and dot gain) and `inkjetMatte`, and French-folded leaves (`plies`). Enlargements and OFF SCREEN use them (above). All four audits pass; both drawers render without errors. `docs/` not rebuilt and nothing committed. |
 | about 22:20–23:45 | Claude, side session of the engine session | Laser bond surface options A–E, prototyped but not applied. Zoom: pinch, Ctrl/⌘-scroll, touch pinch, keys, up to 3×, clipped to the stage. Detail textures (69 HD JPEGs, 41 MB). Fixed the 1× framebuffer fallback and added a −0.35 LOD bias (above). All four audits pass. `docs/` not rebuilt and nothing committed. |
+| about 23:35–23:45 | Claude, same side session | Applied laser option A (toner film levels the fibre in the specular, with a soft gloss mottle). Non-toner stocks are pixel-identical; all four audits pass. Red committed the zoom, detail and option A work as `adef70e` ("1", 23:42; not pushed). `docs/` not rebuilt. |
+| 13 Dec, evening | Claude, same side session | OFF SCREEN's red PET film + UV silver version: film pages from the silver-printable two-ink candidate, a `redPetSilver` stock and a film path in the shader, a Paper / Red film switch in the caption and the studio (above). All four audits pass. Not committed; `docs/` rebuilt at about 17:45 (Red). |
+| 13 Dec, until about 16:30 | Claude, same side session | The zoom runs out over the page in drawers: a window-sized lifted canvas with its own budget, input on the bled-out book, Escape and drawer-close handling, and lifted canvases on the device pixel grid (above). All four audits pass; all five drawers, scrolling and phone pinch checked. Not committed; `docs/` not rebuilt. |
 
 ## Verified
 
@@ -304,9 +423,12 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
    - self-shadow inside the curl;
    - poster and accordion geometry, foil, PET film, and video export.
 4. Untitled Sans exports carry crop marks at the page corners. They are in the artwork, not a rendering fault.
+5. **Escape in the studio while zoomed closes the studio.** The studio focuses one of its buttons when it opens, so the stage's own Escape handling never sees the key. This was already so in `adef70e`, checked on 13 Dec. A fix would give the studio the loupe's window-level Escape, which needs care when the drawer's book is zoomed under it.
+6. **The studio's Publication menu lists only Pitchfork and Untitled Sans** (`print-mockup-entry.js`), so it shows blank for the Type 3 books.
 
 ## Decisions for Red
 
+- While zoomed in a drawer, the enlarged book covers the site header and the drawer title, and takes input where it covers them. To reach them, zoom out (Escape, a double click, pinch, or `0`). The alternative is to let clicks over the header pass through to it, which would put hidden links under the visible book.
 - Which spread each drawer opens on. This is `printMockup.start` in `src/main.js`: Pitchfork 2 (contents), Untitled Sans 1.
 - ~~Whether a lifted page may overlap the caption and the drawer header area while it turns.~~ Red decided: yes, and then that the magazine is over both headers all the time, not only while turning (fourth pass). The room is `EMBED_OVERSCAN` in `print-mockup.js`; the layer's level is `--pm-lift-z` (21).
 - Default stocks: Pitchfork and Untitled Sans are "Color laser bond 105 gsm", which is how Red printed them (colour laser, bond with a slight sheen, rich black). The bond's weight (28 lb assumed) is not on record; if Red names it, change `gsm`, `caliper` and the label. "Washi sketch 70 gsm" is a stock of its own that no booklet uses. Enlargements is "Newsprint rough 52 gsm" and OFF SCREEN "Inkjet matte 102 gsm", French-folded (Red's picks): if Red printed OFF SCREEN on a heavier matte (Premium Presentation Matte is 165 gsm, 9 mil), change `gsm`, `caliper` and the label.

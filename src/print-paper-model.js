@@ -511,11 +511,15 @@ export function stackEdges(pose, top, leaves, columns = 40) {
 // canvas (a fractional resample was softening type and shimmering in motion).
 // Without MSAA a pixel costs about a third of what it did, so the budgets
 // cover a full-width canvas with room above and below the book.
-export function framebufferBudget(quality = "auto") {
+// Zoomed in a drawer (loupe), the canvas covers the whole window so the
+// enlarged book runs out over the page: a 2560 × 1440 window at 2× is 14.7 MP,
+// so the loupe has its own, larger budget while it lasts.
+export function framebufferBudget(quality = "auto", loupe = false) {
+  if (loupe) return quality === "economy" ? { cap: 1, pixels: 4e6 } : quality === "high" ? { cap: 3, pixels: 24e6 } : { cap: 3, pixels: 18e6 }
   return quality === "economy" ? { cap: 1, pixels: 2e6 } : quality === "high" ? { cap: 3, pixels: 14e6 } : { cap: 3, pixels: 10e6 }
 }
-export function framebufferSize(width, height, dpr, quality = "auto") {
-  const { cap, pixels } = framebufferBudget(quality)
+export function framebufferSize(width, height, dpr, quality = "auto", loupe = false) {
+  const { cap, pixels } = framebufferBudget(quality, loupe)
   const device = Math.min(dpr || 1, cap)
   let scale = device
   // Over budget, drop to a whole fraction of the device scale (every canvas
@@ -543,4 +547,19 @@ export function fitOverscan(stageWidth, stageHeight, want, dpr, quality = "auto"
     k = clamp(k)
   }
   return { left: want.left * k, right: want.right * k, top: want.top * k, bottom: want.bottom * k, scale, fitted: k }
+}
+
+// The loupe's canvas (px beyond the stage on each side; negative where the
+// window cuts into the stage or lies away from it): `need` covers the
+// visible window and is always kept; `extra` (top and bottom) is room for the
+// page to scroll before the canvas must be laid out again, and gives way to
+// the loupe budget. A window too large even for `need` renders at a lower
+// scale (framebufferSize) rather than show an edge.
+export function fitLoupe(stageWidth, stageHeight, need, extra, dpr, quality = "auto") {
+  const { cap, pixels } = framebufferBudget(quality, true)
+  const scale = Math.min(dpr || 1, cap)
+  const width = stageWidth + need.left + need.right, height = stageHeight + need.top + need.bottom
+  const room = pixels * 0.995 / (scale * scale) / width - height, wanted = extra.top + extra.bottom
+  const k = wanted > 1e-9 ? clamp(room / wanted) : 1
+  return { left: need.left, right: need.right, top: need.top + extra.top * k, bottom: need.bottom + extra.bottom * k, scale, fitted: k }
 }

@@ -1,0 +1,2 @@
+# Rendered delivery media are local outputs, not portfolio site bundle assets.
+exports/

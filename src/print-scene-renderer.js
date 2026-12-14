@@ -179,10 +179,14 @@ float jointOf(Tile t, float width, float avg) {
 // Round pits, one at most per cell of size s (m): present with probability p, radius r0–r1 of the cell, the pit
 // inside its cell. Its soft edge can spill over the cell's side, so the four cells nearest the point are drawn:
 // with only its own cell, that edge would be cut where the next cell begins and flip pixels as the view moves.
-// Once a cell is under a pixel the pits fade to their mean cover.
+// A pit at least a pixel across both ways has its edge softened by the pixel's reach across that edge, so it
+// stays crisp side to side when seen at a low angle; a thinner one is softened evenly, or it would flicker in and
+// out of a row of pixels as the view moves. Once a cell is under a pixel the pits fade to their mean cover.
 float pits(vec2 b, float s, float p, float r0, float r1, float seed) {
   vec2 g = b / s;
-  float px = max(max(fwidth(g.x), fwidth(g.y)), 1e-5);
+  vec2 gx = dFdx(g), gy = dFdy(g);
+  float px = max(max(abs(gx.x) + abs(gy.x), abs(gx.y) + abs(gy.y)), 1e-5);
+  float squeeze = max(max(length(gx), length(gy)), 1e-5);
   float avg = min(p, 1.0) * 3.14159 * (r0 * r0 + r0 * r1 + r1 * r1) / 3.0;
   float fade = smoothstep(0.25, 0.9, px);
   if (fade >= 1.0) return avg;
@@ -194,7 +198,11 @@ float pits(vec2 b, float s, float p, float r0, float r1, float seed) {
       if (hash12(id + seed) < p) {
         float r = mix(r0, r1, hash12(id + seed + 7.1));
         vec2 c = id + vec2(hash12(id + seed + 2.3), hash12(id + seed + 4.7)) * (1.0 - 2.0 * r) + r;
-        cov = max(cov, 1.0 - smoothstep(r - px * 0.7, r + px * 0.7, length(g - c)));
+        vec2 v = g - c;
+        float d = length(v);
+        vec2 n = v / max(d, 1e-6);
+        float w = mix(px, max(length(vec2(dot(gx, n), dot(gy, n))), 1e-5), smoothstep(0.5, 1.0, r / squeeze));
+        cov = max(cov, 1.0 - smoothstep(r - w * 0.7, r + w * 0.7, d));
       }
     }
   }
@@ -205,15 +213,15 @@ float pits(vec2 b, float s, float p, float r0, float r1, float seed) {
 // for it a little coarser: larger pores at much the same count, sand and grit large enough to read as grains,
 // dark stone among them, a rough grain and deeper clouding. Sizes are diameters.
 vec3 porous(vec2 b, float tone, float blast) {
-  float salt = pits(b, 0.005, 0.6, 0.12, 0.28, 31.0);                // pale sand, 1–3 mm
-  float grit = pits(b, 0.012, 0.4, 0.12, 0.26, 17.0);                // pale grit, 3–6 mm
+  float salt = pits(b, 0.006, 0.6, 0.14, 0.3, 31.0);                 // pale sand, 1.5–3.5 mm
+  float grit = pits(b, 0.014, 0.4, 0.12, 0.26, 17.0);                // pale grit, 3.5–7 mm
   float pepper = pits(b, 0.008, 0.45, 0.12, 0.28, 23.0);             // dark stone, 2–4.5 mm
   float fine = pits(b, 0.005, min(0.65 * blast, 1.0), 0.1, 0.24, 11.0); // pinholes, 1–2.5 mm
-  float mid = pits(b, 0.02, 0.4 * blast, 0.08, 0.2, 5.0);            // pits, 3–8 mm
+  float mid = pits(b, 0.018, min(0.6 * blast, 0.95), 0.08, 0.2, 5.0); // pits, 3–7 mm
   float bug = pits(b, 0.12, 0.18 * blast, 0.03, 0.07, 3.0);          // bug holes, 7–17 mm
   vec3 c = vec3(tone, tone, tone * 1.01) * mix(0.82, 1.14, fbm(b * 0.8)) * mix(0.92, 1.07, fbm(b * 2.6));
   c *= mix(0.9, 1.1, detail(b, 220.0));
-  c *= (1.0 + 0.6 * salt) * (1.0 + 0.35 * grit) * (1.0 - 0.25 * pepper);
+  c *= (1.0 + 0.9 * salt) * (1.0 + 0.5 * grit) * (1.0 - 0.25 * pepper);
   c *= (1.0 - 0.5 * fine) * (1.0 - 0.62 * mid) * (1.0 - 0.78 * bug);
   return c;
 }

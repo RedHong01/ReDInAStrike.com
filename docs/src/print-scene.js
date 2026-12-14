@@ -12,7 +12,8 @@
 //
 // Frame rate: nothing is drawn while nothing moves. While it moves, every
 // frame is timed. Frames that run long make the canvas render fewer pixels:
-// at once, in proportion, when a frame is far too slow; a step at a time
+// at once, in proportion, when three frames in a row are far too slow (one
+// is a hitch: a GC, a tab switch, another app on the GPU); a step at a time
 // when frames are only a little slow. Below 40 % of its size the wet
 // paving stops being mirrored (the costliest pass). What a device settles
 // at is kept, so a slow device never pays twice. At rest the canvas holds
@@ -102,6 +103,7 @@ export function mountPrintScene(host, config) {
   let raf = 0
   let scale = 1
   let slowFrames = 0
+  let longFrames = 0
   let lastT = 0
   const frameLog = []
   const view = { yaw: 0, pitch: 0, dist: 1 }
@@ -160,9 +162,11 @@ export function mountPrintScene(host, config) {
       if (frameLog.length > 240) frameLog.shift()
       // a slow device renders fewer pixels; one long frame (a tab switch, a GC) is not enough to decide
       slowFrames = ms > SLOW_FRAME ? slowFrames + 1 : Math.max(0, slowFrames - 1)
-      if (ms > 40 && frameLog.length > 3 && scale > MIN_SCALE) {
+      longFrames = ms > 40 ? longFrames + 1 : 0
+      if (longFrames >= 3 && frameLog.length > 3 && scale > MIN_SCALE) {
         scale = Math.max(MIN_SCALE, scale * clamp(Math.sqrt(16.7 / ms), 0.5, 0.9))
         slowFrames = 0
+        longFrames = 0
         size()
       } else if (slowFrames > 12) {
         if (scale > MIN_SCALE) { scale = Math.max(MIN_SCALE, scale * 0.85); size() }
@@ -299,6 +303,7 @@ export function mountPrintScene(host, config) {
       await renderer.load(data, resolveUrl)
       if (destroyed) return
       renderer.setPrintLights(printLights(data))
+      renderer.paving = config.paving | 0
       const c = data.camera
       vfov = 2 * Math.atan((c.sensor / 2) / c.lens / 1.5)
       target = config.orbit.target
@@ -346,6 +351,7 @@ export function mountPrintScene(host, config) {
       },
       frames: () => [...frameLog],
       renderer: () => renderer,
+      paving: (n) => { renderer.paving = n | 0; draw() },
       clearFrames: () => { frameLog.length = 0 },
       draw,
     },

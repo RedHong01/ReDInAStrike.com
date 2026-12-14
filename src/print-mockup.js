@@ -713,10 +713,12 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (t.theta >= PI) { t.theta = PI; if (t.thetaVel > 0) t.thetaVel = 0 }
     // Bend: held paper leads with the hand (more curl the faster it is
     // pulled); free paper trails its own motion through the air, then
-    // relaxes flat as it lands. Stiffness and weight set the response.
+    // relaxes flat as it lands. Stiffness and weight set the response; a
+    // sheet that drapes (rice paper) is caught by the air twice as much.
     const held = t.mode !== "free"
     const base = restingBend(t.theta, mech)
-    let bendGoal = held ? base + 0.03 * (1 + mech.softness) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * t.thetaVel
+    const air = 1 + (mech.drape || 0)
+    let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
     if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
     ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex, mech.zetaFlex, dt)
     const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, t.mode === "held" ? t.drag : null) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
@@ -759,7 +761,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     // A flick is judged as the hand made it, on the screen: zoomed, the same
     // flick moves the page less, so its speed counts that many times more.
     const v = t.thetaVel * Math.max(1, zoom.s)
-    const commit = !cancel && (travel > 0.5 ? v > -3 : v > 2.6 && travel > 0.03)
+    // Folded, the page fills a phone's width and the hand has little room
+    // past the spine: a leaf let go past upright goes over.
+    const over = travel > 0.5 || (layout.fold && t.theta > PI / 2)
+    const commit = !cancel && (over ? v > -3 : v > 2.6 && travel > 0.03)
     t.mode = "free"
     t.target = commit ? PI : 0
     t.screen = null

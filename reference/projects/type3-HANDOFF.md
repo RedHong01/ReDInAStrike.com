@@ -70,7 +70,7 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
      - the panel seen in the back glass.
    - **Frame rate:**
      - Nothing is drawn while nothing moves, or while it is off screen.
-     - While moving, frames are timed. A slow frame cuts the canvas's pixels at once, in proportion; slow frames in a row cut a step at a time, down to 40 %, then stop mirroring the paving. What a device settles at is kept.
+     - While moving, frames are timed. Three frames in a row over 40 ms cut the canvas's pixels at once, in proportion. One long frame is a hitch (a GC, a tab switch, another app on the GPU) and cuts nothing: before 13 Dec it did, and a single 143 ms hitch left the scene at 40 % for good. Frames that are slow on average (over 18.5 ms) cut a step at a time, down to 40 %, then stop mirroring the paving. What a device settles at is kept.
      - Measured on the M3 Max GPU in headless Chromium (Metal), across a scripted orbit: 8.4 ms a frame, p95 about 9.4 ms, at 1440 × 900 (2×, 2650 × 1440 px) and at 390 × 844.
      - With software GL the guard reached 40 % with no mirroring within 27 frames. With WebGL off, the still stays.
    - **Input:**
@@ -83,6 +83,14 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
      - Its width is set, not auto. With `width: auto`, `aspect-ratio` turns `max-height` into a max-width and the stage stops short of the right edge.
      - The camera keeps its vertical angle, so a stage wider than 3:2 shows more of the scene's sides.
      - Checked on the dev server at 390, 844, 1000, 1440, 1512 and 2200 px wide, and at the orbit's four corners at 2200: the set reaches every edge, with no sideways scroll. The 4.6 MP budget still caps the canvas.
+   - **Floor (13 Dec):** porous concrete, `paving: 13` in `src/print-scene-data.js`.
+     - Red asked for floors to compare, then cement, then Balenciaga's matte cement, then sent a reference of a dark store floor: 「我喜欢这种带有孔洞的水泥地板」. From floors 12 (with 3 mm metal strips on a 2.4 m grid) and 13 (without), Red chose: 「不要有金属条的版本，然后可以让水泥的孔洞和纹理等稍微粗一点点」.
+     - The finish is concrete ground or shot-blasted until the fine sand shows ("salt and pepper") and the trapped air opens as pinholes and bug holes.
+     - Floors 0–13 are all in `paving()` in `src/print-scene-renderer.js`, listed in the comment by `paving:`. Switching is that one number.
+     - Floor 13 is drawn by `porous()`: clouding, a rough grain, and six layers of `pits()` — pale sand and grit, dark stone, pinholes, pits, bug holes.
+     - `pits()` draws each pore from the four cells nearest the pixel. With only its own cell, a pore's soft edge was cut where the next cell began, and pixels flipped as the view moved. A pore at least a pixel across both ways is softened by the pixel's reach across its edge, so it stays crisp side to side at a low angle; a thinner one is softened evenly. Once a cell is under a pixel, the pores fade to their mean.
+     - Checked by shifting the whole image 1/8 px at a time (a nudge of the projection, no camera move): over the near floor at most 10 pixel-steps per million jump more than 12 levels, fewer than floor 0.
+     - Cost: 1–3 ms more than floor 0 a frame at 2880 × 1440, timed side by side on the M3 Max while Unity shared the GPU.
    - **Test hooks:** `host.printScene.test` offers `ready()`, `state()`, `look(yaw, pitch, dist)`, `frames()`, `clearFrames()` and `draw()`.
    - **The section copy is a draft for Red to check.**
    - **Built into `docs/` at Red's word 「构建一下网站」 (13 Dec, about 20:05 PST). Not committed.**

@@ -1,11 +1,93 @@
 # Handoff: print mockup engine (Pitchfork, Untitled Sans)
 
-> Last checked: 13 December 2026, about 19:00 PST, by Claude in the "Mockup shadow" side session, after redoing Enlargements' newsprint and adding its rice paper wrapper (below; not committed, `docs/` not rebuilt). Before that, OFF SCREEN's red film + UV silver version and the zoomed book running out over the page in drawers (not committed). The zoom, detail textures and laser option A are in `adef70e` (not pushed). `docs/` was last rebuilt at about 17:45 PST on 13 Dec, at Red's request, so 4178 has everything up to then.
+> Last checked: 13 December 2026, about 22:00 PST, by Claude in the "Mockup shadow" side session, after folding the brochures on phones (below). Red's commit `bcd619e` (21:09) holds most of it; the release rule, the fold buffer's release and the audit changes came after it and are not committed; `docs/` not rebuilt. Before that: Enlargements' newsprint and its rice paper wrapper. Before that, OFF SCREEN's red film + UV silver version and the zoomed book running out over the page in drawers (not committed). The zoom, detail textures and laser option A are in `adef70e` (not pushed). `docs/` was last rebuilt at about 17:45 PST on 13 Dec, at Red's request, so 4178 has everything up to then.
 > Hohhot's hanging badges and pole banners are a separate engine (`src/print-hang*.js`) with its own notes in `reference/projects/print-hang-HANDOFF.md`.
 > Next agent: read **Status** and **How to continue** first. Update this file whenever you hand off.
 > The full research, the Paper Mono teardown and the physics are in `reference/print-mockup-research.md`.
 
 ## Status
+
+### Folded on a phone, like Paper Mono (13 Dec, about 20:30–22:00 PST)
+
+Red, with a screenshot of Paper Mono's folded magazine: 「我希望在小断点的时候，我的所有brochure也可以是这样，有一个折起来的版本」. Asked how, Red chose "Right pages, like Paper Mono": one right-hand page faces the viewer, the pages before it folded behind it.
+
+**Paper Mono at 375 × 812:**
+- One page faces the viewer. The left half is folded behind it in a loose, rounded curl at the spine, about 18 % of the page width at the head and 6 % at the foot, and the curl shows the left page's content.
+- The camera stays on that page. A page turned goes out to the left, past the frame, then wraps round behind.
+
+**What changed:**
+- **`print-paper-model.js`:**
+  - `bookLayout(…, { fold })`: the binding lies flat (no gutter dip). The camera stays on the page (0.5) on every spread except a closed back cover (−0.5).
+  - The left stack carries `fold` 1: it curls round the spine from the page's own height (`foldTop`) and on under it. Its radius is `foldRadius(depth)` = 0.075 page widths plus the pages' thickness, so each leaf wrapped round lies outside the others.
+  - Turn scenes: a turn on lands its leaf beside the page, level with it, then wraps it round behind (`scene.wrap`). A turn back first brings it round (`scene.unwrap`). The turn onto the back cover unfolds the pages behind early in the turn, and the turn from it folds them late (`stackFoldAt`).
+  - `foldPoint` / `fillFold` (the sheet round a cylinder, never stretched), `foldReach`, `stackFoldPose`. `bookCamera({ fold })` frames one page and its curl.
+- **Renderer and shaders:**
+  - The folded stack is one sheet round the curl: a dynamic buffer, refilled only when the fold moves, and no block of edges.
+  - The leaf going round is drawn with `fillFold`.
+  - The table shadow has a block for the curl (`uCurl`).
+  - The binding's shade (`SpineShade`) follows the valley. There is none on the curl or on the page beside it. It comes in only as a leaf lands flat beside the page and goes as the leaf wraps, so no hand-over steps.
+- **`print-mockup.js`:**
+  - `foldWanted()`: embedded, on a stage about as tall as it is wide or taller (height ≥ 0.9 × width). A resize across that folds or opens the book on its spread.
+  - The wrap (0.42 s) and unwrap (0.36 s) are phases of the turn (`stepFold`), eased from rest to rest. The wrap starts once the landed leaf lies flat.
+  - **Input:** a drag turns on, pinned to the hand as before. A leaf let go past upright goes over, because a phone leaves no room to drag far past the spine. The leaf a turn back takes is behind the page, so ←, a click or tap on the curl, or a drag back across the page (left to right) turns back on its own. There is no hover lift on the curl.
+  - The counter reads "Page n / N" (the page facing the viewer), or "Wrapper" for the wrapper's inside flap. The fallback shows one page.
+- **`print-mockup.css`:** on phones (≤ 640 px) the lead stage is portrait: `--pm-lead-height: min((100vw − gutter − 2 × pad) × 1.25, 100svh − 160px)`.
+  - **This rule belongs in `styles.css`**, in the ≤ 640 px `.case-print-lead` rule, so the drawer reserves the height before the engine loads. It sits in `print-mockup.css` only because this session could not touch `styles.css`.
+  - Until it moves, a phone's lead grows from about 295 to 491 px when the engine's CSS arrives. During the drawer's opening animation that re-targets the animation; on a slow deep link the content below shifts once.
+
+**Measured at 390 × 844:** the stage is 350 × 438. Pitchfork's page is 291 px wide, where an open spread gives each page 156 px. The curl is about 17 px. A step on takes about 1.1 s (turn 0.6–0.7 s, wrap 0.42 s); a step back about 1.05 s.
+
+**Checked:**
+- All five brochures fold, OFF SCREEN's film version too, with no console errors.
+- Real mouse input at 390 × 844 (Pitchfork): a drag over the spine turns on, a drag back across the page turns back, a click on the curl turns back, a click on the page turns on.
+- Frame strips: a turn on and back (Pitchfork), the closing turn and back (Pitchfork 9 ↔ 10), the wrapper's first turn and back (Enlargements 0 ↔ 1).
+- At 1440 × 900 the open spread is as before (fold off, gutter shade intact).
+- Audits:
+  - physics: a new folded-book block. The curl never stretches the sheet, and every wrap and unwrap hands over without a step in four books.
+  - render-budget: it caught the fold buffer not being released on destroy; fixed.
+  - assets: passes.
+  - mockup: 44 checks at each width. The 4 new ones: a narrow, tall stage folds the book on its spread; the wrap and unwrap phases; a wide stage opens it again.
+
+**The curl's shadow, redone (about 22:10–22:40 PST).** Red circled the curl's edge on a folded page: 「同时现在每一个的阴影我感觉你做的都有一些奇怪，我需要你revise每一个的阴影」, then 「不只是这一个项目，包括其他项目都是」.
+- **Cause.** The table shadow drew the pages behind as a flat block at the spine: a soft box plus a contact line, as for a page lying on the table. The roll is rounded and stands clear of the table at its edge. So a grey strip about 2.5 px wide ran down the curl, and square grey corners stood out past its rounded head and foot, on every brochure.
+- **Now** (`floorFragment` and `render` in the renderer):
+  - No contact line runs along the curl.
+  - The curl's block of shadow is pulled in under the paper (0.6 of its reach), so only the drop below the foot shows, continuing the page's.
+  - The page's own contact line fades in from the fold instead of stopping dead at the spine.
+  - A sheet going round (a leaf wrapping or unwrapping, or the pages behind unfolding on the closing turn) casts a page's shadow only while it still lies almost flat (fold < 0.15), and the curl's beyond that. As it folds it goes down behind the page, where its footprint on the table is no longer under it as seen.
+- **Checked:**
+  - All five folded at 390 px, every corner: no band, no square corners, rounded ends against the bare table.
+  - Posed frames through the wrap (fold 0 to 1), the unwrap and the closing turn: no shadow left beside a sheet going round.
+  - The open book at 1440 is pixel-identical to before (0 levels).
+  - The four print audits pass.
+
+**Open:**
+- Move the phone stage height into `styles.css` (above).
+- No feel test on a real phone yet. The tuning values are `FOLD_R0` in the model, and `WRAP_SECONDS`, `UNWRAP_SECONDS` and the 0.9 in `foldWanted` in the mockup.
+- Paper Mono's curl tapers (wider at the head) and its pages behind fan out above the page's head. Ours is a uniform curl seen from straight above, with the pages behind hidden.
+- In solid blacks a toner glint runs along the curl near the spine, where the curl turns towards the light. It is physically right and subtle.
+
+### The rice paper made softer (13 Dec, about 21:45 PST)
+
+Red, on the Enlargements wrapper: 「第一张纸是这个雪的这个就是 rice paper，应该是很柔软的那种纸，它现在目前在这个操作上面有点太硬了，太有韧性了，我希望你能够让它稍微再软一些」, and 「剩余的这个 newsprint 就是报纸的部分，它是不变的」. Done by Claude in the OFF SCREEN mockups side session. Not committed; `docs/` not rebuilt.
+
+- `ricePaper` (`src/print-mockup-data.js`): modulus 1.2 → 0.37, so a bending length of 35 mm instead of 52 (newsprint 68), softness 0.71 → 0.82. New field `drape: 1`.
+- `drape` (0..1) is read by `paperMechanics`, `foldTilt` and `leafPose` (`src/print-paper-model.js`). At 0, every other stock is as it was. At 1:
+  - the curl is quick and critically damped (ω 13, ζ 1). Before, ζ 0.52 bounced the bend 14 % past its goal: the 「韧性」 Red saw;
+  - the bend takes a longer stretch of the sheet (+0.2 page widths). The sheet rolls over in a rounded loop where it is held, instead of rising from the spine as a board;
+  - a corner grip droops 35 % more, and a released sheet comes down 20 % slower.
+- Lesson: in this model, a shorter bend or a slower curl makes a sheet look stiffer, not softer. The hinge then carries the hand's travel and the whole sheet stands up from the spine. A first try did both and was dropped on its frames.
+- Checked:
+  - `audit:print-physics` passes;
+  - the same real-input gestures, recorded frame-locked at 2× before and after, side by side in `~/Downloads/print-mockup-recordings/rice-paper-softer/`;
+  - θ steps and accelerations are smaller than before;
+  - release to hand-over: 1.42 → 1.15 s for a full turn, 2.18 → 1.63 s for a lift, sway and let go.
+- Second round (about 22:05 PST), Red: 「还要再软一些」. The newsprint is still untouched.
+  - modulus 0.37 → 0.18: bending length 27.5 mm, softness 0.87.
+  - `drape` is stronger: the bend's extra stretch 0.2 → 0.3 page widths, the corner droop +35 % → +70 %, the release 20 % → 25 % slower.
+  - `stepTurn` (`src/print-mockup.js`): the air catches a draping sheet twice as much (the trailing curl in free flight), and a quick pull curls it half as much again.
+  - Tried and dropped: letting the bend carry more of the turn (`restingBend` × 1.35). The paper then stretched by up to 6.9 % (`audit:print-physics`, "Paper keeps its dimensions").
+  - Checked: the physics audit passes. Recordings side by side with the first round: `米纸-再软-*.mp4` in the same folder. Release to hand-over: 1.25 s for a full turn, 1.78 s for a lift, sway and let go.
 
 ### The rice paper lifts off a still cover (13 Dec, about 19:05–19:20 PST)
 
@@ -66,7 +148,7 @@ Red, with a screenshot of the built drawer (4178): 「同时这个news print的�
   - Enlargements has a `wrapper`: the rice paper's two printed faces (`enlargements-wrap-front/back.jpg` + hd), with the old composites as `fallback`.
   - Its pages 1 and 16 are now the newsprint cover alone (`enlargements-c1/c4.jpg` + hd).
   - `newsprintRough` retuned, with the reasons in its comment: L* 86 a* 0.6 b* 5.5 (#DCD6CD), grain 0.5, show-through 0.09, `toner` with a faint sheen, spread 0.6, pits 0.04, 98 µm, modulus 2.4 (bending length 68 mm), `cockle` 0.35, a rougher back.
-  - New `ricePaper` stock: 45 gsm, 95 µm, `seeThrough` 0.27 (its `tint` is its own colour over black), `transmit` 0.6, show-through 0.42 (its print shows mirrored on its back), fibre "rice", toner. Limp: bending length 52 mm.
+  - New `ricePaper` stock: 45 gsm, 95 µm, `seeThrough` 0.27 (its `tint` is its own colour over black), `transmit` 0.6, show-through 0.42 (its print shows mirrored on its back), fibre "rice", toner. Limp: bending length 52 mm (35 mm and `drape` since 21:45, see "The rice paper made softer").
 - **`print-paper-model.js`:**
   - `wrapperFaces` adds a leaf at each end of the book: printed outside, blank inside.
   - `bookLayout` bends and stacks a leaf whose faces carry `page.paper` as that stock.
@@ -520,13 +602,15 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 | 13 Dec, until about 16:30 | Claude, same side session | The zoom runs out over the page in drawers: a window-sized lifted canvas with its own budget, input on the bled-out book, Escape and drawer-close handling, and lifted canvases on the device pixel grid (above). All four audits pass; all five drawers, scrolling and phone pinch checked. Not committed; `docs/` not rebuilt. |
 | 13 Dec, about 18:10–19:00 | Claude, "Mockup shadow" side session | Enlargements: the newsprint redone (ISO newsprint grey, a fine-felt tile, show-through, toner sheen, cockle) and the cover as two sheets, a see-through rice paper wrapper leaf over the newsprint cover (above). All four audits pass; all five drawers checked. Not committed; `docs/` not rebuilt. |
 | 13 Dec, about 19:05–19:20 | Claude, "Mockup shadow" side session | Red's recording: the cover turn slid the book sideways and hid the rice paper lifting off the cover. The wrapper now turns over a still cover; where the stage is narrow, the book moves only while the sheet is clear of the cover (above). Physics audit passes; drag recorded at 1512 × 949. Not committed. |
+| 13 Dec, about 20:30–22:00 | Claude, "Mockup shadow" side session | Folded on phones, as Red asked with Paper Mono: one page faces the viewer, the pages behind curl round the spine, a turn lands beside the page and wraps behind, a turn back unwraps first (above). All audits pass. Red's commit `bcd619e` (21:09) has most of it; the rest is not committed; `docs/` not rebuilt. |
+| 13 Dec, about 22:10–22:40 | Claude, "Mockup shadow" side session | Red: the shadows looked odd on every folded brochure. The curl had a contact line and a square block of shadow; now it has neither, and a sheet going round casts a page's shadow only while nearly flat (above). The open book is pixel-identical; the four print audits pass. Not committed. |
 
 ## Verified
 
 - `node scripts/audit-print-physics.mjs`: all pass. Length error is at most 0.021% over 162k poses. The leaf never dips into a stack. A corner grip lifts its own corner; an inner grip swings. Pointer pinning error is below 0.0001 page widths. Motion is the same at 30, 60, 120 and 144 Hz.
 - `node scripts/audit-print-render-budget.mjs`: passes, with 5 draws at rest, at most 8 during a turn, and every resource released.
 - `node scripts/audit-print-assets.mjs`: passes again at 21:00 (71 JPEGs, including the Type 3 booklets); at 20:50 it briefly stopped on the OFF SCREEN booklet another session was adding.
-- `node scripts/audit-print-mockup.mjs`: headless Chromium, 34 checks at each of 1440, 390 and 320 px (including embed mode), plus forced WebGL failure and reduced motion. All pass. (Third pass: 40 checks, adding pixel-exact turn start and end, the bleed and overscan, and real-input focus and sticky-header checks.)
+- `node scripts/audit-print-mockup.mjs`: headless Chromium, 34 checks at each of 1440, 390 and 320 px (including embed mode), plus forced WebGL failure and reduced motion. All pass. (13 Dec: 44 checks, with the folded book on a narrow, tall stage.) (Third pass: 40 checks, adding pixel-exact turn start and end, the bleed and overscan, and real-input focus and sticky-header checks.)
 - In the real drawer:
   - 1440 px: the lead is first in the body, a 1325×700 stage at the plates' 58 px edge, no border or backdrop, and the page does not scroll sideways.
   - 375 px: a 335 px stage at a 20 px edge, again with no sideways scroll.
@@ -554,6 +638,7 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 ## Decisions for Red
 
 - While zoomed in a drawer, the enlarged book covers the site header and the drawer title, and takes input where it covers them. To reach them, zoom out (Escape, a double click, pinch, or `0`). The alternative is to let clicks over the header pass through to it, which would put hidden links under the visible book.
+- The folded book on phones: the stage's proportion there (1.25 × its width, `print-mockup.css` for now) and where folding starts (`foldWanted`: a stage at least 0.9 as tall as it is wide). Red chose right-hand pages facing the viewer, like Paper Mono.
 - Which spread each drawer opens on. This is `printMockup.start` in `src/main.js`: Pitchfork 2 (contents), Untitled Sans 1; for the Type 3 books it is in `src/type3-cases.js`. Enlargements opens on 2 (Pages 2–3), past its rice paper wrapper; 0 would open on the stacked cover.
 - ~~Whether a lifted page may overlap the caption and the drawer header area while it turns.~~ Red decided: yes, and then that the magazine is over both headers all the time, not only while turning (fourth pass). The room is `EMBED_OVERSCAN` in `print-mockup.js`; the layer's level is `--pm-lift-z` (21).
 - Default stocks: Pitchfork and Untitled Sans are "Color laser bond 105 gsm", which is how Red printed them (colour laser, bond with a slight sheen, rich black). The bond's weight (28 lb assumed) is not on record; if Red names it, change `gsm`, `caliper` and the label. "Washi sketch 70 gsm" is a stock of its own that no booklet uses. Enlargements is "Newsprint rough 52 gsm" inside a "Rice paper 45 gsm" wrapper (Red's cover, 13 Dec; printed by laser, Red confirmed; the rice paper product is assumed) and OFF SCREEN "Inkjet matte 102 gsm", French-folded (Red's picks): if Red printed OFF SCREEN on a heavier matte (Premium Presentation Matte is 165 gsm, 9 mil), change `gsm`, `caliper` and the label.
@@ -566,10 +651,11 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
   - `pose({direction, theta, grip:[s, y], tilt})`;
   - `drag([[x, y], ...])` with stage-relative pixels, then `release()` and `advance(seconds)`;
   - `probe(x, y, w, h)` for pixels;
-  - `snapshot()` for a PNG data URL.
+  - `snapshot()` for a PNG data URL;
+  - folded: `getState()` has `fold`, `phase` (`turn`, `wrap` or `unwrap`) and `folding`, and `pose({ …, phase, fold })` poses a leaf going round.
 - Other sessions and Codex share this checkout. The engine lives entirely in `src/print-*.js` and `src/print-mockup.css`. The hooks into shared files are:
 
 - `src/main.js`: the `enhancePrintMockups` and `destroyPrintMockups` imports, `printMockupLeadMarkup`, and the `printMockup` fields on `/pitchfork` and `/narrative-design-document`;
-- `src/styles.css`: `.case-print-lead`.
+- `src/styles.css`: `.case-print-lead`. Its phone height is overridden in `print-mockup.css` for the folded book until it moves there.
 
 Grep for these before reporting done.

@@ -6,7 +6,7 @@ import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
-  leafLanding, leafRest, liftWeight, wrapperFaces,
+  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, foldReach, foldRadius, stackFoldAt, stackFoldPose, fillFold,
 } from "../src/print-paper-model.js"
 import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
 
@@ -263,6 +263,49 @@ assert.deepEqual(makeKozoFibre(64), makeKozoFibre(64), "Kozo fibre is determinis
   for (const bytes of [makePaperFibre(64), kozo]) assert(bytes.every((value) => Number.isFinite(value)) && bytes.some((value, i) => i % 4 === 3 && value !== bytes[3]), "Fibre tile is finite and varies")
 }
 console.log("PASS native-pixel framebuffer within budget (no fractional resample), overscan fitted to the budget, bounded artwork textures, deterministic fibre (pulp, kozo, groundwood and rice), newsprint pits and specks in range, rice paper wrapper, French-folded leaves")
+
+{
+  // A folded book (bookLayout's fold: a phone). The curl: flat on the left at
+  // fold 0, face down under the page at 1, standing out its radius at the spine.
+  const p = [0, 0, 0], n = [0, 0, 0], r = 0.08, z0 = 0.01, near = (a, b, e = 1e-9) => Math.abs(a - b) < e
+  foldPoint(0, r, z0, 0.7, 0.2, p, n)
+  assert(near(p[0], -0.7) && near(p[2], z0) && near(n[2], 1), "Unfolded, the sheet lies flat on the left, face up")
+  foldPoint(1, r, z0, 1, 0, p, n)
+  assert(near(p[0], 1 - PI * r) && near(p[2], z0 - 2 * r) && near(n[2], -1), "Folded, it lies face down under the page, short by the curl")
+  foldPoint(0.5, r, z0, PI * r / 2, 0, p, n)
+  assert(near(p[0], -r) && near(n[0], -1) && near(foldReach(1, r), r) && near(foldReach(0, r), 1), "The curl stands out its radius from the spine")
+  for (let i = 1; i <= 64; i++) { const s = i / 64, h = 1e-6, q = [0, 0, 0]; foldPoint(0.6, r, z0, s, 0, q); foldPoint(0.6, r, z0, s - h, 0, p); assert(Math.abs(Math.hypot(q[0] - p[0], q[2] - p[2]) / h - 1) < 1e-4, "Folding never stretches the sheet") }
+  assert(stackFoldAt({ fold: 1, foldTo: 0 }, 0) === 1 && stackFoldAt({ fold: 1, foldTo: 0 }, PI * 0.6) === 0 && stackFoldAt({ fold: 0, foldTo: 1 }, PI * 0.4) === 0 && stackFoldAt({ fold: 0, foldTo: 1 }, PI) === 1, "The pages behind unfold early in a turn onto the back cover and fold late in one from it")
+  for (const [id, stock] of [["pitchfork", "laserBond"], ["enlargements", "newsprintRough"], ["offscreen", "inkjetMatte"], ["hohhot", "uncoated"]]) {
+    const pub = printPublications[id], pages = id === "enlargements" ? wrapperFaces(pub.pages, pub.wrapper, paperStocks[pub.wrapper.stock]) : pub.pages
+    const L = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock], { fold: true }), max = L.maxSpread, closed = pages.length % 2 === 0
+    const open = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock]), flat = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock], { fold: false })
+    assert(L.fold && !open.fold && JSON.stringify(open.scene(2)) === JSON.stringify(flat.scene(2)), `${id}: only fold folds`)
+    for (let s = 0; s <= max; s++) {
+      assert(L.centerFor(s) === (closed && s === max ? -0.5 : 0.5), `${id}: folded, the camera stays on the page`)
+      const rest = L.scene(s), left = rest.stacks.find((x) => x.side < 0), right = rest.stacks.find((x) => x.side > 0)
+      if (left && right) assert(left.fold === 1 && left.foldTop === right.top && right.rise === 0, `${id} ${s}: the pages behind curl from the page's own height, the binding flat`)
+      if (s < max) {
+        // A turn on wraps its leaf exactly onto the next spread's curl; a turn
+        // back unwraps it from this spread's: no step at either hand-over.
+        const on = L.scene(s, { direction: 1 }), after = L.scene(s + 1).stacks.find((x) => x.side < 0)
+        if (on.wrap) assert(after && near(on.foldRadius, after.radius) && near(on.foldTop, after.foldTop) && near(on.leaf.endTop, on.foldTop), `${id} ${s}: the wrap ends on the next spread's curl`)
+        else assert(closed && s === max - 1 && on.stacks[0].fold === 1 && on.stacks[0].foldTo === 0, `${id} ${s}: only the turn onto the back cover lands open`)
+        const back = L.scene(s + 1, { direction: -1 }), here = rest.stacks.find((x) => x.side < 0)
+        if (back.unwrap) assert(s > 0 ? here && near(back.foldRadius, after.radius) && near(back.foldTop, after.foldTop) : true, `${id} ${s}: the unwrap starts from the curl`)
+        if (here && after) assert(after.radius > here.radius, `${id} ${s}: each leaf wrapped round lies outside the ones before`)
+      }
+    }
+    const mesh = fillFold(createGrid(16, 4), stackFoldPose(L.scene(2).stacks[0], 1, L.aspect))
+    assert(mesh.vertices.every(Number.isFinite), `${id}: the folded mesh is finite`)
+  }
+  assert(foldRadius(0) > 0.05 && foldRadius(0) < 0.1, "The curl is a loose fold, a few per cent of the page width")
+  const phone = bookCamera({ stageWidth: 350, stageHeight: 437, aspect: printPublications.pitchfork.aspect, center: 0.5, fold: true })
+  const spread = bookCamera({ stageWidth: 350, stageHeight: 437, aspect: printPublications.pitchfork.aspect, center: 0 })
+  const width = (camera, a, b) => projectToStage(camera, [b, 0, 0], 350, 437)[0] - projectToStage(camera, [a, 0, 0], 350, 437)[0]
+  assert(width(phone, 0, 1) > width(spread, 0, 1) * 1.7 && projectToStage(phone, [-foldRadius(0.01), 0, 0], 350, 437)[0] > 0 && projectToStage(phone, [1, 0, 0], 350, 437)[0] < 350, "On a phone the folded page is near twice an open spread's, its curl and fore-edge on the stage")
+}
+console.log("PASS folded book: the curl never stretches the sheet, wraps and unwraps hand over without a step, the camera stays on the page, the page twice the size on a phone")
 
 {
   const book = printPublications.pitchfork, A = book.aspect, m = paperMechanics(paperStocks.coated)

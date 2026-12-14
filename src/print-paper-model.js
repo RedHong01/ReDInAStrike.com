@@ -28,7 +28,13 @@ const LUT = 72               // base-curve samples per pose
 // hold itself up against gravity. It is the single number that separates a
 // floppy newsprint page from a stiff card cover. "curl" (0..1) is a handling
 // trim for grain direction and coatings that the catalogue numbers miss.
-export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl = 0.5, pageWidthMm = 215.9, cover = false } = {}) {
+// "drape" (0..1) is a sheet that hangs like cloth (rice paper): air and its
+// loosely bonded fibres take the spring out of its bend, so the curl keeps
+// up with the hand and settles without bouncing back (critically damped,
+// quick: a curl that lagged would leave the sheet swinging from the spine
+// as a board), and the sheet floats down a little slower. 0 leaves every
+// other stock as it was.
+export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl = 0.5, drape = 0, pageWidthMm = 215.9, cover = false } = {}) {
   const thicknessM = caliper * 1e-6 * (cover ? 1.7 : 1)
   const areal = gsm / 1000 * (cover ? 1.7 : 1)
   const stiffness = modulus * 1e9 * thicknessM ** 3 / 12
@@ -41,13 +47,14 @@ export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl =
   // First bending mode of a cantilevered sheet, used only to tune how fast
   // the bend answers. Heavier stock answers slower at the same stiffness.
   const modal = 3.516 * Math.sqrt(stiffness / (areal * width ** 4)) / Math.sqrt(handling)
+  const limp = clamp(drape)
   return {
-    bendLength, bendLengthMm: lengthM * 1000, softness, stiffness, weight, areal,
+    bendLength, bendLengthMm: lengthM * 1000, softness, stiffness, weight, areal, drape: limp,
     thickness: thicknessM * 1000 / pageWidthMm,
-    omegaFlex: clamp(modal * 1.7, 7, 26),
-    zetaFlex: 0.4 + 0.42 * (1 - softness),
+    omegaFlex: mix(clamp(modal * 1.7, 7, 26), 13, limp),
+    zetaFlex: mix(0.4 + 0.42 * (1 - softness), 1, limp),
     omegaFollow: clamp(34 / Math.sqrt(Math.max(0.45, areal / 0.12)), 20, 40),
-    omegaRelease: clamp((9.5 + 4 * (1 - softness)) * (areal / 0.12) ** 0.08, 8, 15),
+    omegaRelease: clamp((9.5 + 4 * (1 - softness)) * (areal / 0.12) ** 0.08, 8, 15) * (1 - 0.25 * limp),
   }
 }
 
@@ -66,7 +73,7 @@ export function restingBend(theta, mech) {
 export function foldTilt(grip, aspect, mech, theta, drag = null) {
   const q = clamp(theta / PI)
   const corner = clamp(grip[1] / (aspect / 2), -1, 1)
-  const sag = 0.46 * corner * Math.abs(corner) ** 0.25 * (0.3 + 0.7 * mech.softness) * (1 - q) ** 0.7
+  const sag = 0.46 * corner * Math.abs(corner) ** 0.25 * (0.3 + 0.7 * mech.softness) * (1 + 0.7 * (mech.drape || 0)) * (1 - q) ** 0.7
   let pull = 0
   if (drag) {
     const dx = grip[0] - drag[0], dy = grip[1] - drag[1]
@@ -90,7 +97,10 @@ export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect,
   // bending on top of the gutter curve would stretch the print.
   const guard = GUTTER * cphi + Math.abs(sphi) * aspect / 2 + SPINE_GUARD * 0.3
   const gripN = grip[0] * cphi + grip[1] * sphi
-  const want = clamp(0.62 * mech.bendLength + 0.07, 0.14, 1.1)
+  // A sheet that drapes (rice paper) does not rise from the spine as a board
+  // when the hand pulls it over: it rolls over in a loose loop where it is
+  // held, so its bend takes a longer stretch of the sheet.
+  const want = clamp(0.62 * mech.bendLength + 0.07 + 0.3 * (mech.drape || 0), 0.14, 1.1)
   const available = Math.max(0, gripN - guard)
   const arc = Math.min(want, available)
   // A grip close to the spine has no lever to bend the sheet with, so the
@@ -153,12 +163,18 @@ export function leafPoint(pose, s, y, out, normal) {
     a = fold + ax; lift = az
   }
   const x = a * cphi - across * sphi, yy = a * sphi + across * cphi
-  // Base centreline at x (linear interpolation; extrapolated along the last tangent).
-  const f = x / pose.step
+  // Base centreline at x (linear interpolation; extrapolated along the last
+  // tangent). A point beyond the fold hangs from the fold line: it is placed
+  // off the base's tangent there, not wrapped round the base at its own x, so
+  // a curl that rolls back over the gutter is not bent round the gutter's
+  // curve (which would stretch it). Elsewhere the two are the same.
+  const xb = d > 0 ? fold * cphi - across * sphi : x
+  const f = xb / pose.step
   let px, pz, psi
-  if (f <= 0) { psi = pose.bp[0]; px = x * Math.cos(psi); pz = pose.bz[0] + x * Math.sin(psi) }
-  else if (f >= LUT) { psi = pose.bp[LUT]; const r = x - LUT * pose.step; px = pose.bx[LUT] + r * Math.cos(psi); pz = pose.bz[LUT] + r * Math.sin(psi) }
+  if (f <= 0) { psi = pose.bp[0]; px = xb * Math.cos(psi); pz = pose.bz[0] + xb * Math.sin(psi) }
+  else if (f >= LUT) { psi = pose.bp[LUT]; const r = xb - LUT * pose.step; px = pose.bx[LUT] + r * Math.cos(psi); pz = pose.bz[LUT] + r * Math.sin(psi) }
   else { const i = Math.floor(f), t = f - i; px = mix(pose.bx[i], pose.bx[i + 1], t); pz = mix(pose.bz[i], pose.bz[i + 1], t); psi = mix(pose.bp[i], pose.bp[i + 1], t) }
+  if (xb !== x) { px += (x - xb) * Math.cos(psi); pz += (x - xb) * Math.sin(psi) }
   const c = Math.cos(psi), sn = Math.sin(psi)
   out[0] = pose.side * (px - lift * sn); out[1] = yy; out[2] = pz + lift * c
   if (normal) {
@@ -210,7 +226,7 @@ export function bookLayout(publication, settings, stock, options = {}) {
   // between two loose sheets (twice one ply's stiffness) and one bonded
   // sheet twice as thick (eight times): taken as plies² (the modulus over plies).
   const plies = Math.max(1, Math.round(publication.plies || 1))
-  const common = { caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: settings.curl, pageWidthMm }
+  const common = { caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: settings.curl, drape: stock.drape ?? 0, pageWidthMm }
   const inner = paperMechanics(common), cover = paperMechanics({ ...common, cover: true })
   // A leaf may be of another stock than the book (page.paper on its faces:
   // Enlargements' rice paper wrapper, folded round the booklet). It bends and
@@ -220,7 +236,7 @@ export function bookLayout(publication, settings, stock, options = {}) {
   const wrapped = pages.some((page) => page?.paper)
   const own = new Map()
   const ownMechanics = (paper) => {
-    if (!own.has(paper)) own.set(paper, paperMechanics({ caliper: paper.caliper, gsm: paper.gsm, modulus: paper.modulus ?? 4.5, curl: paper.curl ?? 0.5, pageWidthMm }))
+    if (!own.has(paper)) own.set(paper, paperMechanics({ caliper: paper.caliper, gsm: paper.gsm, modulus: paper.modulus ?? 4.5, curl: paper.curl ?? 0.5, drape: paper.drape ?? 0, pageWidthMm }))
     return own.get(paper)
   }
   const isCover = (leaf) => !wrapped && leafCount > 1 && (leaf === 0 || leaf === leafCount - 1)

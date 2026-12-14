@@ -1,6 +1,6 @@
 # Handoff: hanging print scenes (Hohhot's badge and pole banners)
 
-> Last checked: 13 December 2026, about 20:00 PST, by Claude in the "Mockup shadow" side session, after the pole scene was let out over the top rule and the page chrome (below, "The top bleeds out"). Before that, the engine session's entry: the slow turn added at 19:30, then what turns may leave the stage, the badges' entrance and the rules holding while zoomed.
+> Last checked: 13 December 2026, about 22:20 PST, by Claude in the side session that made the zoomed book bleed and the scene recordings, after the empty-press focus fix (below, "A press beside the pole"); `audit-print-hang` passes. Not committed, `docs/` not rebuilt. The entry before: about 20:00 PST, by Claude in the "Mockup shadow" side session, after the pole scene was let out over the top rule and the page chrome (below, "The top bleeds out"). Before that, the engine session's entry: the slow turn added at 19:30, then what turns may leave the stage, the badges' entrance and the rules holding while zoomed.
 > Red's commit `507200c` ("1", 17:48, pushed, with `docs/` rebuilt) holds everything up to and including the slow turn; the overscan (what turns may leave the stage), the badges' entrance and the zoom's rule clip are not committed.
 > Not committed. `docs/` is not rebuilt.
 > Next agent: read **Status** and **How to continue** first, and update this file when you hand off.
@@ -25,6 +25,13 @@ Red asked:
 On the same day Red asked for the book's zoom to bleed out with no invisible frame. A side session did that in `print-mockup.js`. This engine zooms the same way.
 
 ## Status
+
+### A press beside the pole (13 Dec, about 22:00 PST)
+
+Red: 「把旗帜点空白处不再慢转的问题修了」. A press on empty stage space (not on the pole or a banner) left the pole still for good after the pointer left:
+- `onDown` returned before marking the focus a press gives (`data-pointer-focus`) and without `preventDefault()`, so the browser focused `.ph-hit` (tabindex 0) and the focus listener took it as keyboard focus; the scene stayed engaged until something else took the focus.
+- Fix in `src/print-hang.js`: `onDown` marks `data-pointer-focus` first, for every press. `blur` now clears the mark, so a later Tab in is keyboard focus again (it engages and shows its outline).
+- Checked on the dev server: press beside the pole, leave → it turns again; press on the pole, leave → it turns again; Tab in → engaged, outline shown, ← → turn it. `audit-print-hang` passes at 1440 and 390.
 
 ### The top bleeds out (13 Dec, about 19:30–20:00 PST)
 
@@ -91,7 +98,7 @@ A drag turns what it takes hold of:
 - **On a lanyard:** a badge turns all the way round. The strap twists along its length, and its twist brings the badge back.
 - **The pole:** turns with both banners about its axis. A flick keeps it turning until friction stops it; a double click, or `0`, brings it home.
 - **The pole on its own:** left alone it turns slowly, a turn every 48 s (`AUTO_TURN`), easing in over about 1.6 s. While the scene is engaged it slows to a stop under the same friction as a flick, and only a hand turns it. When the scene is free again, the slow turn eases back in from wherever the pole is.
-  - Engaged: the pointer over the stage; a finger on it, and for 2.5 s after the finger lifts; keyboard focus (not the focus a press gives); a zoom; a hold.
+  - Engaged: the pointer over the stage; a finger on it, and for 2.5 s after the finger lifts; keyboard focus (not the focus a press gives, on an object or beside one); a zoom; a hold.
   - It does not turn with reduced motion, and off screen nothing is drawn and nothing turns.
 - **The cloth:** bows against the air while the pole turns and ripples when it stops. It is a membrane, held at the pockets and under tension down the banner.
 

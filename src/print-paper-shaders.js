@@ -340,9 +340,12 @@ in vec2 vUV;
 out vec4 outColor;
 uniform vec2 uSides;
 uniform float uBookHeight, uSoftness, uAspect;
-// A folded book (bookLayout's fold): the pages folded behind the page make a
-// block of their own on the left, as far as their curl reaches (uCurl.y),
-// weight uCurl.x, in place of a left-hand page's.
+// A folded book (bookLayout's fold): the pages folded behind the page, whose
+// curl reaches uCurl.y left of the spine (weight uCurl.x). The curl stands
+// clear of the table, so no contact line runs along it, and its block of
+// shadow stays in under the paper: its soft edge would show as a grey band
+// beside the roll and square off its rounded ends. What shows is the drop
+// below the foot, continuing the page's.
 uniform vec2 uCurl;
 ${shadowMask}
 float box(vec2 p, vec4 r, float blur) {
@@ -356,12 +359,14 @@ void main() {
   vec4 left = vec4(-1.0, 0.0, -h, h), right = vec4(0.0, 1.0, -h, h);
   vec2 away = -uLight.xy / uLight.z * (uBookHeight + 0.02);
   float blur = mix(0.02, 0.07, uSoftness);
-  vec4 curl = vec4(-uCurl.y, 0.0, -h, h);
+  vec4 curl = vec4(-0.6 * uCurl.y, 0.0, -h, h);
   float leftSide = max(uSides.x, uCurl.x);
   float drop = (max(uSides.x * box(p - away, left, blur), uCurl.x * box(p - away, curl, blur)) + uSides.y * box(p - away, right, blur)) * 0.2;
-  vec4 spineIn = vec4(-0.003, 0.003 * (1.0 - uSides.y), -0.003, 0.003);
-  float rim = (max(uSides.x * box(p, left + spineIn, 0.006), uCurl.x * box(p, curl + spineIn, 0.006))
-             + uSides.y * box(p, right + vec4(-0.003 * (1.0 - leftSide), 0.003, -0.003, 0.003), 0.006)) * 0.32;
+  // Beside a curl the page's own contact line does not stop dead at the
+  // spine: the paper lifts into the fold, so it fades in from there.
+  float lifts = mix(1.0, smoothstep(0.0, 0.05, p.x), uCurl.x * (1.0 - uSides.x));
+  float rim = (uSides.x * box(p, left + vec4(-0.003, 0.003 * (1.0 - uSides.y), -0.003, 0.003), 0.006)
+             + uSides.y * lifts * box(p, right + vec4(-0.003 * (1.0 - leftSide), 0.003, -0.003, 0.003), 0.006)) * 0.32;
   float a = max(max(drop, rim), leafShadow(vec3(p, 0.0)) * 0.85);
   outColor = vec4(vec3(0.11, 0.1, 0.085) * a, a);
 }`

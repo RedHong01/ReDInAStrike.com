@@ -92,7 +92,19 @@ window.runPrintVerification=async function(){
   {const c=host.querySelector('canvas').getBoundingClientRect(),l=lead.getBoundingClientRect(),st=host.querySelector('.pm-stage').getBoundingClientRect(),o=engine.test.canvas().overscan;
    check(Math.abs(c.left-l.left)<=1&&Math.abs(c.right-l.right)<=1&&getComputedStyle(lead).overflowX==='clip','Embedded canvas runs the full width of its bleed element, which clips sideways');
    check(Math.abs(st.top-c.top-0.3*st.height)<=1&&Math.abs(c.bottom-st.bottom-0.7*st.height)<=1&&Math.abs(o.top-0.3)<0.01&&Math.abs(o.bottom-0.7)<0.01,'Embedded canvas has room above the book and its shadow below');
-   const tip=engine.test.project([0,0,0]);check(Math.abs(tip[0]-st.width/2)<0.5&&Math.abs(tip[1]-st.height/2)<0.5,'Off-centre canvas keeps the book framed to the stage');}
+   const aim=engine.test.camera().center,tip=engine.test.project([aim,0,0]);check(Math.abs(tip[0]-st.width/2)<0.5&&Math.abs(tip[1]-st.height/2)<0.5,'Off-centre canvas keeps the book framed to the stage');}
+  {// Folded on a narrow, tall stage (a phone; bookLayout's fold): one page faces the viewer, the pages behind it curl round the spine.
+   const was=engine.getState().spread,counter=host.querySelector('.pm-counter'),settle=async()=>{for(let i=0;i<200;i++){if(engine.getDiagnostics()?.pendingTextures===0)return;await delay(20)}};
+   const phasesOf=(go)=>{const seen=new Set();go();for(let i=0;i<600&&engine.getState().turning;i++){engine.test.advance(1/60);seen.add(engine.getState().phase)}return seen};
+   host.style.maxWidth='300px';lead.style.setProperty('--pm-lead-height','420px');await delay(120);
+   const s=engine.getState();
+   check(s.fold&&s.spread===was&&Math.abs(engine.test.camera().center-0.5)<1e-9&&counter.textContent.startsWith('Page '+(was*2+1)+' /'),'A narrow, tall stage folds the book on its spread: one page, framed on it');
+   await settle();let seen=phasesOf(()=>engine.next());
+   check(engine.getState().spread===was+1&&seen.has('turn')&&seen.has('wrap')&&!seen.has('unwrap'),'Folded, a turn lands its leaf beside the page, then wraps it round behind');
+   await settle();seen=phasesOf(()=>engine.previous());
+   check(engine.getState().spread===was&&seen.has('unwrap')&&seen.has('turn')&&!seen.has('wrap'),'Folded, a turn back first brings the leaf round from behind');
+   host.style.maxWidth='';lead.style.removeProperty('--pm-lead-height');await delay(120);
+   const back=engine.test.stage();check(engine.getState().fold===(back.height>=back.width*0.9)&&engine.getState().spread===was,'Back on a wide stage the book lies open again on its spread');}
   engine.destroy();check(lead.style.overflowX===''&&!host.printMockup,'Destroy hands the bleed element back as it was');
   engine=PrintMockup.mountPrintMockup(host,PrintMockup.printPublications.pitchfork,{mode:'embed',start:2,bleed:lead});await ready();
   output.textContent=results.join('\\n')+'\\n'+results.length+' checks passed.';document.documentElement.dataset.test='passed';

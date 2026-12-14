@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Print motion · Export studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e1e0de;color:#001122;display:grid;grid-template-columns: minmax(280px,360px) 1fr;min-height:100vh;font:15px system-ui,sans-serif}
+aside{background:#f8f7f5;padding:28px;border-right:1px solid #c6c6c6}
+h1{font:normal 35px Georgia,serif;margin:0 0 12px}p{line-height:1.5;color:#555}button,a.download{border:1px solid #001122;background:#f8f7f5;color:#001122;padding:9px 13px;cursor:pointer;text-decoration:none;font:inherit}
+button.primary{background:#001122;color:#fff}button[disabled]{opacity:.5;cursor:wait}
+#works{list-style:none; padding:0;margin:18px 0}li{border-top:1px solid #bcbcbc;padding:10px 0}
+li .row{display:flex;justify-content:space-between;gap:8px;align-items:center}li small{display:block;color:#555;margin:5px 0}li a{display:inline-block;margin:3px 4px 0 0}
+#stage{display:flex;justify-content:center;align-items:center;height:100vh;overflow:hidden;position:relative}
+#frame{border:0;position:absolute;width:1080px;height:1920px;transform-origin:center center;background:#f8f7f5;box-shadow:0 3px 20px #0002}
+#status{font-family:monospace;white-space:pre-wrap}
+</style></head><body>
+<aside><h1>Print motion studio</h1><p>Portrait / 1080 × 1920 / 30 fps<br>Complete front-to-back flips. No cropping.</p><button class="primary" id="all">Render all six</button> <button id="one">Render current</button><p id="status" role="status">Loading preview…</p><ul id="works"></ul><p>Each export uses the portfolio’s real WebGL paper engine and stock. Download generated H.264 streams and PNG covers, then package as MP4.</p></aside>
+<main id="stage"><iframe id="frame" title="1080 by 1920 preview"></iframe></main>
+<script type="module" src="/social-studio/export.js"></script></body></html>

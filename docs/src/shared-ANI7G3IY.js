@@ -1,4 +1,4 @@
-import{u as Ve}from"./shared-T5AB7REX.js";import{a as f}from"./shared-AFROVTVC.js";var zt=`#version 300 es
+import{v as Ve}from"./shared-D3IWXGAT.js";import{a as f}from"./shared-AFROVTVC.js";var zt=`#version 300 es
 precision highp float;
 precision highp int;
 `,Fn=`

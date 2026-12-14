@@ -528,6 +528,36 @@ html[data-project-detail-scroll-motion="moving"] body {
   padding: 0 var(--header-pad);
 }
 
+/* While the scroll position draws the masthead (syncHeaderEdgeMode in
+   main.js), its box keeps its full height and sticks at `compact - full`: the
+   browser scrolls the lower edge (the glass and the rule) up with the content
+   on the content's own frame, one pixel per pixel, then holds the compact bar.
+   No flow-gap backfill is needed, the footprint never changes. The interior
+   is pinned to the top of the viewport inside that box and sized by the
+   interior progress, which trails the edge a beat; when the edge outruns it,
+   the edge pushes it up rather than letting it hang below the rule.
+   --logo-size (and what is derived from it) is scoped to the header here, so
+   the trailing lockup never reaches the catalogue's logo-derived width, which
+   keeps following the edge. Overflow stays visible: the header must not
+   become the sticky interior's scroll container. */
+html[data-header-edge="scroll"] body:not([data-home-return-transition]) .site-header {
+  --logo-size: var(--header-interior-logo-size, 150px) !important;
+  --logo-width: calc(var(--logo-size) * 0.7776);
+  --vertical-nav-gap: clamp(3px, calc(var(--logo-size) / 38), 4px);
+  --vertical-nav-title-size: clamp(12px, calc((var(--logo-size) - var(--vertical-nav-gap) - var(--vertical-nav-gap) - var(--vertical-nav-gap) - var(--vertical-nav-gap)) / 5), 30px);
+  --expanded-nav-title-size: var(--vertical-nav-title-size);
+  --expanded-nav-detail-size: calc(clamp(10px, calc(var(--vertical-nav-title-size) * 0.42), 12px) + 1px);
+  top: calc(var(--header-compact-height) - var(--header-full-height));
+  height: var(--header-full-height);
+  margin-block-end: 0;
+}
+
+html[data-header-edge="scroll"] body:not([data-home-return-transition]) .header-inner {
+  position: sticky;
+  top: 0;
+  height: var(--header-interior-height);
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -1091,6 +1121,48 @@ body[data-layout-transition="true"] .about-section {
   --selection-bg: var(--preview-media-bg, var(--media-bg, #ff514d));
   --selection-ink: var(--preview-ink, var(--ink));
   clip-path: inset(0 0 0 0);
+}
+
+/* A project can wear its colour as a material instead of a flat swatch
+   (mediaSurface; OFF SCREEN: the red PET film of its print mockup, baked
+   with its softbox reflection, glint and fall-off). The image is sized from
+   the viewport, not the card, and pinned to the card's top, so it neither
+   zooms nor slides while the drawer's lead narrows over it. The figure is
+   see-through so the film runs unbroken behind the poster. The flat colour
+   stays underneath, as the fallback and as the drawer's theme. Every state
+   rule repaints this surface with the background shorthand, hence the
+   !important on the longhands. */
+.project-card.is-project-preview[data-media-surface] {
+  background-image: var(--media-surface-image) !important;
+  background-size: max(100vw, 150vh) auto !important;
+  background-position: center top !important;
+  background-repeat: no-repeat !important;
+}
+
+.project-card.is-project-preview[data-media-surface] .project-media {
+  background-color: transparent !important;
+}
+
+/* What the film mirrors, screened over it: one screen-sized layer that
+   syncProjectMediaSheens (main.js) holds at the top of the viewport while
+   the card scrolls, clipped by the card. Above the film, under the poster
+   and the copy. */
+.project-media-sheen {
+  display: none;
+}
+
+.project-card.is-project-preview[data-media-surface] > .project-media-sheen {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  background: var(--media-sheen-image) center top / cover no-repeat;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  will-change: transform;
 }
 
 /* The detail page starts with the same lead surface as the home preview. It
@@ -2030,11 +2102,11 @@ body[data-layout-transition="true"] .about-section {
   overflow: hidden;
   overflow: clip;
   background: var(--paper);
-  background: color-mix(
+  background: var(--project-detail-surface, color-mix(
     in srgb,
     var(--paper) 88%,
     var(--project-detail-theme, var(--paper)) 12%
-  );
+  ));
   border-top: 1px solid var(--rule);
   /* The ending rule is painted by ::after below. Keeping it out of the
      border box prevents a collapsed drawer's bottom border from being

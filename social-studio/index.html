@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReDInAStrikE / Print motion studio</title>
+<link rel="stylesheet" href="/src/print-mockup.css">
+<link rel="stylesheet" href="/social-studio/studio.css">
+</head>
+<body>
+<main id="artboard" aria-label="Vertical print publication presentation">
+  <header class="masthead">
+    <img class="logo" src="/assets/logo-vector.svg" alt="刹那繁红 ReDInAStrikE">
+    <div class="series">Graphic design<br><span>Selected print works</span></div>
+    <span class="sequence" id="sequence"></span>
+  </header>
+  <section class="heading">
+    <h1 id="title"></h1>
+    <div class="description"><span id="category"></span><span id="year"></span></div>
+  </section>
+  <section id="scene" aria-label="Interactive publication">
+    <div id="mount"></div>
+  </section>
+  <footer class="colophon">
+    <div class="caption"><span id="material"></span><span id="folio"></span></div>
+    <div class="secondary"><span>Digital print study</span><span>ReDInAStrikE.com</span></div>
+    <div class="progress" id="progress"></div>
+  </footer>
+  <div id="cursor" aria-hidden="true"></div>
+</main>
+<script type="module" src="/social-studio/studio.js"></script>
+</body>
+</html>

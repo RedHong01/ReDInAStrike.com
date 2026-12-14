@@ -520,6 +520,11 @@ export function mountHangMockup(host, config, options = {}) {
   }
 
   function onDown(event) {
+    // Whatever focus a press gives the stage is pointer focus, not keyboard
+    // focus (see onFocus), on an object or beside one: a press on empty
+    // stage used to take keyboard focus, and the pole then stayed still
+    // after the pointer left until something else took the focus.
+    hit.dataset.pointerFocus = ""
     if (!camera || !ready) return
     const el = event.currentTarget
     if (event.pointerType === "touch") {
@@ -660,7 +665,8 @@ export function mountHangMockup(host, config, options = {}) {
   }, { threshold: [0, 0.35, 0.6] }) : null
   if (entrance && !sightline) seen = true
   sightline?.observe(stage)
-  hit.addEventListener("blur", () => { focused = false; syncEngaged() })
+  // The mark describes the current focus only: a later Tab in is keyboard focus.
+  hit.addEventListener("blur", () => { delete hit.dataset.pointerFocus; focused = false; syncEngaged() })
   if (reduced) scene.setAuto?.(false)
   // While the zoomed scene covers the window, Escape anywhere zooms back out
   // first: it must not close the drawer under it.

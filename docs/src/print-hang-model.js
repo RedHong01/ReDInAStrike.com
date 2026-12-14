@@ -515,8 +515,8 @@ function correct(body, local, n, c, compliance, h) {
 }
 
 export class HangWorld {
-  constructor({ gravity = [0, -9810, 0], substeps = 16, wall = 0 } = {}) {
-    Object.assign(this, { gravity, substeps, wall })
+  constructor({ gravity = [0, -9810, 0], substeps = 16, wall = 0, restitution = 0 } = {}) {
+    Object.assign(this, { gravity, substeps, wall, restitution })
     this.bodies = []
     this.ropes = []     // { body, local, anchor, length }
     this.contacts = []  // { body, points: [local] } kept off the wall
@@ -550,6 +550,24 @@ export class HangWorld {
       }
       const dq = quatMultiply([b.w[0], b.w[1], b.w[2], 0], b.q)
       b.q = quatNormalize(add4(b.q, scale4(dq, 0.5 * h)))
+    }
+    // A rope that goes taut catches its body: the solve stops it along the
+    // rope, and `restitution` of how fast it was going (along the rope) is
+    // given back towards the anchor, once per body, so a dropped badge
+    // bounces a little on its cords instead of stopping dead. Only a real
+    // catch counts (faster than 200 mm/s), not a swing pulling a rope taut.
+    const caught = new Map()
+    for (const rope of this.ropes) {
+      if (rope.body.asleep) continue
+      const p = rope.body.toWorld(rope.local)
+      const d = sub(p, rope.anchor), len = length(d)
+      if (len > rope.length) {
+        if (!rope.taut && this.restitution > 0) {
+          const n = scale(d, 1 / len), away = dot(rope.body.v, n)
+          if (away > 200 && away > (caught.get(rope.body)?.away ?? 0)) caught.set(rope.body, { n, away })
+        }
+        rope.taut = true
+      } else if (len < rope.length - 0.5) rope.taut = false
     }
     // Two passes over the constraints: the two ropes of a badge are solved
     // one after the other, and a second pass lets them agree.
@@ -619,6 +637,8 @@ export class HangWorld {
       for (const contact of this.contacts) if (contact.body === b && contact.points.some((l) => b.toWorld(l)[2] < this.wall + 0.05)) {
         b.v = [b.v[0] * 0.92, b.v[1] * 0.92, b.v[2]]
       }
+      const catchOf = caught.get(b)
+      if (catchOf) b.v = sub(b.v, scale(catchOf.n, this.restitution * catchOf.away))
     }
   }
   // A body that has nearly stopped where it started is put back exactly, so

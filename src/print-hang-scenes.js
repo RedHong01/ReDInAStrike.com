@@ -7,7 +7,7 @@
 import {
   MeshBuilder, slabMesh, latheMesh, ringProfile, roundedBoxMesh, cylinderMesh, sphereMesh, appendTransformed,
   tubeMesh, fillTube, ribbonMesh, fillRibbon, gridMesh, spanPoints, bezierPoints,
-  HangWorld, RigidBody, Membrane, quatAxisAngle, quatIdentity, quatRotate, quatConjugate, mat4FromPose, mat4Multiply, wrapAngle,
+  HangWorld, RigidBody, Membrane, quatAxisAngle, quatIdentity, quatRotate, quatConjugate, quatMultiply, mat4FromPose, mat4Multiply, wrapAngle,
   add, sub, scale, dot, cross, length, normalize, lerp3, clamp, mix,
 } from "./print-hang-model.js"
 
@@ -132,8 +132,19 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
   const zB = 110, ruleY = 0, anchorY = 9, top = -112
   const gap = 42
   const cord = hardware === "cord"
-  const world = new HangWorld({ wall: 0, substeps: 16 })
+  const world = new HangWorld({ wall: 0, substeps: 16, restitution: 0.2 })
   const textures = badgeArt(art, renderer)
+  // The entrance (Red, 13 Dec: 「我希望这个section在用户刚画滑到这里的时候，这些名牌可以都甩下来，也就是在刚滑倒这里的时候最开始是不出现的」):
+  // the badges wait above the rule, out of sight, their cords and straps
+  // slack and running up past the rule to anchors HIGH above it; dropped,
+  // they fall out from under the rule, are caught by their hangers with a
+  // small bounce, and swing and twirl to rest. At rest each hanger is handed
+  // back to its anchor at the rule, straight above, so the picture does not
+  // change and a turn by hand swings as before.
+  const HIGH = anchorY + 600, RISE = 420
+  const fling = cord
+    ? [{ delay: 0, dx: -18, vx: 150, yaw: 0.22, spin: -1.1 }, { delay: 0.16, dx: 22, vx: -130, yaw: -0.2, spin: 0.9 }]
+    : [{ delay: 0.06, dx: -12, vx: 170, yaw: 0.55, spin: 2.2 }, { delay: 0.22, dx: 14, vx: -150, yaw: -0.5, spin: -2 }]
   const meshes = {
     card: renderer.mesh(slabMesh({ width: W, height: H, thickness: T, radius: BADGE.radius })),
     hardware: renderer.mesh(cord ? eyeletMesh() : clipMesh()),
@@ -146,7 +157,7 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
     const q = side > 0 ? quatIdentity() : quatAxisAngle([0, 1, 0], Math.PI)
     const body = world.add(new RigidBody({ mass, inertia, position: centre, orientation: q }))
     body.drag = { edge: 0.8, face: 4.5, tilt: 4.5, turn: 2.2, roll: 1.2 }
-    const badge = { side, body, hangers: [], knots: cord ? renderer.mesh(knotMesh(side)) : null }
+    const badge = { side, body, hangers: [], ropes: [], knots: cord ? renderer.mesh(knotMesh(side)) : null, fling: fling[index], state: "rest" }
     if (cord) {
       for (const x of [-EYELET.x, EYELET.x]) {
         const local = [x, EYELET.y + EYELET.inner - CORD.radius, 0]
@@ -155,21 +166,25 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
         // point the cord bears on. It is drawn from just in front of the card.
         const anchor = [rest[0], anchorY, rest[2]]
         const span = length(sub(anchor, rest))
-        world.ropes.push({ body, local, anchor, length: span })
+        const rope = { body, local, anchor, length: span, rule: { anchor, length: span }, high: { anchor: [rest[0], HIGH, rest[2]], length: HIGH - rest[1] } }
+        world.ropes.push(rope)
         const mesh = tubeMesh(47, 12)
         const drawn = [rest[0], anchorY, zB + T / 2 + EYELET.rise + CORD.radius]
-        badge.hangers.push({ x, local, anchor: drawn, length: span, mesh, handle: renderer.mesh(mesh, true) })
+        badge.ropes.push(rope)
+        badge.hangers.push({ x, local, anchor: drawn, length: span, mesh, handle: renderer.mesh(mesh, true), rule: { anchor: drawn, length: span }, high: { anchor: [drawn[0], HIGH, drawn[2]], length: HIGH - rest[1] } })
       }
     } else {
       const local = [0, CLIP.top, 0]
       const rest = body.toWorld(local)
       const anchor = [rest[0], anchorY, zB]
       const span = length(sub(anchor, rest))
-      world.ropes.push({ body, local, anchor, length: span })
+      const rope = { body, local, anchor, length: span, rule: { anchor, length: span }, high: { anchor: [rest[0], HIGH, zB], length: HIGH - rest[1] } }
+      world.ropes.push(rope)
+      badge.ropes.push(rope)
       // A lanyard twists easily: turned, the badge comes back slowly.
       world.twists.push({ body, stiffness: 4.7e5, damping: 4e4 })
       const mesh = ribbonMesh(35)
-      badge.hangers.push({ local, anchor, length: span, mesh, handle: renderer.mesh(mesh, true) })
+      badge.hangers.push({ local, anchor, length: span, mesh, handle: renderer.mesh(mesh, true), rule: { anchor, length: span }, high: { anchor: [rest[0], HIGH, zB], length: HIGH - rest[1] } })
     }
     const corners = []
     for (const x of [-W / 2, W / 2]) for (const y of [-H / 2, H / 2]) for (const z of [-T / 2, T / 2]) corners.push([x, y, z])
@@ -269,26 +284,26 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
       const ring = cord ? [EYELET.flange + 0.15, 0.22, ox, oy] : null
       const jaw = cord ? null : [-CLIP.width / 2 + ox, CLIP.width / 2 + ox, BADGE.height / 2 - CLIP.jaw + oy, BADGE.height / 2 + oy]
       const print = (art, flipU, part) => ({
-        handle: meshes.card, part, model, normal, cast: part === "front",
+        handle: meshes.card, part, model, normal, cast: part === "front", clip: "rule",
         material: { ...MATERIALS.cardPrint, art, flipU, size: [W, H], holes, holeRadius: cord ? EYELET.barrel : 0, ringShade: ring, contact: jaw, contactShade: jaw ? 0.3 : 0 },
       })
       // The front art on the front face, the back art on the back face; seen
       // from behind, the back face's u runs the other way.
       list.push(print(textures.front, false, "front"))
       list.push(print(textures.back, true, "back"))
-      list.push({ handle: meshes.card, part: "edge", model, normal, material: { ...MATERIALS.cardEdge, holes, holeRadius: cord ? EYELET.barrel : 0 } })
-      list.push({ handle: meshes.hardware, model, normal, cast: true, material: cord ? { ...MATERIALS.eyelet, holes, holeRadius: EYELET.inner } : MATERIALS.clip })
-      if (badge.knots) list.push({ handle: badge.knots, model, normal, material: MATERIALS.cord })
+      list.push({ handle: meshes.card, part: "edge", model, normal, clip: "rule", material: { ...MATERIALS.cardEdge, holes, holeRadius: cord ? EYELET.barrel : 0 } })
+      list.push({ handle: meshes.hardware, model, normal, cast: true, clip: "rule", material: cord ? { ...MATERIALS.eyelet, holes, holeRadius: EYELET.inner } : MATERIALS.clip })
+      if (badge.knots) list.push({ handle: badge.knots, model, normal, clip: "rule", material: MATERIALS.cord })
       for (const hanger of badge.hangers) {
         if (cord) {
           fillTube(hanger.mesh, cordPoints(badge, hanger), CORD.radius, [0, 0, 1])
           renderer.update(hanger.handle, hanger.mesh)
-          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, cast: true, material: MATERIALS.cord })
+          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, cast: true, clip: "rule", material: MATERIALS.cord })
         } else {
           strapPoints(badge, hanger)
           fillRibbon(hanger.mesh, points, sides, STRAP.width, STRAP.thickness)
           renderer.update(hanger.handle, hanger.mesh)
-          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, cast: true, material: MATERIALS.strap })
+          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, cast: true, clip: "rule", material: MATERIALS.strap })
         }
       }
     }
@@ -316,6 +331,52 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
 
   let held = null
   const turnLimit = cord ? 1.2 : Infinity
+  // Hangers on their anchors at the rule or HIGH above it.
+  const hangFrom = (badge, which) => {
+    for (const rope of badge.ropes) Object.assign(rope, rope[which], { taut: which === "rule" })
+    for (const hanger of badge.hangers) Object.assign(hanger, hanger[which])
+  }
+  let clock = 0
+  const entrance = {
+    // Up above the rule, out of sight, still.
+    hold() {
+      for (const badge of badges) {
+        const b = badge.body, f = badge.fling
+        b.snapToRest()
+        hangFrom(badge, "high")
+        b.x = add(b.rest.x, [f.dx, RISE, 0])
+        b.q = quatMultiply(quatAxisAngle([0, 1, 0], f.yaw), b.rest.q)
+        b.twist = f.yaw
+        b.asleep = true
+        badge.state = "held"
+      }
+    },
+    // Let go: each falls after its own short delay, flung a little sideways
+    // and turning.
+    drop() {
+      clock = 0
+      for (const badge of badges) if (badge.state === "held") badge.state = "waiting"
+    },
+    get state() {
+      if (badges.some((b) => b.state === "held")) return "held"
+      if (badges.some((b) => b.state === "waiting" || b.state === "falling")) return "falling"
+      return "rest"
+    },
+  }
+  const stepEntrance = (dt) => {
+    clock += dt
+    for (const badge of badges) {
+      const b = badge.body, f = badge.fling
+      if (badge.state === "waiting" && clock >= f.delay) {
+        b.asleep = false
+        b.v = [f.vx, -650, 0]
+        b.w = [0, f.spin, 0]
+        badge.state = "falling"
+      }
+      // Come to rest (put back exactly by the world): back on the rule.
+      if (badge.state === "falling" && b.asleep) { hangFrom(badge, "rule"); badge.state = "rest" }
+    }
+  }
   return {
     kind: "badges",
     hardware,
@@ -328,8 +389,15 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
     textures: [textures.front, textures.back],
     world,
     badges,
-    get awake() { return world.awake },
-    step(dt) { return world.step(dt) },
+    get awake() { return world.awake || badges.some((b) => b.state === "waiting") },
+    step(dt) {
+      const pending = badges.some((b) => b.state === "waiting" || b.state === "falling")
+      if (pending) stepEntrance(0)
+      const moving = world.step(dt)
+      if (pending) stepEntrance(dt)
+      return moving || pending
+    },
+    entrance,
     draws,
     pick,
     // A drag turns the badge it took hold of about the cord or strap it
@@ -352,9 +420,9 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
     nudge(direction) {
       for (const badge of badges) { world.wake(badge.body); badge.body.w = add(badge.body.w, [0, direction * (cord ? 2.2 : 5), 0]) }
     },
-    rest() { world.turn = null; world.grab = null; held = null; for (const badge of badges) badge.body.snapToRest() },
+    rest() { world.turn = null; world.grab = null; held = null; for (const badge of badges) { badge.body.snapToRest(); hangFrom(badge, "rule"); badge.state = "rest" } },
     state() {
-      return badges.map((badge) => ({ side: badge.side, x: [...badge.body.x], q: [...badge.body.q], twist: badge.body.twist || 0, asleep: badge.body.asleep }))
+      return badges.map((badge) => ({ side: badge.side, x: [...badge.body.x], q: [...badge.body.q], twist: badge.body.twist || 0, asleep: badge.body.asleep, entrance: badge.state }))
     },
     // Where the scene's objects are on the stage (for input over a zoomed
     // view that has run out past the stage): each card's outline.
@@ -369,7 +437,9 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
 // street pole: clamp collars with two hex bolts each, socket stubs, arms
 // ending in ball finials, the fabric's pole pockets wrapped round the arms.
 export const BANNER = { width: 914.4, height: 1828.8, inner: 168, sleeve: 17.5, arm: 12.5, pocket: 24 }
-const POLE = { radius: 57, collar: [66, 78], socket: [21, 60, 112], finial: 20 }
+// top: where the pole ends, mm above the upper arm: the pole into a collar
+// (from, to) and a ball finial on it (radius, sunk into the collar).
+const POLE = { radius: 57, collar: [66, 78], socket: [21, 60, 112], finial: 20, top: { neck: 66, collar: [52, 74], ball: 62, sink: 8 } }
 
 function sleeveMesh(x0, x1, yArm, upward, columns = 24) {
   // The fabric leaves the banner at its seam (z 0), eases out to the front
@@ -397,7 +467,13 @@ function sleeveMesh(x0, x1, yArm, upward, columns = 24) {
 function poleMesh() {
   const m = new MeshBuilder(), P = POLE, B = BANNER
   const yArm = B.height / 2 + B.pocket
-  cylinderMesh({ radius: P.radius, from: -9000, to: 9000, axis: "y", caps: [false, false], segments: 64, builder: m, name: "pole" })
+  // Down under the bottom rule it runs on; at the top it ends in a collar and
+  // a ball finial like its arms', 50 mm above the top rule where the
+  // composition fills the stage's height (Red, 13 Dec: the top bleeds out
+  // too, and the pole ends in a ball there).
+  cylinderMesh({ radius: P.radius, from: -9000, to: yArm + P.top.neck, axis: "y", caps: [false, false], segments: 64, builder: m, name: "pole" })
+  cylinderMesh({ radius: P.collar[0], from: yArm + P.top.collar[0], to: yArm + P.top.collar[1], axis: "y", fillet: 3, segments: 64, builder: m, name: "hardware" })
+  sphereMesh({ radius: P.top.ball, centre: [0, yArm + P.top.collar[1] + P.top.ball - P.top.sink, 0], segments: 48, builder: m, name: "hardware" })
   for (const y of [-yArm, yArm]) {
     cylinderMesh({ radius: P.collar[0], from: y - P.collar[1] / 2, to: y + P.collar[1] / 2, axis: "y", fillet: 3, segments: 64, builder: m, name: "hardware" })
     for (const side of [-1, 1]) {
@@ -514,7 +590,10 @@ export function bannerScene({ art, renderer }) {
       return moving
     },
     draws() {
-      const list = [{ handle: pole, part: "pole", model, normal, material: MATERIALS.powder }]
+      // The pole runs up from under the bottom rule to its finial, a little
+      // past the top rule (the finial is hardware); what it carries turns
+      // out past the rules.
+      const list = [{ handle: pole, part: "pole", model, normal, clip: "stage", material: MATERIALS.powder }]
       list.push({ handle: pole, part: "hardware", model, normal, material: MATERIALS.powder })
       for (const m of bolts()) list.push({ handle: bolt, model: m, normal, material: { ...MATERIALS.bolt, hex: 2.3 } })
       for (const banner of banners) {

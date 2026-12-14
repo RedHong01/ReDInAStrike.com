@@ -80,6 +80,14 @@ uniform sampler2D uMarks;
 uniform float uFlecks, uPits, uSpread;
 // 1 on red PET film printed with one metallic silver (stock.film; see filmShade).
 uniform float uFilm;
+// A see-through sheet (stock.seeThrough: rice paper) over the page it lies on;
+// uRest is the height of that page (10, above everything: lying on it), and
+// uUnder (left, right of the spine) 1 where a page lies under the sheet, 0
+// where it lies on the bare table.
+uniform float uSeeThrough, uRest;
+uniform vec2 uUnder;
+// A thin sheet's waves (stock.cockle: newsprint off a laser's fuser).
+uniform float uCockle;
 ${shadowMask}
 ${color}
 // Distance to an edge in pixels, from how fast the coordinate changes on screen.
@@ -231,7 +239,12 @@ void main() {
   vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
   vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
   float frameScale = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-20));
-  vec3 detail = normalize(vec3(fn.xy / fl * g * 0.9, 1.0));
+  // Cockle: a thin sheet off a laser's fuser, or wetted by ink, waves gently,
+  // three to five centimetres from crest to crest. Attached to the page.
+  vec2 q = vec2(vUV.x, vUV.y * uAspect) * 20.0;
+  vec2 wave = vec2(sin(q.x * 1.3 + 1.6 * sin(q.y * 0.7)) + 0.5 * sin(q.x * 2.3 - q.y * 1.1),
+                   sin(q.y * 1.1 + 1.4 * sin(q.x * 0.8)) + 0.5 * sin(q.y * 2.1 + q.x * 0.9));
+  vec3 detail = normalize(vec3(fn.xy / fl * g * 0.9 + uCockle * 0.06 * wave, 1.0));
   vec3 np = normalize(mat3(t * frameScale, b * frameScale, n) * detail);
   if (dot(np, n) < 0.2) np = n;
 
@@ -265,6 +278,27 @@ void main() {
   float spec = min(d * vis * fresnel * nl * uKey * uSpecular * (1.0 - shadow), 0.4);
 
   vec3 c = shoulder((diffuse + spec) * uExposure);
+  if (uSeeThrough > 0.0005) {
+    // A see-through sheet (rice paper) shows the page it lies on, drawn just
+    // before it: the light crosses the sheet twice, so that page comes back at
+    // uSeeThrough of its brightness, less where either face of the sheet is
+    // printed (ink stops the light) and where its fibre lies dense, more in its
+    // thin places. Lifted off that page the light spreads out before it comes
+    // back, so within a few millimetres the page fades into an even glow. On
+    // their own the thin places are darker and the strands whiter; over a
+    // light page the two nearly cancel, so the sheet's own share is pushed
+    // past that, most for the strands, to keep them and its clouds in sight.
+    float pass = clamp(uSeeThrough * cloud * (1.0 - ink) * (1.0 - reverseInk), 0.0, 0.95);
+    float touch = exp(-max(vWorld.z - uRest, 0.0) / 0.008) * (vWorld.x < 0.0 ? uUnder.x : uUnder.y);
+    // What comes back through the sheet without a page to show: lifted off
+    // it, that page's light spread into a glow; on the bare table (whatever
+    // lies behind the canvas is not the table), a light table's.
+    vec3 own = toSRGB(c * (1.0 + 1.3 * max(1.0 - cloud, 0.0) - 0.6 * max(cloud - 1.0, 0.0))) + pass * (1.0 - touch) * 0.85 * uExposure;
+    float keep = pass * touch;
+    // Premultiplied: alpha is what the sheet hides of the page under it.
+    outColor = vec4(min(own, vec3(1.0 - keep)) * coverage, (1.0 - keep) * coverage);
+    return;
+  }
   // Premultiplied, drawn with ONE, ONE_MINUS_SRC_ALPHA over the table.
   outColor = vec4(toSRGB(c) * coverage, coverage);
 }`

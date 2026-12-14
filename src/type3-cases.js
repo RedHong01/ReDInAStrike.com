@@ -71,12 +71,13 @@ export const type3CaseStudies = {
     ),
     heroImage: null,
     heroAlt: "Enlargements brochure",
-    printMockup: { publication: "enlargements", start: 1 },
+    // Opens on the first inside spread (Pages 2–3), past the rice paper wrapper.
+    printMockup: { publication: "enlargements", start: 2 },
     points: [
       { label: "Idea", ...pair("One device carries the book: each section’s text is a single block whose shape stages the story — sunk to the floor, lifted to the head, carved by a picture, stepped.", "整本书只用一个手法：每一章的正文是一整块，它的形状在讲故事，沉到地面、悬在顶部、被图片切开、或一级级下降。") },
       { label: "Unfinished", ...pair("Every section ends unfinished: its last words step down the grey scale to 25 % and stop, the way Cornwell left his last mural for an assistant to complete.", "每一章都停在未完成处：最后几个词沿灰度一级级变浅，到 25% 就消失，就像 Cornwell 把最后一幅壁画留给助手完成。") },
       { label: "Iteration", ...pair("Three versions, The Scene, The Figure and The Scaffold, each on one device. The first builds used every tool on every spread and looked busy, so I subtracted until only The Figure’s block, its pictures and the fade were left.", "做了三个版本：The Scene、The Figure、The Scaffold，各自只靠一个手法。最初的版本每个跨页都用上了所有工具，显得拥挤，于是我不断做减法，直到只剩 The Figure 的文字块、图片和渐隐。") },
-      { label: "Cover", ...pair("Two sheets, tracing paper over solid paper. The vellum carries phrases lifted out of the body copy at their own lines; the sheet beneath keeps the text with the gaps they left.", "封面是两张纸：硫酸纸叠在实底纸上。硫酸纸上只印从正文里抽出来的句子，位置就在原来那一行；下面那张纸保留正文，以及句子被抽走后留下的空白。") },
+      { label: "Cover", ...pair("Two sheets, rice paper over newsprint. The rice paper carries the title and the phrases lifted out of the body copy at their own lines; the newsprint beneath keeps the text with the gaps they left.", "封面是两张纸：宣纸叠在新闻纸上。宣纸上只印书名和从正文里抽出来的句子，位置就在原来那一行；下面的新闻纸保留正文，以及句子被抽走后留下的空白。") },
     ],
     sections: [
       {
@@ -101,8 +102,8 @@ export const type3CaseStudies = {
         ),
         plates: pagePlates("enlargements", enlargementsLabels, SIXTEEN.spans, SIXTEEN.offsets, SIXTEEN.rotates, "Enlargements"),
         note: pair(
-          "The covers here show the two sheets as one, the vellum’s phrases over the text they were lifted from. Printed as Tabloid spreads of US Letter pages.",
-          "这里的封面把两张纸合成一张显示：硫酸纸上的句子压在它们被抽走的那段正文上。按 Tabloid 跨页印刷，单页为 US Letter。",
+          "The covers here show the two sheets as one, the rice paper’s phrases over the text they were lifted from. Printed as Tabloid spreads of US Letter pages.",
+          "这里的封面把两张纸合成一张显示：宣纸上的句子压在它们被抽走的那段正文上。按 Tabloid 跨页印刷，单页为 US Letter。",
         ),
       },
     ],
@@ -157,8 +158,30 @@ export const type3CaseStudies = {
           "按最终尺寸印在 Tabloid 纸上，每张 11 × 11 英寸的纸是一对页面；折线是书口，两条裁边在书脊处相合。",
         ),
       },
+      {
+        kind: "scene",
+        title: "The Silver Version",
+        intro: pair(
+          "The sheet was also made for one metallic silver on red transparent PET: the bare film is the red, and the silver carries every light tone. Here it stands as a backlit 1200 × 1800 mm panel in a bus shelter at night, where the film lets the light through and the silver catches the street.",
+          "这张海报还做了一个银色版本，用于在红色透明 PET 片上只印一种金属银：没有印墨的片材就是红色，所有浅色调都由银色承担。这里把它放进夜里候车亭中 1200 × 1800 毫米的背光灯箱：片材透出灯光，银墨映出街道。",
+        ),
+        // A live scene (src/print-scene.js), baked in Blender on 13 Dec 2026; the still holds its place until
+        // the first frame is drawn, and stays where WebGL2 is missing.
+        scenes: [
+          {
+            id: "offscreen-shelter",
+            still: "assets/case-study/type3/offscreen-silver-shelter.jpg",
+            alt: "The silver OFF SCREEN poster, silver ink on red film, in a backlit bus-shelter panel at night",
+            help: pair("Drag to look around the panel; pinch, or hold ⌘ / Ctrl and scroll, to come closer. Double-click to step back.", "拖拽可以绕着灯箱看；双指捏合，或按住 ⌘ / Ctrl 滚动，可以走近；双击回到原位。"),
+          },
+        ],
+        note: pair(
+          "A scene rendered from a 3D model at the panel’s real size, not a photograph. The artwork is the silver sheet of 2 November.",
+          "这是按灯箱真实尺寸建模渲染的场景，不是实拍。画面用的是 11 月 2 日的银色版本。",
+        ),
+      },
     ],
-    access: "Rendered from the final two-ink print PDFs.",
+    access: "Rendered from the final two-ink print PDFs; the silver mock-up is a Blender render of the silver print file.",
   },
   "/hohhot": {
     year: "2026 Fall",

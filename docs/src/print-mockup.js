@@ -2,7 +2,7 @@ import { printPublications, paperStocks } from "./print-mockup-data.js"
 import { PaperRenderer, pageTextureFit } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  turnCenter, springStep, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep,
+  turnCenter, springStep, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep, wrapperFaces,
 } from "./print-paper-model.js"
 export { printPublications }
 
@@ -47,8 +47,16 @@ export function mountPrintMockup(host, publication, options = {}) {
   const versions = Array.isArray(publication.versions) && publication.versions.length > 1 ? publication.versions : null
   const versionOf = (id) => versions?.find((entry) => entry.id === id) || null
   const versionPages = (id) => (versionOf(id)?.pages?.length === publication.pages.length ? versionOf(id).pages : publication.pages)
-  let variant = versions ? versions[0].id : null, pendingVariant = null
-  let pages = versionPages(variant)
+  // publication.wrapper: a loose sheet of another stock folded round the
+  // booklet and printed outside only (Enlargements' rice paper cover). It is a
+  // leaf of its own at each end, its faces carrying that stock (page.paper),
+  // its insides blank. Folios still count the booklet's own pages.
+  const wrapper = publication.wrapper && Object.hasOwn(paperStocks, publication.wrapper.stock) ? publication.wrapper : null
+  const wrapped = (list) => wrapperFaces(list, wrapper, wrapper && paperStocks[wrapper.stock])
+  const lead = wrapper ? 2 : 0
+  // publication.defaultVersion: the version it opens on (else the first).
+  let variant = versions ? (versionOf(publication.defaultVersion) || versions[0]).id : null, pendingVariant = null
+  let pages = wrapped(versionPages(variant))
   const aspect = clamp(Number(publication.aspect) || 1.294, 0.4, 3)
   const book = { ...publication, aspect, pages }
   // A French-folded publication (plies 2): see bookLayout.
@@ -57,7 +65,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   const versionStock = (id) => (Object.hasOwn(paperStocks, versionOf(id)?.stock) ? versionOf(id).stock : stockId)
   const stockSettings = (id) => Object.fromEntries(stockKeys.map((key) => [key, paperStocks[id][key]]))
   const defaults = { stock: stockId, ...stockSettings(stockId), light: -0.52, lightElevation: 55, softness: 0.6, exposure: 1, tilt: 0, background: "stone", quality: "auto" }
-  let settings = { ...defaults }
+  // It opens on its version's stock.
+  let settings = { ...defaults, stock: versionStock(variant), ...stockSettings(versionStock(variant)) }
   let layout = bookLayout(book, settings, paperStocks[settings.stock])
   let view = "book", spread = 0, sheet = 0, turn = null, pointer = null
   let zoom = { s: 1, x: 0, y: 0 }, zoomGoal = null, pinch = null, gesture = null, zoomSettle = 0, lastClip = ""
@@ -67,7 +76,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)")
   const resolveUrl = (src) => (/^(data:|blob:)/.test(src) ? src : new URL(src, document.body.dataset.base || new URL("../", location.href).href).href)
   const range = (name, label, min, max, step = 1) => `<label class="pm-setting"><span>${label}<output data-value="${name}"></output></span><input type="range" data-setting="${name}" min="${min}" max="${max}" step="${step}" aria-label="${label}" /></label>`
-  const versionMarkup = versions ? `<span class="pm-versions" role="group" aria-label="Printed on">${versions.map((entry, i) => `<button type="button" data-version="${escape(entry.id)}" aria-pressed="${i === 0}">${escape(entry.label)}</button>`).join("")}</span>` : ""
+  const versionMarkup = versions ? `<span class="pm-versions" role="group" aria-label="Printed on">${versions.map((entry) => `<button type="button" data-version="${escape(entry.id)}" aria-pressed="${entry.id === variant}">${escape(entry.label)}</button>`).join("")}</span>` : ""
   const stageMarkup = `<div class="pm-stage"><canvas class="pm-canvas" aria-hidden="true"></canvas><div class="pm-hit" tabindex="0" role="img" aria-describedby="${uid}-help"></div><div class="pm-fallback" hidden></div><div class="pm-error" role="status" hidden></div></div>`
   host.innerHTML = embed ? `<div class="print-mockup print-mockup--embed" id="${uid}">
     ${stageMarkup}
@@ -123,13 +132,39 @@ export function mountPrintMockup(host, publication, options = {}) {
   const withReverse = (stack) => {
     if (!stack) return stack
     const reverseIndex = stack.pageIndex + (stack.side > 0 ? 1 : -1)
-    return { ...stack, reverse: pages[reverseIndex] || null, cover: layout.isCover(Math.floor(stack.pageIndex / 2)) }
+    // A see-through top sheet (rice paper) shows the next page of its stack.
+    const see = (pages[stack.pageIndex]?.paper || stock()).seeThrough && stack.leaves > 1
+    const under = see ? pages[stack.pageIndex + (stack.side > 0 ? 2 : -2)] || null : null
+    return { ...stack, reverse: pages[reverseIndex] || null, under, cover: layout.isCover(Math.floor(stack.pageIndex / 2)) }
   }
   const sceneFor = (index, direction = 0) => {
     const scene = layout.scene(index, direction ? { direction } : null)
-    return { ...scene, stacks: scene.stacks.map(withReverse) }
+    return { ...scene, center: centerOf(index), ...(direction ? { centerTo: centerOf(index + direction) } : {}), stacks: scene.stacks.map(withReverse) }
   }
-  const pagesOf = (scene) => [...scene.stacks.flatMap((s) => [s.page, s.reverse]), ...(scene.leaf ? [scene.leaf.up, scene.leaf.down] : [])].filter(Boolean)
+  // A wrapper's open flap lies beside its cover, which stays where it was
+  // (layout.centerFor). Where the stage is too narrow for the flap beside the
+  // still cover, the book moves over just enough to keep the flap on it.
+  const fittedCenters = new Map()
+  function centerOf(index) {
+    const c = layout.centerFor(index)
+    const side = wrapper && view === "book" ? (index === 1 ? -1 : index === layout.maxSpread - 1 ? 1 : 0) : 0
+    if (!side || !stage.width || !stage.height) return c
+    const key = [index, c, stage.width, stage.height, settings.tilt].join("/")
+    if (!fittedCenters.has(key)) {
+      const inside = (center) => {
+        const camera = bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt })
+        return [-1, 1].every((v) => { const x = projectToStage(camera, [side * 1.02, v * aspect / 2, 0], stage.width, stage.height)[0]; return side < 0 ? x >= 0 : x <= stage.width })
+      }
+      let fit = c
+      if (!inside(c)) { let lo = 0, hi = c; for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (inside(mid)) lo = mid; else hi = mid } fit = lo }
+      fittedCenters.set(key, fit)
+    }
+    return fittedCenters.get(key)
+  }
+  const pagesOf = (scene) => [...scene.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(scene.leaf ? [scene.leaf.up, scene.leaf.down] : [])].filter(Boolean)
+  // The booklet's own page number of a face (null on the wrapper) and count.
+  const folio = (index) => (pages[index] && !pages[index].wrapper ? index - lead + 1 : null)
+  const pageCount = () => pages.length - lead * 2
   const canTurn = (direction) => view === "book" && spread + direction >= 0 && spread + direction <= layout.maxSpread
   const turnReady = (direction) => !renderer || renderer.areReady(pagesOf(sceneFor(spread, direction)))
 
@@ -137,26 +172,30 @@ export function mountPrintMockup(host, publication, options = {}) {
     const [index, max] = bounds()
     root.querySelectorAll("[data-step]").forEach((button) => { button.disabled = Number(button.dataset.step) < 0 ? index === 0 : index === max })
     let label
-    if (view === "sheet") label = `Page ${sheet + 1} / ${pages.length}`
-    else if (spread === 0) label = `Cover / ${pages.length}`
+    const count = pageCount()
+    if (view === "sheet") label = pages[sheet].wrapper ? `Wrapper / ${count}` : `Page ${folio(sheet)} / ${count}`
+    else if (spread === 0) label = `Cover / ${count}`
     else {
-      const left = spread * 2, right = Math.min(left + 1, pages.length)
-      label = `${left === right ? `Page ${left}` : `Pages ${left}–${right}`} / ${pages.length}`
+      const shown = [spread * 2 - 1, spread * 2].map(folio).filter(Boolean)
+      label = `${!shown.length ? "Back cover" : shown.length === 1 ? `Page ${shown[0]}` : `Pages ${shown[0]}–${shown[1]}`} / ${count}`
     }
     counter.textContent = label
     hitEl.setAttribute("aria-label", `${publication.title}. ${label}. ${pages[currentPage()].alt || "Print preview"}`)
     root.dataset.page = String(currentPage() + 1)
     root.dataset.view = view
-    if (original) original.href = resolveUrl(pages[currentPage()].src)
+    // A blank face (the inside of a wrapper) links the printed page before it.
+    if (original) original.href = resolveUrl((pages[currentPage()].src ? pages[currentPage()] : pages[currentPage() - 1] || pages[0]).src)
     if (!renderer || root.dataset.ready !== "true") showFallback()
   }
   function showFallback() {
     fallback.hidden = false
     fallback.replaceChildren()
-    const shown = view === "sheet" ? [pages[sheet]] : [pages[spread * 2 - 1], pages[spread * 2]].filter(Boolean)
+    // page.fallback: what a flat picture of the face shows (a wrapper's face:
+    // the two sheets as they lie together); a blank face shows nothing.
+    const shown = (view === "sheet" ? [pages[sheet]] : [pages[spread * 2 - 1], pages[spread * 2]]).filter((page) => page?.fallback || page?.src)
     shown.forEach((page) => {
       const image = new Image()
-      image.src = resolveUrl(page.src)
+      image.src = resolveUrl(page.fallback || page.src)
       image.alt = page.alt || publication.title
       image.dataset.lightboxDisabled = "true"
       if (page.crop) {
@@ -538,7 +577,7 @@ export function mountPrintMockup(host, publication, options = {}) {
 
   /* ---------------- camera & lighting ---------------- */
   function cameraFor(theta = turn?.theta ?? 0) {
-    const center = view === "sheet" ? 0.5 : turn ? turnCenter(turn.scene, theta) : layout.centerFor(spread)
+    const center = view === "sheet" ? 0.5 : turn ? turnCenter(turn.scene, theta) : centerOf(spread)
     return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscan, single: view === "sheet", zoom })
   }
   function lighting() {
@@ -551,9 +590,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   // A loupe over the book: pinch on a trackpad or a touch screen, or hold
   // Ctrl/⌘ and scroll, about the point under the pointer; + − 0 on the keys.
   // zoom.s magnifies the stage view, (zoom.x, zoom.y) shifts it, in stage
-  // device coordinates (bookCamera). While zoomed, a drag, a scroll or the
-  // arrow keys move the view instead of turning pages; a double click, 0 or
-  // Escape zooms back out. The view never leaves the book.
+  // device coordinates (bookCamera). Zoomed, the pages turn as at 1× (hold
+  // and drag, click, ← →) and keep the magnification; a scroll, ↑ ↓, a drag
+  // beside the book or (on touch) a finger drawn up or down moves the view.
+  // 0, − or Escape zooms back out. The view never leaves the book.
   const identityZoom = { s: 1, x: 0, y: 0 }
   const zoomed = () => zoom.s > 1.001 || (zoomGoal?.s ?? 1) > 1.001
   function clampZoom(z) {
@@ -686,7 +726,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   function release(t, cancel = false) {
     const grip = leafPoint(poseOf(t), t.grip[0], t.grip[1], [0, 0, 0])
     const travel = clamp((t.grip[0] - t.leaf.side * grip[0]) / (2 * t.grip[0]))
-    const v = t.thetaVel
+    // A flick is judged as the hand made it, on the screen: zoomed, the same
+    // flick moves the page less, so its speed counts that many times more.
+    const v = t.thetaVel * Math.max(1, zoom.s)
     const commit = !cancel && (travel > 0.5 ? v > -3 : v > 2.6 && travel > 0.03)
     t.mode = "free"
     t.target = commit ? PI : 0
@@ -726,7 +768,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // page; then it changes in one frame, as Book and Sheet do.
   function variantWanted() {
     if (!pendingVariant) return []
-    const next = versionPages(pendingVariant), base = view === "sheet" ? sheet : spread * 2
+    const next = wrapped(versionPages(pendingVariant)), base = view === "sheet" ? sheet : spread * 2
     return [base - 2, base - 1, base, base + 1].map((index) => next[index]).filter(Boolean)
   }
   function setVariant(id, immediate = false) {
@@ -739,7 +781,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   function applyVariant() {
     variant = pendingVariant
     pendingVariant = null
-    pages = book.pages = versionPages(variant)
+    pages = book.pages = wrapped(versionPages(variant))
     // A turn in progress belongs to the pages it started with.
     turn = null
     pointer = null
@@ -784,11 +826,11 @@ export function mountPrintMockup(host, publication, options = {}) {
   /* ---------------- navigation ---------------- */
   function step(direction, grip = null) {
     if (turn && turn.mode !== "hover") return
-    // A turn asked for while zoomed (the caption's arrows) zooms back out.
-    if (zoomed()) setZoom(identityZoom, false)
+    // A turn keeps the loupe: the next spread lands under the same magnification.
     const [index, max] = bounds()
     if (index + direction < 0 || index + direction > max) return
-    if (view === "sheet") { sheet += direction; announce(); invalidate(); return }
+    // The sheet view passes over blank faces (a wrapper's insides).
+    if (view === "sheet") { sheet += direction; while (pages[sheet]?.blank) sheet += direction; announce(); invalidate(); return }
     if (reduced.matches || !renderer || !turnReady(direction)) { turn = null; spread += direction; announce(); invalidate(); return }
     const hovering = turn?.mode === "hover" && turn.direction === direction ? turn : null
     const t = hovering || beginTurn(direction, grip || [0.97, -aspect * 0.32], "auto")
@@ -802,7 +844,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     turn = null
     pointer = null
     zoom = { ...identityZoom }; zoomGoal = null; syncZoom()
-    if (next === "sheet") sheet = Math.min(spread * 2, pages.length - 1)
+    if (next === "sheet") { sheet = Math.min(spread * 2, pages.length - 1); if (pages[sheet]?.blank) sheet-- }
     else spread = Math.floor((sheet + 1) / 2)
     view = next
     root.querySelectorAll("[data-view]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.view === view)))
@@ -863,10 +905,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (event.key === "-" || event.key === "_") { event.preventDefault(); zoomAround(1 / 1.5, undefined, undefined, false); settleZoom(); return }
     // Escape while zoomed only zooms out: it must not also close the drawer or studio.
     if (event.key === "0" || (event.key === "Escape" && zoomed())) { event.preventDefault(); event.stopPropagation(); setZoom(identityZoom, false); return }
-    if (zoomed() && event.key.startsWith("Arrow")) {
+    // Zoomed, ← → still turn; ↑ ↓ move the view.
+    if (zoomed() && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault(); event.stopPropagation()
-      const d = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key]
-      if (d) panBy(d[0] * stage.width * 0.12, d[1] * stage.height * 0.12)
+      panBy(0, (event.key === "ArrowUp" ? 1 : -1) * stage.height * 0.12)
       return
     }
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); step(event.key === "ArrowRight" ? 1 : -1) }
@@ -909,16 +951,17 @@ export function mountPrintMockup(host, publication, options = {}) {
       }
     }
     if (event.button !== 0 || pointer || pinch) return
-    if (zoomed()) {
-      // Zoomed, the hand moves the view.
+    const [x, y] = stagePoint(event)
+    const hit = hitAt(x, y)
+    // Zoomed, the paper still turns as it does at 1× (hold it and drag, or
+    // click it); a press beside the book, or on a single sheet, moves the view.
+    if (zoomed() && (!hit || view !== "book")) {
       pointer = { id: event.pointerId, el: event.currentTarget, type: event.pointerType, pan: true, x: event.clientX, y: event.clientY, dragging: true }
       try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
       hitEl.dataset.pointerFocus = ""
       hitEl.focus({ preventScroll: true, focusVisible: false })
       return
     }
-    const [x, y] = stagePoint(event)
-    const hit = hitAt(x, y)
     const fallbackSide = x > stage.width / 2 ? 1 : -1
     if (renderer && root.dataset.ready === "true" && view === "book" && !hit) return
     if (turn && turn.mode !== "hover") return
@@ -956,7 +999,6 @@ export function mountPrintMockup(host, publication, options = {}) {
       // over paper; the stage around the book is just the page.
       const over = view === "sheet" || !renderer || root.dataset.ready !== "true" ? "paper" : hitAt(x, y) ? "paper" : ""
       if (hitEl.dataset.over !== over) hitEl.dataset.over = over
-      if (zoomed()) return
       if (!renderer || reduced.matches || view !== "book" || event.pointerType !== "mouse") return
       if (turn && turn.mode !== "hover") return
       const hit = hitAt(x, y)
@@ -974,10 +1016,20 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (pointer.id !== event.pointerId) return
     const dx = event.clientX - pointer.x0, dy = event.clientY - pointer.y0
     if (!pointer.dragging) {
-      if (pointer.type === "touch" && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 9) { pointer = null; return }
-      if (Math.hypot(dx, dy) < 5) return
-      if (!canTurn(pointer.direction) || view !== "book" || reduced.matches || !renderer) return
-      if (!turnReady(pointer.direction)) return
+      // Zoomed, a drag that will not turn a page moves the view instead: a
+      // finger drawn up or down (at 1× it scrolls the page), or a page that
+      // cannot turn that way.
+      const panInstead = () => {
+        Object.assign(pointer, { pan: true, dragging: true, x: event.clientX, y: event.clientY })
+        try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
+      }
+      // A finger decides its direction first (10 px): down or up scrolls at
+      // 1× (the browser takes it) and moves the view zoomed; across turns.
+      if (pointer.type === "touch") {
+        if (Math.hypot(dx, dy) < 10) return
+        if (Math.abs(dy) > Math.abs(dx)) { if (zoomed()) panInstead(); else pointer = null; return }
+      } else if (Math.hypot(dx, dy) < 5) return
+      if (!canTurn(pointer.direction) || view !== "book" || reduced.matches || !renderer || !turnReady(pointer.direction)) { if (zoomed()) panInstead(); return }
       pointer.dragging = true
       try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }
       const hit = pointer.hit
@@ -1035,7 +1087,6 @@ export function mountPrintMockup(host, publication, options = {}) {
     gesture.scale = event.scale
   })
   onHit("gestureend", (event) => { event.preventDefault(); gesture = null; settleZoom() })
-  onHit("dblclick", (event) => { if (zoomed()) { event.preventDefault(); setZoom(identityZoom, false) } })
   onHit("lostpointercapture", (event) => { if (pointer?.dragging) releasePointer(event) })
   on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
   on(canvas, "webglcontextlost", (event) => {

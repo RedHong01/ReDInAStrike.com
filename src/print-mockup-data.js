@@ -45,9 +45,26 @@ export const printPublications = {
     pageWidthMm: 215.9,
     // Shown on rough newsprint, Red's pick (12 Dec): the paper of a drawing pad.
     stock: "newsprintRough",
-    pages: ["front cover", "C2", ...Array.from({ length: 12 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
-      src: image("enlargements", i + 1), hd: detail("enlargements", i + 1), alt: `Enlargements ${label}`,
-    })),
+    // The cover is two sheets (Red, 13 Dec): a rice paper wrapper printed with
+    // the title and the phrases lifted out of the text, over the newsprint
+    // cover printed with the rest of the text, those phrases left out as
+    // dotted gaps. Through the rice paper the two read as one cover. The
+    // wrapper's faces are rendered from the final PDF's first spread, the
+    // newsprint covers from its second. fallback: both sheets as they lie
+    // together, for a flat preview.
+    wrapper: {
+      stock: "ricePaper",
+      front: { src: "assets/booklets/enlargements-wrap-front.jpg", hd: "assets/booklets/hd/enlargements-wrap-front.jpg", fallback: image("enlargements", 1), alt: "Enlargements front cover: the title and the lifted phrases on a rice paper wrapper, the text on the newsprint cover showing through it" },
+      back: { src: "assets/booklets/enlargements-wrap-back.jpg", hd: "assets/booklets/hd/enlargements-wrap-back.jpg", fallback: image("enlargements", 16), alt: "Enlargements back cover: lifted phrases on the rice paper wrapper over the newsprint back cover" },
+      insideAlt: "Inside of the rice paper wrapper, unprinted",
+    },
+    pages: ["front cover", "C2", ...Array.from({ length: 12 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => {
+      // The covers under the wrapper: the newsprint sheet on its own.
+      const cover = i === 0 ? "enlargements-c1" : i === 15 ? "enlargements-c4" : null
+      return cover
+        ? { src: `assets/booklets/${cover}.jpg`, hd: `assets/booklets/hd/${cover}.jpg`, alt: `Enlargements ${label}: the text with the lifted phrases left out, on newsprint` }
+        : { src: image("enlargements", i + 1), hd: detail("enlargements", i + 1), alt: `Enlargements ${label}` }
+    }),
   },
   offscreen: {
     title: "OFF SCREEN",
@@ -68,6 +85,8 @@ export const printPublications = {
     // silver = grey x (1 − red), so the red is the bare film and red over
     // silver knocks the silver out. Each image is a flat preview, film red to
     // silver grey; the film shader reads the silver back from its green.
+    // Red's pick (13 Dec): the drawer opens on the film; Paper is one click away.
+    defaultVersion: "film",
     versions: [
       { id: "paper", label: "Paper" },
       {
@@ -103,6 +122,12 @@ export const printPublications = {
 // flecks and pits (0..1) scale the specks and pits of a fibre tile that has
 // them; spread (0..1) is how far ink spreads into an absorbent sheet.
 // A publication's plies (2) makes each leaf a French-folded sheet.
+// cockle (0..1) is how much a thin sheet waves (off a fuser, or wetted).
+// seeThrough (0..1), on a sheet thin enough to see through (rice paper): how
+// much of the page it lies on comes back through it, twice through the
+// sheet; its tint is then its own colour over black, and transmit is the
+// light through it lit from behind. A publication's wrapper (Enlargements)
+// is a sheet of such a stock folded round the booklet.
 // toner (0..1) says the print is fused toner lying on the sheet, so its gloss
 // follows how much toner is laid down, not how dark the print looks.
 export const paperStocks = {
@@ -111,17 +136,22 @@ export const paperStocks = {
   newsprint: { label: "Newsprint 52 gsm", tint: [0.95, 0.925, 0.86], grain: 0.72, roughness: 0.9, inkGloss: 0.03, showThrough: 0.1, caliper: 80, gsm: 52, modulus: 3, curl: 0.5, inkBlack: 0.075, inkSaturation: 0.8 },
   card: { label: "Card 300 gsm", tint: [0.995, 0.99, 0.975], grain: 0.4, roughness: 0.7, inkGloss: 0.16, showThrough: 0, caliper: 350, gsm: 300, modulus: 5, curl: 0.5, inkBlack: 0.025, inkSaturation: 0.96 },
   // After Strathmore 300 Series Newsprint, Rough (32 lb / 52 gsm, natural;
-  // Jerry's 47724), a drawing pad for charcoal and practice sketches.
-  // Groundwood: short, stiff fibre fragments, shives and fines, left
-  // uncalendered for the rough grade, so a crinkle of short fibres over a
-  // hammered tooth (fibre "groundwood"), with specks of bark and dirt
-  // (flecks) and pits that ink and toner do not reach (pits). Unbleached
-  // mechanical pulp is a warm light grey (newsprint runs at 57–60 % ISO
-  // brightness, about L* 88, b* +7). Opaque for its weight but thin; it
-  // drinks ink, which spreads (spread): tints darken, edges soften, and black
-  // prints soft and greyish. Caliper assumes an uncalendered bulk of about
-  // 1.65 cm³/g; modulus a groundwood sheet's, so it drapes like newsprint.
-  newsprintRough: { label: "Newsprint rough 52 gsm", tint: [0.898, 0.875, 0.824], grain: 0.8, roughness: 0.93, inkGloss: 0.02, showThrough: 0.07, caliper: 86, gsm: 52, modulus: 2.8, curl: 0.55, inkBlack: 0.07, inkSaturation: 0.78, fibre: "groundwood", formation: 0.35, flecks: 0.7, pits: 0.15, spread: 0.5 },
+  // Jerry's 47724), a drawing pad for charcoal, here run through a laser
+  // printer (Enlargements, as Red printed it). No drawing pad publishes
+  // a colour: retailers call it natural, neutral, light grey (Canson's rough,
+  // off-grey), and newsprint's printing standard (ISO 12647-3:2013) puts its
+  // white at L* 85, a* 1, b* 5, a warm light grey rather than cream; this
+  // takes L* 86, a* 0.6, b* 5.5. Groundwood left uncalendered for the rough
+  // grade: a felt of short fibre with a fine tooth (fibre "groundwood"), a few
+  // specks of bark and shives (flecks), floc clouds of about 3 mm that show in
+  // the light through it (formation), bulky (about 100 µm) and limp. Opaque
+  // for its weight (newsprint runs 92 to 97 %), yet the reverse shows through
+  // as a mirror image, about 8 % darker behind a solid. Toner lies on it with
+  // a faint sheen against the matte sheet (toner, inkGloss), a little tone
+  // gain (spread) and the odd hollow it does not reach (pits); the fuser
+  // leaves the thin sheet gently wavy (cockle). The felt side is rougher
+  // (back).
+  newsprintRough: { label: "Newsprint rough 52 gsm", tint: [0.861, 0.841, 0.803], grain: 0.5, roughness: 0.95, inkGloss: 0.35, showThrough: 0.09, caliper: 98, gsm: 52, modulus: 2.4, curl: 0.55, inkBlack: 0.075, inkSaturation: 0.8, fibre: "groundwood", formation: 0.5, flecks: 0.8, pits: 0.04, spread: 0.6, toner: 1, cockle: 0.35, back: { grain: 1.15, roughness: 1.02 } },
   // After Epson Presentation Paper Matte (27 lb / 102 gsm, 4.9 mil, ISO
   // brightness 90, opacity 90 %), the regular matte-coated inkjet sheet. A
   // microporous silica coating hides the fibre and takes the ink into its
@@ -129,6 +159,19 @@ export const paperStocks = {
   // no differential gloss; ink stays where it lands, crisp and saturated,
   // its black deep for a matte sheet (Dmax about 1.6). Coated paper is limp
   // for its weight.
+  // Rice paper, as an art store sells it for a 12 × 18 in sheet (Richeson's
+  // and Yasutomo's rice paper pads, 44 to 45 gsm, natural, "translucent,
+  // lightweight"): kozo, sometimes with wood pulp, never rice. Thin paper of
+  // its weight is about 50 % opaque (Kubelka–Munk from measured kozo and
+  // gampi tissues), so it lets through about half the light. Laid on a
+  // printed page it keeps about 40 % of that page's contrast, under a milky
+  // veil of its own (seeThrough, the light that crosses it twice, with its
+  // own colour over black as tint); lifted, that page blurs away within a
+  // few millimetres. In the light through it, cloudy formation and long kozo
+  // strands (fibre "rice"); a smooth front and a brushed back; it drapes like
+  // cloth. Printed with the newsprint, by laser (toner); its print shows
+  // through to its back as a mirror image.
+  ricePaper: { label: "Rice paper 45 gsm", tint: [0.68, 0.672, 0.645], grain: 0.3, roughness: 0.9, inkGloss: 0.25, showThrough: 0.42, seeThrough: 0.27, transmit: 0.6, caliper: 95, gsm: 45, modulus: 1.2, curl: 0.6, inkBlack: 0.06, inkSaturation: 0.85, fibre: "rice", formation: 0.8, toner: 1, back: { grain: 1.3, roughness: 1.02 } },
   inkjetMatte: { label: "Inkjet matte 102 gsm", tint: [0.96, 0.964, 0.985], grain: 0.1, roughness: 0.84, inkGloss: 0.03, showThrough: 0.05, caliper: 124, gsm: 102, modulus: 4.6, curl: 0.5, inkBlack: 0.024, inkSaturation: 0.97 },
   // After Yasutomo's Japanese Sketch Paper pad (9 × 12 in, 47 lb / 70 gsm,
   // white; Blick 12236-1023): machine-made, unsized, bleached, of paper

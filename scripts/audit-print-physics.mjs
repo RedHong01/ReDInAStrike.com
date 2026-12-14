@@ -6,9 +6,9 @@ import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
-  leafLanding, leafRest, liftWeight,
+  leafLanding, leafRest, liftWeight, wrapperFaces,
 } from "../src/print-paper-model.js"
-import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, artworkSize } from "../src/print-paper-renderer.js"
+import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
 
 const PI = Math.PI
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
@@ -230,6 +230,26 @@ assert.deepEqual(makeKozoFibre(64), makeKozoFibre(64), "Kozo fibre is determinis
   for (let i = 0; i < 128 * 128; i++) { if (a.marks[i * 4 + 1] > 127) pits++; if (a.marks[i * 4] > 127) specks++ }
   assert(pits / 128 ** 2 > 0.01 && pits / 128 ** 2 < 0.06, `Newsprint pits cover a few per cent of the sheet (${(pits / 128 ** 2 * 100).toFixed(1)} %)`)
   assert(specks / 128 ** 2 < 0.002, "Newsprint specks are rare")
+  assert.deepEqual(makeRiceFibre(64), makeRiceFibre(64), "Rice fibre is deterministic")
+  // Enlargements' rice paper wrapper: a leaf of its own stock at each end,
+  // see-through, limper than the newsprint it wraps, and no heavier cover.
+  const book = printPublications.enlargements, rice = paperStocks[book.wrapper?.stock]
+  assert(rice?.seeThrough > 0 && rice.seeThrough < 1, "Enlargements' wrapper is a see-through stock")
+  const faces = wrapperFaces(book.pages, book.wrapper, rice)
+  assert(faces.length === book.pages.length + 4 && faces[1].blank && faces.at(-2).blank && faces[0].paper === rice && faces.at(-1).paper === rice && !faces[2].paper, "The wrapper adds a leaf at each end, blank inside")
+  const wrapped = bookLayout({ ...book, pages: faces }, paperStocks.newsprintRough, paperStocks.newsprintRough)
+  assert(wrapped.leafCount === 10 && [0, 1, 8, 9].every((leaf) => !wrapped.isCover(leaf)), "A wrapped booklet has no heavier cover")
+  assert(wrapped.mechanicsFor(0) === wrapped.mechanicsFor(9) && wrapped.mechanicsFor(1) === wrapped.inner && wrapped.mechanicsFor(0).bendLength < wrapped.inner.bendLength, "The wrapper bends as rice paper, limper than the newsprint")
+  // The wrapper lifts off its cover without moving the book; the cover's own
+  // turn re-centres it. An unwrapped book centres as before.
+  assert.deepEqual([0, 1, 2, 8, 9, 10].map(wrapped.centerFor), [0.5, 0.5, 0, 0, -0.5, -0.5], "A wrapper turns over a still cover")
+  // Where the book must move for the open flap, it moves while the flap is
+  // clear of the cover: late when lifting off it, early when laying down.
+  const spans = [[0, 1], [1, -1], [10, -1], [9, 1]].map(([s, d]) => wrapped.scene(s, { direction: d }).centerSpan)
+  assert.deepEqual(spans, [[0.55, 0.95], [0.05, 0.45], [0.55, 0.95], [0.05, 0.45]], "The wrapper's turn moves the book only away from its cover")
+  assert(!wrapped.scene(1, { direction: 1 }).centerSpan && turnCenter({ center: 0.5, centerTo: 0.3, centerSpan: [0.55, 0.95] }, Math.PI * 0.5) === 0.5, "Other turns keep the usual camera path")
+  const plain = bookLayout(book, paperStocks.newsprintRough, paperStocks.newsprintRough)
+  assert.deepEqual([0, 1, 7, 8].map(plain.centerFor), [0.5, 0, 0, -0.5], "An unwrapped book centres on its cover and its spine")
   const one = bookLayout({ ...printPublications.offscreen, plies: 1 }, paperStocks.inkjetMatte, paperStocks.inkjetMatte).inner
   const folded = bookLayout(printPublications.offscreen, paperStocks.inkjetMatte, paperStocks.inkjetMatte).inner
   assert(printPublications.offscreen.plies === 2 && folded.bendLength > one.bendLength * 1.2 && folded.bendLength < one.bendLength * 1.35 && Math.abs(folded.thickness / one.thickness - 2) < 1e-9, "A French-folded leaf is two plies thick and bends between loose and bonded plies")
@@ -242,7 +262,7 @@ assert.deepEqual(makeKozoFibre(64), makeKozoFibre(64), "Kozo fibre is determinis
   assert(Math.abs(alphaMean(kozo) - 0.5) < 0.02, "Kozo density centred on 0.5")
   for (const bytes of [makePaperFibre(64), kozo]) assert(bytes.every((value) => Number.isFinite(value)) && bytes.some((value, i) => i % 4 === 3 && value !== bytes[3]), "Fibre tile is finite and varies")
 }
-console.log("PASS native-pixel framebuffer within budget (no fractional resample), overscan fitted to the budget, bounded artwork textures, deterministic fibre (pulp, kozo and groundwood), newsprint pits and specks in range, French-folded leaves")
+console.log("PASS native-pixel framebuffer within budget (no fractional resample), overscan fitted to the budget, bounded artwork textures, deterministic fibre (pulp, kozo, groundwood and rice), newsprint pits and specks in range, rice paper wrapper, French-folded leaves")
 
 {
   const book = printPublications.pitchfork, A = book.aspect, m = paperMechanics(paperStocks.coated)

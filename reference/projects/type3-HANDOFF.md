@@ -12,7 +12,7 @@ Three new project cards in the Graphic category. Each drawer opens on its bookle
 | Route | Card | Opens on | Book | Plates |
 |---|---|---|---|---|
 | `/enlargements` | Biographical Brochure, 10/12/2026 | spread 1 (C2 · 01, LOOK UP) | 16 pp, US Letter | the 16 pages (48 spans) |
-| `/off-screen` | Film Series Poster and Brochure, 12/12/2026 | spread 1 (C2 · 01) | 12 pp, 5.5 × 11 in | the poster, C1, C4, then the 10 inside pages (36 spans) |
+| `/off-screen` | Film Series Poster and Brochure, 12/12/2026 | spread 1 (C2 · 01) | 12 pp, 5.5 × 11 in | the poster, C1, C4, then the 10 inside pages (36 spans); since 13 Dec "The Silver Version": a rendered mock-up of the silver sheet in a bus-shelter light box (8 columns) and a close-up of the silver (4 columns) |
 | `/hohhot` | Typeface and Conference Identity, 12/13/2026 | spread 4 (pp. 8–9, the word on its shoulder; spine to shoulder) | 16 pp, 5.5 × 8.5 in | the 16 pages (48 spans); the posters as banners on a street pole and the badge on cords and on a lanyard (3D, `print-hang-HANDOFF.md`); the print files (4 plates) |
 
 ## Files
@@ -22,20 +22,20 @@ Three new project cards in the Graphic category. Each drawer opens on its bookle
   - the import;
   - `...type3Projects` at the end of `projects`;
   - `Object.assign(caseStudyDetails, type3CaseStudies)` after the SBH line.
-- `src/print-mockup-data.js`: `enlargements`, `offscreen` and `hohhot` in `printPublications`. Enlargements uses rough newsprint (`newsprintRough`) and OFF SCREEN regular matte inkjet paper (`inkjetMatte`, with `plies: 2` for its French fold), Red's picks on 12 Dec (see `print-mockup-HANDOFF.md`); Hohhot keeps the uncoated stock (art direction).
+- `src/print-mockup-data.js`: `enlargements`, `offscreen` and `hohhot` in `printPublications`. Enlargements uses rough newsprint (`newsprintRough`) inside a rice paper wrapper (`wrapper`, stock `ricePaper`, Red's cover of 13 Dec) and OFF SCREEN regular matte inkjet paper (`inkjetMatte`, with `plies: 2` for its French fold), Red's picks on 12 Dec (see `print-mockup-HANDOFF.md`); Hohhot keeps the uncoated stock (art direction).
 - `scripts/build.mjs`: three routes.
 - `scripts/audit-print-assets.mjs`: the page count per book (OFF SCREEN has 12).
 - `public/assets/booklets/{enlargements,offscreen,hohhot}-NN.jpg`: one image per page, reading order. Sizes: Enlargements 1304 × 1688, OFF SCREEN 1048 × 2096, Hohhot 1192 × 1842. Each is at the renderer's per-texture budget, so none is resampled on upload.
-- `public/assets/case-study/type3/`: `offscreen-poster.jpg`, and since 13 Dec Hohhot's `hohhot-poster-{white-on-black,black-on-white}.jpg` and `hohhot-badge-{front,back}.jpg`, rendered from the trim. The four earlier `hohhot-poster-1…4.jpg` are no longer used.
+- `public/assets/case-study/type3/`: `offscreen-poster.jpg`, and since 13 Dec Hohhot's `hohhot-poster-{white-on-black,black-on-white}.jpg` and `hohhot-badge-{front,back}.jpg`, rendered from the trim. The four earlier `hohhot-poster-1…4.jpg` are no longer used. Since 13 Dec also `offscreen-silver-shelter.jpg` (2400 × 1600) and `offscreen-silver-detail.jpg` (1200 × 1600, cropped to 3:4 so it stands as tall as the 3:2 shot beside it): Blender renders, not photographs. The scene library and its README are outside the repo, in `~/Downloads/offscreen-poster-mockups/scripts/`.
 
 ## Sources
 
 All three are in Red's local Type 3 project folder. The exact source paths are listed in the README beside the builder, outside the repo (`~/Downloads/print-mockup-type3/`); they are kept out of this public file.
 
 - **Enlargements:** the final brochure PDF. It has 9 Tabloid spreads:
-  - spread 1 is the vellum cover sheet, spread 2 the solid cover sheet;
+  - spread 1 is the cover's rice paper sheet (Red, 13 Dec: rice paper, not vellum), spread 2 its newsprint sheet;
   - then C2 · 01 to 12 · C3.
-  - The engine has no translucent leaf, so pages 1 and 16 composite the two sheets: the base at 32 % of its contrast, the vellum's ink on top. The lifted phrases land exactly on their gaps.
+  - Since 13 Dec the rice paper is a see-through wrapper leaf of its own (`enlargements-wrap-front/back.jpg`) over the newsprint covers (`enlargements-c1/c4.jpg`), so the drawer opens on spread 2 (Pages 2–3). Pages 1 and 16 (`enlargements-01/16.jpg`) still composite the two sheets, the base at 32 % of its contrast and the rice paper's ink on top, for the card, the plates and the flat fallback. The lifted phrases land exactly on their gaps.
 - **OFF SCREEN:** the two-ink (charcoal ink, red shadows) final-size Tabloid brochure PDF, Red's two-ink pick of 12 Dec.
   - Each Tabloid page holds one 11 × 11 in sheet at y 3–14 in.
   - The left half is the leaf's front, the right half its back.
@@ -52,6 +52,14 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
    - the Hohhot booklet cover.
 4. **Not shown:** the Hohhot T-shirt (not in the final folder, still named under "Pieces") and OFF SCREEN's studio and hand mock-ups. The badge and the posters are shown hanging since 13 Dec (`print-hang-HANDOFF.md`).
 5. **Seen in Red's PDF, not changed:** the Enlargements final carries the same caption text ("The Red Shawl…") under picture A on p. 01 and picture D on p. 03.
+6. **OFF SCREEN's silver version (13 Dec, Red's picks):**
+   - Red chose the night bus shelter from eleven black-and-white mock-up scenes: 「这个把，然后做到我的网站里」.
+   - Red then asked for the red film with silver metallic ink: 「做成…红色胶片+银色金属印刷油墨的那个版本」.
+   - Then Red asked for better light and legibility: 「调整一下灯光，然后让这个mock up里面的内容更readable一些」.
+   - The artwork is the silver sheet of 2 Nov, mapped to one silver on red transparent PET: red and dark tones are bare film, light tones are silver.
+   - Backlit, the film glows. The silver is opaque, so a soft source in its mirror direction lights it evenly; that light is linked to the print only.
+   - **The section copy is a draft for Red to check.**
+   - **Not built into `docs/`.**
 
 ## How to rebuild a page set
 

@@ -18,6 +18,11 @@
    objects as drawn, so the page beside them still takes clicks. */
 .ph-lift { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; z-index: var(--pm-lift-z, 21); pointer-events: none; }
 .ph-lift > .ph-canvas { pointer-events: none; }
+/* At rest the pole scene's canvas lives here, over the site header and the
+   drawer's title bar like the book (print-hang.js, raiseOver): the same
+   place and size as in its stage, placed in document coordinates. */
+.ph-over { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; z-index: var(--pm-lift-z, 21); pointer-events: none; }
+.ph-over > .ph-canvas { pointer-events: none; }
 .ph-lift-hit { position: absolute; left: 0; top: 0; pointer-events: auto; clip-path: inset(50%); }
 .ph-hit[data-zoomed], .ph-lift-hit[data-zoomed] { touch-action: none; }
 .ph-lift-hit[data-over="object"] { cursor: grab; }

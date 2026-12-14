@@ -4858,12 +4858,13 @@ function readHeaderMetrics() {
   const compactHeight = width < 560 ? 84 : width < 760 ? 88 : 78
   const fullLogo = 150
   const compactLogo = width < 760 ? 52 : 48
-  // Compare variant A (src/mini-header-compare.js, ?mini=a): collapse 1:1 with
-  // the scroll, the drawer lead's mapping, so the masthead's painted bottom
-  // stays welded to the content under it. Default: a fixed 150/205px.
-  const distance = headerCollapsesOneToOne()
-    ? Math.max(1, fullHeight - compactHeight)
-    : width < 680 ? 150 : 205
+  // The masthead collapses 1:1 with the scroll, the drawer lead's mapping: one
+  // pixel of scroll removes one pixel of header, so its painted bottom stays
+  // welded to the content under it and it reaches the mini header after
+  // 102-132px (Red chose this over a fixed 150/205px on 2026-12-13). This is
+  // also the fastest it can go: any faster and the flow-gap backfill (capped
+  // at the scroll offset, syncHeaderFlowGap) would have to move the page.
+  const distance = Math.max(1, fullHeight - compactHeight)
   const metrics = { width, fullHeight, compactHeight, fullLogo, compactLogo, distance }
   siteState.headerMetricsWidth = width
   siteState.headerMetrics = metrics
@@ -8294,18 +8295,6 @@ function setupHeader() {
       requestVisibleCatalogHalftones()
     })
   })
-
-  // The compare switch flips variant A at runtime: drop the cached mapping and
-  // re-read the scroll position (a drawer keeps its own locked header).
-  window.addEventListener("red:mini-header-change", () => {
-    siteState.headerMetricsWidth = -1
-    siteState.headerMetrics = null
-    if (!isHomeReturnTransitionActive() && !isProjectDetailStickyHeaderLocked()) updateHeaderFromScroll()
-  })
-}
-
-function headerCollapsesOneToOne() {
-  return /(^|\s)a(\s|$)/.test(document.documentElement.dataset.miniHeader || "")
 }
 
 function setupHoverEmbeds() {

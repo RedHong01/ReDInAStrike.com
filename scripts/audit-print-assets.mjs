@@ -47,6 +47,15 @@ for (const [id, book] of Object.entries(printPublications)) {
   // OFF SCREEN is six French-folded sheets: twelve pages, covers included.
   assert.equal(book.pages.length, { pitchfork: 20, offscreen: 12 }[id] ?? 16, `${id}: complete publication`)
   for (const page of book.pages) await checkPage(book, page)
+  // A wrapper (Enlargements' rice paper cover) is a sheet of its own stock
+  // folded round the booklet: its two printed faces pass the same checks.
+  if (book.wrapper) {
+    assert(Object.hasOwn(paperStocks, book.wrapper.stock), `${id}: wrapper stock ${book.wrapper.stock} exists`)
+    for (const page of [book.wrapper.front, book.wrapper.back]) {
+      await checkPage(book, page)
+      if (page.fallback) jpegSize(await readFile(`public/${page.fallback}`))
+    }
+  }
   // A version (book.versions: OFF SCREEN on red film) is the same sheets
   // printed another way: the same number of pages, the same checks, and a
   // stock that exists; a film stock only with pages of its own.

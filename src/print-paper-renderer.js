@@ -43,8 +43,11 @@ const FIBRES = {
   kozo: { size: 512, scale: 2.1, make: (size) => makeKozoFibre(size) },
   // Rough newsprint; it also makes the sheet's marks (specks and pits).
   groundwood: { size: 512, scale: 2.1, make: (size) => makeGroundwoodFibre(size) },
+  // Rice paper: cloudy kozo with long wandering strands.
+  rice: { size: 512, scale: 2.1, make: (size) => makeRiceFibre(size) },
 }
 const fibreCache = new Map()
+const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 
 function compile(gl, type, source) {
   const shader = gl.createShader(type)
@@ -167,15 +170,16 @@ export function makeKozoFibre(size = 512) {
 }
 
 // Rough newsprint (after Strathmore 300 Series Newsprint, Rough). Groundwood
-// is short, stiff fibre fragments, bundles of them the grinder did not
-// separate (shives), and fines; the rough grade is left uncalendered, so its
-// surface is a dense crinkle of short fibres over a hammered tooth, not the
-// soft flocs of a chemical-pulp sheet. Layers: smooth noise for formation and
-// tooth; the fragments as short curving strokes loosely along the machine
-// direction; sparse shives standing out of the surface, a little darker; and
-// specks of bark and dirt from the furnish. Splatted bilinearly. Returns
-// { fibre, marks }: marks R is how dark the specks are, G the deepest pits of
-// the tooth (its lowest few per cent), where ink and toner do not reach.
+// is short, stiff fibre and fines; seen close, the sheet is a fine felt of
+// fibre fragments a millimetre or two long, crinkled at the scale of the
+// fibres (a few tenths of a millimetre), with a few dark specks of bark and
+// shives. Its formation is flocculated: soft clouds of a few millimetres that
+// show in the light through it far more than in its surface. Layers: smooth
+// noise, the formation in the density and the fine tooth in the relief; the
+// fibres as thin short strokes, loosely along the machine direction; grit;
+// rare shives and specks. Splatted bilinearly. Returns { fibre, marks }:
+// marks R is how dark the specks are, G the deepest hollows of the tooth (its
+// lowest 1.5 %), where toner does not reach.
 export function makeGroundwoodFibre(size = 512) {
   const n = size * size
   const heights = new Float32Array(n), density = new Float32Array(n), speck = new Float32Array(n)
@@ -191,9 +195,9 @@ export function makeGroundwoodFibre(size = 512) {
     if (dark) { speck[y0 + x0] += dark * w00; speck[y0 + x1] += dark * w10; speck[y1 + x0] += dark * w01; speck[y1 + x1] += dark * w11 }
   }
   // Tileable value noise: [cells across the tile, amplitude, share in the
-  // relief, share in the density]. Large flocs are mostly density, the fine
-  // tooth mostly relief.
-  for (const [cells, amp, relief, dense] of [[16, 0.2, 0.35, 1], [32, 0.18, 0.4, 1], [64, 0.13, 0.6, 0.8], [128, 0.14, 1, 0.35], [256, 0.11, 1, 0.15]]) {
+  // relief, share in the density]. Flocs, most about 3 mm (TMP newsprint's
+  // flocculation), are density only; the tooth, under a millimetre, is relief.
+  for (const [cells, amp, relief, dense] of [[8, 0.08, 0.04, 1], [16, 0.18, 0.06, 1], [32, 0.2, 0.1, 0.9], [64, 0.1, 0.3, 0.55], [128, 0.05, 0.85, 0.25], [256, 0.045, 1, 0.15]]) {
     const grid = new Float32Array(cells * cells)
     for (let i = 0; i < grid.length; i++) grid[i] = random() - 0.5
     for (let y = 0; y < size; y++) {
@@ -207,33 +211,33 @@ export function makeGroundwoodFibre(size = 512) {
       }
     }
   }
-  // Fragments and fines: short strokes, raised and sunken.
-  for (let i = 0; i < n / 3; i++) {
-    let x = random() * size, y = random() * size, angle = (random() - 0.5) * 2.4
-    const length = 2 + random() * 7, value = (random() - 0.5) * 0.34, bend = (random() - 0.5) * 0.5
+  // Fibres: thin, 0.6 to 2.4 mm, felted loosely along the machine direction.
+  for (let i = 0; i < n / 5; i++) {
+    let x = random() * size, y = random() * size, angle = (random() - 0.5) * 2.2
+    const length = 3 + random() * 9, value = (random() - 0.5) * 0.26, bend = (random() - 0.5) * 0.6
     for (let j = 0; j < length; j++) {
-      splat(x, y, value * Math.max(0, Math.sin(Math.PI * (j + 0.5) / length)), 1, 0.55)
+      splat(x, y, value * Math.max(0, Math.sin(Math.PI * (j + 0.5) / length)), 0.75, 0.45)
       x += Math.cos(angle); y += Math.sin(angle); angle += bend / length
     }
   }
-  // Shives: 1 to 4 mm, under one per square centimetre.
-  for (let i = 0; i < n / 2600; i++) {
+  // Fines: grit at the scale of a texel.
+  for (let i = 0; i < n; i++) heights[i] += (random() - 0.5) * 0.07
+  // Shives: bundles the grinder did not separate, 2 to 4 mm, rare and darker.
+  for (let i = 0; i < n / 7000; i++) {
     let x = random() * size, y = random() * size, angle = (random() - 0.5) * 2
-    const length = 6 + random() * 16, value = 0.15 + random() * 0.14, dark = 0.08 + random() * 0.16
-    const nx = -Math.sin(angle) * 0.7, ny = Math.cos(angle) * 0.7
+    const length = 10 + random() * 10, value = 0.1 + random() * 0.08, dark = 0.1 + random() * 0.14
     for (let j = 0; j < length; j++) {
       const taper = Math.sqrt(Math.max(0, Math.sin(Math.PI * (j + 0.5) / length)))
-      splat(x, y, value * taper, 1, 0.8, dark * taper)
-      splat(x + nx, y + ny, value * taper * 0.6, 1, 0.8, dark * taper * 0.6)
+      splat(x, y, value * taper, 0.8, 0.6, dark * taper)
       x += Math.cos(angle); y += Math.sin(angle); angle += (random() - 0.5) * 0.08
     }
   }
-  // Specks: 0.1 to 0.3 mm, a few per ten square centimetres.
-  for (let i = 0; i < n / 3000; i++) {
-    const x = random() * size, y = random() * size, dark = 0.55 + random() * 0.4, r = 0.5 + random() * 0.9
+  // Specks: 0.1 to 0.3 mm, about one in four square centimetres.
+  for (let i = 0; i < n / 9000; i++) {
+    const x = random() * size, y = random() * size, dark = 0.45 + random() * 0.4, r = 0.4 + random() * 0.8
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const w = Math.max(0, 1 - Math.hypot(dx, dy) / (r + 0.5))
-      if (w > 0) splat(x + dx, y + dy, 0.05 * w, 1, 1, dark * w)
+      if (w > 0) splat(x + dx, y + dy, 0.02 * w, 1, 1, dark * w)
     }
   }
   // Centre both fields so the sheet's average stays 0.5.
@@ -243,10 +247,10 @@ export function makeGroundwoodFibre(size = 512) {
     mean /= n
     for (let i = 0; i < n; i++) field[i] -= mean
   }
-  // Pits: from the lowest 5 % of the surface (their rim) to its lowest 1.2 %
-  // (wholly out of reach).
+  // Hollows: from the lowest 4 % of the surface (their rim) to its lowest
+  // 1.5 % (wholly out of reach).
   const sorted = Float32Array.from(heights).sort()
-  const deep = sorted[Math.floor(n * 0.012)], shallow = sorted[Math.floor(n * 0.05)]
+  const deep = sorted[Math.floor(n * 0.015)], shallow = sorted[Math.floor(n * 0.04)]
   const marks = new Uint8Array(n * 4)
   for (let i = 0; i < n; i++) {
     const pit = Math.min(1, Math.max(0, (shallow - heights[i]) / (shallow - deep)))
@@ -255,6 +259,64 @@ export function makeGroundwoodFibre(size = 512) {
     marks[i * 4 + 3] = 255
   }
   return { fibre: fibreBytes(heights, size, density), marks }
+}
+
+// Rice paper (kozo, the unryu kind sold as rice paper): a thin sheet whose
+// look-through is all formation, flocs from a few millimetres to a few
+// centimetres, crossed by long kozo strands, 8 to 30 mm, that wander and
+// curl. The strands lie flat in the sheet and are denser than it: whiter and
+// more opaque in the light through it, hardly raised. A fine felt of short
+// pulp between them. Splatted bilinearly, so a one-texel strand stays
+// continuous at any angle.
+export function makeRiceFibre(size = 512) {
+  const n = size * size
+  const heights = new Float32Array(n), density = new Float32Array(n)
+  let seed = 0x6a09e667
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
+  const wrap = (v) => ((v % size) + size) % size
+  const splat = (x, y, value, relief) => {
+    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy
+    const x0 = wrap(ix), x1 = wrap(ix + 1), y0 = wrap(iy) * size, y1 = wrap(iy + 1) * size
+    const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
+    heights[y0 + x0] += value * relief * w00; heights[y0 + x1] += value * relief * w10; heights[y1 + x0] += value * relief * w01; heights[y1 + x1] += value * relief * w11
+    density[y0 + x0] += value * w00; density[y0 + x1] += value * w10; density[y1 + x0] += value * w01; density[y1 + x1] += value * w11
+  }
+  // [cells across the tile, amplitude, share in the relief]
+  for (const [cells, amp, relief] of [[4, 0.14, 0.2], [8, 0.22, 0.2], [16, 0.16, 0.25], [32, 0.09, 0.4], [64, 0.05, 0.6]]) {
+    const grid = new Float32Array(cells * cells)
+    for (let i = 0; i < grid.length; i++) grid[i] = random() - 0.5
+    for (let y = 0; y < size; y++) {
+      const fy = y / size * cells, iy = Math.floor(fy); let ty = fy - iy; ty = ty * ty * (3 - 2 * ty)
+      const r0 = (iy % cells) * cells, r1 = ((iy + 1) % cells) * cells
+      for (let x = 0; x < size; x++) {
+        const fx = x / size * cells, ix = Math.floor(fx); let tx = fx - ix; tx = tx * tx * (3 - 2 * tx)
+        const c0 = ix % cells, c1 = (ix + 1) % cells
+        const v = (grid[r0 + c0] * (1 - tx) + grid[r0 + c1] * tx) * (1 - ty) + (grid[r1 + c0] * (1 - tx) + grid[r1 + c1] * tx) * ty
+        heights[y * size + x] += v * amp * relief; density[y * size + x] += v * amp
+      }
+    }
+  }
+  for (let i = 0; i < n / 10; i++) {
+    let x = random() * size, y = random() * size
+    const angle = random() * Math.PI * 2, length = 2 + random() * 6, value = (random() - 0.5) * 0.14
+    for (let j = 0; j < length; j++) { splat(x, y, value * Math.sin(Math.PI * (j + 0.5) / length), 0.6); x += Math.cos(angle); y += Math.sin(angle) }
+  }
+  for (let i = 0; i < n / 1300; i++) {
+    let x = random() * size, y = random() * size, angle = random() * Math.PI * 2, turn = (random() - 0.5) * 0.05
+    const length = 40 + random() * 110, value = 0.18 + random() * 0.2
+    for (let j = 0; j < length; j++) {
+      splat(x, y, value * Math.sqrt(Math.max(0, Math.sin(Math.PI * (j + 0.5) / length))), 0.12)
+      x += Math.cos(angle); y += Math.sin(angle)
+      turn += (random() - 0.5) * 0.03; turn *= 0.97; angle += turn
+    }
+  }
+  for (const field of [heights, density]) {
+    let mean = 0
+    for (let i = 0; i < n; i++) mean += field[i]
+    mean /= n
+    for (let i = 0; i < n; i++) field[i] -= mean
+  }
+  return fibreBytes(heights, size, density)
 }
 
 // Heights to tileable unit normals (RGB); density (A), the heights themselves
@@ -301,7 +363,7 @@ export class PaperRenderer {
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskTexel", "MaskZ", "Penumbra", "ShadowStrength"]
-    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film"])
+    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle"])
     this.edge = program(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
     this.floor = program(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect"])
     this.mask = program(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
@@ -555,7 +617,7 @@ export class PaperRenderer {
     for (const item of this.textures.values()) if (item.state === "failed") item.state = "queued"
     this.pump(); this.invalidate()
   }
-  areReady(pages) { return pages.filter(Boolean).every((page) => ["ready", "failed"].includes(this.entry(page)?.state)) }
+  areReady(pages) { return pages.filter(Boolean).every((page) => !this.url(page) || ["ready", "failed"].includes(this.entry(page)?.state)) }
   setSize(width, height) { this.size = { width, height }; this.invalidate() }
 
   /* ---------------- drawing ---------------- */
@@ -602,14 +664,14 @@ export class PaperRenderer {
     const settings = frame.settings, stock = frame.stock, aspect = frame.aspect
     const [w, h] = framebufferSize(width, height, globalThis.devicePixelRatio || 1, settings.quality, Boolean(frame.loupe))
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h }
-    const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
+    const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
     this.prepareTextures(required, frame.preload || [])
     const uploads = this.totalUploads
     this.uploadOne(required)
     // frame.detail: device px across one page as drawn, and whether zoomed.
     if (frame.detail) {
       // The faces seen, not the reverses that only show through.
-      const seen = [...frame.stacks.map((stack) => stack.page), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
+      const seen = [...frame.stacks.flatMap((stack) => [stack.page, stack.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
       const want = seen.filter((page) => {
         const base = this.entry(page)
         if (!page.hd || base?.state !== "ready") return false
@@ -627,6 +689,9 @@ export class PaperRenderer {
     // above it.
     const span = 1.9, below = aspect / 2 + 1.35, above = aspect / 2 + 0.35
     frame.mask = { on: false, min: [frame.camera.center - span, -below], size: [span * 2, below + above], texel: span * 2 / MASK_SIZE, z: 1.25, penumbra: 0.06 + settings.softness * 0.42, strength: 0.42 + 0.2 * (1 - settings.softness) }
+    // A see-through leaf (rice paper) lets much of the light through: a paler shadow.
+    const leafLook = frame.leaf ? frame.leaf.up?.paper || frame.leaf.down?.paper || stock : null
+    if (leafLook?.seeThrough) frame.mask.strength *= 1 - 0.6 * (leafLook.transmit ?? 0.5)
     if (frame.leafPose) {
       const key = frame.leafKey
       if (this.leafBuffer.key !== key) { fillLeaf(this.leafGrid, frame.leafPose); this.updateBuffer(this.leafBuffer, this.leafGrid); this.leafBuffer.key = key; this.maskKey = "" }
@@ -655,54 +720,67 @@ export class PaperRenderer {
     // Paper.
     const p = this.paper, u = p.u
     const lighting = frame.lighting
-    const paperCommon = () => {
+    // own: a face of its own stock (page.paper, a wrapper sheet) is drawn as
+    // that stock throughout, not as the studio's settings for the book's paper.
+    const paperCommon = (own = null) => {
+      const st = own || stock, se = own || settings
       gl.uniformMatrix4fv(u.ViewProjection, false, camera.viewProjection)
       this.shadowUniforms(p, frame)
       gl.uniform1i(u.Face, 0); gl.uniform1i(u.Reverse, 1); gl.uniform1i(u.Fiber, 2)
-      const fibre = this.fibreTexture(stock.fibre)
+      const fibre = this.fibreTexture(st.fibre)
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, fibre.texture)
       // A rough sheet's specks and pits (stock.flecks, stock.pits; only with a
       // fibre that has marks) and ink spreading into an absorbent one
       // (stock.spread). All 0 elsewhere.
       gl.uniform1i(u.Marks, 4); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, fibre.marks || this.blank)
-      gl.uniform1f(u.Flecks, fibre.marks ? stock.flecks ?? 0 : 0); gl.uniform1f(u.Pits, fibre.marks ? stock.pits ?? 0 : 0); gl.uniform1f(u.Spread, stock.spread ?? 0)
+      gl.uniform1f(u.Flecks, fibre.marks ? st.flecks ?? 0 : 0); gl.uniform1f(u.Pits, fibre.marks ? st.pits ?? 0 : 0); gl.uniform1f(u.Spread, st.spread ?? 0)
       gl.uniform2f(u.FiberScale, fibre.scale, fibre.scale); gl.uniform1f(u.Aspect, aspect)
-      gl.uniform3fv(u.Tint, lighting.tint); gl.uniform3fv(u.Eye, camera.eye)
-      gl.uniform1f(u.Grain, settings.grain); gl.uniform1f(u.Roughness, settings.roughness); gl.uniform1f(u.InkGloss, settings.inkGloss)
-      gl.uniform1f(u.InkBlack, stock.inkBlack ?? 0.02); gl.uniform1f(u.InkSaturation, stock.inkSaturation ?? 1)
-      gl.uniform1f(u.Formation, stock.formation ?? 0); gl.uniform1f(u.Toner, stock.toner ?? 0)
+      gl.uniform3fv(u.Tint, own ? own.tint.map(linear) : lighting.tint); gl.uniform3fv(u.Eye, camera.eye)
+      gl.uniform1f(u.Grain, se.grain); gl.uniform1f(u.Roughness, se.roughness); gl.uniform1f(u.InkGloss, se.inkGloss)
+      gl.uniform1f(u.InkBlack, st.inkBlack ?? 0.02); gl.uniform1f(u.InkSaturation, st.inkSaturation ?? 1)
+      gl.uniform1f(u.Formation, st.formation ?? 0); gl.uniform1f(u.Toner, st.toner ?? 0)
       // Red PET film with one metallic silver: the shader's film path (filmShade).
-      gl.uniform1f(u.Film, stock.film ? 1 : 0)
+      gl.uniform1f(u.Film, st.film ? 1 : 0)
+      // A see-through sheet (stock.seeThrough: rice paper) shows the page it
+      // lies on; uRest stays far above everything (lying on it) except on a
+      // turning leaf.
+      gl.uniform1f(u.SeeThrough, st.seeThrough ?? 0); gl.uniform1f(u.Rest, 10); gl.uniform2f(u.Under, 0, 0)
+      gl.uniform1f(u.Cockle, st.cockle ?? 0)
       gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular)
       gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
     }
     // A two-sided sheet (stock.back) shows its rougher side on versos: pages
     // drawn mirrored (FlipU), on the left of a spread or the back of a leaf.
-    const back = stock.back
-    const side = (verso) => {
+    const side = (verso, own = null) => {
+      const back = (own || stock).back, se = own || settings
       if (!back) return
-      gl.uniform1f(u.Grain, Math.min(1, settings.grain * (verso ? back.grain ?? 1 : 1)))
-      gl.uniform1f(u.Roughness, Math.min(1, settings.roughness * (verso ? back.roughness ?? 1 : 1)))
+      gl.uniform1f(u.Grain, Math.min(1, se.grain * (verso ? back.grain ?? 1 : 1)))
+      gl.uniform1f(u.Roughness, Math.min(1, se.roughness * (verso ? back.roughness ?? 1 : 1)))
     }
     // The turning leaf: one surface, its two faces culled apart.
     const drawLeaf = () => {
       const leaf = frame.leaf
+      const own = leaf.up?.paper || leaf.down?.paper || null
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2)
       gl.frontFace(leaf.side > 0 ? gl.CCW : gl.CW)
-      this.bind(p, this.leafBuffer); paperCommon()
-      const thin = settings.showThrough * (leaf.cover ? 0.2 : 1)
+      this.bind(p, this.leafBuffer); paperCommon(own)
+      const thin = (own || settings).showThrough * (leaf.cover ? 0.2 : 1)
       // The binding shade belongs to a leaf lying in the binding, on either
       // side: full at the start and the end of a turn, as on the stacks.
       const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
       const spine = Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6)
       gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, spine); gl.uniform1f(u.Inset, 0)
+      // A see-through leaf shows the page under it only where it still lies on
+      // it, on a side of the spine that has pages.
+      gl.uniform1f(u.Rest, leafRest(leaf, frame.leafPose.theta))
+      gl.uniform2f(u.Under, frame.stacks.some((s) => s.side < 0) ? 1 : 0, frame.stacks.some((s) => s.side > 0) ? 1 : 0)
       for (const [cull, face, reverse, flip, sign] of [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]) {
         gl.cullFace(cull)
         this.faceUniforms(u, face, reverse, aspect)
-        gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip)
-        gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, Math.min(0.5, thin * 4))
+        gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip, own)
+        gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, own?.transmit ?? Math.min(0.5, thin * 4))
         this.draw(this.leafBuffer)
       }
       gl.disable(gl.POLYGON_OFFSET_FILL)
@@ -753,20 +831,27 @@ export class PaperRenderer {
       gl.uniform3fv(e.u.Tint, lighting.tint); gl.uniform1f(e.u.Leaves, stack.leaves)
       gl.uniform1f(e.u.Key, lighting.key); gl.uniform1f(e.u.Ambient, lighting.ambient); gl.uniform1f(e.u.Exposure, settings.exposure)
       this.draw(mesh.edges)
-      this.bind(p, mesh.top); paperCommon()
-      this.faceUniforms(u, stack.page, frame.single ? null : stack.reverse, aspect)
-      gl.uniform1f(u.FlipU, stack.side < 0 ? 1 : 0); gl.uniform1f(u.NormalSign, 1); side(stack.side < 0)
-      gl.uniform1f(u.ShowThrough, frame.single || !stack.reverse ? 0 : settings.showThrough * (stack.cover ? 0.2 : 1))
-      gl.uniform1f(u.SpineShade, frame.single ? 0 : 1); gl.uniform1f(u.Receive, 1); gl.uniform1f(u.Transmit, 0)
-      gl.uniform1f(u.Inset, inset(stack.side))
-      this.draw(mesh.top)
+      // A see-through top sheet (rice paper) lies on the next page of its
+      // stack (stack.under): that page first, then the sheet over it.
+      for (const face of stack.under ? [stack.under, stack.page] : [stack.page]) {
+        const own = face.paper || null, top = face === stack.page
+        this.bind(p, mesh.top); paperCommon(own)
+        this.faceUniforms(u, face, frame.single || !top ? null : stack.reverse, aspect)
+        gl.uniform1f(u.FlipU, stack.side < 0 ? 1 : 0); gl.uniform1f(u.NormalSign, 1); side(stack.side < 0, own)
+        gl.uniform1f(u.ShowThrough, frame.single || !top || !stack.reverse ? 0 : (own || settings).showThrough * (stack.cover ? 0.2 : 1))
+        gl.uniform1f(u.SpineShade, frame.single ? 0 : 1); gl.uniform1f(u.Receive, 1); gl.uniform1f(u.Transmit, 0)
+        gl.uniform1f(u.Inset, inset(stack.side))
+        if (top && stack.under) gl.uniform2f(u.Under, 1, 1)
+        this.draw(mesh.top)
+      }
     }
     if (frame.leafPose && frame.leaf) drawLeaf()
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND)
 
 
     const items = [...this.textures.values()]
-    const ready = required.every((page) => this.entry(page)?.state === "ready")
+    // A blank face (no src: the inside of a wrapper) has nothing to load.
+    const ready = required.every((page) => !this.url(page) || this.entry(page)?.state === "ready")
     Object.assign(this.stats, {
       textureBytes: items.reduce((sum, i) => sum + i.bytes, 0), loadedTextures: items.filter((i) => i.state === "ready").length,
       pendingTextures: items.filter((i) => ["queued", "loading", "decoded"].includes(i.state)).length,

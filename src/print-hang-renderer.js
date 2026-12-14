@@ -246,8 +246,10 @@ export class HangRenderer {
       gl.generateMipmap(gl.TEXTURE_2D)
       gl.enable(gl.DEPTH_TEST)
     }
-    // 2. The scene, multisampled; only inside frame.clip (device px from the
-    // canvas's top left) when one is given.
+    // 2. The scene, multisampled. A draw is kept inside frame.clip (device
+    // px from the canvas's top left; none: the whole canvas), inside
+    // frame.stageClip if it is marked clip: "stage" (and so is the wall), or
+    // inside frame.ruleClip (below the rule, otherwise free) if "rule".
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.framebuffer)
     gl.viewport(0, 0, this.size.width, this.size.height)
     gl.clearColor(0, 0, 0, 0)
@@ -255,12 +257,17 @@ export class HangRenderer {
     gl.depthMask(true)
     gl.disable(gl.SCISSOR_TEST)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    if (frame.clip) {
-      const c = frame.clip, x0 = Math.max(0, Math.floor(c.left)), x1 = Math.min(this.size.width, Math.ceil(c.right))
+    let scissor = undefined
+    const clipTo = (c) => {
+      if (c === scissor) return
+      scissor = c
+      if (!c) { gl.disable(gl.SCISSOR_TEST); return }
+      const x0 = Math.max(0, Math.floor(c.left)), x1 = Math.min(this.size.width, Math.ceil(c.right))
       const y0 = Math.max(0, Math.floor(this.size.height - c.bottom)), y1 = Math.min(this.size.height, Math.ceil(this.size.height - c.top))
       gl.enable(gl.SCISSOR_TEST)
       gl.scissor(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0))
     }
+    clipTo(frame.stageClip || frame.clip || null)
     if (shadow) {
       const p = this.wall
       gl.useProgram(p.handle)
@@ -296,6 +303,7 @@ export class HangRenderer {
     gl.uniform1i(p.u.Art, 0)
     for (const d of frame.draws) {
       if (d.visible === false) continue
+      clipTo((d.clip === "stage" ? frame.stageClip : d.clip === "rule" ? frame.ruleClip : frame.clip) || null)
       const m = d.material
       gl.uniformMatrix4fv(p.u.Model, false, d.model)
       gl.uniformMatrix3fv(p.u.NormalMatrix, false, d.normal)

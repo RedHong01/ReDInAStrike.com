@@ -178,6 +178,17 @@ export function stackPose({ side, aspect, mech, rise, base }) {
 /* Publication layout                                                  */
 /* ------------------------------------------------------------------ */
 
+// A wrapper (publication.wrapper: a loose sheet of another stock folded round
+// the booklet and printed outside only, Enlargements' rice paper cover) is a
+// leaf of its own at each end: its printed outside, its blank inside, the
+// booklet, then the back flap's blank inside and printed outside. Its faces
+// carry the stock (page.paper), which bookLayout and the renderer read.
+export function wrapperFaces(pages, wrapper, paper) {
+  if (!wrapper || !paper) return pages
+  const inside = { paper, wrapper: true, blank: true, alt: wrapper.insideAlt || "Inside of the wrapper, unprinted" }
+  return [{ ...wrapper.front, paper, wrapper: true }, inside, ...pages, { ...inside }, { ...wrapper.back, paper, wrapper: true }]
+}
+
 // Leaves, not images: leaf k carries page 2k on its recto and 2k+1 on its
 // verso. Spread n shows page 2n-1 on the left and 2n on the right.
 export function bookLayout(publication, settings, stock) {
@@ -192,10 +203,22 @@ export function bookLayout(publication, settings, stock) {
   const plies = Math.max(1, Math.round(publication.plies || 1))
   const common = { caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: settings.curl, pageWidthMm }
   const inner = paperMechanics(common), cover = paperMechanics({ ...common, cover: true })
-  const isCover = (leaf) => leafCount > 1 && (leaf === 0 || leaf === leafCount - 1)
+  // A leaf may be of another stock than the book (page.paper on its faces:
+  // Enlargements' rice paper wrapper, folded round the booklet). It bends and
+  // stacks as that stock, and a book with such a leaf has no heavier cover:
+  // the covers it wraps are of the text paper.
+  const paperOf = (leaf) => pages[leaf * 2]?.paper || pages[leaf * 2 + 1]?.paper || null
+  const wrapped = pages.some((page) => page?.paper)
+  const own = new Map()
+  const ownMechanics = (paper) => {
+    if (!own.has(paper)) own.set(paper, paperMechanics({ caliper: paper.caliper, gsm: paper.gsm, modulus: paper.modulus ?? 4.5, curl: paper.curl ?? 0.5, pageWidthMm }))
+    return own.get(paper)
+  }
+  const isCover = (leaf) => !wrapped && leafCount > 1 && (leaf === 0 || leaf === leafCount - 1)
+  const mechanicsFor = (leafIndex) => { const paper = paperOf(leafIndex); return paper ? ownMechanics(paper) : isCover(leafIndex) ? cover : inner }
   // Rendered stack thickness is exaggerated so a 20-page magazine still reads
   // as an object with depth at screen resolution.
-  const leafDepth = (leaf) => Math.max(0.0007, (isCover(leaf) ? cover : inner).thickness * 1.5)
+  const leafDepth = (leaf) => Math.max(0.0007, mechanicsFor(leaf).thickness * 1.5)
   const depth = (from, to) => { let h = 0; for (let leaf = from; leaf < to; leaf++) h += leafDepth(leaf); return h }
   const top = (from, to) => 0.0015 + depth(from, to)
   // Pages dip into the binding: a few millimetres over the first tenth of
@@ -204,7 +227,12 @@ export function bookLayout(publication, settings, stock) {
   // Height of the flat part of a page lying on a stack of that profile (beyond
   // the gutter curve). A turning leaf is "lifted" by how far it is above it.
   const surface = (h) => { const { rise, base } = profile(h); return leafPoint(leafPose({ aspect, mech: inner, rise0: rise, rise1: rise, base0: base, base1: base }), 0.6, 0, [0, 0, 0])[2] }
-  const centerFor = (spread) => (spread === 0 && leafCount > 0 ? 0.5 : spread === maxSpread && pages.length % 2 === 0 ? -0.5 : 0)
+  // The camera centres a closed book on its cover and an open one on the
+  // spine. A wrapper leaf lifts off its cover without moving the book: the
+  // camera stays on the cover under it, so the sheet is seen leaving the
+  // page it lay on, and re-centres only when that cover turns.
+  const wrapFront = wrapped && paperOf(0) ? 1 : 0, wrapBack = wrapped && leafCount > 1 && paperOf(leafCount - 1) ? 1 : 0
+  const centerFor = (spread) => (spread <= wrapFront && leafCount > 0 ? 0.5 : spread >= maxSpread - wrapBack && pages.length % 2 === 0 ? -0.5 : 0)
   const stack = (side, page, from, to) => {
     if (!pages[page] || to <= from) return null
     const h = top(from, to)
@@ -230,9 +258,13 @@ export function bookLayout(publication, settings, stock) {
       leaf = { side: -1, leafIndex: index, up: pages[index * 2 + 1], down: pages[index * 2], upIndex: index * 2 + 1, downIndex: index * 2, cover: isCover(index),
         rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
     }
-    return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf }
+    // A wrapper leaf's turn moves the book (where the stage needs it to, see
+    // the mockup's centerOf) only while the sheet is clear of its cover: late
+    // in a turn that lifts it off the cover, early in one that lays it down.
+    const coverSide = leaf.leafIndex === 0 ? 1 : -1
+    const span = wrapped && paperOf(leaf.leafIndex) ? { centerSpan: leaf.side === coverSide ? [0.55, 0.95] : [0.05, 0.45] } : {}
+    return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf, ...span }
   }
-  const mechanicsFor = (leafIndex) => (isCover(leafIndex) ? cover : inner)
   return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover }
 }
 
@@ -267,7 +299,8 @@ export function leafLanding(pose, leaf) {
 // function of the turn so that pointer pinning stays exact.
 export function turnCenter(scene, theta) {
   if (scene.centerTo === undefined || scene.centerTo === scene.center) return scene.center
-  return mix(scene.center, scene.centerTo, smoothstep(0.12, 0.88, theta / PI))
+  const [from, to] = scene.centerSpan || [0.12, 0.88]
+  return mix(scene.center, scene.centerTo, smoothstep(from, to, theta / PI))
 }
 
 /* ------------------------------------------------------------------ */

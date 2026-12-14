@@ -1,6 +1,7 @@
 # Handoff: hanging print scenes (Hohhot's badge and pole banners)
 
-> Last checked: 13 December 2026, about 19:30 PST, by Claude in the engine session (the pole's slow turn added since 18:30).
+> Last checked: 13 December 2026, about 20:00 PST, by Claude in the "Mockup shadow" side session, after the pole scene was let out over the top rule and the page chrome (below, "The top bleeds out"). Before that, the engine session's entry: the slow turn added at 19:30, then what turns may leave the stage, the badges' entrance and the rules holding while zoomed.
+> Red's commit `507200c` ("1", 17:48, pushed, with `docs/` rebuilt) holds everything up to and including the slow turn; the overscan (what turns may leave the stage), the badges' entrance and the zoom's rule clip are not committed.
 > Not committed. `docs/` is not rebuilt.
 > Next agent: read **Status** and **How to continue** first, and update this file when you hand off.
 > The book engine has its own handoff: `print-mockup-HANDOFF.md`.
@@ -16,10 +17,37 @@ Red asked:
 - 「Hohhot 的 specimen 还有poster等都有更新，我希望你能够按照这几个图片里把bage，挂绳等的建模，还有Poster的柱子的建模都给我做出来，然后把我的poster mount在上面」
 - Then: 「如果我拖拽它的话可以旋转它，同时也可以放大缩小。」
 - Then, circling the pole: 「同时我希望这个能够缓慢的旋转，在用户的cursor移动到这个区域内的时候就停止旋转（只allow用户自己拖拽的旋转）」
+- Then, through the "Record the print mockup page turn" session, looking at the turning pole cut at the stage's edges: 「这边的这个旋转是可以出画的」
+- Then, the same way, for the badge section: 「我希望这个section在用户刚画滑到这里的时候，这些名牌可以都甩下来，也就是在刚滑倒这里的时候最开始是不出现的」
+- Then, circling the pole where it meets the top rule: 「然后在放大的时候上面的这个部分不要bleed out，其他的可以」
+- Then, with a screenshot of the pole scene cut by the drawer's black title bar, circling the near banner's top: 「我希望上面也可以bleed out，之前做的限制规则可以取消」. Asked how the endless pole should then end, Red chose a ball cap above the rule.
 
 On the same day Red asked for the book's zoom to bleed out with no invisible frame. A side session did that in `print-mockup.js`. This engine zooms the same way.
 
 ## Status
+
+### The top bleeds out (13 Dec, about 19:30–20:00 PST)
+
+Red lifted the top rule's hold on the pole scene (above). Done by Claude in the "Mockup shadow" side session; not committed, `docs/` not rebuilt.
+
+**What changed:**
+- **The pole has a top.** It was an 18 m cylinder cut by both rules. It now ends in a collar and a ball finial like its arms' (`POLE.top` in `print-hang-scenes.js`: the ball is Ø 124 mm, standing 50 mm above the top rule where the composition fills the stage's height). The finial is hardware, so it is drawn in the `free` region; the pole's cylinder still stops at the bottom rule.
+- **At rest the pole scene is drawn over the page's chrome**, as the book is (`print-hang.js`, "over the page chrome at rest"):
+  - Once the scene is ready, near the viewport and its drawer has settled, the resting canvas moves into `body > .ph-over` (z 21, like `.ph-lift`), at the same place and size, and scrolls with the page there.
+  - So when the stage scrolls under the drawer's title bar (or the site header), the banners, arms and finial are drawn over it instead of being hidden.
+  - **Rise:** whatever the chrome covered at that moment rises out from under its edge in 360 ms. The chrome bars are found by hit-testing for fixed or sticky ancestors and read live.
+  - **Sink:** when the drawer starts to close, the scene sinks back under the chrome in 260 ms, cut at the drawer's retreating bottom edge, and the canvas returns to the stage. Far from the viewport (suspended) it returns at once.
+  - **Zoom:** a zoom takes the canvas from this layer, and zooming out gives it back in the same frame. At 1× the zoomed canvas draws the same picture: nothing of the pole scene is hidden under the chrome.
+- **Zoomed, the pole scene opens on every side**, the top included. The badges keep the earlier rule: nothing of theirs above the top rule while zoomed.
+- `host.printHang.canvas` returns the canvas wherever it is (in the stage, `.ph-over`, or `.ph-lift`). `test.state()` adds `over` and `overInset`.
+
+**Verified on the dev site (1512 × 949):**
+- **At rest:** the finial stands just above the rule.
+- **Scrolled under the title bar:** the whole pole, arms and finial are drawn over it.
+- **Zoomed 2× near the top:** the scene runs out over the text and the title bar, and zooming out returns it to `.ph-over`.
+- **Real drawer close:** the sink starts with `closing`, the canvas follows the sliding drawer every frame, and the layer is gone once the stage is off screen.
+- **No console errors.**
+- **`scripts/audit-print-hang.mjs`:** updated for the new rules. At rest only the finial may be drawn past the stage, the pole scene must run out above the rule when zoomed, the badges must not, and destroy removes `.ph-over`. Its result is below.
 
 ### What is on the site
 
@@ -39,7 +67,7 @@ Other Hohhot changes:
 
 The page is the wall. There is no backdrop and no frame.
 - **Badges:** each stage hangs from the plates' 3 px ink rule. The cords and the strap run out of the stage under the rule.
-- **Pole:** runs between a top and a bottom rule.
+- **Pole:** runs up from under the bottom rule and ends in a collar and a ball finial a little above the top rule; at rest it is drawn over the page's chrome (see "The top bleeds out").
 
 Materials:
 - **Badge card:** the book's paper shading (fibre tile, sheen), 1 mm thick with rounded corners. The eyelet holes are punched through.
@@ -78,6 +106,35 @@ When a body has nearly stopped where it started, it is put back exactly. Its res
 
 Keys: ← → give a turn. Reduced motion: nothing turns; zoom still works and changes at once.
 
+### The badges' entrance
+
+The badges are not there when the section first comes into view; they are flung down into it. Until the stage is first well in view (35% of it) and its artwork is ready, each badge waits 420 mm up, above the rule and out of sight. Its cord or strap is slack, running up past the rule to an anchor 600 mm above it. A badge waiting there draws nothing, its shadow included, because everything of the badge scene is clipped at the rule.
+
+240 ms after the stage is seen, the badges are let go, each after its own short delay:
+- Each is flung a little sideways (about 150 mm/s) and down (650 mm/s), and turning.
+- It falls out from under the rule, and its hangers catch it with a small bounce: `HangWorld.restitution` 0.2 of its speed along the rope, once per body, for catches faster than 200 mm/s.
+- On that long hanger it swings and twirls to rest.
+- At rest the world puts it back exactly, and its hangers are handed back to their anchors at the rule, straight above. The picture does not change, and a turn by hand swings as before.
+
+The values are in `badgeScene` (`HIGH`, `RISE`, `fling`). With reduced motion the badges hang there from the start. The trigger is `options.dropDelay` and an IntersectionObserver in `print-hang.js`.
+
+### What turns may leave the stage
+
+At rest the canvas runs past the stage (`OVERSCAN` in `print-hang.js`): 14% of the stage's height above and below, and 56 px beside it, never past the window's sides. The budget (5.6 MP at the window's scale) shrinks that room before the device scale. The canvas stays on the device pixel grid, and the frustum widens off-centre, so the stage's own pixels do not move.
+
+Two clip regions decide what may use the room:
+- **`stage`** holds what belongs to the rules: the pole's cylinder, the cords and straps, and the wall's shadows. They still stop at the rules (the pole now ends below the top rule in its collar and finial, which are `free`).
+- **`free`** is the whole canvas, for what turns: the banners with their arms and collars, and the badges.
+
+At rest nothing is drawn past the stage. A turned pole's near banner, sleeve and finial run out over the rules:
+- about 60° gives the most;
+- the camera is far away (8.2 m), so it is a little;
+- on a phone the stage is taller than the composition, so they stay inside.
+
+The overscan room is under the page's sticky chrome, like any page content. Unlike the book, the canvas is not lifted over the chrome at rest; only a zoom lifts it.
+
+A third region, `rule`, holds the badges with their cords and straps. It is below the top rule and free on every other side, so nothing of the badge scene shows above the rule.
+
 ### Zoom
 
 Zoom works as in the book:
@@ -92,8 +149,11 @@ Zoomed, the canvas moves into `body > .ph-lift`:
 
 The hand-over is seamless:
 - Both canvases sit on the device pixel grid at the same scale, multisampled 2×.
-- At 1× the lifted canvas is clipped to the stage, minus the band the sticky title bar covers (found by hit-testing).
-- Between 1× and 1.15× the clip opens to the canvas's edges. What lay past the rules, or under the chrome, comes out as the zoom grows.
+- At 1× the lifted canvas draws only what the resting canvas drew: the `free` region is the overscanned canvas and the `stage` region is the stage. Both lose the band the sticky title bar covers, found by hit-testing.
+- Between 1× and 1.15× the regions open to the canvas's edges, and what lay under the chrome comes out as the zoom grows.
+- Zoomed, the badges run out on every side but the top: nothing of theirs shows above the top rule where it is on screen. Red first asked this of the pole: 「上面的这个部分不要bleed out，其他的可以」.
+  - A badge's part that passes the rule at 1× is drawn back under it as the zoom grows to 1.15×.
+- The pole scene opens on every side, the top included, since Red lifted that rule on 13 Dec (「我希望上面也可以bleed out，之前做的限制规则可以取消」). At rest it is over the chrome already, so its zoomed canvas hides nothing under the chrome at 1×.
 - Measured: the first lifted frame differs from the stage's last by at most 8 levels on a few edge pixels.
 
 ### Files
@@ -126,6 +186,7 @@ The builder and the exact source paths are outside the repo, in `~/Downloads/pri
 
 - `audit-print-hang` passes at 1440 × 900 (2×) and 390 × 844 (3×). It covers:
   - the pole's slow turn: it turns left alone, stops under the pointer, turns again when the pointer leaves, and not at all with reduced motion;
+  - the canvas runs past the stage above and below; at rest nothing is drawn past the stage; a pole turned near 60° runs out past the rules, 47 px at 1440, with nothing cut by the canvas;
   - mount, artwork and device pixels;
   - no idle loop;
   - identical pixels for an identical state;

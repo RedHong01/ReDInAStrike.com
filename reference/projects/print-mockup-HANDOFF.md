@@ -1,11 +1,131 @@
 # Handoff: print mockup engine (Pitchfork, Untitled Sans)
 
-> Last checked: 13 December 2026, about 17:45 PST, by Claude in a side session of the engine session, after adding OFF SCREEN's red film + UV silver version and making a zoomed book run out over the page in drawers (both below; not committed). The zoom, detail textures and laser option A before it are in `adef70e` (not pushed). `docs/` was rebuilt from the working tree at about 17:45 PST on 13 Dec, at Red's request, so the built site on 4178 has all of it (and whatever other sessions had in the tree then).
+> Last checked: 13 December 2026, about 19:00 PST, by Claude in the "Mockup shadow" side session, after redoing Enlargements' newsprint and adding its rice paper wrapper (below; not committed, `docs/` not rebuilt). Before that, OFF SCREEN's red film + UV silver version and the zoomed book running out over the page in drawers (not committed). The zoom, detail textures and laser option A are in `adef70e` (not pushed). `docs/` was last rebuilt at about 17:45 PST on 13 Dec, at Red's request, so 4178 has everything up to then.
 > Hohhot's hanging badges and pole banners are a separate engine (`src/print-hang*.js`) with its own notes in `reference/projects/print-hang-HANDOFF.md`.
 > Next agent: read **Status** and **How to continue** first. Update this file whenever you hand off.
 > The full research, the Paper Mono teardown and the physics are in `reference/print-mockup-research.md`.
 
 ## Status
+
+### The rice paper lifts off a still cover (13 Dec, about 19:05–19:20 PST)
+
+Red, with a screen recording of turning the cover: 「在翻封面在翻页的时候会左右位移以至于我完全看不到cover page cover在上面的那种感觉，因为这个是一个设计点，我希望能够体现出来因此我需要你优化一下」. Red also confirmed Enlargements was printed by laser, as modelled.
+
+**Cause.** The camera re-centred during every cover turn (`turnCenter`, from the closed book's centre 0.5 to the open book's 0). So while the rice paper wrapper lifted, the newsprint cover under it slid sideways, and the sheet never read as lifting off the page it lay on.
+
+**What changed:**
+- **`print-paper-model.js`:**
+  - `centerFor` keeps the closed-book centre for the spread with a wrapper flap open (spreads 1 and 9 of 10), so a wrapper turns over a still cover. The cover's own turn re-centres the book, as opening a book always did.
+  - `scene()` gives a wrapper turn a `centerSpan`: the book may move only late in a turn that lifts the sheet off its cover ([0.55, 0.95] of the turn), and only early in one that lays it down ([0.05, 0.45]). `turnCenter` reads it; other turns keep [0.12, 0.88].
+- **`print-mockup.js`:** `centerOf(spread)` fits the centre to the stage. Where the stage is too narrow for the open flap beside the still cover, the book moves over just enough (bisection on the camera's projection). Both the camera at rest and the turn scenes use it, so pointer pinning stays exact.
+
+**Measured** (the spine's screen x while the wrapper turns, 0 to 3.1 rad):
+- **1920 × 1080:** constant (603 px), with no move at all.
+- **1512 × 949 (Red's laptop):** still at 440 px until about 1.8 rad (100°), then 82 px by the landing.
+- **1440 × 900:** 65 px, also after 100°.
+- **390 × 844:** 62 px, also after 100°.
+- The open flap's outer edge lands inside the stage at every size.
+
+**Also checked:**
+- A recorded drag at 1512 × 949: open the wrapper, open the cover, close the cover, close the wrapper. All four turn and the book ends closed.
+- Physics audit: new checks for the still cover, the spans, and unwrapped books unchanged.
+- The mockup and render-budget audits are re-run below.
+
+### Enlargements: the newsprint redone, and a rice paper wrapper over its newsprint cover (13 Dec, about 18:10–19:00 PST)
+
+Red, with a screenshot of the built drawer (4178): 「同时这个news print的材质我哦觉得不对，我需要你给我大范围的research一下并且优化 / 2.第一页用的是rice paper，你可以去搜索我之前的 type 3文件夹中这个项目最后一周的deliverable，就是cover分成两个部分，一个部分是只有highlight quote 和title，另一部分是被挖掉之后剩余的quote的部分+正文的内容，第一个部分用的是rice paper因为有半透明的那种纹理，第二个部分用的是news print，因此我需要你优化一下」. Done by Claude in the "Mockup shadow" side session, with two research agents. Not committed; `docs/` not rebuilt, so 4178 still shows the earlier newsprint.
+
+**Why the newsprint looked wrong:**
+- **Colour.** It was cream (about L* 89, b* +8), the colour of card. Newsprint is a warm light grey.
+- **Texture.** The tile's relief peaked at 1–2 mm. Up close it read as hammered watercolour paper or stucco; at 1× the page looked like flat beige card.
+- **No show-through.** The cover leaf's show-through was cut to a fifth, and inside pages had 0.07. Show-through is newsprint's best-known trait.
+- **Snow.** The pits scattered white dots over dark photographs.
+
+**Research.** Sources are in the shared notes file `paper-newsprint-rice.md`; the findings are in `reference/print-mockup-research.md` §4.
+- **Newsprint colour.** ISO 12647-3:2013 puts newsprint white at L* 85, a* 1, b* 5 on white backing (#D9D3CB). Retailers describe drawing pads as natural, neutral or light grey.
+- **Newsprint sheet:**
+  - 45–48 gsm sheets are 65–85 µm, PPS 2.9–5.3 µm, opacity 92–97 %;
+  - the rough grade is uncalendered and bulkier;
+  - TMP flocs are about 3 mm;
+  - the reverse shows about ΔL* −3 behind a solid.
+- **Printing on newsprint:**
+  - laser toner lies on top, glossier than the sheet, misses hollows, and leaves thin sheets wavy;
+  - inkjet strikes through, feathers and cockles.
+- **Rice paper.** What US art stores sell as rice paper is kozo, never rice. A 12 × 18 in sheet most likely came from Richeson's or Yasutomo's rice paper pad: 44–45 gsm, natural colour, translucent.
+  - About 50 % opaque (Kubelka–Munk, fitted to measured kozo and gampi tissue).
+  - Laid on printed text, it keeps about 40 % of the text's contrast.
+  - Lifted, the page blurs out within 1–3 mm.
+
+**The cover, from the final PDF in Red's Type 3 folder.**
+- Spread 1 is the rice paper layer: the title, the subtitle, the lifted italic phrases and the credit.
+- Spread 2 is the newsprint base: the body text, with dotted gaps where the phrases were.
+- The two register exactly. The old page set merged them into one image per cover (`enlargements-01/16.jpg`), which still serves the card, the plates and the flat fallback.
+
+**What changed:**
+- **`print-mockup-data.js`:**
+  - Enlargements has a `wrapper`: the rice paper's two printed faces (`enlargements-wrap-front/back.jpg` + hd), with the old composites as `fallback`.
+  - Its pages 1 and 16 are now the newsprint cover alone (`enlargements-c1/c4.jpg` + hd).
+  - `newsprintRough` retuned, with the reasons in its comment: L* 86 a* 0.6 b* 5.5 (#DCD6CD), grain 0.5, show-through 0.09, `toner` with a faint sheen, spread 0.6, pits 0.04, 98 µm, modulus 2.4 (bending length 68 mm), `cockle` 0.35, a rougher back.
+  - New `ricePaper` stock: 45 gsm, 95 µm, `seeThrough` 0.27 (its `tint` is its own colour over black), `transmit` 0.6, show-through 0.42 (its print shows mirrored on its back), fibre "rice", toner. Limp: bending length 52 mm.
+- **`print-paper-model.js`:**
+  - `wrapperFaces` adds a leaf at each end of the book: printed outside, blank inside.
+  - `bookLayout` bends and stacks a leaf whose faces carry `page.paper` as that stock.
+  - A wrapped book has no heavier cover (`isCover` is false).
+- **`print-mockup.js`:**
+  - **Folios:** they count only the booklet: Cover, Page 1, Pages 2–3 … Page 16, Back cover, all "/ 16".
+  - **Sheet view:** it skips the blank insides.
+  - **Flat fallback:** it uses `page.fallback`.
+  - **`withReverse`:** it adds `under`, the next page of a stack, beneath a see-through top sheet.
+- **`print-paper-renderer.js`:**
+  - **Per-face stock:** `paperCommon(own)` and `side(verso, own)`.
+  - **Stacks:** a stack with `under` draws that page first, then the sheet over it.
+  - **Turning see-through leaf:**
+    - shows the page under it only where it still lies on it (`uRest`);
+    - only on a side of the spine that has pages (`uUnder`), never whatever lies behind the canvas, such as the header;
+    - casts a paler shadow.
+  - **Blank faces:** they count as loaded.
+  - **Tiles:** a new `rice` fibre tile (cloudy kozo with long wandering strands); the groundwood tile rewritten as a fine felt with flocs of about 3 mm, rare specks and shives, and shallower hollows.
+- **`print-paper-shaders.js`:**
+  - **See-through branch:** premultiplied, with alpha the share of the page under it that the sheet hides. The sheet's own colour is pushed past the physical cancellation so strands and clouds stay visible over a light page.
+  - **Cockle:** a gentle wave fixed to the page.
+- **`type3-cases.js`:**
+  - The drawer opens on spread 2 (Pages 2–3, the same spread as before; the wrapper added one).
+  - The Cover point and the plates' note now say rice paper over newsprint, in English and Chinese (宣纸, 新闻纸).
+- **Audits:**
+  - physics: the rice tile, the wrapper's faces, no heavier cover, the wrapper limper than the newsprint;
+  - assets: the wrapper's faces and fallbacks.
+
+**Verified:**
+- All four print audits pass: physics; assets (85 JPEGs); render budget; and mockup (124 PASS, exit 0).
+- Enlargements drawer, checked at 1440 × 900 (1× and 2×) and at 390 × 844 (3×):
+  - no console errors, and the counter labels are right;
+  - the wrapper and a newsprint leaf turn correctly;
+  - sheet view works.
+- Pitchfork, OFF SCREEN and Hohhot are unchanged.
+- Shots: `paper-newsprint-rice-shots/` in the shared notes folder.
+
+**Open:**
+- ~~**How Enlargements was printed.**~~ Red confirmed laser (13 Dec), as modelled.
+- **The rice paper product is inferred.** If Red names it, adjust `gsm`, `caliper` and `tint`.
+- **The see-through blend is done in sRGB.** It is calibrated to the Kubelka–Munk result at paper white and at black text, and a lifted sheet fades the page rather than blurring it.
+- **Whether the drawer should open on the cover now.**
+
+### Pages turn while zoomed (13 Dec, about 18:00 PST)
+
+Red: 「目前我放大之后没办法正常操作和翻页，我希望你确保mockup 在放大之后就能翻页」. Done in `print-mockup.js` by Claude in the same side session; `docs/` rebuilt.
+
+**How input works while zoomed:**
+- **Turning, as at 1×:** hold any point of a page and drag, click it, or press ← →. The hover corner lift works too. A turn keeps the magnification, so the next spread lands under the same loupe. The caption arrows no longer zoom out.
+- **Moving the view:** a scroll or a trackpad swipe (it carries on into the page at the book's edge), ↑ ↓, a drag that starts beside the book or on a single sheet, or a drag that cannot turn a page (the last page).
+- **Touch:** a finger first moves 10 px and the direction is then judged. Across, it turns; up or down, it moves the view (zoomed) or scrolls the page (at 1×, where the browser takes it). Two fingers pinch and move the view. A tap turns.
+- **Fling:** judged on the screen. Zoomed, the same fling moves the page less, so its angular speed counts `zoom.s` times more in `release`. At 1× nothing changes.
+- **Zooming out:** Escape, `0`, `−`, a pinch or Ctrl/⌘-scroll. A double click no longer zooms out, because a click now turns the page.
+
+**Verified (Chromium, real input):**
+- **Desktop at 1.93×:** a drag turns, a click turns, ← turns back, the zoom is kept, ↓ and the wheel move the view, a drag beside the book (at 1.25×) moves it, and Escape zooms out with the drawer still open.
+- **Phone at 2.4×:** a fling across turns with the zoom kept, a finger drawn down moves the view, and a tap turns.
+- **Phone at 1×:** a vertical swipe still scrolls the page, and a horizontal one turns.
+- **Audits:** physics (release motion at 30–144 Hz) and mockup pass.
 
 ### OFF SCREEN on red PET film with UV silver (13 Dec, evening)
 
@@ -32,6 +152,7 @@ The 12 Dec two-ink research names its "light grey + red pictures" candidate as t
 - **`print-mockup-data.js`:**
   - A `redPetSilver` stock: `film: true`; tint = one pass through the film (about Exit Red twice over white); 100 µm, 139 gsm, modulus 4.6, no grain.
   - `publication.versions` on OFF SCREEN: `paper`, and `film` with its own pages and that stock.
+  - `defaultVersion: "film"` (Red, 13 Dec: 「我希望这个默认是Red Film」): the drawer opens on the film and its stock; Paper is one click away. `print-mockup.js` starts on `publication.defaultVersion` (else the first version), with that version's stock, and marks its button pressed. Checked on 5173 and on the rebuilt 4178.
 - **`print-paper-shaders.js`, `filmShade`** (only with `uFilm` 1; paper stocks are untouched):
   - **Silver on top:** a satin metal (63 %, roughness about 0.32) mirroring a studio (a dim room brighter to the ceiling, the key's softbox as a broad patch). A flat sheet takes a soft gradient, and a curving leaf sweeps the highlight.
   - **Bare film:** a glass-smooth PET surface (6 %) with a sharp glint.
@@ -75,7 +196,7 @@ Red (13 Dec): 「继续当前的工作的同时，我还需要你在我放大的
   - **Scrolling:** the canvas stays in document coordinates, so it moves with the page on the compositor. When less than 40% of the scroll room is left, the next frame lays it out again (`loupeShort`, also checked from the scroll listener). Rendering continues while the loupe is on even if the stage itself has left the viewport.
   - **No step:** the loupe turns on at the first zoomed frame and off at the last one, while the whole book is inside both windows. Lifted canvases now sit on the device pixel grid (`layoutCanvas` and `offGrid`, re-checked when the drawer settles), so the two windows sample the book at the same phase. Measured on Enlargements at 2×, switching the window changes pixels by a mean of 1.05 levels, the same as a 0.0005× zoom step without a switch (1.04), and 0 pixels outside the stage. Before the grid fix the switch measured 1.63.
   - **Studio:** it keeps the old clip to its stage, because there the stage is a visible backdrop with the controls around it. The grid snap is also off in the studio; it moved a coincident-edge tie in the mockup audit's 320 px run by one level.
-- **Input on the bled-out book.** `.pm-lift-hit` is a surface in the lift layer, clipped to the book's projected outline (`outlineLiftHit`). It takes the same pointer, wheel and gesture handlers as `.pm-hit`, but only while zoomed. Where the book has run out, a drag pans, a wheel pans, and a pinch zooms; beside the book, input reaches the page.
+- **Input on the bled-out book.** `.pm-lift-hit` is a surface in the lift layer, clipped to the book's projected outline (`outlineLiftHit`). It takes the same pointer, wheel and gesture handlers as `.pm-hit`, but only while zoomed. Where the book has run out, a drag turns the page (since 13 Dec, above; it panned before), a wheel pans, and a pinch zooms; beside the book, input reaches the page.
   - A click there stops at the surface: the document's click handler would otherwise read it as a click outside the drawer and close the drawer.
   - `mousedown` is prevented there, so focus stays on the stage and the keys keep working.
   - While the loupe is on, Escape anywhere zooms out first (a capture listener on `window`), so it never closes the drawer under the enlarged book.
@@ -125,7 +246,7 @@ Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在
   - `bookCamera({ zoom })`: a 2D magnification `{ s, x, y }` applied to `stageViewProjection`. It is a loupe, not a camera move, so light and sheen stay put, and rays, hits and `test.project` follow it.
 - **`print-mockup.js`, the zoom (up to 3×, about the point under the pointer):**
   - **Input:** Ctrl/⌘ + wheel (which is what a trackpad pinch sends in Chrome, Firefox and Edge; a mouse wheel step animates), Safari's `gesture*` events, two-finger pinch on touch, `+` `−` `0`. Escape (without also closing the drawer or the studio, checked in both) or a double click zooms back out, and just above 1× after a gesture settles to 1×.
-  - **While zoomed:** a drag, a plain scroll or the arrow keys move the view instead of turning pages. A scroll that reaches the book's edge goes on to scroll the page, and the caption arrows zoom out and turn.
+  - **While zoomed:** a drag, a plain scroll or the arrow keys move the view instead of turning pages. A scroll that reaches the book's edge goes on to scroll the page, and the caption arrows zoom out and turn. *Changed on 13 Dec (see "Pages turn while zoomed" below).*
   - **Clip:** between 1× and 1.12× the canvas closes in on the stage (`clipLift`, combined with the lift's own clip), so the enlarged book never covers the drawer copy or the headers. *Replaced in drawers on 13 Dec by the loupe window (above); the studio keeps it.*
   - **Elsewhere:** `.pm-hit[data-zoomed]` sets `touch-action: none` and the grab cursor. `getState().zoom` and `test.zoom()` / `test.zoomAt()` expose it. The caption help says "Pinch or Ctrl/⌘-scroll to zoom." The controller passes `frame.detail = { zoomed, pagePixels }`.
 - **`print-paper-renderer.js`, detail textures:**
@@ -188,6 +309,8 @@ Prototype code and comparison boards are in `~/Downloads/print-mockup-laser-surf
 B to E are not applied.
 
 ### Rough newsprint and inkjet matte, the stocks of Enlargements and OFF SCREEN (12 Dec, about 20:50–21:30 PST)
+
+> For Enlargements this is superseded by the 13 Dec section above: the newsprint's colour, tile and printing changed, and its covers are now two sheets. The inkjet matte and the French fold below still hold.
 
 Red, with a screenshot of Jerry's Artarama's listing for **Strathmore 300 Series Newsprint Pad, Rough, 18 × 24 in, 50 sheets** (item 47724): 「另外几个对话正在研究不同纸张类型的质感和纹理，我需要你也研究both 图1中这个材质的 news print 纸张的质感，把它用在我type 3 的第一个项目里 / 然后第二个是regular ink jet matt paper」. Type 3's first project is Enlargements and its second is OFF SCREEN, in `type3Projects` order. Done by Claude in the "Mockup shadow" side session.
 
@@ -395,6 +518,8 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 | about 23:35–23:45 | Claude, same side session | Applied laser option A (toner film levels the fibre in the specular, with a soft gloss mottle). Non-toner stocks are pixel-identical; all four audits pass. Red committed the zoom, detail and option A work as `adef70e` ("1", 23:42; not pushed). `docs/` not rebuilt. |
 | 13 Dec, evening | Claude, same side session | OFF SCREEN's red PET film + UV silver version: film pages from the silver-printable two-ink candidate, a `redPetSilver` stock and a film path in the shader, a Paper / Red film switch in the caption and the studio (above). All four audits pass. Not committed; `docs/` rebuilt at about 17:45 (Red). |
 | 13 Dec, until about 16:30 | Claude, same side session | The zoom runs out over the page in drawers: a window-sized lifted canvas with its own budget, input on the bled-out book, Escape and drawer-close handling, and lifted canvases on the device pixel grid (above). All four audits pass; all five drawers, scrolling and phone pinch checked. Not committed; `docs/` not rebuilt. |
+| 13 Dec, about 18:10–19:00 | Claude, "Mockup shadow" side session | Enlargements: the newsprint redone (ISO newsprint grey, a fine-felt tile, show-through, toner sheen, cockle) and the cover as two sheets, a see-through rice paper wrapper leaf over the newsprint cover (above). All four audits pass; all five drawers checked. Not committed; `docs/` not rebuilt. |
+| 13 Dec, about 19:05–19:20 | Claude, "Mockup shadow" side session | Red's recording: the cover turn slid the book sideways and hid the rice paper lifting off the cover. The wrapper now turns over a still cover; where the stage is narrow, the book moves only while the sheet is clear of the cover (above). Physics audit passes; drag recorded at 1512 × 949. Not committed. |
 
 ## Verified
 
@@ -429,9 +554,9 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 ## Decisions for Red
 
 - While zoomed in a drawer, the enlarged book covers the site header and the drawer title, and takes input where it covers them. To reach them, zoom out (Escape, a double click, pinch, or `0`). The alternative is to let clicks over the header pass through to it, which would put hidden links under the visible book.
-- Which spread each drawer opens on. This is `printMockup.start` in `src/main.js`: Pitchfork 2 (contents), Untitled Sans 1.
+- Which spread each drawer opens on. This is `printMockup.start` in `src/main.js`: Pitchfork 2 (contents), Untitled Sans 1; for the Type 3 books it is in `src/type3-cases.js`. Enlargements opens on 2 (Pages 2–3), past its rice paper wrapper; 0 would open on the stacked cover.
 - ~~Whether a lifted page may overlap the caption and the drawer header area while it turns.~~ Red decided: yes, and then that the magazine is over both headers all the time, not only while turning (fourth pass). The room is `EMBED_OVERSCAN` in `print-mockup.js`; the layer's level is `--pm-lift-z` (21).
-- Default stocks: Pitchfork and Untitled Sans are "Color laser bond 105 gsm", which is how Red printed them (colour laser, bond with a slight sheen, rich black). The bond's weight (28 lb assumed) is not on record; if Red names it, change `gsm`, `caliper` and the label. "Washi sketch 70 gsm" is a stock of its own that no booklet uses. Enlargements is "Newsprint rough 52 gsm" and OFF SCREEN "Inkjet matte 102 gsm", French-folded (Red's picks): if Red printed OFF SCREEN on a heavier matte (Premium Presentation Matte is 165 gsm, 9 mil), change `gsm`, `caliper` and the label.
+- Default stocks: Pitchfork and Untitled Sans are "Color laser bond 105 gsm", which is how Red printed them (colour laser, bond with a slight sheen, rich black). The bond's weight (28 lb assumed) is not on record; if Red names it, change `gsm`, `caliper` and the label. "Washi sketch 70 gsm" is a stock of its own that no booklet uses. Enlargements is "Newsprint rough 52 gsm" inside a "Rice paper 45 gsm" wrapper (Red's cover, 13 Dec; printed by laser, Red confirmed; the rice paper product is assumed) and OFF SCREEN "Inkjet matte 102 gsm", French-folded (Red's picks): if Red printed OFF SCREEN on a heavier matte (Premium Presentation Matte is 165 gsm, 9 mil), change `gsm`, `caliper` and the label.
 
 ## How to continue
 

@@ -3,15 +3,25 @@
 // fixture (no server, real artwork inlined) in headless Chromium:
 // - every scene mounts on WebGL with its artwork and draws nothing while idle;
 // - an identical state renders identical pixels;
+// - the badges wait above the rule, nothing drawn, until the stage is first
+//   seen; dropped, they fall, are caught and come to rest exactly where they
+//   hang; scrolled to, they drop by themselves; with reduced motion they hang
+//   there from the start;
 // - left alone the pole and its banners turn slowly; with the pointer over
 //   them they come to a stop, and start again when it leaves;
 // - a drag turns what it takes hold of: a badge on cords only so far, a badge
 //   on a lanyard all the way round, the pole and its banners about its axis;
 //   let go, a badge comes back to rest and its picture is the first one again
 //   to the pixel; the pole stays turned until a double click brings it home;
+// - the canvas runs past the stage; at rest nothing is drawn past it but the
+//   pole's finial a little above the top rule, and the banners of a turned
+//   pole run out over the rules;
+// - at rest the pole scene is drawn in a layer of its own over the page's
+//   chrome (.ph-over), at its stage's place;
 // - zoom: the canvas lifts into a layer over the page, the window's size, and
 //   its first frame at 1× is the stage's picture (a sticky bar over the
-//   stage included); back at 1× it returns to the stage, picture unchanged;
+//   stage included); back at 1× it returns, picture unchanged; zoomed, the
+//   pole scene runs out above the top rule too, the badges do not;
 // - Escape while zoomed zooms out and goes no further;
 // - reduced motion: nothing turns; WebGL unavailable: a note, no errors;
 //   destroy leaves nothing behind;
@@ -102,7 +112,9 @@ try {
     const errors = []
     page.on("pageerror", (error) => errors.push(error.message))
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()) })
-    await open(page)
+    // The badges' drop is set off by the test here (it is checked on its own
+    // trigger below).
+    await open(page, { dropDelay: 1e9 })
     // The pole turns on its own while the pointer is elsewhere: hold it
     // still (pointer over it) while the other scenes are compared on screen.
     await page.evaluate(() => document.getElementById("hohhot-banners").printHang.test.hover(true))
@@ -113,7 +125,28 @@ try {
         const delay = (ms) => new Promise((r) => setTimeout(r, ms))
         const checks = []
         const check = (ok, name) => { if (!ok) throw new Error(`${id}: ${name}`); checks.push(name) }
+        if (ph.scene.kind === "badges") {
+          const empty = async (url) => {
+            const image = new Image(); image.src = url; await image.decode()
+            const c = document.createElement("canvas"); c.width = image.width; c.height = image.height
+            const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(image, 0, 0)
+            const data = ctx.getImageData(0, 0, c.width, c.height).data
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 4) return false
+            return true
+          }
+          check(t.entrance() === "held" && await empty(t.snapshot()), "Before it is dropped, nothing is drawn: the badges wait above the rule")
+          t.drop()
+          let fell = false
+          for (let k = 0; k < 1200 && t.advance(1 / 60); k++) if (t.state().scene.some((b) => b.x[1] < -150)) fell = true
+          check(fell && t.entrance() === "rest", "Dropped, they fall out from under the rule, are caught, and come to rest")
+          const dropped = t.snapshot()
+          t.rest()
+          check(t.snapshot() === dropped, "At rest after the drop the picture is the resting picture exactly")
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        }
         if (ph.scene.kind === "banners") {
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          check(t.state().over && ph.canvas.parentElement?.classList.contains("ph-over") && !host.querySelector(".ph-stage canvas"), "At rest the pole scene is drawn in its layer over the page's chrome")
           t.hover(false)
           const a0 = t.state().scene.angle
           t.advance(3)
@@ -134,7 +167,7 @@ try {
         await delay(60)
         const state = t.state()
         check(state.stats.samples === 2 && state.stats.pendingTextures === 0, "WebGL2, multisampled, artwork uploaded")
-        check(Math.abs(host.querySelector("canvas").width - Math.round(parseFloat(host.querySelector("canvas").style.width) * Math.min(devicePixelRatio, 3))) <= 1, "Backing store at device pixels")
+        check(Math.abs(ph.canvas.width - Math.round(parseFloat(ph.canvas.style.width) * Math.min(devicePixelRatio, 3))) <= 1, "Backing store at device pixels")
         const frames = state.stats.frames
         await delay(300)
         check(t.state().stats.frames === frames, "No render loop while idle")
@@ -180,8 +213,75 @@ try {
         check(lifted.left <= 0.5 && lifted.right >= document.documentElement.clientWidth - 0.5 && lifted.top <= 0.5 && lifted.bottom >= innerHeight - 0.5, "The lifted canvas covers the window")
         t.zoom(1)
         t.advance(0.1)
-        check(!t.state().lifted && host.querySelector(".ph-stage canvas") && !document.querySelector(".ph-lift"), "Back at 1×, the canvas returns to the stage")
+        if (kind === "banners") check(!t.state().lifted && t.state().over && ph.canvas.parentElement?.classList.contains("ph-over") && !document.querySelector(".ph-lift"), "Back at 1×, the canvas returns to its layer over the chrome")
+        else check(!t.state().lifted && host.querySelector(".ph-stage canvas") && !document.querySelector(".ph-lift"), "Back at 1×, the canvas returns to the stage")
         check(t.snapshot() === a, "Back at 1×, the picture is unchanged")
+        // Zoomed about a point high in the stage, nothing of the badges runs
+        // out above the top rule on screen; the other sides are free. The
+        // pole scene runs out above it too (Red lifted that rule, 13 Dec).
+        {
+          const rr = host.getBoundingClientRect()
+          t.zoom(2.4, rr.width * 0.5, rr.height * 0.2)
+          const lc = document.querySelector(".ph-lift canvas"), lr = lc.getBoundingClientRect(), k = lc.width / lr.width
+          const image = new Image(); image.src = t.snapshot(); await image.decode()
+          const c = document.createElement("canvas"); c.width = image.width; c.height = image.height
+          const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(image, 0, 0)
+          const data = ctx.getImageData(0, 0, c.width, c.height).data
+          const ruleY = Math.floor((rr.top - lr.top) * k) - 1
+          let above = 0
+          for (let y = 0; y < Math.min(ruleY, c.height); y++) for (let x = 0; x < c.width; x++) if (data[(y * c.width + x) * 4 + 3] > 8) above++
+          if (kind === "banners") check(ruleY > 10 && above > 0, "Zoomed, the pole scene runs out above the top rule too")
+          else check(ruleY > 10 && above === 0, "Zoomed, nothing runs out above the top rule")
+          t.zoom(1)
+          t.advance(0.1)
+        }
+        // Past the stage: the canvas has room above and below; at rest it is
+        // empty there, and a turned pole's banners run out into it.
+        const canvas = ph.canvas, cr = canvas.getBoundingClientRect(), sr = host.getBoundingClientRect()
+        check(cr.top < sr.top - 10 && cr.bottom > sr.bottom + 10, "The canvas runs past the stage above and below")
+        const outside = async (url) => {
+          const image = new Image(); image.src = url; await image.decode()
+          const c = document.createElement("canvas"); c.width = image.width; c.height = image.height
+          const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(image, 0, 0)
+          const data = ctx.getImageData(0, 0, c.width, c.height).data, px = c.width / cr.width
+          const x0 = (sr.left - cr.left) * px, x1 = (sr.right - cr.left) * px, y0 = (sr.top - cr.top) * px, y1 = (sr.bottom - cr.top) * px
+          // The pole's finial, above the top rule: its column and height.
+          const axis = t.project([0, 0, 0]), ball = Math.abs(t.project([62, 0, 0])[0] - axis[0]) * px
+          const fx = (sr.left + axis[0] - cr.left) * px
+          let count = 0, edge = 0, finial = 0
+          for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+            const drawn = data[(y * c.width + x) * 4 + 3] > 8
+            if (drawn && (x < 2 || y < 2 || x >= c.width - 2 || y >= c.height - 2)) edge++
+            if (x >= x0 - 1 && x < x1 + 1 && y >= y0 - 1 && y < y1 + 1) continue
+            if (drawn) { count++; if (kind === "banners" && y < y0 && y > y0 - 2.2 * ball && Math.abs(x - fx) < 1.25 * ball + 2) finial++ }
+          }
+          return { count, edge, finial }
+        }
+        {
+          const rest = await outside(t.snapshot())
+          // Where the composition fills the stage's height (a wide window) the
+          // finial stands a little above the top rule; on a phone the stage
+          // is taller and it is inside.
+          if (kind === "banners") check(rest.count === rest.finial && rest.edge === 0 && (innerWidth <= 900 || rest.finial > 0), `At rest nothing is drawn past the stage but the pole's finial above the top rule (${rest.finial} px)`)
+          else check(rest.count === 0, "At rest nothing is drawn past the stage")
+        }
+        if (kind === "banners") {
+          // About 60°, where a banner's near edge comes furthest out.
+          const [px, py] = t.project([700, 0, 0])
+          t.press(px, py)
+          for (let k = 1; k <= 200 && t.state().scene.angle < 1.05; k++) { t.move(px + k * 4, py); t.advance(1 / 60) }
+          t.advance(0.4)
+          // Where the stage is as tall as the composition (a wide window) the
+          // turned banners run out past the rules; where it is taller (a
+          // phone) they have room inside. Either way the canvas cuts nothing.
+          const out = await outside(t.snapshot()), wide = innerWidth > 900
+          if (out.edge !== 0 || (wide && !(out.count > 20))) throw new Error(`${id}: Turned, the banners run out past the rules, uncut (${JSON.stringify(out)} at ${t.state().scene.angle.toFixed(2)} rad)`)
+          checks.push(`Turned to ${t.state().scene.angle.toFixed(2)} rad, the banners run ${out.count} px out past the rules, none cut by the canvas`)
+          t.release()
+          ph.scene.home()
+          for (let k = 0; k < 900 && t.advance(1 / 60); k++) {}
+          check(t.snapshot() === a, "Home again, the picture is the first one")
+        }
         return checks
       }, id)
       console.log(`PASS ${width}px ${id}: ${result.join("; ")}`)
@@ -223,7 +323,7 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}px: no sideways scroll`)
     await page.screenshot({ path: join(output, `hang-${width}.png`), fullPage: false })
     // Destroy leaves nothing behind.
-    const left = await page.evaluate(() => { for (const engine of Object.values(window.engines)) engine.destroy(); return document.querySelectorAll(".ph-stage, .ph-lift").length + Object.keys(window.engines).filter((id) => document.getElementById(id).printHang).length })
+    const left = await page.evaluate(() => { for (const engine of Object.values(window.engines)) engine.destroy(); return document.querySelectorAll(".ph-stage, .ph-lift, .ph-over").length + Object.keys(window.engines).filter((id) => document.getElementById(id).printHang).length })
     assert.equal(left, 0, `${width}px: destroy removes the stage, the layer and the public instance`)
     assert.deepEqual(errors, [], `${width}px: no console errors`)
     console.log(`PASS ${width}px: no sideways scroll, nothing left after destroy, no console errors`)
@@ -246,10 +346,30 @@ try {
       return { reduced: t.state().reduced, twist: t.state().scene[0].twist, awake: t.state().awake }
     })
     assert(r.reduced && r.twist === 0 && !r.awake, `reduced motion: a drag turns nothing (${JSON.stringify(r)})`)
+    const still = await page.evaluate(() => { const t = document.getElementById("hohhot-badge-cord").printHang.test; return { entrance: t.entrance(), y: t.state().scene.map((b) => Math.round(b.x[1])) } })
+    assert(still.entrance === "none" && still.y.every((y) => y < -200), `reduced motion: the badges hang there from the start (${JSON.stringify(still)})`)
     await ready(page, "hohhot-banners")
     const pole = await page.evaluate(() => { const t = document.getElementById("hohhot-banners").printHang.test; t.advance(3); return t.state() })
     assert(pole.scene.angle === 0 && !pole.awake, `reduced motion: the pole does not turn on its own (${JSON.stringify(pole.scene)})`)
     console.log("PASS reduced motion: a drag turns nothing; the pole does not turn on its own")
+    await page.close()
+  }
+
+  // The drop's own trigger: the stage scrolled into view sets it off.
+  {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+    const errors = []
+    page.on("pageerror", (error) => errors.push(error.message))
+    await open(page)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const before = await page.evaluate(async () => { await new Promise((r) => setTimeout(r, 1500)); return document.getElementById("hohhot-badge-lanyard").printHang.test.entrance() })
+    await page.evaluate(() => document.getElementById("hohhot-badge-lanyard").scrollIntoView({ block: "center", behavior: "instant" }))
+    // The trigger is the page's own; the fall itself is then stepped (a
+    // software renderer draws too few frames to wait on it in real time).
+    const fired = await page.waitForFunction(() => document.getElementById("hohhot-badge-lanyard").printHang.test.entrance() !== "held", null, { timeout: 20000 }).then(() => true, () => false)
+    const after = await page.evaluate(() => { const t = document.getElementById("hohhot-badge-lanyard").printHang.test; for (let k = 0; k < 3000 && t.entrance() !== "rest"; k++) t.advance(1 / 60); return t.entrance() })
+    assert(before === "held" && fired && after === "rest" && errors.length === 0, `scrolled to, the badges drop by themselves (before: ${before}; fired: ${fired}; after: ${after}; ${errors})`)
+    console.log("PASS the badges wait above the rule until the stage is seen, then drop by themselves and come to rest")
     await page.close()
   }
 

@@ -230,7 +230,10 @@ try {
           const ruleY = Math.floor((rr.top - lr.top) * k) - 1
           let above = 0
           for (let y = 0; y < Math.min(ruleY, c.height); y++) for (let x = 0; x < c.width; x++) if (data[(y * c.width + x) * 4 + 3] > 8) above++
-          if (kind === "banners") check(ruleY > 10 && above > 0, "Zoomed, the pole scene runs out above the top rule too")
+          // Its regions open to the canvas's top; where the composition fills
+          // the stage's height (a wide window) something shows up there.
+          const open = t.state().clip
+          if (kind === "banners") check(ruleY > 10 && open.free.top <= 1 && open.stage.top <= 1 && (innerWidth <= 900 || above > 0), `Zoomed, the pole scene runs out above the top rule too (${above} px)`)
           else check(ruleY > 10 && above === 0, "Zoomed, nothing runs out above the top rule")
           t.zoom(1)
           t.advance(0.1)

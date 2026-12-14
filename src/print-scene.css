@@ -1,0 +1,21 @@
+/* Baked print scenes in a case study (src/print-scene.js). The stage's box
+   (aspect, black ground) is set inline by the section's markup, so nothing
+   moves when this sheet arrives with the runtime. */
+.ps-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 360ms ease;
+  touch-action: pan-y;
+  cursor: grab;
+  outline: none;
+}
+.ps-canvas[data-ready] { opacity: 1; }
+.ps-canvas[data-held] { cursor: grabbing; }
+.ps-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--case-accent, #fff); }
+@media (prefers-reduced-motion: reduce) {
+  .ps-canvas { transition: none; }
+}

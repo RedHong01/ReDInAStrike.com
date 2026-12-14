@@ -159,21 +159,25 @@ export const type3CaseStudies = {
         ),
       },
       {
-        kind: "plates",
+        kind: "scene",
         title: "The Silver Version",
         intro: pair(
-          "The sheet was also made for one metallic silver on red transparent PET: the bare film is the red, and the silver carries every light tone. Here it is mocked up as a backlit 1200 × 1800 mm panel in a bus shelter at night, where the film lets the light through and the silver catches the street.",
-          "这张海报还做了一个银色版本，用于在红色透明 PET 片上只印一种金属银：没有印墨的片材就是红色，所有浅色调都由银色承担。这里把它做成夜里候车亭中 1200 × 1800 毫米的背光灯箱样机：片材透出灯光，银墨映出街道。",
+          "The sheet was also made for one metallic silver on red transparent PET: the bare film is the red, and the silver carries every light tone. Here it stands as a backlit 1200 × 1800 mm panel in a bus shelter at night, where the film lets the light through and the silver catches the street.",
+          "这张海报还做了一个银色版本，用于在红色透明 PET 片上只印一种金属银：没有印墨的片材就是红色，所有浅色调都由银色承担。这里把它放进夜里候车亭中 1200 × 1800 毫米的背光灯箱：片材透出灯光，银墨映出街道。",
         ),
-        // Rendered mock-ups (Blender, 13 Dec 2026), not photographs. A 3:2 shot over eight columns and a 3:4
-        // close-up over four stand the same height, so the row closes; under 900 px they pair as two halves.
-        plates: [
-          { image: "assets/case-study/type3/offscreen-silver-shelter.jpg", span: 8, offset: "0px", rotate: 0, lift: 1.04, alt: "Mock-up of the silver OFF SCREEN poster, silver ink on red film, in a backlit bus-shelter panel at night", label: "MOCK-UP" },
-          { image: "assets/case-study/type3/offscreen-silver-detail.jpg", span: 4, offset: "0px", rotate: 0, lift: 1.1, alt: "Detail of the mock-up: brushed silver ink on red film around the f of OFF", label: "DETAIL" },
+        // A live scene (src/print-scene.js), baked in Blender on 13 Dec 2026; the still holds its place until
+        // the first frame is drawn, and stays where WebGL2 is missing.
+        scenes: [
+          {
+            id: "offscreen-shelter",
+            still: "assets/case-study/type3/offscreen-silver-shelter.jpg",
+            alt: "The silver OFF SCREEN poster, silver ink on red film, in a backlit bus-shelter panel at night",
+            help: pair("Drag to look around the panel; pinch, or hold ⌘ / Ctrl and scroll, to come closer. Double-click to step back.", "拖拽可以绕着灯箱看；双指捏合，或按住 ⌘ / Ctrl 滚动，可以走近；双击回到原位。"),
+          },
         ],
         note: pair(
-          "A rendered mock-up at the panel’s real size, not a photograph. The artwork is the silver sheet of 2 November.",
-          "这是按灯箱真实尺寸渲染的样机，不是实拍。画面用的是 11 月 2 日的银色版本。",
+          "A scene rendered from a 3D model at the panel’s real size, not a photograph. The artwork is the silver sheet of 2 November.",
+          "这是按灯箱真实尺寸建模渲染的场景，不是实拍。画面用的是 11 月 2 日的银色版本。",
         ),
       },
     ],

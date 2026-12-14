@@ -5,6 +5,8 @@ let runtimePromise
 let cssPromise
 let hangPromise
 let hangCssPromise
+let scenePromise
+let sceneCssPromise
 
 function loadRuntime() {
   cssPromise ||= new Promise((resolve, reject) => {
@@ -34,11 +36,45 @@ function loadHangRuntime() {
   return Promise.all([hangPromise, hangCssPromise]).then(([runtime]) => runtime)
 }
 
+// The baked scenes (src/print-scene.js: OFF SCREEN's silver poster in a bus
+// shelter at night) also have their own runtime, loaded the same way.
+function loadSceneRuntime() {
+  sceneCssPromise ||= new Promise((resolve, reject) => {
+    const link = document.createElement("link")
+    link.rel = "stylesheet"
+    link.href = new URL("./print-scene.css", import.meta.url).href
+    link.onload = resolve
+    link.onerror = () => { sceneCssPromise = null; link.remove(); reject(new Error("Scene styles could not load")) }
+    document.head.append(link)
+  })
+  scenePromise ||= import("./print-scene.js").catch((error) => { scenePromise = null; throw error })
+  return Promise.all([scenePromise, sceneCssPromise]).then(([runtime]) => runtime)
+}
+
 // A drawer section of hanging scenes: stages under the drawer's ink rule,
 // each a [data-print-hang] host the runtime mounts into, then the flat
 // artwork as plates (the same markup as main.js gddPlates, so the plates
 // lift, open in the lightbox and take the dither like every other plate).
 export const printSectionRenderers = {
+  // A baked scene across the plate field's full width. The rendered still
+  // holds its place (and stays, if WebGL2 is missing); the stage's box is
+  // set here so nothing moves when the runtime and its sheet arrive.
+  scene(section, { escapeHtml, gddPair, imageSourceAttrs }) {
+    const stages = section.scenes.map((scene) => `
+        <figure class="case-scene" style="grid-column:1 / -1;margin:0">
+          <div class="case-scene-stage" data-print-scene="${escapeHtml(scene.id)}" style="position:relative;width:100%;aspect-ratio:3 / 2;max-height:calc(100vh - 180px);min-height:240px;background:#000;overflow:hidden">
+            <img class="ps-still" ${imageSourceAttrs(scene.still)} alt="${escapeHtml(scene.alt || section.title)}" decoding="async" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block" />
+          </div>
+          ${scene.help ? `<figcaption class="gdd-note" style="margin-top:10px">${gddPair(scene.help)}</figcaption>` : ""}
+        </figure>`).join("")
+    return `
+    <section class="framer-case-section gdd-section gdd-plates-section case-scene-section" aria-label="${escapeHtml(section.title)}">
+      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
+      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
+      <div class="gdd-plates">${stages}</div>
+      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
+    </section>`
+  },
   hang(section, { escapeHtml, gddPair, imageSourceAttrs }) {
     const stages = section.scenes.map((scene) => `
         <figure class="case-hang">
@@ -71,6 +107,28 @@ export const printSectionRenderers = {
 }
 
 export function enhancePrintMockups(root = document) {
+  root.querySelectorAll("[data-print-scene]").forEach((host) => {
+    if (mounted.has(host)) return
+    const record = { observer: null, engine: null, cancelled: false }
+    mounted.set(host, record)
+    const start = async () => {
+      record.observer?.disconnect()
+      try {
+        const { mountPrintScene, printScenes } = await loadSceneRuntime()
+        if (record.cancelled || !host.isConnected) return
+        const config = printScenes[host.dataset.printScene]
+        if (config) record.engine = mountPrintScene(host, config)
+      } catch {
+        // the rendered still stays in place
+      }
+    }
+    if (typeof IntersectionObserver === "function") {
+      record.observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) start()
+      }, { rootMargin: "300px" })
+      record.observer.observe(host)
+    } else start()
+  })
   root.querySelectorAll("[data-print-hang]").forEach((host) => {
     if (mounted.has(host)) return
     const record = { observer: null, engine: null, cancelled: false }

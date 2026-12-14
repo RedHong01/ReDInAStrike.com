@@ -62,6 +62,24 @@ float lines(float coord, float period, float width) {
 
 const LIGHTS = `
 #define MAX_LIGHTS 32
+uniform vec4 uPanelC[2];     // centre, w unused
+uniform vec3 uPanelU[2];
+uniform vec3 uPanelV[2];
+uniform vec2 uPanelHalf;
+uniform vec3 uPanelRad;      // the film's mean radiance (silver covers the rest)
+float panelLobe(vec3 P, vec3 R, int i, float soft) {
+  vec3 U = uPanelU[i], V = uPanelV[i];
+  vec3 N = normalize(cross(U, V));
+  float den = dot(R, N);
+  if (abs(den) < 1e-4) return 0.0;
+  float t = dot(uPanelC[i].xyz - P, N) / den;
+  if (t <= 0.0) return 0.0;
+  vec3 H = P + R * t - uPanelC[i].xyz;
+  vec2 e = abs(vec2(dot(H, U), dot(H, V))) - uPanelHalf;
+  float blur = soft * t + 0.01;
+  vec2 k = 1.0 - smoothstep(-blur, blur, e);
+  return k.x * k.y;
+}
 uniform vec4 uLightPos[MAX_LIGHTS];   // xyz, w = power (W)
 uniform vec4 uLightDir[MAX_LIGHTS];   // xyz facing, w = cos of half the spread
 uniform vec3 uLightCol[MAX_LIGHTS];
@@ -88,6 +106,11 @@ vec3 shade(vec3 P, vec3 N, vec3 V, vec3 albedo, float rough, float f0) {
     float F = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
     spec += uLightCol[i] * I / d2 * ggxD(max(dot(N, H), 0.0), a) * F / (4.0 * nv) * nl * 0.5;
   }
+  // the lit panel itself, reflected: what makes the roof's underside and the steel's edges red in the still
+  vec3 R = reflect(-V, N);
+  float Fv = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
+  float soft = 0.15 + rough * 0.9;
+  spec += uPanelRad * Fv * (panelLobe(P, R, 0, soft) + panelLobe(P, R, 1, soft));
   return albedo / PI * diff + spec;
 }
 `
@@ -112,8 +135,9 @@ uniform vec3 uCam;
 uniform int uReflectPass;
 uniform vec2 uViewport;
 uniform float uAmbient;
+uniform float uLmGain;
 out vec4 frag;
-vec3 lm(sampler2D t, vec2 uv) { return uLmRange * pow(texture(t, uv).rgb, vec3(2.2)); }
+vec3 lm(sampler2D t, vec2 uv) { return uLmGain * uLmRange * pow(texture(t, uv).rgb, vec3(2.2)); }
 // The paving of the stills: 600 × 300 mm concrete pavers, stack bond, 4 mm joints, a tint per paver.
 vec3 pavers(vec2 b) {
   vec2 g = b / vec2(0.6, 0.3);
@@ -372,6 +396,11 @@ export class SceneRenderer {
     this.blurVao = gl.createVertexArray()
     this.targets = null
     this.size = [0, 0]
+    this.reflections = true
+    // what the paving shows when it is not mirrored (a slow device): nothing
+    this.black = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, this.black)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
   }
 
   async load(scene, resolve) {
@@ -485,6 +514,18 @@ export class SceneRenderer {
       }
     }
     this.lights = { pos: new Float32Array(pos), dir: new Float32Array(dir), col: new Float32Array(col), count: pos.length / 4 }
+    const C = [], U = [], V = []
+    for (const p of scene.posters.slice(0, 2)) {
+      const [a, b, , d] = p.corners
+      const centre = [0, 1, 2].map((k) => (p.corners[0][k] + p.corners[2][k]) / 2)
+      const u = [0, 1, 2].map((k) => b[k] - a[k]), v = [0, 1, 2].map((k) => d[k] - a[k])
+      const lu = Math.hypot(...u), lv = Math.hypot(...v)
+      C.push(...centre, 0); U.push(...u.map((x) => x / lu)); V.push(...v.map((x) => x / lv))
+      this.panelHalf = [lu / 2, lv / 2]
+    }
+    const coverFilm = 0.63
+    this.panel = { C: new Float32Array(C), U: new Float32Array(U), V: new Float32Array(V), half: new Float32Array(this.panelHalf || [0.6, 0.9]),
+                   rad: new Float32Array(scene.print.film.map((f) => f * scene.print.backlight * coverFilm)) }
     const strip = scene.emitters.find((e) => e.name === "roofled")
     this.strip = strip ? { a: [strip.c[0] - strip.s[0] / 2, strip.c[1], strip.c[2]], b: [strip.c[0] + strip.s[0] / 2, strip.c[1], strip.c[2]], L: strip.radiance[0] } : null
   }
@@ -542,6 +583,14 @@ export class SceneRenderer {
     gl.uniform1i(u.uReflectPass, reflectPass ? 1 : 0)
     gl.uniform2f(u.uViewport, this.size[0], this.size[1])
     gl.uniform1f(u.uLmRange, this.scene.lmRange)
+    gl.uniform1f(u.uLmGain, 0.62)
+    if (this.panel) {
+      gl.uniform4fv(u.uPanelC, this.panel.C)
+      gl.uniform3fv(u.uPanelU, this.panel.U)
+      gl.uniform3fv(u.uPanelV, this.panel.V)
+      gl.uniform2fv(u.uPanelHalf, this.panel.half)
+      gl.uniform3fv(u.uPanelRad, this.panel.rad)
+    }
     gl.uniform1f(u.uAmbient, this.scene.world)
     gl.uniform4fv(u.uLightPos, this.lights.pos)
     gl.uniform4fv(u.uLightDir, this.lights.dir)
@@ -549,7 +598,8 @@ export class SceneRenderer {
     gl.uniform1i(u.uLightCount, this.lights.count)
     const bind = (unit, name, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[name], unit) }
     bind(0, "uLm0", this.tex.lm0); bind(1, "uLm1", this.tex.lm1); bind(2, "uLm2", this.tex.lm2)
-    bind(3, "uRefl", reflectPass ? null : this.targets.refl.t); bind(4, "uReflBlur", reflectPass ? null : this.targets.blurB.t)
+    const mirrored = !reflectPass && this.reflections
+    bind(3, "uRefl", mirrored ? this.targets.refl.t : this.black); bind(4, "uReflBlur", mirrored ? this.targets.blurB.t : this.black)
   }
 
   printUniforms(cam, { reflectPass = false, model = IDENTITY, scale = 1 } = {}) {
@@ -581,6 +631,23 @@ export class SceneRenderer {
     gl.disable(gl.CULL_FACE)
     gl.enable(gl.DEPTH_TEST)
     gl.depthFunc(gl.LEQUAL)
+    if (this.reflections) this.mirrorPasses(cam, sky)
+    // 3. the view
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, w, h)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthMask(true)
+    gl.clearColor(sky, sky, sky, 1)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.useProgram(this.lit.p)
+    this.litUniforms(this.lit, cam, false)
+    gl.bindVertexArray(this.litVao)
+    gl.drawArrays(gl.TRIANGLES, 0, this.litCount)
+    this.drawPrintsAndGlass(cam)
+  }
+
+  mirrorPasses(cam, sky) {
+    const gl = this.gl
     // 1. the paving's mirror: everything above the ground, mirrored, at half size
     const R = this.targets.refl
     gl.bindFramebuffer(gl.FRAMEBUFFER, R.fb)
@@ -609,21 +676,15 @@ export class SceneRenderer {
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
     const T = this.targets
-    pass(T.refl, T.blurA, 1, 0)
-    pass(T.blurA, T.blurB, 0, 1)
-    pass(T.blurB, T.blurA, 1.6, 0)
-    pass(T.blurA, T.blurB, 0, 1.6)
-    // 3. the view
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, w, h)
+    pass(T.refl, T.blurA, 0.9, 0)
+    pass(T.blurA, T.blurB, 0, 2.4)
+    pass(T.blurB, T.blurA, 0.9, 0)
+    pass(T.blurA, T.blurB, 0, 5.0)
     gl.enable(gl.DEPTH_TEST)
-    gl.depthMask(true)
-    gl.clearColor(sky, sky, sky, 1)
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    gl.useProgram(this.lit.p)
-    this.litUniforms(this.lit, cam, false)
-    gl.bindVertexArray(this.litVao)
-    gl.drawArrays(gl.TRIANGLES, 0, this.litCount)
+  }
+
+  drawPrintsAndGlass(cam) {
+    const gl = this.gl
     gl.useProgram(this.print.p)
     this.printUniforms(cam)
     for (const p of this.prints) { gl.bindVertexArray(p.vao); gl.drawArrays(gl.TRIANGLES, 0, 6) }
@@ -660,6 +721,7 @@ export class SceneRenderer {
     const gl = this.gl
     this.disposeTargets()
     for (const t of Object.values(this.tex || {})) gl.deleteTexture(t)
+    gl.deleteTexture(this.black)
     gl.getExtension("WEBGL_lose_context")?.loseContext()
   }
 }

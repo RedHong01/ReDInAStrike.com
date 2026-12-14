@@ -18,6 +18,12 @@
 //   of a zoom, when the whole stage is still on both canvases, so nothing
 //   jumps.
 //
+// At rest the pole scene is drawn over the page's sticky chrome too, as the
+// book is (Red, 13 Dec: 「我希望上面也可以bleed out，之前做的限制规则可以取消」):
+// its resting canvas moves into a layer over the page once its drawer has
+// settled (see "over the page chrome at rest"), and nothing of it is held
+// below the top rule when zoomed.
+//
 // Motion: the pole and its banners turn slowly on their own while the
 // pointer is elsewhere (Red's ask, 13 Dec), and stop under the pointer, so
 // that only a hand turns them; the badges move only when a hand moves them.
@@ -82,6 +88,11 @@ export function mountHangMockup(host, config, options = {}) {
   const identity = { s: 1, tx: 0, ty: 0 }
   // The lifted canvas: a layer in document coordinates over the window.
   const lift = { layer: null, hit: null, on: false, rect: null, scrollY: 0, outline: "", coverY: -Infinity, room: 0 }
+  // At rest, the pole scene's canvas over the page's chrome (see "over the
+  // page chrome at rest"); badges stay in their stages.
+  const OVER = config.kind === "banners"
+  const OVER_RISE_MS = 360, OVER_SINK_MS = 260
+  const over = { layer: null, on: false, left: 0, top: 0, inset: 0, wipe: null, frame: 0 }
   let scale = 1, restRect = null
   let renderer = null, scene = null
   let destroyed = false
@@ -127,7 +138,8 @@ export function mountHangMockup(host, config, options = {}) {
     restRect = { left, top, width: Math.ceil((width + padR - left) * scale) / scale, height: Math.ceil((height + padY - top) * scale) / scale }
     if (lift.on) placeLift(r)
     const rect = canvasRect()
-    Object.assign(canvas.style, { left: lift.on ? "0px" : `${rect.left}px`, top: lift.on ? "0px" : `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
+    Object.assign(canvas.style, { left: lift.on || over.on ? "0px" : `${rect.left}px`, top: lift.on || over.on ? "0px" : `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
+    if (over.on) placeOver()
     // A window too large for the budget even without room: the lifted
     // canvas alone drops its scale (and its first frame is then not exact).
     const k = lift.on ? Math.min(scale, Math.sqrt(BUDGET.zoom / (rect.width * rect.height))) : scale
@@ -191,7 +203,9 @@ export function mountHangMockup(host, config, options = {}) {
     if (!lift.on) return { free: null, stage: toCanvas({ left: 0, top: 0, right: width, bottom: height }), rule: toCanvas({ left: restRect.left, top: 0, right: restRect.left + restRect.width, bottom: restRect.top + restRect.height }) }
     const k = clamp((zoom.s - 1) / 0.15), e = k * k * (3 - 2 * k)
     const canvasBox = { left: rect.left, top: rect.top, right: rect.left + rect.width, bottom: rect.top + rect.height }
-    const under = lift.coverY > -Infinity ? lift.coverY - stage.getBoundingClientRect().top : -Infinity
+    // The pole scene is over the chrome at rest as well: nothing is hidden
+    // under it at 1×.
+    const under = !OVER && lift.coverY > -Infinity ? lift.coverY - stage.getBoundingClientRect().top : -Infinity
     const open = (box) => {
       const b = { left: zoom.tx + zoom.s * box.left, top: zoom.ty + zoom.s * box.top, right: zoom.tx + zoom.s * box.right, bottom: zoom.ty + zoom.s * box.bottom }
       // What the chrome hides stays hidden at 1× and rises out from under
@@ -200,10 +214,19 @@ export function mountHangMockup(host, config, options = {}) {
       const lerp = (key) => b[key] + (canvasBox[key] - b[key]) * e
       return toCanvas({ left: lerp("left"), top: lerp("top"), right: lerp("right"), bottom: lerp("bottom") })
     }
-    // Zoomed, nothing runs out above the top rule where it is on screen
-    // (Red, 13 Dec: 「然后在放大的时候上面的这个部分不要bleed out，其他的可以」); the
-    // other sides open with the zoom. What may pass the rule at 1× (a turned
-    // banner) is drawn back under it as the zoom grows.
+    // The pole scene opens on every side with the zoom: Red lifted the top
+    // rule's hold on it (13 Dec, 「我希望上面也可以bleed out，之前做的限制规则可以取消」).
+    if (OVER) {
+      return {
+        free: open({ left: restRect.left, top: restRect.top, right: restRect.left + restRect.width, bottom: restRect.top + restRect.height }),
+        stage: open({ left: 0, top: 0, right: width, bottom: height }),
+        rule: open({ left: restRect.left, top: 0, right: restRect.left + restRect.width, bottom: restRect.top + restRect.height }),
+      }
+    }
+    // The badges: zoomed, nothing runs out above the top rule where it is on
+    // screen (Red, 13 Dec, of the pole then: 「然后在放大的时候上面的这个部分不要bleed
+    // out，其他的可以」); the other sides open with the zoom. What may pass the
+    // rule at 1× is drawn back under it as the zoom grows.
     const rule = Math.max(e < 1 ? under : -Infinity, 0)
     const belowRule = (box, from) => {
       const c = open(box)
@@ -226,6 +249,7 @@ export function mountHangMockup(host, config, options = {}) {
     if (lift.on) outlineLiftHit()
     if (!ready && renderer.texturesReady) { ready = true; stage.dataset.ready = "true" }
     if (ready) maybeDrop()
+    if (OVER) { if (over.on) placeOver(); else if (ready) syncOver() }
   }
 
   /* ---------------- frames ---------------- */
@@ -330,6 +354,9 @@ export function mountHangMockup(host, config, options = {}) {
       lift.hit.addEventListener("mousedown", (event) => event.preventDefault())
     }
     lift.coverY = coveredTo()
+    // From the resting layer over the chrome the zoom takes the canvas as it
+    // is: its first frame at 1× is the same picture.
+    if (over.on) leaveOver()
     document.body.append(lift.layer)
     lift.layer.append(canvas, lift.hit)
     lift.on = true
@@ -342,6 +369,133 @@ export function mountHangMockup(host, config, options = {}) {
     lift.layer?.remove()
     lift.outline = ""
     if (!destroyed) layout()
+    // The pole scene goes straight back over the chrome, as it was drawn at 1×.
+    if (OVER && !destroyed) syncOver(true)
+  }
+
+  /* ---------------- over the page chrome at rest ---------------- */
+  // The pole scene is drawn over the page's sticky chrome (the site header,
+  // the drawer's title bar) at rest too, as the book is: once it is ready,
+  // near the viewport and its drawer has settled, the resting canvas moves
+  // into a layer of its own over the page (.ph-over), at the same place and
+  // size, and scrolls with the page there. What the chrome hid at that moment
+  // rises out from under its edge (OVER_RISE_MS); before the drawer closes it
+  // sinks back under it (OVER_SINK_MS) while the closing drawer's edge cuts
+  // the canvas, and the canvas returns to the stage. Nothing appears or goes
+  // in one frame.
+  function overWanted() {
+    return OVER && ready && !destroyed && !suspended && !lift.on && (!drawer || drawer.dataset.drawerState === "settled")
+  }
+  function syncOver(immediate = false) {
+    const want = overWanted()
+    if (want && !over.on) raiseOver(immediate)
+    else if (want && over.wipe?.sink) wipeOver(false, OVER_RISE_MS)
+    else if (!want && over.on && !over.wipe?.sink) {
+      if (destroyed || suspended || immediate) lowerOver()
+      else wipeOver(true, OVER_SINK_MS)
+    }
+  }
+  // The fixed or sticky chrome over the canvas, found by hit-testing down the
+  // middle of the stage; a bar that holds the stage itself is not over it.
+  function chromeBars() {
+    const s = stage.getBoundingClientRect()
+    const x = clamp(s.left + s.width / 2, 0, innerWidth - 1), top = s.top + restRect.top
+    const bars = new Set(), seen = new Map()
+    const barOf = (el) => {
+      if (!el || stage.contains(el)) return null
+      if (!seen.has(el)) {
+        let found = null
+        for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+          if (a.contains(stage)) break
+          const position = getComputedStyle(a).position
+          if (position === "fixed" || position === "sticky") { found = a; break }
+        }
+        seen.set(el, found)
+      }
+      return seen.get(el)
+    }
+    for (let y = Math.max(0, top) + 0.5; y < Math.min(innerHeight, s.top + s.height * 0.6); y += 6) {
+      const bar = barOf(document.elementsFromPoint(x, y).find((el) => !over.layer?.contains(el) && !lift.layer?.contains(el)))
+      if (bar) bars.add(bar)
+    }
+    return [...bars]
+  }
+  // How far down from the canvas's top edge that chrome covers it now (CSS
+  // px), read live: the page may scroll while the scene rises or sinks.
+  function chromeCover(bars) {
+    let bottom = -Infinity
+    for (const bar of bars) if (bar.isConnected) bottom = Math.max(bottom, bar.getBoundingClientRect().bottom)
+    return bottom > -Infinity ? Math.max(0, bottom - (stage.getBoundingClientRect().top + restRect.top)) : 0
+  }
+  function raiseOver(immediate) {
+    if (!over.layer) {
+      over.layer = document.createElement("div")
+      over.layer.className = "ph-over"
+      over.layer.setAttribute("aria-hidden", "true")
+    }
+    const bars = immediate ? [] : chromeBars(), covered = chromeCover(bars)
+    Object.assign(over.layer.style, { left: "0px", top: "0px" }); over.left = over.top = 0
+    document.body.append(over.layer)
+    over.layer.append(canvas)
+    over.on = true
+    Object.assign(canvas.style, { left: "0px", top: "0px" })
+    placeOver()
+    over.inset = covered
+    clipOver()
+    if (covered > 0.5) {
+      // A rise starts from the live chrome edge (from: null), not a number.
+      over.wipe = { from: null, bars, start: performance.now(), duration: OVER_RISE_MS, sink: false }
+      if (!over.frame) over.frame = requestAnimationFrame(stepOver)
+    }
+  }
+  // The layer's state goes; the canvas stays where it is (a zoom takes it).
+  function leaveOver() {
+    over.on = false; over.wipe = null; over.inset = 0
+    if (over.frame) { cancelAnimationFrame(over.frame); over.frame = 0 }
+    canvas.style.clipPath = ""
+    over.layer?.remove()
+  }
+  function lowerOver() {
+    if (!over.on) return
+    const home = canvas.parentNode === over.layer
+    leaveOver()
+    if (home) { stage.prepend(canvas); Object.assign(canvas.style, { left: `${restRect.left}px`, top: `${restRect.top}px` }) }
+    invalidate()
+  }
+  function wipeOver(sink, duration) {
+    over.wipe = { from: over.inset, bars: chromeBars(), start: performance.now(), duration, sink }
+    if (!over.frame) over.frame = requestAnimationFrame(stepOver)
+  }
+  function stepOver(time) {
+    over.frame = 0
+    if (!over.on || destroyed) return
+    placeOver()
+    const w = over.wipe
+    if (w) {
+      const t = clamp((time - w.start) / w.duration), k = t * t * (3 - 2 * t), covered = chromeCover(w.bars)
+      over.inset = w.sink ? w.from + (covered - w.from) * k : (w.from === null ? covered : w.from) * (1 - k)
+      if (t >= 1) { over.wipe = null; if (w.sink) { lowerOver(); return } }
+    }
+    clipOver()
+    if (over.wipe || drawer?.dataset.drawerState === "closing") over.frame = requestAnimationFrame(stepOver)
+  }
+  // The band still under the chrome at the canvas's top, and while the
+  // drawer closes, everything below its retreating bottom edge.
+  function clipOver() {
+    const top = over.inset > 0.01 ? over.inset : 0
+    const bottom = drawer?.dataset.drawerState === "closing" ? Math.max(0, canvas.getBoundingClientRect().bottom - drawer.getBoundingClientRect().bottom) : 0
+    canvas.style.clipPath = top || bottom ? `inset(${top.toFixed(2)}px 0px ${bottom.toFixed(2)}px 0px)` : ""
+  }
+  // Put the canvas exactly where it sits in the stage: the layer's containing
+  // block may not start at the document's origin, so move it by the
+  // measured difference (layout shifts as well).
+  function placeOver() {
+    if (!over.on) return
+    const s = stage.getBoundingClientRect(), c = over.layer.getBoundingClientRect()
+    const dx = s.left + restRect.left - c.left, dy = s.top + restRect.top - c.top
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return
+    over.left += dx; over.top += dy
+    over.layer.style.left = `${over.left}px`; over.layer.style.top = `${over.top}px`
   }
   // Input over the bled-out objects goes to the scene: the lifted hit
   // surface is clipped to their outlines; elsewhere the page is the page.
@@ -526,6 +680,7 @@ export function mountHangMockup(host, config, options = {}) {
     const near = entries.some((entry) => entry.isIntersecting)
     if (near && suspended) { suspended = false; last = 0; layout() }
     else if (!near && !suspended && !lift.on) {
+      lowerOver()
       suspended = true
       if (raf) cancelAnimationFrame(raf)
       raf = 0
@@ -545,7 +700,9 @@ export function mountHangMockup(host, config, options = {}) {
   window.addEventListener("resize", onResize)
   // A drawer that starts to close takes a zoomed scene straight back to 1×.
   const drawer = host.closest(".project-detail-drawer")
-  const drawerWatch = drawer ? new MutationObserver(() => { if (drawer.dataset.drawerState !== "settled" && (zoomed() || lift.on)) { zoomGoal = null; zoom = identity; syncZoomed(); dropLift() } }) : null
+  // The pole scene over the chrome sinks back under it before the drawer
+  // closes (see syncOver).
+  const drawerWatch = drawer ? new MutationObserver(() => { if (drawer.dataset.drawerState !== "settled" && (zoomed() || lift.on)) { zoomGoal = null; zoom = identity; syncZoomed(); dropLift() } syncOver() }) : null
   drawerWatch?.observe(drawer, { attributes: true, attributeFilter: ["data-drawer-state"] })
   layout()
 
@@ -564,6 +721,8 @@ export function mountHangMockup(host, config, options = {}) {
     window.removeEventListener("scroll", onScroll)
     window.removeEventListener("resize", onResize)
     window.removeEventListener("keydown", onWindowKey, { capture: true })
+    if (over.frame) cancelAnimationFrame(over.frame)
+    over.layer?.remove()
     lift.layer?.remove()
     renderer.destroy()
     stage.remove()
@@ -575,8 +734,10 @@ export function mountHangMockup(host, config, options = {}) {
     get scene() { return scene },
     get renderer() { return renderer },
     get camera() { return camera },
+    // Wherever it is: in the stage, over the chrome (.ph-over) or zoomed.
+    get canvas() { return canvas },
     test: {
-      state: () => ({ ready, suspended, reduced, awake: scene.awake, width, height, zoom: { ...zoom }, lifted: lift.on, clip: clipFor(), rect: canvasRect(), coverY: lift.coverY, scene: scene.state(), stats: { ...renderer.stats }, view }),
+      state: () => ({ ready, suspended, reduced, awake: scene.awake, width, height, zoom: { ...zoom }, lifted: lift.on, over: over.on, overInset: over.inset, clip: clipFor(), rect: canvasRect(), coverY: lift.coverY, scene: scene.state(), stats: { ...renderer.stats }, view }),
       pick: (x, y) => !!pickAt({ x, y }),
       project: (p) => camera.project(p),
       press(x, y) { const found = pickAt({ x, y }); if (found) { scene.grab(found, pointerInfo({ x, y })); held = { id: "test", kind: "turn" }; syncEngaged() } return !!found },

@@ -12,7 +12,7 @@ Three new project cards in the Graphic category. Each drawer opens on its bookle
 | Route | Card | Opens on | Book | Plates |
 |---|---|---|---|---|
 | `/enlargements` | Biographical Brochure, 10/12/2026 | spread 1 (C2 · 01, LOOK UP) | 16 pp, US Letter | the 16 pages (48 spans) |
-| `/off-screen` | Film Series Poster and Brochure, 12/12/2026 | spread 1 (C2 · 01) | 12 pp, 5.5 × 11 in | the poster, C1, C4, then the 10 inside pages (36 spans); since 13 Dec "The Silver Version": a rendered mock-up of the silver sheet in a bus-shelter light box (8 columns) and a close-up of the silver (4 columns) |
+| `/off-screen` | Film Series Poster and Brochure, 12/12/2026 | spread 1 (C2 · 01) | 12 pp, 5.5 × 11 in | the poster, C1, C4, then the 10 inside pages (36 spans); since 13 Dec "The Silver Version": a live 3D scene of the silver sheet in a bus-shelter light box at night (`src/print-scene*.js`), its rendered still in place until the first frame |
 | `/hohhot` | Typeface and Conference Identity, 12/13/2026 | spread 4 (pp. 8–9, the word on its shoulder; spine to shoulder) | 16 pp, 5.5 × 8.5 in | the 16 pages (48 spans); the posters as banners on a street pole and the badge on cords and on a lanyard (3D, `print-hang-HANDOFF.md`); the print files (4 plates) |
 
 ## Files
@@ -26,7 +26,11 @@ Three new project cards in the Graphic category. Each drawer opens on its bookle
 - `scripts/build.mjs`: three routes.
 - `scripts/audit-print-assets.mjs`: the page count per book (OFF SCREEN has 12).
 - `public/assets/booklets/{enlargements,offscreen,hohhot}-NN.jpg`: one image per page, reading order. Sizes: Enlargements 1304 × 1688, OFF SCREEN 1048 × 2096, Hohhot 1192 × 1842. Each is at the renderer's per-texture budget, so none is resampled on upload.
-- `public/assets/case-study/type3/`: `offscreen-poster.jpg`, and since 13 Dec Hohhot's `hohhot-poster-{white-on-black,black-on-white}.jpg` and `hohhot-badge-{front,back}.jpg`, rendered from the trim. The four earlier `hohhot-poster-1…4.jpg` are no longer used. Since 13 Dec also `offscreen-silver-shelter.jpg` (2400 × 1600) and `offscreen-silver-detail.jpg` (1200 × 1600, cropped to 3:4 so it stands as tall as the 3:2 shot beside it): Blender renders, not photographs. The scene library and its README are outside the repo, in `~/Downloads/offscreen-poster-mockups/scripts/`.
+- `public/assets/case-study/type3/`: `offscreen-poster.jpg`, and since 13 Dec Hohhot's `hohhot-poster-{white-on-black,black-on-white}.jpg` and `hohhot-badge-{front,back}.jpg`, rendered from the trim. The four earlier `hohhot-poster-1…4.jpg` are no longer used. Since 13 Dec also `offscreen-silver-shelter.jpg` (2400 × 1600), the live scene's still and fallback, and `offscreen-silver-detail.jpg` (a close-up of the silver, not used on the page now): Blender renders, not photographs. The scene library, the bake script and their README are outside the repo, in `~/Downloads/offscreen-poster-mockups/scripts/`.
+- The live scene (13 Dec):
+  - `src/print-scene.js` (controller), `src/print-scene-renderer.js` (WebGL2), `src/print-scene-data.js` (scene ids), `src/print-scene.css`;
+  - `public/assets/print-scene/offscreen-shelter/`: `scene.json`, three lightmaps, the 2048 × 3072 silver map;
+  - in `src/print-mockup-entry.js`, a `scene` section renderer and a lazy mount for `[data-print-scene]` hosts, beside `hang`.
 
 ## Sources
 
@@ -58,8 +62,25 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
    - Then Red asked for better light and legibility: 「调整一下灯光，然后让这个mock up里面的内容更readable一些」.
    - The artwork is the silver sheet of 2 Nov, mapped to one silver on red transparent PET: red and dark tones are bare film, light tones are silver.
    - Backlit, the film glows. The silver is opaque, so a soft source in its mirror direction lights it evenly; that light is linked to the print only.
+   - Then: 「这个mock up我希望你直接放这个场景，我需要你确保帧数」, and Red chose a live 3D scene over the still.
+   - **How it is drawn:** the ground's and wall's diffuse light is baked in Blender into lightmaps. Live are:
+     - the wet paving's reflection: a half-size mirror pass, blurred more vertically than across, as wet streets smear light;
+     - the backlit film and the silver's two soft sources;
+     - the panel as an area reflection on the black steel;
+     - the panel seen in the back glass.
+   - **Frame rate:**
+     - Nothing is drawn while nothing moves, or while it is off screen.
+     - While moving, frames are timed. A slow frame cuts the canvas's pixels at once, in proportion; slow frames in a row cut a step at a time, down to 40 %, then stop mirroring the paving. What a device settles at is kept.
+     - Measured on the M3 Max GPU in headless Chromium (Metal), across a scripted orbit: 8.4 ms a frame, p95 about 9.4 ms, at 1440 × 900 (2×, 2650 × 1440 px) and at 390 × 844.
+     - With software GL the guard reached 40 % with no mirroring within 27 frames. With WebGL off, the still stays.
+   - **Input:**
+     - Drag to look around (yaw −30° to +22°, pitch −4° to +10°).
+     - Pinch, ⌘/Ctrl + scroll, or + − to come closer (1.5–5.2 m).
+     - Double-click or 0 returns to the still's view; arrows also turn the view.
+   - **Stage:** 3:2 at most, capped at the window's height minus 180 px, so the whole scene fits under the drawer's title bar.
+   - **Test hooks:** `host.printScene.test` offers `ready()`, `state()`, `look(yaw, pitch, dist)`, `frames()`, `clearFrames()` and `draw()`.
    - **The section copy is a draft for Red to check.**
-   - **Not built into `docs/`.**
+   - **Built into `docs/` at Red's word 「构建一下网站」 (13 Dec, about 20:05 PST). Not committed.**
 
 ## How to rebuild a page set
 

@@ -437,7 +437,9 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
 // street pole: clamp collars with two hex bolts each, socket stubs, arms
 // ending in ball finials, the fabric's pole pockets wrapped round the arms.
 export const BANNER = { width: 914.4, height: 1828.8, inner: 168, sleeve: 17.5, arm: 12.5, pocket: 24 }
-const POLE = { radius: 57, collar: [66, 78], socket: [21, 60, 112], finial: 20 }
+// top: where the pole ends, mm above the upper arm: the pole into a collar
+// (from, to) and a ball finial on it (radius, sunk into the collar).
+const POLE = { radius: 57, collar: [66, 78], socket: [21, 60, 112], finial: 20, top: { neck: 66, collar: [52, 74], ball: 62, sink: 8 } }
 
 function sleeveMesh(x0, x1, yArm, upward, columns = 24) {
   // The fabric leaves the banner at its seam (z 0), eases out to the front
@@ -465,7 +467,13 @@ function sleeveMesh(x0, x1, yArm, upward, columns = 24) {
 function poleMesh() {
   const m = new MeshBuilder(), P = POLE, B = BANNER
   const yArm = B.height / 2 + B.pocket
-  cylinderMesh({ radius: P.radius, from: -9000, to: 9000, axis: "y", caps: [false, false], segments: 64, builder: m, name: "pole" })
+  // Down under the bottom rule it runs on; at the top it ends in a collar and
+  // a ball finial like its arms', 50 mm above the top rule where the
+  // composition fills the stage's height (Red, 13 Dec: the top bleeds out
+  // too, and the pole ends in a ball there).
+  cylinderMesh({ radius: P.radius, from: -9000, to: yArm + P.top.neck, axis: "y", caps: [false, false], segments: 64, builder: m, name: "pole" })
+  cylinderMesh({ radius: P.collar[0], from: yArm + P.top.collar[0], to: yArm + P.top.collar[1], axis: "y", fillet: 3, segments: 64, builder: m, name: "hardware" })
+  sphereMesh({ radius: P.top.ball, centre: [0, yArm + P.top.collar[1] + P.top.ball - P.top.sink, 0], segments: 48, builder: m, name: "hardware" })
   for (const y of [-yArm, yArm]) {
     cylinderMesh({ radius: P.collar[0], from: y - P.collar[1] / 2, to: y + P.collar[1] / 2, axis: "y", fillet: 3, segments: 64, builder: m, name: "hardware" })
     for (const side of [-1, 1]) {
@@ -582,7 +590,9 @@ export function bannerScene({ art, renderer }) {
       return moving
     },
     draws() {
-      // The pole runs between the rules; what it carries turns out past them.
+      // The pole runs up from under the bottom rule to its finial, a little
+      // past the top rule (the finial is hardware); what it carries turns
+      // out past the rules.
       const list = [{ handle: pole, part: "pole", model, normal, clip: "stage", material: MATERIALS.powder }]
       list.push({ handle: pole, part: "hardware", model, normal, material: MATERIALS.powder })
       for (const m of bolts()) list.push({ handle: bolt, model: m, normal, material: { ...MATERIALS.bolt, hex: 2.3 } })

@@ -43,9 +43,17 @@ function headerBottom(viewportBottom) {
   return 0
 }
 
-function followingRow(expandedRow, targetCard) {
+function followingRow(expandedRow, targetCard, expandedCard = null) {
   const targetRow = targetCard?.closest?.(".project-row")
-  if (!expandedRow || !targetRow || expandedRow === targetRow) return false
+  if (!expandedRow || !targetRow) return false
+  // Where cards stack, the bar pins by itself and the other card of its own
+  // row scrolls under it like any later one.
+  if (expandedRow === targetRow) {
+    for (let card = expandedCard?.nextElementSibling; card; card = card.nextElementSibling) {
+      if (card === targetCard) return true
+    }
+    return false
+  }
 
   // Some embedded WebKit/page-evaluation contexts do not expose
   // compareDocumentPosition. The catalog rows are sibling sections, so walk
@@ -88,12 +96,13 @@ function previewMeetsHeaderEdge(cardRect, headerEdge) {
 function pinnedPreviewBoundary(expandedRow, cardRect, headerEdge, viewportBottom, expandedCard = null) {
   if (!expandedRow || !cardRect) return null
   const rowSticky = getComputedStyle(expandedRow).position === "sticky"
-  const cardSticky = expandedCard?.dataset?.projectDetailOpen === "true" &&
-    getComputedStyle(expandedCard).position === "sticky"
+  // The card pins itself as an article's lead, and as a preview where cards
+  // stack (its row has no box there: stacked-project-bar.css).
+  const cardSticky = Boolean(expandedCard) && getComputedStyle(expandedCard).position === "sticky"
   if (!rowSticky && !cardSticky) return null
 
   const rowRect = expandedRow.getBoundingClientRect?.()
-  if (!rowRect || rowRect.width <= 0 || rowRect.height <= 0) return null
+  if (!cardSticky && (!rowRect || rowRect.width <= 0 || rowRect.height <= 0)) return null
 
   const pinned = cardSticky
     ? cardRect.top <= headerEdge + PIN_EPSILON_PX && cardRect.bottom > headerEdge + PIN_EPSILON_PX
@@ -160,7 +169,7 @@ export function viewportBoundsForCard(card = null, context = null) {
   let top = boundaryContext.headerEdge
   if (
     boundaryContext.expandedBoundary !== null &&
-    followingRow(boundaryContext.expandedRow, card)
+    followingRow(boundaryContext.expandedRow, card, boundaryContext.expandedCard)
   ) {
     top = boundaryContext.expandedBoundary
   }

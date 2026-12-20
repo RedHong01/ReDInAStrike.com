@@ -178,6 +178,13 @@ export function pictureRelayPlay(card) {
   place()
   draw(0)
   relay.frame = requestAnimationFrame(tick)
+  // A folding bar resizes the picture after this frame's tick has read it.
+  // Observed sizes are delivered after layout and before paint, so the overlay
+  // never shows the previous frame's box.
+  if (typeof ResizeObserver === "function") {
+    relay.follow = new ResizeObserver(place)
+    relay.follow.observe(image)
+  }
 }
 
 // The relay's last frame is the complete lockup: hand the picture back to it
@@ -187,6 +194,7 @@ function finish(card) {
   if (!relay) return
   if (relay.frame) cancelAnimationFrame(relay.frame)
   relay.frame = 0
+  relay.follow?.disconnect()
   relay.image.src = relay.source.lockup
   relay.overlay?.remove()
   relays.delete(card)

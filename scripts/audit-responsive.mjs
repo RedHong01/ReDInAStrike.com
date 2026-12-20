@@ -12,9 +12,14 @@ function dependency(name) {
 }
 const { chromium } = dependency("playwright")
 const { PNG } = dependency("pngjs")
-const origin = process.argv[2] || "http://127.0.0.1:5173"
+const origin = process.argv.slice(2).find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5173"
 const motionOnly = process.argv.includes("--motion-only")
 const rulesOnly = process.argv.includes("--rules-only")
+const detailsOnly = process.argv.includes("--details-only")
+const resizeOnly = process.argv.includes("--resize-only")
+// Run part of the widths, e.g. --widths=430,940, so parts can run side by side.
+const onlyWidths = process.argv.find((arg) => arg.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number)
+const wanted = (width) => !onlyWidths || onlyWidths.includes(width)
 const motionRepeats = Math.max(1, Number(process.env.AUDIT_MOTION_REPEATS) || 1)
 const output = process.env.AUDIT_OUTPUT_DIR || join(tmpdir(), "red-responsive-audit")
 await mkdir(output, { recursive: true })
@@ -47,19 +52,30 @@ async function settlePreview(page) {
   )
 }
 
+// Click a card and wait until its bar is fully open: the click glides the card
+// into place before the push begins, so settlePreview alone returns too early.
+async function openPreview(page, card) {
+  await card.click({ position: { x: 100, y: 100 } })
+  const index = await card.getAttribute("data-index")
+  await page.waitForFunction((i) =>
+    document.querySelector(`[data-project-card][data-index="${i}"]`)?.getAttribute("data-project-preview-ready") === "true", index)
+  await settlePreview(page)
+}
+
 async function previewSnapshot(card) {
   return card.evaluate((element) => {
     const rect = window.__auditRect.call(element)
     const row = element.closest(".project-row")
     const copy = element.querySelector(".project-preview-copy")
-    const text = [...copy.querySelectorAll("h2, p, span")].map((node) => {
+    // A project's own logo is its title; the set name stays for screen readers.
+    const text = [...copy.querySelectorAll("h2, p, span")].filter((node) => !node.closest(".has-project-logo")).map((node) => {
       const style = getComputedStyle(node)
       const r = window.__auditRect.call(node)
       return {
         className: node.className, tag: node.tagName, text: node.textContent,
         size: parseFloat(style.fontSize), leading: parseFloat(style.lineHeight),
         font: style.fontFamily, spacing: parseFloat(style.letterSpacing) || 0,
-        overflow: node.scrollWidth > node.clientWidth + 1,
+        overflow: node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1,
         outside: r.left < rect.left - 1 || r.right > rect.right + 1,
       }
     })
@@ -80,6 +96,12 @@ async function previewSnapshot(card) {
       background: getComputedStyle(element).backgroundColor,
       single: matchMedia("(max-width: 980px), (orientation: portrait)").matches,
       rowPosition: getComputedStyle(row).position,
+      rowDisplay: getComputedStyle(row).display,
+      cardPosition: getComputedStyle(element).position,
+      folded: element.hasAttribute("data-project-preview-lead"),
+      mediaBottom: window.__auditRect.call(element.querySelector(".project-media")).bottom,
+      copyTop: window.__auditRect.call(copy).top,
+      typeSystem: element.dataset.typeSystem || "",
       siblingVisible: sibling && getComputedStyle(sibling).display !== "none",
       followingSiblingTop: element.nextElementSibling === sibling ? siblingRect.top : null,
       rules, text,
@@ -107,7 +129,11 @@ function contrast(first, second) {
 
 function checkPreview(snapshot, label) {
   assert(Math.abs(snapshot.left) < 1 && Math.abs(snapshot.right - snapshot.width) < 1, `${label}: full bleed bounds`)
-  assert.equal(snapshot.padding, "0px", `${label}: preview has no sibling-divider inset`)
+  // Two columns: the picture runs to the bar's rules. One column: the stack
+  // (stacked-project-bar.css) keeps one gap of its own all round.
+  const padding = Number.parseFloat(snapshot.padding)
+  if (snapshot.single) assert(padding >= 16 && padding <= 24, `${label}: stack gap above the picture`)
+  else assert.equal(padding, 0, `${label}: preview has no sibling-divider inset`)
   for (const [index, rule] of snapshot.rules.entries()) {
     assert.equal(rule.display, "block", `${label}: rule ${index} display`)
     assert(Math.abs(rule.width - snapshot.width) < 1, `${label}: rule ${index} width`)
@@ -123,19 +149,37 @@ function checkPreview(snapshot, label) {
   assert.equal(snapshot.ghosts, 0, `${label}: no outgoing snapshot`)
   assert.equal(snapshot.duration, "280ms", `${label}: one-third-faster preview timing`)
   assert.equal(snapshot.siblingVisible, snapshot.single, `${label}: sibling visibility`)
-  assert.equal(snapshot.rowPosition, snapshot.single ? "static" : "sticky", `${label}: pin policy`)
-  assert.deepEqual(snapshot.order, Array.from({ length: 17 }, (_, i) => String(i)), `${label}: order`)
+  // A row of two pins as one. Stacked cards share a row too, so there the bar
+  // pins by itself and its row steps out of the layout.
+  if (snapshot.single) {
+    assert.equal(snapshot.rowDisplay, "contents", `${label}: the row steps out of the layout`)
+    assert.equal(snapshot.cardPosition, "sticky", `${label}: pin policy`)
+    if (!snapshot.folded) assert(snapshot.copyTop >= snapshot.mediaBottom - 1, `${label}: the type stands under the picture`)
+  } else assert.equal(snapshot.rowPosition, "sticky", `${label}: pin policy`)
+  assert(snapshot.order.length > 1, `${label}: the catalogue has its cards`)
+  assert.deepEqual(snapshot.order, snapshot.order.map((_, i) => String(i)), `${label}: order`)
   if (snapshot.single && snapshot.followingSiblingTop !== null) {
-    assert(snapshot.followingSiblingTop >= snapshot.bottom, `${label}: next card follows preview`)
+    const gap = snapshot.followingSiblingTop - snapshot.bottom
+    assert(gap >= -0.5, `${label}: next card follows preview (${gap.toFixed(2)}px)`)
   }
   for (const text of snapshot.text) {
-    assert(!text.overflow && !text.outside, `${label}: text overflow: ${text.text}`)
-    assert.equal(text.spacing, 0, `${label}: tracking`)
+    // A folding bar paints its type away from where it is laid out.
+    if (!snapshot.folded) assert(!text.overflow && !text.outside, `${label}: text overflow: ${text.text.trim()}`)
     if (text.tag === "H2") {
-      assert([34, 42, 48].includes(text.size), `${label}: title scale`)
-      assert(text.font.includes("Red EB Garamond"), `${label}: serif title`)
+      // One line at any width where cards stack, so the size follows the name.
+      if (snapshot.single) assert(text.size > 18 && text.size <= 44, `${label}: title scale (${text.size})`)
+      else assert([34, 42, 48].includes(text.size), `${label}: title scale`)
+      // A project with its own typefaces sets its name in them
+      // (project-type-systems.css).
+      if (!snapshot.typeSystem) {
+        assert.equal(text.spacing, 0, `${label}: tracking`)
+        assert(text.font.includes("Red EB Garamond"), `${label}: serif title`)
+      }
     } else {
-      assert(Math.abs(text.leading - text.size - 2) < 0.1, `${label}: caption/body leading`)
+      assert.equal(text.spacing, 0, `${label}: tracking`)
+      // --type-body-leading and --type-subtitle-leading (styles.css).
+      const lead = text.className.includes("project-preview-summary") ? 3 : 2
+      assert(Math.abs(text.leading - text.size - lead) < 0.1, `${label}: caption/body leading: ${text.text}`)
     }
   }
 }
@@ -219,13 +263,14 @@ async function checkPaintedRules(page, card, label) {
 }
 
 async function auditAllCardRules() {
-  for (const [width, height] of [[430, 932], [940, 820], [1280, 900]]) {
+  for (const [width, height] of [[430, 932], [940, 820], [1280, 900]].filter(([width]) => wanted(width))) {
     const page = await open({ width, height })
-    const indices = [0, 2, 4, 6, 8, 10, 12, 14, 16, 1, 3, 5, 7, 9, 11, 13, 15]
+    const count = await page.locator("[data-project-card]").count()
+    const all = Array.from({ length: count }, (_, i) => i)
+    const indices = [...all.filter((i) => i % 2 === 0), ...all.filter((i) => i % 2)]
     for (const index of indices) {
       const card = page.locator("[data-project-card]").nth(index)
-      await card.click({ position: { x: 100, y: 100 } })
-      await settlePreview(page)
+      await openPreview(page, card)
       const label = `${width}x${height}-card${index}`
       const snapshot = await previewSnapshot(card)
       checkPreview(snapshot, label)
@@ -233,18 +278,17 @@ async function auditAllCardRules() {
       results.push({ label, ...snapshot })
     }
     await page.close()
-    console.log(`PASS all 17 card rules ${width}x${height}`)
+    console.log(`PASS all ${count} card rules ${width}x${height}`)
   }
 }
 
 async function auditLayoutSystems() {
-  for (const [width, height] of viewports) {
+  for (const [width, height] of viewports.filter(([width]) => wanted(width))) {
     const page = await open({ width, height })
     const indices = [0, 2, 1, ...([430, 940].includes(width) ? [6, 15] : [])]
     for (const index of indices) {
       const card = page.locator("[data-project-card]").nth(index)
-      await card.click({ position: { x: 100, y: 100 } })
-      await settlePreview(page)
+      await openPreview(page, card)
       const label = `${width}x${height}-card${index}`
       const snapshot = await previewSnapshot(card)
       checkPreview(snapshot, label)
@@ -254,11 +298,12 @@ async function auditLayoutSystems() {
     await page.close()
     console.log(`PASS previews ${width}x${height}`)
   }
+}
 
+async function auditResize() {
   const resizing = await open({ width: 1280, height: 900 })
   const resizingCard = resizing.locator("[data-project-card]").first()
-  await resizingCard.click({ position: { x: 100, y: 100 } })
-  await settlePreview(resizing)
+  await openPreview(resizing, resizingCard)
   for (const [width, height] of [[940, 820], [430, 932], [1024, 1366], [1366, 1024]]) {
     await resizing.setViewportSize({ width, height })
     await resizing.waitForTimeout(800)
@@ -268,48 +313,52 @@ async function auditLayoutSystems() {
   }
   await resizing.close()
   console.log("PASS live breakpoint / orientation changes")
+}
 
-  for (const width of [320, 430, 641, 700, 701, 940, 1280]) {
+// A project address opens that project on the home page: its card becomes the
+// article's bar and the drawer follows it, edge to edge.
+async function auditDetails() {
+  for (const width of [320, 430, 641, 700, 701, 940, 1280].filter(wanted)) {
     const viewport = { width, height: 932 }
-    const home = await open(viewport)
-    const homeWidth = await home.locator(".catalog").evaluate((e) => e.getBoundingClientRect().width)
-    await home.close()
-    const titles = []
     for (const path of ["/serialdeminer/", "/pitchfork/", "/ongoing-game-project/"]) {
       const page = await open(viewport, path)
-      const detail = await page.locator(".site-main").evaluate((main) => {
-        const lead = main.querySelector(".project-lead")
-        const shell = main.querySelector(".detail-shell, .framer-derived-shell, .framer-case-shell")
-        const heading = lead.querySelector("h2")
+      await page.waitForFunction(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled")
+      await page.evaluate(() => document.fonts.ready)
+      await page.waitForTimeout(500)
+      const detail = await page.evaluate(() => {
+        const drawer = document.querySelector(".project-detail-drawer")
+        const lead = document.querySelector(".project-card.is-project-preview")
+        const shell = drawer.querySelector(".detail-shell, .framer-derived-shell, .framer-case-shell")
         const intro = shell.querySelector(".framer-derived-intro")
-        const style = getComputedStyle(heading)
-        const leadRect = lead.getBoundingClientRect()
+        const leadRect = window.__auditRect.call(lead)
+        const spills = (e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && !e.closest(".has-project-logo")
         return {
-          width: shell.getBoundingClientRect().width,
-          leadWidth: leadRect.width, leadLeft: leadRect.left, leadRight: leadRect.right,
+          url: location.pathname,
+          width: window.__auditRect.call(shell).width,
+          left: window.__auditRect.call(shell).left,
+          right: innerWidth - window.__auditRect.call(shell).right,
+          drawerGap: window.__auditRect.call(drawer).top - leadRect.bottom,
+          leadLeft: leadRect.left, leadRight: leadRect.right,
           leadHeight: leadRect.height, leadSide: lead.dataset.cardSide,
-          title: heading.textContent, titleSize: style.fontSize, titleLeading: style.lineHeight,
-          titleOverflow: heading.scrollWidth > heading.clientWidth + 1,
-          leadOverflow: [...lead.querySelectorAll("h2,p,span")]
-            .filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1)
-            .map((e) => e.textContent),
+          leadPath: new URL(lead.href).pathname,
+          leadOverflow: [...lead.querySelectorAll("h2,p,span")].filter(spills).map((e) => e.textContent),
           introColumns: intro ? getComputedStyle(intro).gridTemplateColumns.split(" ").length : null,
-          overflow: [...shell.querySelectorAll("h1,h2,p,li")].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+          overflow: [...shell.querySelectorAll("h1,h2,p,li")].filter(spills).map((e) => e.textContent),
         }
       })
-      assert(Math.abs(detail.width - homeWidth) < 1, `${width} ${path}: shared content bounding`)
+      assert.equal(detail.url, "/", `${width} ${path}: the address is traded for home`)
+      assert.equal(detail.leadPath, path, `${width} ${path}: the project's own card leads`)
+      assert(detail.left >= 15.5 && Math.abs(detail.left - detail.right) < 1, `${width} ${path}: the article stands centred, clear of both edges`)
       assert(Math.abs(detail.leadLeft) < 1 && Math.abs(detail.leadRight - width) < 1, `${width} ${path}: shared lead full bleed`)
       assert(detail.leadHeight > 0 && ["left", "right"].includes(detail.leadSide), `${width} ${path}: shared lead geometry`)
-      assert(!detail.titleOverflow && !detail.leadOverflow.length && !detail.overflow.length, `${width} ${path}: text overflow ${[...detail.leadOverflow, ...detail.overflow]}`)
+      assert(Math.abs(detail.drawerGap) <= 1.5, `${width} ${path}: the article starts at the bar's edge`)
+      assert(!detail.leadOverflow.length && !detail.overflow.length, `${width} ${path}: text overflow ${[...detail.leadOverflow, ...detail.overflow]}`)
       if (detail.introColumns && detail.width <= 760) assert.equal(detail.introColumns, 1, `${width}: container layout`)
-      titles.push(detail.titleSize)
       results.push({ label: `${width}-${path}`, ...detail })
       await page.close()
     }
-    assert.equal(new Set(titles).size, 1, `${width}: shared detail title scale`)
     console.log(`PASS detail systems ${width}`)
   }
-
 }
 
 async function auditCatalogMotion(width, repeat) {
@@ -360,15 +409,22 @@ async function auditCatalogMotion(width, repeat) {
 
 try {
   if (rulesOnly) await auditAllCardRules()
+  else if (detailsOnly) await auditDetails()
+  else if (resizeOnly) await auditResize()
   else {
-    if (!motionOnly) await auditLayoutSystems()
+    if (!motionOnly) {
+      await auditLayoutSystems()
+      if (!onlyWidths) await auditResize()
+      await auditDetails()
+    }
     for (let repeat = 0; repeat < motionRepeats; repeat++) {
-      for (const width of [430, 940, 1280]) await auditCatalogMotion(width, repeat)
+      for (const width of [430, 940, 1280].filter(wanted)) await auditCatalogMotion(width, repeat)
     }
   }
 
   const reduced = await open({ width: 430, height: 932 }, "/", { reducedMotion: "reduce", isMobile: true, hasTouch: true })
   await reduced.locator("[data-project-card]").first().tap({ position: { x: 100, y: 100 } })
+  await reduced.waitForFunction(() => document.querySelector('[data-project-preview-ready="true"]'))
   await settlePreview(reduced)
   checkPreview(await previewSnapshot(reduced.locator("[data-project-card]").first()), "reduced-motion-touch")
   await reduced.keyboard.press("Escape")

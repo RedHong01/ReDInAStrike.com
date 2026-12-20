@@ -12,7 +12,10 @@ try { ({ chromium } = require("playwright")) } catch {
   )))
 }
 
-const origin = process.argv[2] || "http://127.0.0.1:5174"
+const args = process.argv.slice(2)
+const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5174"
+// Run part of the suite, e.g. --only=seams,stack (the groups at the end).
+const only = args.find((arg) => arg.startsWith("--only="))?.slice("--only=".length).split(",")
 const browser = await chromium.launch({ headless: true })
 const errors = []
 
@@ -82,11 +85,21 @@ async function seamSnapshot(card) {
   })
 }
 
+// The first card whose bar takes the white rule: which project that is changes
+// with the catalogue.
+async function darkCard(page) {
+  const index = await page.evaluate(() =>
+    [...document.querySelectorAll("[data-project-card]")]
+      .find((card) => ["#fff", "#ffffff", "white", "rgb(255, 255, 255)"].includes(card.style.getPropertyValue("--preview-rule").trim()))
+      ?.dataset.index,
+  )
+  assert(index, "the catalogue has a dark card")
+  return index
+}
+
 async function checkHeaderSeam(width) {
   const page = await open(width)
-  const card = page.locator('[data-project-card][data-index="4"]')
-  await card.click({ position: { x: 80, y: 80 } })
-  await settlePreview(page)
+  const card = await openPreviewFully(page, await darkCard(page))
 
   await placePreviewTop(page, card, 72)
   const separated = await seamSnapshot(card)
@@ -113,9 +126,8 @@ async function checkHeaderSeam(width) {
 async function checkAboutSeam(width) {
   const page = await open(width)
   if (width <= 980) {
-    const card = page.locator('[data-project-card][data-index="15"]')
-    await card.click({ position: { x: 80, y: 80 } })
-    await settlePreview(page)
+    const last = await page.locator("[data-project-card]").last().getAttribute("data-index")
+    const card = await openPreviewFully(page, last)
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }))
     await page.waitForTimeout(120)
     const separated = await seamSnapshot(card)
@@ -127,9 +139,7 @@ async function checkAboutSeam(width) {
     return
   }
 
-  const card = page.locator('[data-project-card][data-index="12"]')
-  await card.click({ position: { x: 80, y: 80 } })
-  await settlePreview(page)
+  const card = await openPreviewFully(page, 12)
 
   const separated = await seamSnapshot(card)
   assert(separated.aboutGap > 2, `${width}: preview separates from About`)
@@ -152,36 +162,21 @@ async function checkAboutSeam(width) {
 async function sampleOutgoingPreview(page, duration = 260) {
   return page.evaluate(async (sampleDuration) => {
     const samples = []
-    let sawSnow = false
     const started = performance.now()
     while (performance.now() - started < sampleDuration) {
       await new Promise(requestAnimationFrame)
-      sawSnow ||= Boolean(document.querySelector('[data-active-color-motion="true"] .active-color-snow-canvas'))
       const ghosts = [...document.querySelectorAll(".project-preview-exit-ghost")]
       samples.push(ghosts.map((ghost) => {
         const style = getComputedStyle(ghost)
         return {
           animation: style.animationName,
           clip: style.clipPath,
-          opacity: Number(style.opacity),
           progress: ghost.getAnimations().find((a) => a.effect?.target === ghost)?.effect.getComputedTiming().progress,
         }
       }))
     }
-    return { frames: samples, sawSnow }
+    return { frames: samples }
   }, duration)
-}
-
-function checkFixedFade(result, label) {
-  const samples = result.frames
-  assert(samples.some((sample) => sample.length), `${label}: outgoing snapshot appears`)
-  assert(samples.every((sample) => sample.length <= 1), `${label}: at most one outgoing snapshot`)
-  const frames = samples.flat()
-  assert(frames.every((frame) => frame.animation === "none"), `${label}: no geometric retraction`)
-  assert.equal(new Set(frames.map((frame) => frame.clip)).size, 1, `${label}: fixed snapshot geometry`)
-  for (let index = 1; index < frames.length; index++) {
-    assert(frames[index].opacity <= frames[index - 1].opacity + 0.01, `${label}: opacity does not rebound`)
-  }
 }
 
 function parseClipInsets(value) {
@@ -225,15 +220,38 @@ function checkReverseRetraction(result, label) {
   }
 }
 
+// A category chosen while a preview is open: the preview leaves by its own push
+// played backwards, and only then does the category's colour motion begin.
 async function checkCategoryHandoff() {
   const page = await open(1280, 900)
-  const card = page.locator('[data-project-card][data-index="4"]')
-  await card.click({ position: { x: 80, y: 80 } })
-  await settlePreview(page)
+  await openPreviewFully(page, 4)
+  await page.evaluate(() => {
+    const result = window.__categoryHandoff = { frames: [], overlap: false, sawSnow: false, done: false }
+    const started = performance.now()
+    const sample = () => {
+      const phase = document.querySelector(".catalog")?.dataset.filterPhase
+      const ghosts = [...document.querySelectorAll(".project-preview-exit-ghost")].map((ghost) => {
+        const style = getComputedStyle(ghost)
+        return {
+          animation: style.animationName,
+          clip: style.clipPath,
+          progress: ghost.getAnimations().find((a) => a.effect?.target === ghost)?.effect.getComputedTiming().progress,
+        }
+      })
+      result.frames.push(ghosts)
+      result.overlap ||= Boolean(phase && ghosts.length)
+      result.sawSnow ||= Boolean(phase && document.querySelector(".active-color-snow-canvas"))
+      if (result.sawSnow || performance.now() - started > 5000) result.done = true
+      else requestAnimationFrame(() => setTimeout(sample, 0))
+    }
+    sample()
+  })
   await page.locator('[data-nav-category="graphic"]').click()
-  await page.waitForFunction(() => document.querySelector('.catalog[data-filter-phase="exiting"]'))
-  const samples = await sampleOutgoingPreview(page)
-  checkFixedFade(samples, "category handoff")
+  await page.waitForFunction(() => window.__categoryHandoff.done)
+  const samples = await page.evaluate(() => window.__categoryHandoff)
+  assert(samples.frames.some((frame) => frame.length), "category handoff: the open preview retracts")
+  checkReverseRetraction(samples, "category handoff")
+  assert.equal(samples.overlap, false, "category handoff: the preview is gone before the category moves")
   assert.equal(samples.sawSnow, true, "category handoff leaves Fine Signal Snow in control")
   assert.equal(await page.locator(".project-card.is-project-preview").count(), 0, "category handoff collapses live full-bleed card")
   await page.waitForFunction(() => !document.querySelector(".catalog[data-filter-phase]"))
@@ -451,7 +469,9 @@ async function checkDesktopMediaGeometry() {
     }
   })
 
-  const assertBounded = (result, label) => {
+  // `rest`: the bar at rest. Scrolled on, the bar pins and folds, and its
+  // insets travel from the rest's to the mini bar's with the fold.
+  const assertBounded = (result, label, { rest = null } = {}) => {
     const topGap = result.image.top - result.media.top
     const bottomGap = result.media.bottom - result.image.bottom
     assert(topGap >= 0 && bottomGap >= 0, `${label}: image stays inside both rules`)
@@ -459,6 +479,13 @@ async function checkDesktopMediaGeometry() {
     assert.equal(result.objectFit, 'contain', `${label}: image content is not cropped`)
     assert(result.card.width >= 1279, `${label}: card remains full bleed`)
     const expectedOuterPadding = result.catalog.left - result.card.left
+    if (rest) {
+      assert(
+        result.copyOuterPadding >= expectedOuterPadding - 1 && result.copyOuterPadding <= rest.copyOuterPadding + 1,
+        `${label}: the type's inset travels between the open bar's and the mini bar's`,
+      )
+      return
+    }
     assert(
       Math.abs(result.copyOuterPadding - expectedOuterPadding) <= 1,
       `${label}: preview type follows the live logo/catalog inset`,
@@ -476,7 +503,7 @@ async function checkDesktopMediaGeometry() {
 
   await page.evaluate(() => window.scrollTo({ top: 150, behavior: 'instant' }))
   await page.waitForTimeout(650)
-  assertBounded(await snapshot(), 'responsive header media geometry')
+  assertBounded(await snapshot(), 'folding bar media geometry', { rest: expanded })
   await page.close()
 
   const edgePage = await open(1280, 900)
@@ -792,27 +819,191 @@ async function checkRuleAboveTravels() {
   console.log("PASS rule above travels with the row")
 }
 
-try {
-  for (const width of [430, 940, 1280]) await checkHeaderSeam(width)
-  for (const width of [430, 940, 1280]) await checkAboutSeam(width)
-  await checkCategoryHandoff()
-  await checkLiveCategorySurfaceHandoff()
-  for (const width of [430, 940, 1280]) {
-    for (const hoverState of ["running", "finished", "none"]) {
-      await checkHoverClickContinuity(width, hoverState)
+// Where cards stack in one column (<= 980px, or portrait) the open bar is a
+// stack that pins by itself and folds into the mini bar with the scroll
+// (stacked-project-bar.js). Every step of the way: the bar stays under the
+// header, its height is what the scroll leaves of it, one to one, the next
+// card stays welded to its edge, and no part of it moves further than the
+// scroll explains, or is there in one step and gone in the next. The way back
+// retraces the way down, and the bar at rest carries nothing of the fold.
+async function checkStackedFold(width, height, slug) {
+  const label = `stack ${width}x${height} ${slug}`
+  const page = await open(width, height)
+  const index = await page.evaluate((name) =>
+    [...document.querySelectorAll("[data-project-card]")]
+      .find((card) => card.getAttribute("href")?.replace(/\/$/, "").endsWith(`/${name}`))?.dataset.index, slug)
+  assert(index, `${label}: the card is in the catalogue`)
+  await page.evaluate(() => {
+    // The type sets its own pace; this audit is about the bar.
+    Object.defineProperty(window, "__redTypewriter", { configurable: true, get: () => ({ retype: () => false }), set() {} })
+  })
+  const card = await openPreviewFully(page, index)
+  const { rest, compact, down, up, next } = await card.evaluate(async (element) => {
+    const STEP = 16
+    // Each step is read after the frame that answers its scroll.
+    const frames = async (count) => {
+      for (let i = 0; i < count; i += 1) await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    }
+    const go = async (top) => {
+      window.scrollTo({ top, behavior: "instant" })
+      await frames(3)
+    }
+    // Painted boxes: getBoundingClientRect answers from the site's own cache.
+    const box = (node) => {
+      const rect = node?.getClientRects()[0]
+      return rect ? { x: rect.left, y: rect.top, w: rect.width, h: rect.height } : null
+    }
+    const part = (selector) => {
+      const node = element.querySelector(selector)
+      if (!node) return null
+      const style = getComputedStyle(node)
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) < 0.01) return null
+      return box(node)
+    }
+    const following = element.nextElementSibling ||
+      element.closest(".project-row").nextElementSibling?.querySelector("[data-project-card]") || null
+    const read = () => ({
+      card: box(element),
+      picture: part(".project-media > img"),
+      title: part(".project-preview-head h2:not(.has-project-logo)"),
+      subtitle: part(".project-preview-meta-subtitle"),
+      date: part(".project-preview-meta-date"),
+      next: following ? box(following).y + parseFloat(getComputedStyle(following).paddingTop) : null,
+    })
+    const header = () => box(document.querySelector(".site-header"))
+    // The header has its folded height from here on.
+    await go(Math.max(0, scrollY + box(element).y - header().h + 40))
+    await frames(20)
+    const seam = () => parseFloat(document.documentElement.style.getPropertyValue("--project-preview-sticky-top")) || header().y + header().h
+    await go(scrollY + box(element).y - seam() - 40)
+    const pin = scrollY + box(element).y - seam()
+    const rest = read()
+    const compact = innerWidth < 560 ? 76 : innerWidth < 980 ? 84 : 92
+    const travel = rest.card.h - compact
+    const down = []
+    const up = []
+    for (let at = -32; at <= travel + 48; at += STEP) {
+      await go(pin + at)
+      down.push({ at: scrollY - pin, seam: seam(), ...read() })
+    }
+    for (let at = travel + 48 - ((travel + 80) % STEP); at >= -32; at -= STEP) {
+      await go(pin + at)
+      up.push({ at: scrollY - pin, seam: seam(), ...read() })
+    }
+    await frames(30)
+    return { rest, compact, down, up, next: Boolean(following) }
+  })
+
+  const near = (a, b, slack = 1.25) => Math.abs(a - b) <= slack
+  for (const [way, steps] of [["down", down], ["up", up]]) {
+    for (const [order, step] of steps.entries()) {
+      const at = `${label}: ${way} ${step.at.toFixed(0)}px`
+      const height = Math.max(compact, rest.card.h - Math.max(0, step.at))
+      assert(near(step.card.h, height), `${at}: the height is what the scroll leaves (${step.card.h} for ${height})`)
+      if (step.at > 1) assert(near(step.card.y, step.seam), `${at}: the bar stays under the header`)
+      if (next && step.at > 1 && step.at < rest.card.h - compact) {
+        const gap = (state) => state.next - state.card.y - state.card.h
+        assert(near(gap(step), gap(rest), 1.5), `${at}: the next card stays at the bar's edge`)
+      }
+      const last = steps[order - 1]
+      if (!last) continue
+      const moved = Math.abs(step.at - last.at) * 1.35 + 4
+      for (const name of ["picture", "title", "subtitle", "date"]) {
+        const a = last[name]
+        const b = step[name]
+        if (!a && !b) continue
+        const left = a && b ? null : (a || b)
+        assert(!left || left.w * left.h < 60, `${at}: the ${name} does not ${a ? "vanish" : "appear"} in one step`)
+        if (left) continue
+        const far = Math.max(Math.abs(b.y - a.y), Math.abs(b.y + b.h - a.y - a.h))
+        assert(far <= moved, `${at}: the ${name} moves with the scroll (${far.toFixed(1)}px in a ${Math.abs(step.at - last.at).toFixed(0)}px step)`)
+      }
     }
   }
-  await checkRapidSwitching()
-  await checkPushContinuity()
-  // Rows of one column (940) and two (1280); clicked card below and above.
-  await checkSwitchRetractsFirst(940, 1, 2)
-  await checkSwitchRetractsFirst(940, 2, 3)
-  await checkSwitchRetractsFirst(940, 3, 2)
-  await checkSwitchRetractsFirst(1280, 4, 6)
-  await checkSwitchRetractsFirst(1280, 7, 4)
-  await checkCloseKeepsSibling(940)
-  await checkRuleAboveTravels()
-  await checkDesktopMediaGeometry()
+  const landed = up.at(-1)
+  for (const name of ["picture", "title", "subtitle", "date"]) {
+    if (!rest[name]) continue
+    for (const side of ["x", "w", "h"]) assert(near(landed[name][side], rest[name][side], 0.75), `${label}: the ${name} is back at rest (${side})`)
+    assert(near(landed[name].y - landed.card.y, rest[name].y - rest.card.y, 0.75), `${label}: the ${name} is back at rest (y)`)
+  }
+  assert.equal(
+    await card.locator(".project-media, .project-preview-meta-subtitle, .project-preview-meta-date").evaluateAll((nodes) => nodes.filter((node) => node.style.transform).length),
+    0,
+    `${label}: nothing of the fold is left on the bar at rest`,
+  )
+
+  // The article opens under the folded bar, which is the same bar.
+  await page.evaluate(() => window.scrollBy({ top: 120, behavior: "instant" }))
+  await page.waitForTimeout(150)
+  await card.evaluate((element) => element.click())
+  await page.waitForFunction(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled")
+  await page.waitForTimeout(700)
+  const weld = await card.evaluate(async (element) => {
+    const frames = async (count) => {
+      for (let i = 0; i < count; i += 1) await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    }
+    const box = (node) => node.getClientRects()[0]
+    const drawer = document.querySelector(".project-detail-drawer")
+    const samples = []
+    const start = scrollY
+    for (let at = 0; at <= 640; at += 40) {
+      window.scrollTo({ top: start + at, behavior: "instant" })
+      await frames(3)
+      samples.push({ at, height: box(element).height, gap: box(drawer).top - box(element).bottom })
+    }
+    return samples
+  })
+  const folding = weld.filter((step) => step.height > compact + 1)
+  assert(folding.length > 2 && folding.every((step) => Math.abs(step.gap) <= 1.5), `${label}: the article stays welded to the folding bar`)
+  assert(near(weld.at(-1).height, compact), `${label}: the article's bar folds to the same mini bar`)
+  await page.close()
+  console.log(`PASS ${label}`)
+}
+
+const groups = {
+  async seams() {
+    for (const width of [430, 940, 1280]) await checkHeaderSeam(width)
+    for (const width of [430, 940, 1280]) await checkAboutSeam(width)
+  },
+  async category() {
+    await checkCategoryHandoff()
+    await checkLiveCategorySurfaceHandoff()
+  },
+  async hover() {
+    for (const width of [430, 940, 1280]) {
+      for (const hoverState of ["running", "finished", "none"]) {
+        await checkHoverClickContinuity(width, hoverState)
+      }
+    }
+  },
+  async push() {
+    await checkRapidSwitching()
+    await checkPushContinuity()
+    await checkRuleAboveTravels()
+    await checkDesktopMediaGeometry()
+  },
+  async switch() {
+    // Rows of one column (940) and two (1280); clicked card below and above.
+    await checkSwitchRetractsFirst(940, 1, 2)
+    await checkSwitchRetractsFirst(940, 2, 3)
+    await checkSwitchRetractsFirst(940, 3, 2)
+    await checkSwitchRetractsFirst(1280, 4, 6)
+    await checkSwitchRetractsFirst(1280, 7, 4)
+    await checkCloseKeepsSibling(940)
+  },
+  async stack() {
+    // A set title, a picture that is the logo, a title logo, a portrait tablet.
+    await checkStackedFold(390, 844, "pitchfork")
+    await checkStackedFold(676, 1069, "butter-beatdown")
+    await checkStackedFold(676, 1069, "analog-game")
+    await checkStackedFold(1024, 1366, "service-game-ui-2")
+  },
+}
+
+try {
+  const unknown = (only || []).filter((name) => !groups[name])
+  assert.deepEqual(unknown, [], `no such part; there are ${Object.keys(groups).join(", ")}`)
+  for (const [name, run] of Object.entries(groups)) if (!only || only.includes(name)) await run()
   assert.deepEqual(errors, [], "page errors")
 } finally {
   await browser.close()

@@ -476,11 +476,15 @@ html[data-scroll-magnet="moving"],
 html[data-project-detail-motion="moving"],
 html[data-project-detail-scroll-motion="moving"],
 html[data-project-preview-anchor="moving"],
+html[data-project-preview-open],
+html[data-project-preview-transition],
 html[data-header-motion="moving"] body,
 html[data-scroll-magnet="moving"] body,
 html[data-project-detail-motion="moving"] body,
 html[data-project-detail-scroll-motion="moving"] body,
-html[data-project-preview-anchor="moving"] body {
+html[data-project-preview-anchor="moving"] body,
+html[data-project-preview-open] body,
+html[data-project-preview-transition] body {
   overflow-anchor: none;
 }
 
@@ -2309,6 +2313,12 @@ body[data-layout-transition="true"] .about-section {
   transition: opacity 260ms ease, visibility 0s linear 260ms;
 }
 
+/* And back the same way: unfolding past the threshold used to show the whole
+   picture in one frame. */
+.project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) .project-media > img {
+  transition: opacity 260ms ease, visibility 0s;
+}
+
 /* Once the sticky card reaches its minimum height, the image column no longer
    contributes to the header layout. Let the copy span the full bar so a
    title with no visible secondary type is centered in the entire header. */
@@ -2478,24 +2488,6 @@ body[data-layout-transition="true"] .about-section {
     max-height 680ms var(--responsive-ease),
     margin 680ms var(--responsive-ease),
     opacity 260ms ease 120ms;
-}
-
-@media (max-width: 980px), (orientation: portrait) {
-  .project-card.is-project-preview[data-project-detail-open="true"] {
-    width: 100%;
-    overflow: hidden;
-    overflow: clip;
-  }
-
-  .project-card.is-project-preview[data-project-detail-open="true"] .project-preview-copy {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    min-height: 0;
-    padding: var(--project-detail-header-pad, 14px);
-    clip-path: inset(0 0 0 0) !important;
-    display: grid;
-  }
 }
 
 .about-card,
@@ -3773,11 +3765,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     grid-template-columns: 1fr;
   }
 
-  .project-card.is-project-preview .project-preview-copy {
-    padding-right: clamp(26px, 4vw, 42px);
-    padding-left: clamp(24px, 3.5vw, 38px);
-  }
-
   .footer-gallery {
     --gallery-tile-width: clamp(230px, 46vw, 360px);
     min-height: clamp(380px, 52vh, 760px);
@@ -4034,19 +4021,11 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     will-change: transform;
   }
 
-  /* Below the two-column breakpoint, a project-row's two cards already stack
-     as independent list items (see the divider rule above). The desktop
-     preview behavior collapses the row to one column and hides its sibling
-     card because that sibling used to sit beside the expanded card — here it
-     never did, so hiding it just deletes the next card from the list. Let
-     the row stay in normal flow instead of pinning, and keep the sibling. */
+  /* Below the two-column breakpoint a project-row's two cards stack as
+     independent list items (see the divider rule above). An open preview pins
+     by itself there and its sibling keeps its place: stacked-project-bar.css. */
   .project-row.has-project-preview {
-    position: static;
-    z-index: auto;
     background: none;
-    row-gap: var(--project-caption-rule-gap);
-    padding-top: var(--project-rule-card-gap);
-    padding-bottom: var(--project-caption-rule-gap);
   }
 
   /* The drawer is now a third grid item between the active card and its
@@ -4054,10 +4033,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
      acquire two independent gaps around the inserted panel. */
   .project-row.has-project-preview[data-project-detail-open="true"] {
     row-gap: 0;
-  }
-
-  .project-row.has-project-preview:first-child {
-    padding-top: var(--project-first-card-gap);
   }
 
   .project-row.has-project-preview > .project-card:not(.is-project-preview) {
@@ -4070,10 +4045,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   .project-row.has-project-preview:not(:last-child):has(> .project-card:last-child:not(.is-project-preview))::after,
   .project-row.is-before-project-preview:has(+ .project-row > .project-card:first-child:not(.is-project-preview))::after {
     display: block;
-  }
-
-  .project-card.is-project-preview + .project-card {
-    padding-top: 0;
   }
 
   .project-card.is-project-preview + .project-card::before {
@@ -4147,29 +4118,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
   .project-media img {
     object-fit: contain;
-  }
-
-  .project-card.is-project-preview {
-    grid-template-columns: minmax(0, 1fr);
-    min-height: 0;
-  }
-
-  .project-card.is-project-preview .project-media,
-  .project-card.is-project-preview[data-card-side="left"] .project-media,
-  .project-card.is-project-preview[data-card-side="right"] .project-media {
-    grid-column: 1;
-    grid-row: 1;
-    min-height: 0;
-    aspect-ratio: var(--media-aspect, 16 / 9);
-  }
-
-  .project-card.is-project-preview .project-preview-copy,
-  .project-card.is-project-preview[data-card-side="left"] .project-preview-copy,
-  .project-card.is-project-preview[data-card-side="right"] .project-preview-copy {
-    grid-column: 1;
-    grid-row: 2;
-    gap: 26px;
-    padding: 30px 18px 28px;
   }
 
   .project-meta {
@@ -4688,13 +4636,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 @media (max-width: 980px), (orientation: portrait) {
-  .project-row.has-project-preview {
-    grid-template-columns: 1fr;
-    row-gap: var(--project-caption-rule-gap);
-    padding-top: var(--project-rule-card-gap);
-    padding-bottom: var(--project-caption-rule-gap);
-  }
-
   /* The compact layout stacks both cards in normal flow.  The desktop
      anchor rule hides the non-active grid sibling to keep it from painting
      over a full-bleed surface; retaining that visibility state here would
@@ -4703,55 +4644,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     visibility: visible;
     opacity: 1;
     pointer-events: auto;
-  }
-
-  .project-card.is-project-preview {
-    width: 100%;
-    overflow: visible;
-  }
-
-  /* Keep the preview media measurable throughout the compact breakpoint.
-     The single-column grid otherwise lets the media row collapse to 0px
-     between 700px and 980px, making the thumbnail shrink away. */
-  .project-card.is-project-preview .project-media,
-  .project-card.is-project-preview[data-card-side="left"] .project-media,
-  .project-card.is-project-preview[data-card-side="right"] .project-media {
-    min-height: 0;
-    aspect-ratio: var(--media-aspect, 16 / 9);
-  }
-
-  .project-card.is-project-preview .project-preview-copy,
-  .project-card.is-project-preview[data-card-side="left"] .project-preview-copy,
-  .project-card.is-project-preview[data-card-side="right"] .project-preview-copy {
-    position: relative;
-    inset: auto;
-    width: auto;
-    min-height: 0;
-    clip-path: inset(0 100% 0 0);
-  }
-
-  .project-card.is-project-preview[data-card-side="right"] .project-preview-copy {
-    clip-path: inset(0 0 0 100%);
-  }
-
-  .project-card.is-project-preview[data-project-preview-collapsing="true"] .project-preview-copy {
-    clip-path: inset(0 100% 0 0);
-  }
-
-  .project-card.is-project-preview[data-project-preview-ready="true"] .project-preview-copy {
-    clip-path: inset(0 0 0 0);
-  }
-
-  .project-card.is-project-preview[data-project-preview-collapsing="true"][data-card-side="right"] .project-preview-copy {
-    clip-path: inset(0 0 0 100%);
-  }
-
-  .project-card.is-project-preview + .project-card:not(.is-project-preview) {
-    padding-top: var(--project-rule-card-gap);
-  }
-
-  .project-card.is-project-preview + .project-card:not(.is-project-preview)::before {
-    display: block;
   }
 
   .project-row.has-project-preview[data-project-detail-open="true"] .project-card.is-project-preview::after {
@@ -4929,41 +4821,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   background: var(--preview-media-bg, var(--media-bg, var(--media-surface)));
 }
 
-/* Compact sticky leads stop showing the source bitmap at minimum height. Keep
-   the media box/background so the colour remains continuous; clip-path removes
-   the image without a fade or a layout reflow. */
-@media (max-width: 980px), (orientation: portrait) {
-  .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-media {
-    /* Keep the media box painting the sampled project colour while the
-       bitmap itself is removed below. Clipping the whole box also clipped
-       its background, which made the sticky colour surface disappear after
-       a long article scroll. */
-    clip-path: inset(0);
-    transition: none;
-    pointer-events: none;
-  }
-
-  .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-media > img,
-  .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-media canvas {
-    visibility: hidden;
-  }
-
-  /* The bitmap fades out as the sticky lead reaches its minimum height. Keep
-     that brief handoff inside the media box so the last visible frame cannot
-     touch the header rules at the viewport edge. */
-  .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-media > img {
-    inset: clamp(5px, 1.2vw, 8px);
-    width: calc(100% - clamp(5px, 1.2vw, 8px) * 2);
-    height: calc(100% - clamp(5px, 1.2vw, 8px) * 2);
-    object-fit: contain;
-  }
-
-  .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-media {
-    clip-path: inset(0);
-    pointer-events: auto;
-  }
-}
-
 /* A detail drawer owns the active preview for its whole article lifetime.
    Filter-phase clipping/opacity rules are for catalogue transitions and
    must not be allowed to erase the sticky colour anchor or cut its copy. */
@@ -4986,46 +4843,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-exited] {
   pointer-events: none;
-}
-
-/* The side-aware preview rules above intentionally move copy into the
-   neighbouring column on small catalogue cards. An opened detail header is a
-   single full-width bar, so those offsets must be cancelled after the
-   responsive rules have finished cascading; otherwise the bar remains while
-   its title/subtitle are painted outside the viewport at the small breakpoint. */
-@media (max-width: 980px), (orientation: portrait) {
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"] {
-    width: 100vw !important;
-    margin-left: calc((100vw - 100%) / -2) !important;
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) !important;
-    min-height: 0;
-    background: var(--preview-media-bg, var(--media-bg, var(--media-surface, var(--paper))));
-  }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-media {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    background: var(--preview-media-bg, var(--media-bg, var(--media-surface, var(--paper))));
-  }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-preview-copy {
-    left: 0 !important;
-    right: 0 !important;
-    top: 0;
-    bottom: 0;
-    width: 100%;
-    inset-inline: 0;
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-    visibility: visible !important;
-    opacity: 1 !important;
-    clip-path: inset(0) !important;
-    z-index: 3;
-  }
 }
 
 /* Detail headers use the original full-bleed card geometry.  The preview
@@ -5180,57 +4997,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     opacity: 1;
     pointer-events: auto;
   }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) {
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: clamp(12px, 2.2vw, 20px);
-    align-items: start;
-    overflow: clip;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) .project-media {
-    grid-column: 2 !important;
-    grid-row: 1 !important;
-    justify-self: end;
-    align-self: center;
-    margin-top: clamp(12px, 2.6vw, 24px);
-    margin-bottom: clamp(6px, 1.2vw, 12px);
-    margin-right: clamp(12px, 3vw, 24px);
-    width: clamp(84px, 23vw, 150px);
-    height: auto;
-    min-height: 0;
-    aspect-ratio: var(--media-aspect, 16 / 9);
-  }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) .project-media > img {
-    object-fit: contain;
-    object-position: center center;
-    top: clamp(6px, 1.4vw, 12px);
-    right: clamp(6px, 1.4vw, 12px);
-    bottom: clamp(6px, 1.4vw, 12px);
-    left: clamp(6px, 1.4vw, 12px);
-    width: calc(100% - clamp(6px, 1.4vw, 12px) * 2);
-    height: calc(100% - clamp(6px, 1.4vw, 12px) * 2);
-  }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-copy {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-    position: relative;
-    inset: auto;
-    left: auto;
-    right: auto;
-    top: auto;
-    bottom: auto;
-    width: auto;
-    min-width: 0;
-    align-self: start;
-    justify-self: stretch;
-    visibility: visible !important;
-    opacity: 1 !important;
-    clip-path: none !important;
-    z-index: 2;
-  }
 }
 
 /* -------------------------------------------------------------------------
@@ -5243,117 +5009,11 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 ------------------------------------------------------------------------- */
 
 /* An expanded ordinary preview already paints the shared lower boundary with
-   its own ::after.  The late compact-card rule above used to turn the next
-   card's ::before back on, which painted the same boundary a second time. */
+   its own ::after; the next card's ::before would paint it a second time. */
 @media (max-width: 980px), (orientation: portrait) {
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"])
-    + .project-card:not(.is-project-preview) {
-    padding-top: 0;
-  }
-
   .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"])
     + .project-card:not(.is-project-preview)::before {
     display: none;
-  }
-}
-
-/* Keep the image inside a stable visual inset while a compact preview
-   expands. The desktop two-column layout uses the source card's content-edge
-   geometry above; this symmetric inset is for the single-column breakpoints. */
-@media (max-width: 980px), (orientation: portrait) {
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media > img {
-    top: var(--project-preview-media-inset);
-    right: var(--project-preview-media-inset);
-    bottom: var(--project-preview-media-inset);
-    left: var(--project-preview-media-inset);
-    width: calc(100% - var(--project-preview-media-inset) * 2);
-    height: calc(100% - var(--project-preview-media-inset) * 2);
-    transition:
-      top var(--responsive-duration) var(--responsive-ease),
-      right var(--responsive-duration) var(--responsive-ease),
-      bottom var(--responsive-duration) var(--responsive-ease),
-      left var(--responsive-duration) var(--responsive-ease),
-      width var(--responsive-duration) var(--responsive-ease),
-      height var(--responsive-duration) var(--responsive-ease),
-      opacity 360ms ease,
-      visibility 0s linear 360ms;
-  }
-}
-
-/* At compact widths the expanded preview becomes a text-led colour panel.
-   Use an explicit grid row so the media can contract smoothly; this avoids
-   the old same-cell overlap during the 760ms preview/detail hand-off. */
-@media (max-width: 980px), (orientation: portrait) {
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) {
-    --project-preview-mobile-media-height: calc(var(--content-width) * 9 / 16);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--project-preview-mobile-media-height) auto;
-    transition:
-      grid-template-rows 520ms var(--responsive-ease),
-      min-height 520ms var(--responsive-ease);
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media {
-    grid-column: 1;
-    grid-row: 1;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    aspect-ratio: auto;
-    overflow: hidden;
-    transition:
-      opacity 360ms ease,
-      max-height 520ms var(--responsive-ease);
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-preview-copy {
-    grid-column: 1;
-    grid-row: 2;
-    position: relative;
-    inset: auto;
-    width: 100%;
-    min-height: clamp(236px, 44vw, 320px);
-    align-content: center;
-    transition:
-      padding var(--responsive-duration) var(--responsive-ease),
-      transform 420ms var(--responsive-ease),
-      opacity 260ms ease;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) {
-    grid-template-rows: 0px auto;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media {
-    max-height: 0;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media canvas {
-    visibility: hidden;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  /* Restore the source row while the ordinary preview retracts. */
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) {
-    grid-template-rows: var(--project-preview-mobile-media-height) auto;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media {
-    max-height: none;
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media canvas {
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
   }
 }
 
@@ -5519,119 +5179,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"])[data-project-preview-ready="true"] .project-preview-copy {
   clip-path: inset(0);
-}
-
-@media (max-width: 980px), (orientation: portrait) {
-  .project-row.has-project-preview:not([data-project-detail-open="true"]) {
-    position: static;
-    top: auto;
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--project-caption-rule-gap);
-    padding-top: var(--project-rule-card-gap);
-    padding-bottom: var(--project-caption-rule-gap);
-  }
-
-  .project-row.has-project-preview:not([data-project-detail-open="true"]) > .project-card:not(.is-project-preview) {
-    display: block;
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) {
-    width: 100vw;
-    margin-left: calc((100vw - 100%) / -2);
-    min-height: var(--project-preview-start-height, clamp(360px, 70vw, 520px));
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) .project-media,
-  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) .project-preview-copy {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-  }
-
-  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) .project-preview-copy {
-    position: relative;
-    inset: auto;
-    width: 100%;
-    height: auto;
-    min-height: 0;
-    clip-path: inset(0 100% 0 0);
-  }
-
-  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"])[data-project-preview-ready="true"] .project-preview-copy {
-    clip-path: inset(0);
-  }
-}
-
-/* Final mobile cascade: the reconciliation block above restores full-bleed
-   geometry, but an ordinary active preview still needs separate media and
-   copy rows.  Keep this after that block so its state rules win without
-   touching the shared one-cell detail header. */
-@media (max-width: 980px), (orientation: portrait) {
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) {
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: var(--project-preview-mobile-media-height, calc(var(--content-width) * 9 / 16)) auto !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-    height: 100% !important;
-    min-height: 0 !important;
-    max-height: none !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-preview-copy {
-    grid-column: 1 !important;
-    grid-row: 2 !important;
-    position: relative !important;
-    inset: auto !important;
-    width: 100% !important;
-    height: auto !important;
-    min-height: clamp(236px, 44vw, 320px);
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) {
-    grid-template-rows: 0px auto !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media {
-    height: 0 !important;
-    min-height: 0 !important;
-    max-height: 0 !important;
-    overflow: hidden !important;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media canvas {
-    visibility: hidden;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) {
-    grid-template-rows: var(--project-preview-mobile-media-height, calc(var(--content-width) * 9 / 16)) auto !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media {
-    height: 100% !important;
-    min-height: 0 !important;
-    max-height: none !important;
-    opacity: 1;
-    overflow: hidden !important;
-    pointer-events: auto;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media canvas {
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 /* -------------------------------------------------------------------------
@@ -5850,17 +5397,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-card-side="right"] .project-media > img { left: calc(var(--project-card-column-gap) / 2); }
 }
 
-/* The phone preview already handed its media to the text. Opening its article
-   retains that layout instead of suddenly inserting a thumbnail column. */
-@media (max-width: 700px) {
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) {
-    grid-template-columns: minmax(0, 1fr);
-    column-gap: 0;
-  }
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-media { display: none; }
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-preview-copy { grid-column: 1 / -1 !important; }
-}
-
 /* The live card owns the surface until it settles. Freeze responsive layout
    transitions during measurement so its destination cannot move underneath. */
 .project-card[data-project-preview-motion],
@@ -5874,137 +5410,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .project-card[data-project-preview-motion] {
   will-change: clip-path, transform;
   overflow-anchor: none;
-}
-
-/* -------------------------------------------------------------------------
-   Compact preview media
-
-   The earlier mobile cascade collapses the expanded card's media row to zero
-   after the motion settles. That hard state change is why a thumbnail could
-   disappear when the viewport crossed 700px even though its available width
-   changed by only a few pixels. Keep a real media track throughout the
-   compact range so the bitmap continuously resizes instead of being removed.
-
-   Restore a two-column preview across that band. Unlike the desktop layout,
-   the side is fixed rather than alternating: at this width the copy already
-   starts at the left page gutter for every card (see the compact padding
-   rules), so the image belongs opposite it on the right, where it reads as
-   one consistent column instead of jumping sides card to card.
-
-   Geometry: the image is contained inside the right column, pinned to the
-   same outer inset the copy uses for its own right padding, and centered on
-   the card's vertical axis with the shared content block pad — so it keeps an
-   appropriate size instead of being squeezed into a corner.
-
-   This block is deliberately last in the file: the mobile cascade it corrects
-   uses the same specificity and !important, so source order is what decides.
-------------------------------------------------------------------------- */
-@media (min-width: 521px) and (max-width: 980px), (min-width: 521px) and (orientation: portrait) {
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]),
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]),
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
-    grid-template-rows: minmax(0, 1fr) !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-preview-copy,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-preview-copy,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-preview-copy {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-    width: auto !important;
-    height: 100% !important;
-    min-height: 0 !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media {
-    grid-column: 2 !important;
-    grid-row: 1 !important;
-    width: 100% !important;
-    height: 100% !important;
-    min-height: 0 !important;
-    max-height: none !important;
-    aspect-ratio: auto !important;
-    opacity: 1 !important;
-    overflow: hidden !important;
-    pointer-events: auto;
-  }
-
-  /* Absolutely positioned replaced elements resolve `auto` sizes from their
-     intrinsic dimensions, not from their offsets, so the box is given an
-     explicit measure the same way the desktop rule does. `right` anchors it
-     to the outer inset; object-position keeps the bitmap on that edge when a
-     portrait source does not fill the box. */
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media > img {
-    visibility: visible !important;
-    opacity: 1 !important;
-    pointer-events: auto;
-    left: auto;
-    right: var(--project-preview-compact-media-inset);
-    top: var(--project-preview-content-block-pad);
-    bottom: auto;
-    width: calc(100% - var(--project-preview-compact-media-inset));
-    height: calc(100% - var(--project-preview-content-block-pad) * 2);
-    object-fit: contain;
-    object-position: right center;
-  }
-}
-
-/* Phones keep the same image-first reading order as the source card. The
-   target is stacked because two columns would make both the image and the
-   copy illegible, but the media row remains measurable in every state. This
-   also gives the FLIP a real destination, eliminating the zero-height handoff
-   that used to look like a final refresh. */
-@media (max-width: 520px) {
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]),
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]),
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) {
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: var(--project-preview-mobile-media-height, calc(var(--content-width) * 9 / 16)) auto !important;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-    width: 100% !important;
-    height: 100% !important;
-    min-height: 0 !important;
-    max-height: none !important;
-    opacity: 1 !important;
-    overflow: hidden !important;
-    pointer-events: auto;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-media > img,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-media > img {
-    visibility: visible !important;
-    opacity: 1 !important;
-    pointer-events: auto;
-    top: var(--project-preview-content-block-pad, 18px);
-    right: var(--project-preview-media-inset, 18px);
-    bottom: var(--project-preview-content-block-pad, 18px);
-    left: var(--project-preview-media-inset, 18px);
-    width: calc(100% - var(--project-preview-media-inset, 18px) * 2);
-    height: calc(100% - var(--project-preview-content-block-pad, 18px) * 2);
-    object-fit: contain;
-    object-position: center center;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"]) .project-preview-copy,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-ready="true"]:not([data-project-detail-open="true"]) .project-preview-copy,
-  .catalog .project-card.is-project-preview[data-project-preview-active="true"][data-project-preview-collapsing="true"]:not([data-project-detail-open="true"]) .project-preview-copy {
-    grid-column: 1 !important;
-    grid-row: 2 !important;
-    height: auto !important;
-    min-height: clamp(236px, 72vw, 320px);
-  }
 }
 
 /* Once the article's closing rule has pushed the lead behind the site header
@@ -6050,6 +5455,28 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 .catalog .project-row[data-project-preview-lead="true"] > .project-card.is-project-preview {
   pointer-events: auto;
+}
+
+/* The bar and its compact row are not equally tall. An opening bar starts with
+   the row's footprint and gives the difference back on its own edge
+   (holdProjectPreviewFootprint in main.js), so the catalogue below glides to
+   its new place instead of jumping there on the click. */
+.catalog .project-row.has-project-preview:not([data-project-detail-open="true"]) {
+  margin-bottom: var(--project-preview-footprint, 0px);
+}
+
+/* A runway one fold long after the last row, handed back as a negative margin
+   (syncProjectPreviewRunway in main.js): it lets the last row pin, and keeps a
+   folded bar pinned until the next section reaches its painted edge. */
+.catalog[data-project-preview] {
+  margin-bottom: calc(-1 * var(--project-preview-runway, 0px));
+}
+
+.catalog[data-project-preview]::after {
+  content: "";
+  display: block;
+  height: var(--project-preview-runway, 0px);
+  pointer-events: none;
 }
 
 /* Category hover uses this pseudo-element as an invisible hit corridor.  The

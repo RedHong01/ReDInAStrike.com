@@ -404,50 +404,6 @@
   margin-top: 0;
 }
 
-/* A project with its own type system is set only in it (Red, 2026-12-19):
-   beside the game's logo, the site's Garamond and Courier made three faces.
-   FRONTROOMSSS uses the game's own pair from its App Store pages
-   (public/frontroomsss/style.css): Bayon for display, Source Serif 4 for
-   text and meta. The scope is the open bar and its article; the grid caption
-   and the body-level cursor chip stay in the site's system. Every type role
-   resolves through these four variables; two of them were resolved at :root,
-   so all four are restated here. Chinese keeps the site's CJK serif. */
-@font-face {
-  font-family: "Red Bayon";
-  src: url("../frontroomsss/fonts/Bayon-Regular.ttf") format("truetype");
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Red Source Serif 4";
-  src: url("../frontroomsss/fonts/SourceSerif4-Variable.ttf") format("truetype");
-  font-weight: 200 900;
-  font-display: swap;
-}
-
-[data-type-system="frontroomsss"]:is(.project-card.is-project-preview, .project-detail-drawer) {
-  --type-system-display: "Red Bayon", "Arial Narrow", var(--zh-serif);
-  --type-system-text: "Red Source Serif 4", Georgia, var(--zh-serif);
-  --serif: var(--type-system-text);
-  --body-latin-font: var(--type-system-text);
-  --mono: var(--type-system-text);
-  --type-subtitle-font: var(--type-system-text);
-  font-family: var(--type-system-text);
-  font-variation-settings: "opsz" 20;
-  /* Bayon ships one weight; never fake a bolder one. */
-  font-synthesis-weight: none;
-}
-
-/* The article's display roles take the game's heading style. */
-.project-detail-drawer[data-type-system="frontroomsss"] :is(.gdd-h2, .framer-text-section h2, .framer-case-footer h2, .framer-copy-grid h2, .case-study-callout h2, .case-study-system-section h2, .case-study-playable-heading h2, .case-audience-heading, .case-point-label) {
-  font-family: var(--type-system-display);
-  font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  line-height: 1;
-}
-
 /* A picture's own opening motion (picture-relay.js, FRONTROOMSSS's S relay)
    is drawn under the picture, on the picture's box and fit; JS copies the
    box every frame. It leaves with the picture when the bar is minimal. */
@@ -455,10 +411,13 @@
   position: absolute;
   display: block;
   pointer-events: none;
+  transition: opacity 260ms ease, visibility 0s;
 }
 
 .project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-media > .picture-relay {
   visibility: hidden;
+  opacity: 0;
+  transition: opacity 260ms ease, visibility 0s linear 260ms;
 }
 
 @media (prefers-reduced-motion: reduce) {

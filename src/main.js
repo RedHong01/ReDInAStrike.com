@@ -30,6 +30,12 @@ import { enhanceProjectTables } from "./table-row-focus.js"
 import { losslessImagePairs } from "./lossless-image-pairs.js"
 import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import {
+  clearStackedProjectBar,
+  isStackedProjectBar,
+  paintStackedProjectBar,
+  planStackedProjectBar,
+} from "./stacked-project-bar.js"
+import {
   boundaryMetrics,
   boundaryVisibility,
   readViewportBoundaryContext,
@@ -77,6 +83,10 @@ const projects = [
     // file: the copy beside it centres on the artwork, not on empty PNG.
     pictureInk: [0.0437, 0.8624],
     pictureAspect: 458 / 1024,
+    // The picture is the logo: where its drawn logo sits in it (x, y, width,
+    // height as shares). Where cards stack, the folding bar shrinks the
+    // picture itself into the mini bar's logo (stacked-project-bar.js).
+    pictureLogo: [0.0273, 0.0437, 0.9561, 0.8188],
     imageFit: "contain",
     imageScale: 0.90,
     mediaBackground: "#f4a000",
@@ -102,6 +112,7 @@ const projects = [
     displayTitle: "Analog Game",
     date: "11/15/2024",
     path: "/analog-game",
+    typeSystem: "build-and-shoot",
     navHash: "game",
     image: "assets/framer-live/analog-game.png",
   },
@@ -120,6 +131,7 @@ const projects = [
     displayTitle: "Production Design",
     date: "8/14/2024",
     path: "/assethub",
+    typeSystem: "apple-system",
     navHash: "interaction",
     image: "assets/case-study/assets-hub/poster.jpg",
     imageFit: "contain",
@@ -130,6 +142,7 @@ const projects = [
     displayTitle: "Curtain",
     date: "3/26/2026-Present",
     path: "/curtain",
+    typeSystem: "curtain",
     navHash: "ongoing",
     image: "assets/framer-live/youtube-pjbu-hq.jpg",
     webglEmbed: "curtain-play/",
@@ -152,7 +165,8 @@ const projects = [
     pictureRelay: { wordmark: "assets/case-study/frontroomsss/logo-picture-wordmark.svg" },
     pictureInk: [0.2285, 0.7233],
     pictureAspect: 291 / 1462,
-    // Shown in the game's own type, not the site's (review-emphasis.css).
+    pictureLogo: [248.5 / 1462, 49.5 / 291, 965 / 1462, 192 / 291],
+    // Shown in the game's own type, not the site's (project-type-systems.css).
     typeSystem: "frontroomsss",
     imageFit: "contain",
     mediaBackground: "#f4df3b",
@@ -162,6 +176,7 @@ const projects = [
     displayTitle: "Game Design Document",
     date: "12/9/2024",
     path: "/bns_gdd",
+    typeSystem: "build-and-shoot",
     navHash: "game",
     image: "assets/framer-live/analog-game.png",
   },
@@ -170,6 +185,7 @@ const projects = [
     displayTitle: "Service Game UI Prototype",
     date: "3/10/2026",
     path: "/service-game-ui",
+    typeSystem: "instrument",
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-a.png",
     titleLogo: "assets/case-study/title-logos/the-mystery-of-instrument.svg",
@@ -188,6 +204,7 @@ const projects = [
     displayTitle: "Alternative Controller Game Prototype",
     date: "3/30/2026-Present",
     path: "/shroom-pot-showdown",
+    typeSystem: "shroom-pot",
     navHash: "ongoing",
     image: "assets/case-study/shroom-gameplay.png",
     imagePosition: "center center",
@@ -197,6 +214,7 @@ const projects = [
     displayTitle: "MMORPG Design & UI Prototype",
     date: "3/10/2026",
     path: "/service-game-ui-2",
+    typeSystem: "space-bounty-hunter",
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-b.png",
     titleLogo: "assets/case-study/title-logos/space-bounty-hunter.svg",
@@ -206,6 +224,7 @@ const projects = [
     displayTitle: "Alternative Controller Game Prototype",
     date: "11/4/2025-Present",
     path: "/alt-controller-2025-b",
+    typeSystem: "apple-system",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-b.png",
     titleLogo: "assets/case-study/title-logos/sushigo.png",
@@ -225,9 +244,11 @@ const projects = [
     displayTitle: "Alternative Controller Final Project",
     date: "12/10/2025",
     path: "/butter-beatdown",
+    typeSystem: "butter-beatdown",
     navHash: "game",
     image: "assets/case-study/butter-logo.png",
     titleLogo: "assets/case-study/butter-logo.png",
+    pictureLogo: [0, 0, 1, 1],
     imageFit: "contain",
     imageScale: 0.78,
     mediaBackground: "#f3ead3",
@@ -245,14 +266,18 @@ const projects = [
     displayTitle: "Narrative Design Document",
     date: "3/10/2025",
     path: "/to-be-chosen",
+    typeSystem: "to-be-chosen",
     navHash: "game",
     image: "assets/framer-live/narrative-doc-2025-a.png",
+    // The title as set in the deck: Besley, outlined from its Figma text.
+    titleLogo: "assets/case-study/title-logos/to-be-chosen.svg",
   },
   {
     pageTitle: "DAD",
     displayTitle: "Ongoing Game Project",
     date: "11/4/2025-Present",
     path: "/ongoing-game-project",
+    typeSystem: "dad",
     navHash: "ongoing",
     image: "assets/framer-live/ongoing-game-project.png",
     titleLogo: "assets/case-study/title-logos/dad.svg",
@@ -3236,6 +3261,8 @@ function mediaStyle(project) {
     `--media-bg: ${background}`,
     `--preview-ink: ${rgb === null ? "var(--ink)" : previewInkForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
     `--preview-rule: ${rgb === null ? "var(--rule)" : previewRuleForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
+    // Sets the stacked bar's title to one line (stacked-project-bar.css).
+    ...(project.titleLogo ? [] : [`--title-length: ${[...(project.pageTitle || project.displayTitle)].length}`]),
     // The drawn part of a transparent logo picture (review-emphasis.css).
     ...(Array.isArray(project.pictureInk) && project.pictureAspect > 0
       ? [
@@ -3309,7 +3336,10 @@ function projectIdentityAttributes(project) {
     ? ` data-picture-relay="true" data-picture-relay-lockup="${escapeHtml(asset(project.image))}" data-picture-relay-wordmark="${escapeHtml(asset(project.pictureRelay.wordmark))}"`
     : ""
   const type = project.typeSystem ? ` data-type-system="${escapeHtml(project.typeSystem)}"` : ""
-  return `${project.titleLogo ? ` data-title-logo="true"` : ""}${type}${relay}`
+  const pictureLogo = Array.isArray(project.pictureLogo)
+    ? ` data-picture-logo="${project.pictureLogo.map((value) => Number(value.toFixed(5))).join(" ")}"`
+    : ""
+  return `${project.titleLogo ? ` data-title-logo="true"` : ""}${pictureLogo}${type}${relay}`
 }
 
 function projectLeadMarkup(project, { detail = false } = {}) {
@@ -4386,7 +4416,7 @@ function caseStudyDetailMarkup(project, detail) {
         ${detail.printMockup ? printMockupLeadMarkup(detail.printMockup) : ""}
         <header class="framer-case-hero case-study-hero">
           <div class="case-study-hero-grid${(detail.heroImage && !detail.printMockup) || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
-            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage && !detail.printMockup ? `<figure class="case-study-hero-image"><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
+            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage && !detail.printMockup ? `<figure class="case-study-hero-image"${detail.heroImage === project.image ? " data-repeats-lead" : ""}><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
           <div class="case-study-hero-copy"><p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p><ul>${points}</ul></div>
           </div>
         </header>
@@ -5343,6 +5373,18 @@ function requestProjectDetailHeaderUpdate() {
     card.__detailHeaderStart = rect.top + scrollY
     card.__detailHeaderOpenHeight = Math.max(1, rect.height)
   }
+  // A new width lays the lead out anew: its open height and copy insets are
+  // the preview's at that width, not the ones captured when it opened.
+  if (card.__detailHeaderRestWidth !== window.innerWidth) {
+    if (Number.isFinite(card.__detailHeaderRestWidth)) {
+      const rest = measureProjectPreviewLeadRest(card)
+      if (rest) {
+        card.__detailHeaderOpenHeight = rest.openHeight
+        writeProjectPreviewLeadCopyInsets(card, rest)
+      }
+    }
+    card.__detailHeaderRestWidth = window.innerWidth
+  }
   // Responsive content bounding keeps changing while the site header settles:
   // earlier catalogue rows can gain height even after scrolling has stopped.
   // The drawer's live flow edge is therefore the source of truth, not the
@@ -5350,7 +5392,7 @@ function requestProjectDetailHeaderUpdate() {
   // so reading this edge cannot feed our own collapse back into the layout.
   syncProjectDetailHeaderAnchor(card, drawerState.element, drawerRect)
   const openHeight = card.__detailHeaderOpenHeight
-  const compactHeight = Math.min(openHeight, window.innerWidth < 560 ? 76 : window.innerWidth < 980 ? 84 : 92)
+  const compactHeight = projectPreviewLeadCompactHeight(openHeight)
   // A sticky element is constrained by the bottom edge of its containing row.
   // The drawer's in-flow tail plus the following compact sibling restore the
   // full open-header footprint. The sibling is visually lifted by the same
@@ -5422,7 +5464,7 @@ function requestProjectDetailHeaderUpdate() {
   // toward the same state a beat behind the edge, so the bar reads as a
   // surface being compressed rather than a layout snapping between two sizes.
   siteState.projectDetailHeaderProgress = progress
-  if (prefersReducedMotion() || !Number.isFinite(siteState.projectDetailHeaderEase)) {
+  if (prefersReducedMotion() || isStackedProjectBar() || !Number.isFinite(siteState.projectDetailHeaderEase)) {
     siteState.projectDetailHeaderEase = progress
   } else {
     siteState.projectDetailHeaderEase = clamp(
@@ -5560,6 +5602,17 @@ function applyProjectDetailHeaderProgress(card, progress, ease, openHeight, comp
   setElementStyleProperty(card, "--project-detail-header-expanded-height", `${openHeight.toFixed(2)}px`)
   setElementStyleProperty(card, "--project-detail-header-min-height", `${compactHeight.toFixed(2)}px`)
   setElementStyleProperty(card, "--project-detail-header-pad", `${(8 + (1 - ease) * 34).toFixed(2)}px`)
+  // Where cards stack, the bar keeps one layout and its parts are painted on
+  // their way to the mini bar as a function of the edge alone: no compressed
+  // or minimized arrangement to switch to (stacked-project-bar.js).
+  const stack = isStackedProjectBar() ? stackedProjectBarPlan(card) : null
+  if (stack) {
+    card.removeAttribute("data-project-detail-header-compressed")
+    card.removeAttribute("data-project-detail-header-minimized")
+    paintStackedProjectBar(card, stack, openHeight + (compactHeight - openHeight) * progress)
+    return
+  }
+  if (card.__stackedProjectBar) dropStackedProjectBar(card)
   // Both state changes keep a small dead band around their threshold so a
   // reader resting mid-collapse cannot make the copy flicker between its two
   // arrangements.
@@ -5579,15 +5632,14 @@ function applyProjectDetailHeaderProgress(card, progress, ease, openHeight, comp
 //
 // Red's rule (restated 2026-12-19): a pinned preview must shrink into the
 // same mini bar as the drawer lead when the page scrolls, even though the
-// article has not been opened. The drawer lead at zero progress is the
-// preview itself (openProjectDetailDrawer captures the preview's copy insets
-// for exactly that hand-off), so the pinned card borrows the lead's
-// selectors (`data-project-detail-open` on the card only) and its progress
-// mapping. `data-project-preview-lead` marks that no article exists: the row
-// keeps its own sticky preview rules and pins the card, while the card's
-// give-back margin keeps the row's footprint, so the catalogue below rises
-// 1:1 with the bar's lower edge. Only a settled preview in a sticky (paired
-// column) row folds; a compact row stays in flow and scrolls away whole.
+// article has not been opened, at every width. The drawer lead at zero
+// progress is the preview itself (openProjectDetailDrawer captures the
+// preview's copy insets for exactly that hand-off), so the pinned card borrows
+// the lead's selectors (`data-project-detail-open` on the card only) and its
+// progress mapping. `data-project-preview-lead` marks that no article exists:
+// the preview keeps its own pin (its row in paired columns, the card itself
+// where cards stack), while the card's give-back margin keeps its footprint,
+// so the catalogue below rises 1:1 with the bar's lower edge.
 // -------------------------------------------------------------------------
 
 const PROJECT_PREVIEW_LEAD_ATTRIBUTE = "data-project-preview-lead"
@@ -5608,62 +5660,121 @@ const PROJECT_PREVIEW_LEAD_CARD_PROPERTIES = [
   "--project-detail-copy-bottom",
   "--project-detail-copy-left",
 ]
+// A bar that lands on a page already scrolled past its pin rolls up to the
+// height that position asks for, instead of dropping to it on the next scroll.
+const PROJECT_PREVIEW_LEAD_CATCH_UP_MS = 320
 
+// The mini bar's height, for the preview and the drawer lead alike.
 function projectPreviewLeadCompactHeight(openHeight) {
-  // The drawer lead's minimum (requestProjectDetailHeaderUpdate).
   return Math.min(openHeight, window.innerWidth < 560 ? 76 : window.innerWidth < 980 ? 84 : 92)
 }
 
-function projectPreviewLeadStickyTop() {
-  const written = Number.parseFloat(
-    document.documentElement.style.getPropertyValue("--project-preview-sticky-top"),
-  )
-  if (written > 0) return written
-  return Math.max(siteState.headerVisualBottom || 0, readHeaderMetrics().compactHeight)
+// The stacked bar's parts at rest and in the mini bar, measured once per
+// width. While its type is still typing in, the last full measure stands.
+function stackedProjectBarPlan(card, { measure = false } = {}) {
+  const cached = card.__stackedProjectBar
+  if (cached && !measure) {
+    if (cached.width === window.innerWidth) return cached
+    if (card.querySelector('.project-preview-copy [data-typewriter-body="typing"]')) return cached
+  }
+  const plan = planStackedProjectBar(card, projectPreviewLeadCompactHeight)
+  if (plan) card.__stackedProjectBar = plan
+  return plan || cached || null
+}
+
+function dropStackedProjectBar(card) {
+  clearStackedProjectBar(card)
+  card.__stackedProjectBar = null
 }
 
 /**
- * Viewport top of the preview row's flow box. The row is sticky, so its own
- * rect reports where it is pinned. Catalogue rows stack with no gap, so the
- * visible row before it ends where this one begins (the catalogue's content
- * edge for the first row), at any point in the fold.
+ * The element that pins an open preview: its row in paired columns, the card
+ * itself where cards stack (stacked-project-bar.css). Null when none does.
  */
-function projectPreviewLeadFlowTop(row) {
-  for (let previous = row.previousElementSibling; previous; previous = previous.previousElementSibling) {
-    const rect = previous.getBoundingClientRect()
-    if (rect.height > 0) return rect.bottom
-  }
-  const catalog = row.parentElement
-  if (!catalog) return Number.NaN
-  const style = getComputedStyle(catalog)
-  return catalog.getBoundingClientRect().top +
-    (Number.parseFloat(style.borderTopWidth) || 0) +
-    (Number.parseFloat(style.paddingTop) || 0)
+function projectPreviewPinElement(card) {
+  const row = card?.closest(".project-row")
+  if (!row) return null
+  const pin = isStackedProjectBar() ? card : row
+  return getComputedStyle(pin).position === "sticky" ? pin : null
 }
 
-function projectPreviewLeadCanFold(card, row) {
-  if (!card?.isConnected || !row?.isConnected) return false
+/**
+ * Viewport top of the preview's place in the flow. The bar is sticky, so its
+ * own rect reports where it is pinned; what stands before it (the card above
+ * it in its row where cards stack, else the row before) ends where its place
+ * begins, at any point in the fold.
+ */
+function projectPreviewLeadFlowTop(card) {
+  const row = card?.closest(".project-row")
+  const catalog = row?.parentElement
+  if (!catalog) return Number.NaN
+  const stacked = isStackedProjectBar()
+  // Stacked bars keep the row's top padding as their own margin.
+  const gap = stacked ? Number.parseFloat(getComputedStyle(card).marginTop) || 0 : 0
+  for (const first of [stacked ? card.previousElementSibling : null, row.previousElementSibling]) {
+    for (let previous = first; previous; previous = previous.previousElementSibling) {
+      const rect = previous.getClientRects()[0]
+      if (rect?.height > 0) return rect.bottom + gap
+    }
+  }
+  const style = getComputedStyle(catalog)
+  return catalog.getClientRects()[0].top +
+    (Number.parseFloat(style.borderTopWidth) || 0) +
+    (Number.parseFloat(style.paddingTop) || 0) + gap
+}
+
+// How far the page holds the bar past its place in the flow. Zero until it
+// pins; constant again once the catalogue's end carries the pinned bar off.
+function projectPreviewLeadHeld(card) {
+  const pin = projectPreviewPinElement(card)
+  const top = pin?.getClientRects()[0]?.top
+  const flowTop = pin ? projectPreviewLeadFlowTop(card) : Number.NaN
+  return Number.isFinite(top) && Number.isFinite(flowTop) ? top - flowTop : Number.NaN
+}
+
+function projectPreviewLeadCanFold(card) {
+  if (!card?.isConnected) return false
   if (card.getAttribute("data-project-preview-ready") !== "true") return false
   if (card.hasAttribute("data-project-preview-motion")) return false
   if (card.classList.contains("is-project-preview-exit-source-card")) return false
   if (document.documentElement.dataset.projectPreviewTransition) return false
   if (isHomeReturnTransitionActive()) return false
-  return getComputedStyle(row).position === "sticky"
+  return Boolean(projectPreviewPinElement(card))
 }
 
 /**
- * Measure the preview as it rests, without the borrowed lead state. Inside a
- * single task, so the unfolded layout is read but never painted.
+ * The catalogue's end would carry a pinned bar off one whole fold too early
+ * (a sticky box is kept inside its container by its full footprint), and the
+ * last row could not pin at all. While a preview can fold, the catalogue ends
+ * one fold lower and hands that length straight back as a negative margin:
+ * nothing moves, and the bar stays pinned until the section after the
+ * catalogue reaches its painted edge and pushes it up.
+ */
+function syncProjectPreviewRunway(card, travel = 0) {
+  const catalog = card?.closest?.(".catalog") || document.querySelector(".catalog")
+  if (!catalog) return
+  if (travel > 1) setElementStyleProperty(catalog, "--project-preview-runway", `${travel.toFixed(2)}px`)
+  else catalog.style.removeProperty("--project-preview-runway")
+}
+
+/**
+ * Measure the preview as it rests, without the lead state a fold (or an open
+ * article) has put on the card. Inside a single task, so the unfolded layout
+ * is read but never painted.
  */
 function measureProjectPreviewLeadRest(card) {
-  const folded = card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
-  const saved = folded
+  if (isStackedProjectBar()) {
+    const plan = stackedProjectBarPlan(card)
+    return plan && { openHeight: plan.height, copy: [], width: window.innerWidth, height: window.innerHeight }
+  }
+  const lifted = card.hasAttribute("data-project-detail-open")
+  const saved = lifted
     ? {
         attributes: PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.filter((name) => card.hasAttribute(name)),
         properties: PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.map((name) => [name, card.style.getPropertyValue(name)]),
       }
     : null
-  if (folded) {
+  if (lifted) {
     PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
     PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
   }
@@ -5684,6 +5795,12 @@ function measureProjectPreviewLeadRest(card) {
   return rest
 }
 
+function writeProjectPreviewLeadCopyInsets(card, rest) {
+  ;["top", "right", "bottom", "left"].forEach((side, index) => {
+    if (rest.copy[index]) card.style.setProperty(`--project-detail-copy-${side}`, rest.copy[index])
+  })
+}
+
 function updateProjectPreviewLead() {
   const drawer = activeProjectDetailDrawer()
   const card = drawer ? null : activeProjectPreview()
@@ -5693,7 +5810,7 @@ function updateProjectPreviewLead() {
   if (!card || !row) return
   // While the preview moves (opening, retracting, a category change) the
   // fold holds still: an exit snapshot carries the bar as it was painted.
-  if (!projectPreviewLeadCanFold(card, row)) {
+  if (!projectPreviewLeadCanFold(card)) {
     if (!card.hasAttribute("data-project-preview-motion") &&
         !card.classList.contains("is-project-preview-exit-source-card")) {
       releaseProjectPreviewLead()
@@ -5703,8 +5820,9 @@ function updateProjectPreviewLead() {
 
   const folded = card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
   let state = siteState.projectPreviewLead
-  if (!state || state.card !== card) {
-    state = { card, row, rest: null, ease: Number.NaN, progress: 0, easeFrame: 0, easeTime: 0 }
+  const arriving = !state || state.card !== card
+  if (arriving) {
+    state = { card, row, rest: null, ease: Number.NaN, progress: 0, easeFrame: 0, easeTime: 0, catchUp: null, catchUpFrame: 0 }
     siteState.projectPreviewLead = state
   }
   // At rest the card's own box is the open height. Folded, re-measure only
@@ -5712,18 +5830,29 @@ function updateProjectPreviewLead() {
   if (!folded || !state.rest || state.rest.width !== window.innerWidth || state.rest.height !== window.innerHeight) {
     state.rest = measureProjectPreviewLeadRest(card)
   }
-  const openHeight = state.rest.openHeight
+  const openHeight = state.rest?.openHeight || 0
   const compactHeight = projectPreviewLeadCompactHeight(openHeight)
   const travel = openHeight - compactHeight
-  const flowTop = projectPreviewLeadFlowTop(row)
-  if (!(travel > 1) || !Number.isFinite(flowTop)) {
+  syncProjectPreviewRunway(card, travel)
+  const held = projectPreviewLeadHeld(card)
+  if (!(travel > 1) || !Number.isFinite(held)) {
     releaseProjectPreviewLead()
     return
   }
   // One pixel of scroll past the pin removes one pixel of height: the
   // mapping the drawer lead uses, so both bars fold identically.
-  const progress = clamp((projectPreviewLeadStickyTop() - flowTop) / travel, 0, 1)
-  if (progress <= PROJECT_DETAIL_HEADER_EASE_EPSILON) {
+  // Less than a pixel is the browser rounding the page position, not a fold.
+  const target = held < 0.75 ? 0 : clamp(held / travel, 0, 1)
+  if (arriving && target * travel > 1 && !prefersReducedMotion()) {
+    state.catchUp = { offset: target, startedAt: performance.now() }
+  }
+  const progress = projectPreviewLeadCatchUp(state, target)
+  // Back at the pin the edge is home, but a paired bar's interior still trails
+  // it. Keep the borrowed state until that has settled too, or a quick return
+  // snaps the type and the summary to rest in one frame.
+  const settling = folded && Number.isFinite(state.ease) && !prefersReducedMotion() &&
+    !isStackedProjectBar() && state.ease > PROJECT_DETAIL_HEADER_EASE_EPSILON
+  if (progress <= PROJECT_DETAIL_HEADER_EASE_EPSILON && !settling) {
     releaseProjectPreviewLead({ keepState: true })
     return
   }
@@ -5731,15 +5860,17 @@ function updateProjectPreviewLead() {
   if (!folded) {
     // The lead's copy insets come from the preview, so its first folded
     // frame lays the type out exactly where the preview had it.
-    ;["top", "right", "bottom", "left"].forEach((side, index) => {
-      if (state.rest.copy[index]) card.style.setProperty(`--project-detail-copy-${side}`, state.rest.copy[index])
-    })
+    writeProjectPreviewLeadCopyInsets(card, state.rest)
     state.ease = Number.NaN
   }
   state.progress = progress
-  state.ease = prefersReducedMotion() || !Number.isFinite(state.ease)
+  state.ease = prefersReducedMotion() || isStackedProjectBar()
     ? progress
-    : clamp(state.ease, progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL, progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL)
+    : clamp(
+      Number.isFinite(state.ease) ? state.ease : 0,
+      progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
+      progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
+    )
   applyProjectDetailHeaderProgress(card, progress, state.ease, openHeight, compactHeight)
   if (!folded) {
     card.setAttribute("data-project-detail-open", "true")
@@ -5750,6 +5881,25 @@ function updateProjectPreviewLead() {
     state.easeTime = 0
     state.easeFrame = requestAnimationFrame(easeProjectPreviewLeadInterior)
   }
+}
+
+// A bar that landed past its pin starts from its full height and reaches the
+// height the scroll asks for in one short roll. The scroll keeps its 1:1 hold
+// on the edge underneath; only the distance it started out behind runs down.
+function projectPreviewLeadCatchUp(state, target) {
+  if (!state.catchUp) return target
+  const t = clamp((performance.now() - state.catchUp.startedAt) / PROJECT_PREVIEW_LEAD_CATCH_UP_MS, 0, 1)
+  if (t >= 1) {
+    state.catchUp = null
+    return target
+  }
+  if (!state.catchUpFrame) {
+    state.catchUpFrame = requestAnimationFrame(() => {
+      state.catchUpFrame = 0
+      if (siteState.projectPreviewLead === state) updateProjectPreviewLead()
+    })
+  }
+  return clamp(target - state.catchUp.offset * (1 - smoothstep(t)), 0, 1)
 }
 
 // The interior settles a beat behind the edge, as the drawer lead's does
@@ -5770,6 +5920,8 @@ function easeProjectPreviewLeadInterior(time) {
   applyProjectDetailHeaderProgress(card, state.progress, ease, openHeight, projectPreviewLeadCompactHeight(openHeight))
   if (ease === state.progress) {
     state.easeTime = 0
+    // Settled at the pin: only now does the card go back to the preview rules.
+    if (state.progress <= PROJECT_DETAIL_HEADER_EASE_EPSILON) releaseProjectPreviewLead({ keepState: true })
     return
   }
   state.easeFrame = requestAnimationFrame(easeProjectPreviewLeadInterior)
@@ -5791,9 +5943,13 @@ function releaseProjectPreviewLead({ keepState = false } = {}) {
   if (card?.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) {
     PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
     PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
+    clearStackedProjectBar(card)
   }
   row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
-  if (!keepState) siteState.projectPreviewLead = null
+  if (keepState) return
+  if (state.catchUpFrame) cancelAnimationFrame(state.catchUpFrame)
+  siteState.projectPreviewLead = null
+  syncProjectPreviewRunway(card, 0)
 }
 
 function beginProjectDetailMotion() {
@@ -8125,6 +8281,7 @@ function retractProjectPreviewBeforeFilter(preview) {
   // Commit the compact layout under the snapshot so the retract measures its
   // target in the real row, exactly as a direct close does.
   commitProjectPreviewState(preview, false, { refresh: false, keepMuted: true })
+  holdProjectPreviewFollowers(exitMotion, preview)
   // The exit samples a palette for every visible card, and the returning
   // card's compact palette is a cache miss. Build them one per idle slot
   // during the retract (returning card first) rather than all on the handoff
@@ -8628,9 +8785,23 @@ function startResponsiveLayoutTransition() {
   if (document.body.dataset.layoutTransition === "true") return
   document.body.dataset.layoutTransition = "true"
   window.clearTimeout(siteState.layoutTransitionTimer)
+  // The masthead eases to the new width's height and carries every place in
+  // the flow with it, without a scroll. An open bar's fold is measured from
+  // those places, so it is measured again on each of these frames, or what
+  // follows the bar slides under its edge until the next scroll.
+  const follow = () => {
+    if (activeProjectPreview() || activeProjectDetailDrawer()) requestProjectDetailHeaderUpdate()
+  }
+  const followFrame = () => {
+    if (document.body.dataset.layoutTransition !== "true") return
+    follow()
+    requestAnimationFrame(followFrame)
+  }
+  requestAnimationFrame(followFrame)
   siteState.layoutTransitionTimer = window.setTimeout(() => {
     delete document.body.dataset.layoutTransition
     siteState.layoutTransitionTimer = 0
+    follow()
   }, 620)
 }
 
@@ -8961,6 +9132,10 @@ function clearProjectPreviewExpandGhostState(card) {
   motion?.nodes?.forEach((node) => node.remove())
   card.removeAttribute("data-project-preview-motion")
   clearProjectPreviewExpandMotion(card)
+  // The fold held still while the bar was moving. The page may have been
+  // scrolled meanwhile: take the bar from here to the height it asks for,
+  // instead of leaving it tall until the next scroll (and dropping it then).
+  updateProjectPreviewLead()
 }
 
 function parseDurationMs(value) {
@@ -9103,6 +9278,60 @@ function flushProjectPreviewTransitionIntent() {
   }
 }
 
+// A stacked bar lays its type out in rows and moves its parts by transforms;
+// its snapshots need these too once they leave the catalogue's rules.
+const PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES = [
+  "flex-direction", "flex-wrap", "justify-content", "justify-items", "white-space", "contain", "container-type", "aspect-ratio",
+]
+
+// What the bar's lower edge carries in the flow: the next card on the page, or
+// the section after the catalogue. Its picture, not its box, because the
+// paddings between stacked cards change sides when a preview opens.
+function projectPreviewFollower(card) {
+  const row = card?.closest(".project-row")
+  if (!row) return null
+  const stacked = isStackedProjectBar()
+  for (let next = stacked ? card.nextElementSibling : null; next; next = next.nextElementSibling) {
+    if (next.matches("[data-project-card]")) return next.querySelector(".project-media") || next
+  }
+  for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+    const media = next.classList.contains("project-row") ? next.querySelector("[data-project-card] .project-media") : null
+    if (media) return media
+  }
+  return row.closest(".catalog")?.nextElementSibling || null
+}
+
+// The bar and its compact card are not equally tall, so committing one layout
+// for the other moved everything below in one frame. The difference is owed
+// instead: the new layout starts with the old one's footprint and pays it back
+// on the push's own edge (`share`, 1 to 0), so the catalogue below glides.
+function holdProjectPreviewFootprint(owner, name, follower, followerTop) {
+  if (!owner?.isConnected || !follower?.isConnected || !Number.isFinite(followerTop)) return null
+  const rect = follower.getClientRects()[0]
+  const drift = rect ? rect.top - followerTop : 0
+  if (Math.abs(drift) < 0.5) return null
+  const pay = (share) => {
+    if (share > 0) owner.style.setProperty(name, `${(-drift * share).toFixed(2)}px`, name.startsWith("--") ? "" : "important")
+    else owner.style.removeProperty(name)
+  }
+  pay(1)
+  return pay
+}
+
+// Called as soon as a close has committed the compact row under its snapshot.
+// A bar at rest owes the difference to the cards below. A bar pinned under the
+// header has its row's top behind the header, so the page takes the difference
+// up there instead and nothing on screen moves.
+function holdProjectPreviewFollowers(exitMotion, card) {
+  if (!exitMotion) return
+  if (exitMotion.viewportPinned) {
+    holdProjectPreviewScreenTop(exitMotion.follower, exitMotion.followerTop)
+    return
+  }
+  const owner = isStackedProjectBar() ? card : card?.closest(".project-row")
+  exitMotion.footprint = holdProjectPreviewFootprint(owner, "margin-bottom", exitMotion.follower, exitMotion.followerTop)
+}
+
 function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   if (!card?.isConnected) return null
   // A picture still in its opening motion is finished before it is copied.
@@ -9121,12 +9350,16 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
     height: rect.height,
   }
   const sourceRow = card.closest(".project-row")
+  const stacked = isStackedProjectBar()
+  const follower = projectPreviewFollower(card)
+  const followerTop = follower?.getClientRects()[0]?.top
   const ghost = card.cloneNode(true)
   // A snapshot must carry resolved geometry out of the catalog. Otherwise
   // catalog-only grid and typography rules disappear when it moves to body.
   const originals = [card, ...card.querySelectorAll("*")]
   const clones = [ghost, ...ghost.querySelectorAll("*")]
   const properties = ["display", "position", "box-sizing", "width", "height", "min-width", "min-height", "max-width", "max-height", "padding", "margin", "grid-template-columns", "grid-template-rows", "grid-column", "grid-row", "gap", "align-items", "align-content", "align-self", "justify-self", "font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-align", "color", "background-color", "object-fit", "object-position", "top", "right", "bottom", "left", "opacity", "visibility", "overflow", "clip-path"]
+  if (stacked) properties.push(...PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES)
   originals.forEach((original, index) => {
     const clone = clones[index]
     const style = getComputedStyle(original)
@@ -9151,7 +9384,7 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   // on a body-level snapshot; the normal preview selectors can resolve them
   // again as the live card changes.
   const snapshotImage = ghost.querySelector(".project-media > img")
-  if (snapshotImage && !viewportPinned) {
+  if (snapshotImage && !viewportPinned && !stacked) {
     for (const name of ["width", "height", "min-width", "min-height", "max-width", "max-height", "left", "right", "top", "bottom", "inset", "aspect-ratio"]) {
       snapshotImage.style.removeProperty(name)
     }
@@ -9233,7 +9466,7 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
 
   document.body.appendChild(ghost)
   siteState.projectPreviewExitGhosts.add(ghost)
-  return { ghost, viewportPinned, sourceRect, siblingsStay, hiddenRules }
+  return { ghost, viewportPinned, sourceRect, siblingsStay, hiddenRules, stacked, follower, followerTop, footprint: null }
 }
 
 function projectPreviewRect(rect) {
@@ -9259,7 +9492,7 @@ function projectPreviewRect(rect) {
 // it, the rules are its top and bottom. Nothing scales; the picture sits at
 // the live card's own geometry from the first frame, offset by the distance
 // the edge still has to travel.
-function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLayer = null) {
+function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLayer = null, footprint = null) {
   const motionToken = siteState.projectPreviewMotionId
   if (!card?.isConnected || !targetRect) return null
 
@@ -9306,6 +9539,7 @@ function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLaye
     "background-color", "background-image", "object-fit", "object-position", "aspect-ratio", "transform-origin", "top", "right",
     "bottom", "left", "opacity", "visibility", "overflow", "clip-path", "z-index",
   ]
+  if (isStackedProjectBar()) snapshotProperties.push(...PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES)
   originals.forEach((original, index) => {
     const clone = clones[index]
     if (!clone) return
@@ -9371,18 +9605,17 @@ function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLaye
     // the same type block, but let the outside edge continue to follow the
     // live content-edge proxy. Clearing the shorthand alone would fall back
     // to the generic body-level preview padding and cause a vertical jump.
+    // A stacked bar's copy has no outside inset of its own: it keeps all four.
     copy.style.removeProperty("padding")
     if (sourceCopyPadding) {
+      const edgeName = isStackedProjectBar() ? "" : side === "right" ? "left" : "right"
       for (const sideName of ["top", "right", "bottom", "left"]) {
-        const edgeName = side === "right" ? "left" : "right"
-        if (sideName === edgeName) continue
-        copy.style.setProperty(`padding-${sideName}`, sourceCopyPadding[sideName], "important")
+        copy.style.setProperty(
+          `padding-${sideName}`,
+          sideName === edgeName ? "var(--content-edge-pad)" : sourceCopyPadding[sideName],
+          "important",
+        )
       }
-      copy.style.setProperty(
-        `padding-${side === "right" ? "left" : "right"}`,
-        "var(--content-edge-pad)",
-        "important",
-      )
     }
     copy.style.setProperty("animation", "none", "important")
     copy.style.setProperty("clip-path", "inset(0)", "important")
@@ -9539,6 +9772,8 @@ function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLaye
       right: originLeft + (viewportWidth - inset.right) * ghostScaleX,
     })
     sourceLayer?.push(-sign * (viewportWidth * ghostScaleX - travel))
+    // The cards below move to the bar's height on the same edge.
+    footprint?.(travel / (viewportWidth * ghostScaleX))
   }
   const syncGhostToLiveCard = () => {
     syncFrame = 0
@@ -9590,6 +9825,7 @@ function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLaye
     ruleOverlay?.remove()
     ruleOverlay = null
     sourceLayer?.remove()
+    footprint?.(0)
     siteState.projectPreviewExpandGhosts.delete(ghost)
     if (card.__projectPreviewExpandGhost === ghost) card.__projectPreviewExpandGhost = null
     ghost.remove()
@@ -10086,8 +10322,9 @@ function measureCollapsedProjectPreview(card) {
 // The close is the open's push played backwards: the bar slides back out to
 // the viewport edge on the card's side, ending as a full-height zero-width
 // strip there, on one retract over the surface curve (styles.css,
-// `project-preview-stage-retract`). A drawer's pinned lead has no row to pull
-// back in and simply leaves the same way.
+// `project-preview-stage-retract`). A bar pinned under the header leaves the
+// same way: its snapshot sits in the viewport, and its compact row, in the
+// page under it, is pulled back in edge against edge like any other.
 function applyProjectPreviewExitTarget(exitMotion) {
   if (!exitMotion?.ghost?.isConnected) return
   const { ghost, sourceRect } = exitMotion
@@ -10145,7 +10382,17 @@ function runProjectPreviewExitGhost(
 
   const { ghost } = exitMotion
   if (fade) ghost.setAttribute("data-project-preview-exit-mode", "switching")
-  else applyProjectPreviewExitTarget(exitMotion)
+  else {
+    applyProjectPreviewExitTarget(exitMotion)
+    // The animation's clock starts on the last frame before the input, and
+    // building the snapshot takes a few frames more: the bar was already a
+    // fifth of the way out on the first frame anyone saw. Start the clock on
+    // that frame, ahead of everything below that reads the painted clip.
+    window.requestAnimationFrame(() => {
+      const retract = ghost.getAnimations?.().find((animation) => animation.animationName)
+      if (retract) retract.currentTime = 0
+    })
+  }
 
   // The open's push played backwards. The bar's picture and title ride its
   // retreating edge out to the card's side, and the compact row, committed
@@ -10156,9 +10403,12 @@ function runProjectPreviewExitGhost(
   const exitWidth = exitMotion.sourceRect.width
   const exitClip = () => parseProjectPreviewInset(getComputedStyle(ghost).clipPath) || { top: 0, right: 0, bottom: 0, left: 0 }
   if (!fade) {
-    const carried = [ghost.querySelector(".project-media > img"), ghost.querySelector(".project-preview-copy")].filter(Boolean)
-    // A drawer's pinned lead has no compact row nearby to pull back in.
-    const row = exitMotion.viewportPinned ? null : targetCard?.closest?.(".project-row") || null
+    // A stacked bar may be folded, its picture box and type already moved by
+    // transforms: the edge's shift goes on top of whatever each one carries.
+    const carried = [ghost.querySelector(exitMotion.stacked ? ".project-media" : ".project-media > img"), ghost.querySelector(".project-preview-copy")]
+      .filter(Boolean)
+      .map((node) => ({ node, base: exitMotion.stacked ? node.style.getPropertyValue("transform").replace(/^none$/, "") : "" }))
+    const row = targetCard?.closest?.(".project-row") || null
     // What the open pushed out is what comes back: the whole row, or, where a
     // sibling stayed on screen beside the bar (one column), the card alone.
     const pulled = row && exitMotion.siblingsStay && targetCard ? targetCard : row
@@ -10190,10 +10440,11 @@ function runProjectPreviewExitGhost(
       const clip = exitClip()
       const travelled = side === "right" ? clip.left : clip.right
       const shift = `translate3d(${(sign * travelled).toFixed(2)}px, 0, 0)`
-      for (const node of carried) node.style.setProperty("transform", shift, "important")
+      for (const { node, base } of carried) node.style.setProperty("transform", `${shift} ${base}`.trim(), "important")
       const back = `translate3d(${(-sign * (exitWidth - travelled)).toFixed(2)}px, 0, 0)`
       pulled?.style.setProperty("transform", back, "important")
       rules?.shift(back)
+      exitMotion.footprint?.(1 - travelled / Math.max(1, exitWidth))
       pushFrame = window.requestAnimationFrame(push)
     }
     push()
@@ -10208,6 +10459,7 @@ function runProjectPreviewExitGhost(
       }
       inline.length = 0
       rules?.remove()
+      exitMotion.footprint?.(0)
     }
   }
 
@@ -10288,12 +10540,12 @@ function runProjectPreviewExitGhost(
     ghost.__projectPreviewExitCleanupTimer = window.setTimeout(cleanup, catalogFilterDuration(exitTransitionMs + 80))
     return
   }
-  // A retract hands the card back on the frame its surface lands. Holding
-  // the snapshot for a settle buffer left it hanging in place after it had
-  // visibly arrived, before the live card and its row took over.
-  ghost.__projectPreviewExitCleanupTimer = window.setTimeout(() => {
-    window.requestAnimationFrame(cleanup)
-  }, catalogFilterDuration(exitTransitionMs))
+  // A retract hands the card back on the frame its surface lands, which is
+  // when its animation reports its end (handleAnimationEnd). Holding the
+  // snapshot for a settle buffer left it hanging in place after it had visibly
+  // arrived; a timer from the input task cut it short under load. The timer is
+  // only for an animation that never runs.
+  ghost.__projectPreviewExitCleanupTimer = window.setTimeout(cleanup, catalogFilterDuration(exitTransitionMs) + 320)
 }
 
 function clearProjectPreviewExpandMotion(card) {
@@ -10317,6 +10569,8 @@ function finalizeProjectPreviewExpand(card, motionId) {
   card.removeAttribute("data-project-preview-expand-ghosting")
   // The live card takes over under the still-complete clone.
   hideLiveProjectPreviewLayers(card, false)
+  // Measured with its type complete; from here on it types in.
+  if (isStackedProjectBar()) stackedProjectBarPlan(card, { measure: true })
   // The bar has landed; the picture's own motion plays now.
   pictureRelayPlay(card)
   // Meta and summary arrive by the site's typewriter rather than in one
@@ -10519,6 +10773,7 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   if (exitMotion) document.documentElement.dataset.projectPreviewTransition = "exiting"
   // Commit the compact row under the snapshot, as a direct close does.
   commitProjectPreviewState(current, false, { refresh: false, keepMuted: true })
+  holdProjectPreviewFollowers(exitMotion, current)
   const moved = holdProjectPreviewScreenTop(held, heldTop)
   if (exitMotion && moved && !exitMotion.viewportPinned) {
     // The snapshot sits in page coordinates: keep it where it was painted.
@@ -10545,7 +10800,38 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   smoothScrollProjectPreviewCardToCenter(card, flushProjectPreviewTransitionIntent)
 }
 
+// A project's own typefaces load on the way to its card (pointer, focus, or
+// the click itself), about a second before the bar's type arrives, so the type
+// comes in set in them instead of changing faces once it stands there. The
+// files are named where the faces are: `--type-system-files`,
+// project-type-systems.css.
+const warmedTypeSystems = new Set()
+function warmProjectTypeSystem(card) {
+  const system = card?.dataset?.typeSystem
+  if (!system || warmedTypeSystems.has(system) || !document.fonts?.load) return
+  warmedTypeSystems.add(system)
+  getComputedStyle(card).getPropertyValue("--type-system-files").split(",")
+    .map((font) => font.trim())
+    .filter(Boolean)
+    .forEach((font) => document.fonts.load(font).catch(() => {}))
+}
+
+function handleProjectTypeSystemIntent(event) {
+  warmProjectTypeSystem(event.target?.closest?.("[data-project-card][data-type-system]"))
+}
+
+// Faces that arrived after the bar was measured change its lines: measure the
+// stacked bar again before its next frame.
+function handleProjectFontsLoaded() {
+  const card = activeProjectPreview()
+  if (!card?.__stackedProjectBar) return
+  card.__stackedProjectBar.width = Number.NaN
+  if (siteState.projectPreviewLead) siteState.projectPreviewLead.rest = null
+  requestProjectDetailHeaderUpdate()
+}
+
 function requestProjectPreviewExpansion(card) {
+  warmProjectTypeSystem(card)
   const current = activeProjectPreview()
   if (current && current !== card && !activeProjectDetailDrawer() &&
       !document.documentElement.dataset.projectPreviewTransition) {
@@ -10565,9 +10851,7 @@ function requestProjectPreviewExpansion(card) {
 }
 
 function startProjectPreviewAnchor(card, sourceTop, headerHeight) {
-  // Reduced motion has no glide; openProjectDetailDrawer puts the page at the
-  // project in one write once the drawer has its final height.
-  if (!card?.isConnected || prefersReducedMotion()) return
+  if (!card?.isConnected) return
   if (!Number.isFinite(sourceTop) || !Number.isFinite(headerHeight)) return
 
   const callY = window.scrollY || window.pageYOffset || 0
@@ -10590,7 +10874,9 @@ function startProjectPreviewAnchor(card, sourceTop, headerHeight) {
       startedAt = time
     }
     const progress = clamp((time - startedAt) / PROJECT_PREVIEW_ANCHOR_MS, 0, 1)
-    const eased = smoothstep(progress)
+    // Reduced motion goes there at once, then stays with the project while the
+    // header and the rows above it finish settling.
+    const eased = prefersReducedMotion() ? 1 : smoothstep(progress)
     const liveTarget = activeProjectDetailDrawer()?.card === card
       ? projectDetailHeaderStartY(card) ?? targetY
       : targetY
@@ -10609,8 +10895,16 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   // An exit snapshot has already copied a folded bar as painted; the live
   // card leaves the preview state unfolded.
   releaseProjectPreviewLead()
+  // No scroll anchoring while a preview is open or moving. The page position
+  // is written wherever a preview changes the catalogue's height, and WebKit's
+  // anchoring fed back on the pinned stacked bar until the page had run
+  // thousands of pixels away (2026-12-19).
+  document.documentElement.toggleAttribute("data-project-preview-open", expanded)
   const current = activeProjectPreview()
-  if (!expanded) pictureRelayReset(card)
+  if (!expanded) {
+    pictureRelayReset(card)
+    if (card.__stackedProjectBar) dropStackedProjectBar(card)
+  }
   if (current && current !== card) pictureRelayReset(current)
   const catalog = card.closest(".catalog")
   const retainsHoverMotion =
@@ -10632,6 +10926,8 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   syncProjectPreviewRows(card, false)
   if (current && current !== card) {
     current.classList.remove("is-project-preview")
+    current.removeAttribute("data-project-preview-ready")
+    if (current.__stackedProjectBar) dropStackedProjectBar(current)
     current.setAttribute("aria-expanded", "false")
     current.querySelector(".project-preview-copy")?.setAttribute("aria-hidden", "true")
     clearProjectPreviewExpandGhostState(current)
@@ -10720,6 +11016,7 @@ function setProjectPreview(card, expanded) {
     // exit-ghost ownership classes until the retract has painted its final
     // frame.
     commitProjectPreviewState(card, false, { refresh: false })
+    holdProjectPreviewFollowers(exitMotion, card)
     runProjectPreviewExitGhost(exitMotion, card, {
       clearTransition: true,
       motionId,
@@ -10742,7 +11039,17 @@ function setProjectPreview(card, expanded) {
   // bar about to be copied for the push carries the start.
   pictureRelayPrepare(card)
   card.setAttribute("data-project-preview-expand-ghosting", "true")
+  const follower = sourceLayer && !switchAnchor ? projectPreviewFollower(card) : null
+  const followerTop = follower?.getClientRects()[0]?.top
   commitProjectPreviewState(card, true, { refresh: false })
+  const footprint = follower
+    ? holdProjectPreviewFootprint(
+      isStackedProjectBar() ? card : card.closest(".project-row"),
+      "--project-preview-footprint",
+      follower,
+      followerTop,
+    )
+    : null
   sourceLayer?.prune()
   if (switchAnchor) restoreProjectDetailSwitchAnchor(switchAnchor, { flow: true })
   if (drawer) requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -10756,6 +11063,7 @@ function setProjectPreview(card, expanded) {
   if (outgoing) runProjectPreviewExitGhost(outgoing, current, { fade: false, motionId })
   if (prefersReducedMotion() || !from || !to) {
     sourceLayer?.remove()
+    footprint?.(0)
     finalizeProjectPreviewExpand(card, motionId)
     return
   }
@@ -10769,9 +11077,11 @@ function setProjectPreview(card, expanded) {
     liveTarget,
     () => finalizeProjectPreviewExpand(card, motionId),
     sourceLayer,
+    footprint,
   )
   if (!ghost) {
     sourceLayer?.remove()
+    footprint?.(0)
     finalizeProjectPreviewExpand(card, motionId)
   } else hideLiveProjectPreviewLayers(card, true)
 }
@@ -10856,6 +11166,8 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
       for (const attribute of ["data-project-detail-open", "data-project-detail-header-compressed", "data-project-detail-header-minimized", "data-project-detail-header-closing", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
+      delete card.__detailHeaderRestWidth
+      clearStackedProjectBar(card)
       for (const name of ["progress", "ease", "expanded-height", "min-height", "pad", "push"]) {
         card.style.removeProperty(`--project-detail-header-${name}`)
       }
@@ -10863,7 +11175,10 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     }
     siteState.projectDetailDrawer = null
     unlockProjectDetailStickyHeader()
-    if (!immediate) settleProjectPreviewAfterDrawer(card)
+    if (!immediate) {
+      settleProjectPreviewAfterDrawer(card)
+      updateProjectPreviewLead()
+    }
     if (refresh) refreshAfterProjectPreviewChange()
     afterClose?.(card)
     if (!immediate) flushProjectPreviewTransitionIntent()
@@ -10884,16 +11199,12 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
 // and everything under it stays where it was painted.
 function settleProjectPreviewAfterDrawer(card) {
   if (!card?.isConnected || !card.classList.contains("is-project-preview")) return
-  const row = card.closest(".project-row")
-  if (!row || getComputedStyle(row).position !== "sticky") return
-  const flowTop = projectPreviewLeadFlowTop(row)
-  if (!Number.isFinite(flowTop)) return
-  const scrollY = window.scrollY || window.pageYOffset || 0
-  const pinY = scrollY + flowTop - projectPreviewLeadStickyTop()
-  const offset = scrollY - pinY
+  const held = projectPreviewLeadHeld(card)
   // Only the lead/preview layout difference is corrected; a page left
   // anywhere else by another motion is not this function's to move.
-  if (offset > 0.5 && offset < 80) setPageScrollTop(clamp(pinY, 0, pageMaxScrollY()))
+  if (!(held > 0.05 && held < 80)) return
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  setPageScrollTop(clamp(scrollY - held, 0, pageMaxScrollY()))
 }
 
 // A preview stuck under the header lives in viewport coordinates, so the
@@ -10901,10 +11212,7 @@ function settleProjectPreviewAfterDrawer(card) {
 // page when scroll anchoring answered the closing row giving back its
 // footprint, and the bar jumped 32px up on its first frame (2026-12-19).
 function projectPreviewRowIsPinned(card) {
-  const row = card?.closest(".project-row")
-  if (!row || getComputedStyle(row).position !== "sticky") return false
-  const flowTop = projectPreviewLeadFlowTop(row)
-  return Number.isFinite(flowTop) && flowTop < projectPreviewLeadStickyTop() - 0.5
+  return projectPreviewLeadHeld(card) > 0.5
 }
 
 function closeProjectDetailWithPreview() {
@@ -10935,7 +11243,7 @@ function captureProjectDetailSwitchAnchor(drawerState) {
 
 function restoreProjectDetailSwitchAnchor(anchor, { flow = false } = {}) {
   if (!anchor?.element?.isConnected) return
-  const row = flow ? anchor.element.closest(".project-row") : null
+  const row = flow ? projectPreviewPinElement(anchor.element) || anchor.element.closest(".project-row") : null
   const position = row?.style.getPropertyValue("position")
   const priority = row?.style.getPropertyPriority("position")
   const top = row?.style.getPropertyValue("top")
@@ -11018,6 +11326,8 @@ function openProjectDetailDrawer(card, target) {
     if (switchingDrawer) endProjectDetailMotion()
     return
   }
+  // The stacked lead is this preview, moved: plan it while it rests.
+  if (isStackedProjectBar()) stackedProjectBarPlan(card)
   const drawer = document.createElement("section")
   drawer.className = `project-detail-drawer${project.path === "/serialdeminer" ? " framer-case-page" : framerProjectDetails[project.path] ? " framer-derived-page" : ""}`
   drawer.id = `project-detail-drawer-${String(card.dataset.index || target.path.slice(1)).replace(/[^a-z0-9_-]+/gi, "-")}`
@@ -11148,14 +11458,6 @@ function openProjectDetailDrawer(card, target) {
     if (drawer.dataset.drawerState !== "open") return
     drawer.dataset.drawerState = "settled"
     syncProjectDetailHeaderAnchor(card, drawer)
-    // Reduced motion has no anchor glide (startProjectPreviewAnchor): with the
-    // drawer at its final height, put the lead at the header seam in one
-    // write, or a drawer opened from far down left the page at the article's
-    // end every time.
-    if (prefersReducedMotion()) {
-      const leadY = projectDetailHeaderStartY(card)
-      if (Number.isFinite(leadY)) setPageScrollTop(clamp(leadY, 0, pageMaxScrollY()))
-    }
     requestProjectDetailHeaderUpdate()
   })
 }
@@ -11461,6 +11763,10 @@ function installParagraphHoverCaret() {
   document.documentElement.addEventListener("mouseleave", leave, { passive: true })
 }
 
+for (const type of ["pointerover", "pointerdown", "focusin"]) {
+  document.addEventListener(type, handleProjectTypeSystemIntent, { passive: true })
+}
+document.fonts?.addEventListener?.("loadingdone", handleProjectFontsLoaded)
 document.addEventListener("click", handleRouteLinkClick, { capture: true })
 document.addEventListener("click", dismissProjectPreview)
 document.addEventListener("keydown", handleProjectPreviewKeydown)

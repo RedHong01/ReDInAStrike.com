@@ -285,8 +285,26 @@
   window.requestAnimationFrame = requestRenderFrame
   window.cancelAnimationFrame = cancelRenderFrame
 
+  // A sticky preview row and the drawer lead card move with the scroll, so a
+  // document-space record cannot be projected for them: once one scroll step
+  // carried the projection past the margin, the stale record was served for
+  // good (2026-12-19: the lead reported top 3811 / height 92 while painted at
+  // 78 / 432, which grew the lead's push and once opened a drawer with a 92px
+  // lead). They are always measured.
+  function isScrollMovingProjectGeometry(element) {
+    const list = element.classList
+    if (list.contains("is-project-preview") || list.contains("has-project-preview")) return true
+    if (element.parentElement?.classList?.contains("has-project-preview")) return true
+    // The row's class lands a step after its card's; cover that step while a
+    // preview is open.
+    return list.contains("project-row") &&
+      Boolean(element.parentElement?.hasAttribute?.("data-project-preview")) &&
+      Boolean(element.querySelector(":scope > .is-project-preview"))
+  }
+
   function isProjectRuleTarget(element) {
     if (!element?.classList) return false
+    if (isScrollMovingProjectGeometry(element)) return false
     if (element.classList.contains("project-row")) return true
     return Boolean(
       element.classList.contains("project-card") &&

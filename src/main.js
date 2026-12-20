@@ -28,6 +28,7 @@ import { instrumentSectionRenderers } from "./instrument-renderers.js"
 import { prototypeHeroMarkup, projectPrototypes } from "./prototype-embeds.js"
 import { enhanceProjectTables } from "./table-row-focus.js"
 import { losslessImagePairs } from "./lossless-image-pairs.js"
+import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import {
   boundaryMetrics,
   boundaryVisibility,
@@ -70,6 +71,12 @@ const projects = [
     path: "/serialdeminer",
     navHash: "game",
     image: "assets/framer-live/serial-deminer.png",
+    titleLogo: "assets/framer-live/serial-deminer.png",
+    // Where the drawn logo sits in its transparent PNG (top, bottom as a
+    // share of the height) and the PNG's height/width, measured from the
+    // file: the copy beside it centres on the artwork, not on empty PNG.
+    pictureInk: [0.0437, 0.8624],
+    pictureAspect: 458 / 1024,
     imageFit: "contain",
     imageScale: 0.90,
     mediaBackground: "#f4a000",
@@ -81,6 +88,8 @@ const projects = [
     path: "/pitchfork",
     navHash: "graphic",
     image: "assets/framer-live/pitchfork.jpg",
+    // The masthead cut from the issue's cover (booklets/pitchfork-01.jpg).
+    titleLogo: "assets/case-study/pitchfork-wordmark.png",
     imagePosition: "center top",
   },
   {
@@ -122,7 +131,20 @@ const projects = [
     date: "10/2/2026-Present",
     path: "/frontrooms-3d",
     navHash: "ongoing",
-    image: "assets/case-study/FrontRoomsLogo.png",
+    // The game's own vector lockup (Frontrooms3D Assets/Brand), so the logo
+    // relay below lands on exactly what the static picture draws. The picture
+    // copies widen its viewBox (-248.5 -49.5 1462 291) so the lockup is drawn
+    // at 66% of the picture box wherever the picture appears (Red,
+    // 2026-12-19: too big); the title logo keeps the tight file.
+    image: "assets/case-study/frontroomsss/logo-picture.svg",
+    titleLogo: "assets/case-study/frontroomsss/logo.svg",
+    // The game's title relay plays on the picture when the card opens
+    // (picture-relay.js): the bar arrives with this wordmark-only lockup.
+    pictureRelay: { wordmark: "assets/case-study/frontroomsss/logo-picture-wordmark.svg" },
+    pictureInk: [0.2285, 0.7233],
+    pictureAspect: 291 / 1462,
+    // Shown in the game's own type, not the site's (review-emphasis.css).
+    typeSystem: "frontroomsss",
     imageFit: "contain",
     mediaBackground: "#f4df3b",
   },
@@ -191,7 +213,7 @@ const projects = [
     path: "/butter-beatdown",
     navHash: "game",
     image: "assets/case-study/butter-logo.png",
-    logo: "assets/case-study/butter-logo.png",
+    titleLogo: "assets/case-study/butter-logo.png",
     imageFit: "contain",
     imageScale: 0.78,
     mediaBackground: "#f3ead3",
@@ -1143,6 +1165,9 @@ const siteState = {
   projectDetailHeaderOpenHeight: 0,
   projectDetailHeaderCompactHeight: 0,
   projectDetailHeaderStickyStart: 0,
+  // A pinned first-click preview folding into the drawer lead's mini bar
+  // without an open drawer (updateProjectPreviewLead).
+  projectPreviewLead: null,
   projectDetailScrollFrame: 0,
   projectDetailScrollToken: 0,
   catalogRuleScrollTimer: 0,
@@ -2392,6 +2417,18 @@ function sectionScrollTop(hash) {
   return Math.max(0, target.getBoundingClientRect().top + currentY - headerOffset)
 }
 
+// Every JS write that expects the page to be at `top` from this frame on
+// goes through here. html keeps `scroll-behavior: smooth` for in-page
+// fragment links, and scrollTo({ behavior: "auto" }) inherits it: a per-frame
+// loop then restarts a native glide on every frame, and WebKit cancels a
+// just-started glide whenever scroll anchoring adjusts (an opening drawer
+// adjusts it every frame), so the page climbed with the drawer and landed
+// only if the last glide survived (2026-12-19: 8 failed opens in 36, 0 in 48
+// with this). "instant" is synchronous in WebKit and Chromium.
+function setPageScrollTop(top) {
+  window.scrollTo({ top, left: 0, behavior: "instant" })
+}
+
 function pageMaxScrollY() {
   return Math.max(
     0,
@@ -2630,7 +2667,7 @@ function navigateRouteWithoutTransition(value = homeUrl(), options = {}) {
   cancelSectionScroll({ suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
   cancelHomeReturnTransition({ syncHeaderToScroll: false })
   if (options.updateHistory !== false) pushRouteUrl(target)
-  if (target.scrollMode !== "section") window.scrollTo({ top: 0, left: 0, behavior: "auto" })
+  if (target.scrollMode !== "section") setPageScrollTop(0)
   render()
   if (target.scrollMode === "section" && target.hash) {
     scrollToPageSection(target.hash, { immediate: true })
@@ -3182,6 +3219,13 @@ function mediaStyle(project) {
     `--media-bg: ${background}`,
     `--preview-ink: ${rgb === null ? "var(--ink)" : previewInkForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
     `--preview-rule: ${rgb === null ? "var(--rule)" : previewRuleForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
+    // The drawn part of a transparent logo picture (review-emphasis.css).
+    ...(Array.isArray(project.pictureInk) && project.pictureAspect > 0
+      ? [
+          `--picture-ink-mid: ${((project.pictureInk[0] + project.pictureInk[1]) / 2).toFixed(4)}`,
+          `--picture-aspect: ${project.pictureAspect.toFixed(4)}`,
+        ]
+      : []),
   ].join("; ")
 }
 
@@ -3228,13 +3272,27 @@ function projectLeadSide(project) {
   return projects.indexOf(project) % 2 === 0 ? "left" : "right"
 }
 
-// A game that has its own logo shows it in the pinned title band, where the
-// project's name is otherwise set in type. The name stays in the markup for
-// screen readers and for the expanded state.
+// A project whose own logo is its name (titleLogo) is never titled in the
+// site's type: beside a picture that already shows the logo, a set name in a
+// third typeface only competes with it (Red, 2026-12-19, on FRONTROOMSSS and
+// Pitchfork). The title slot stays empty while the picture shows, and the
+// logo itself becomes the title once the bar folds to its minimum and the
+// picture leaves (review-emphasis.css). The name stays in the markup for
+// screen readers. Eager: the slot opens mid-scroll and must not wait on it.
 function projectHeadTitleMarkup(project) {
   const title = project.pageTitle || project.displayTitle
-  if (!project.logo) return `<h2>${escapeHtml(title)}</h2>`
-  return `<h2 class="has-project-logo"><span class="project-preview-title-text">${escapeHtml(title)}</span><img class="project-preview-logo" ${imageSourceAttrs(project.logo)} alt="" aria-hidden="true" loading="lazy" decoding="async" /></h2>`
+  if (!project.titleLogo) return `<h2>${escapeHtml(title)}</h2>`
+  return `<h2 class="has-project-logo"><span class="project-preview-title-text">${escapeHtml(title)}</span><img class="project-preview-logo" ${imageSourceAttrs(project.titleLogo)} alt="" aria-hidden="true" loading="eager" decoding="async" /></h2>`
+}
+
+// Identity flags the card's own CSS reads in every state, including the
+// snapshots that copy it (they keep its attributes).
+function projectIdentityAttributes(project) {
+  const relay = project.pictureRelay?.wordmark
+    ? ` data-picture-relay="true" data-picture-relay-lockup="${escapeHtml(asset(project.image))}" data-picture-relay-wordmark="${escapeHtml(asset(project.pictureRelay.wordmark))}"`
+    : ""
+  const type = project.typeSystem ? ` data-type-system="${escapeHtml(project.typeSystem)}"` : ""
+  return `${project.titleLogo ? ` data-title-logo="true"` : ""}${type}${relay}`
 }
 
 function projectLeadMarkup(project, { detail = false } = {}) {
@@ -3243,7 +3301,7 @@ function projectLeadMarkup(project, { detail = false } = {}) {
   const leadLabel = detail ? `${title} project introduction` : `${title} project preview`
 
   return `
-    <section class="project-lead project-card is-project-preview" data-card-side="${side}" data-media-bg-mode="${project.mediaBackground ? "fixed" : "image"}" aria-label="${escapeHtml(leadLabel)}" style="${mediaStyle(project)}">
+    <section class="project-lead project-card is-project-preview" data-card-side="${side}" data-media-bg-mode="${project.mediaBackground ? "fixed" : "image"}"${projectIdentityAttributes(project)} aria-label="${escapeHtml(leadLabel)}" style="${mediaStyle(project)}">
       <figure class="project-media${project.mediaBackground ? " has-media-background" : ""}">
         <img
           ${imageSourceAttrs(project.image)}
@@ -3286,7 +3344,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
   const cardSide = loadingIndex % 2 === 0 ? "left" : "right"
 
   return `
-    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}" aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
+    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
       <figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
@@ -5223,6 +5281,7 @@ function applyHeaderProgress(progress, options = {}) {
 }
 
 function requestProjectDetailHeaderUpdate() {
+  updateProjectPreviewLead()
   const drawerState = activeProjectDetailDrawer()
   const card = drawerState?.card
   if (!card?.isConnected || !drawerState?.element || drawerState.element.dataset.drawerState === "closing") return
@@ -5498,6 +5557,228 @@ function applyProjectDetailHeaderProgress(card, progress, ease, openHeight, comp
   else card.removeAttribute("data-project-detail-header-minimized")
 }
 
+// -------------------------------------------------------------------------
+// Preview lead: the first-click preview folds into the mini bar on scroll.
+//
+// Red's rule (restated 2026-12-19): a pinned preview must shrink into the
+// same mini bar as the drawer lead when the page scrolls, even though the
+// article has not been opened. The drawer lead at zero progress is the
+// preview itself (openProjectDetailDrawer captures the preview's copy insets
+// for exactly that hand-off), so the pinned card borrows the lead's
+// selectors (`data-project-detail-open` on the card only) and its progress
+// mapping. `data-project-preview-lead` marks that no article exists: the row
+// keeps its own sticky preview rules and pins the card, while the card's
+// give-back margin keeps the row's footprint, so the catalogue below rises
+// 1:1 with the bar's lower edge. Only a settled preview in a sticky (paired
+// column) row folds; a compact row stays in flow and scrolls away whole.
+// -------------------------------------------------------------------------
+
+const PROJECT_PREVIEW_LEAD_ATTRIBUTE = "data-project-preview-lead"
+const PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES = [
+  "data-project-detail-open",
+  PROJECT_PREVIEW_LEAD_ATTRIBUTE,
+  "data-project-detail-header-compressed",
+  "data-project-detail-header-minimized",
+]
+const PROJECT_PREVIEW_LEAD_CARD_PROPERTIES = [
+  "--project-detail-header-progress",
+  "--project-detail-header-ease",
+  "--project-detail-header-expanded-height",
+  "--project-detail-header-min-height",
+  "--project-detail-header-pad",
+  "--project-detail-copy-top",
+  "--project-detail-copy-right",
+  "--project-detail-copy-bottom",
+  "--project-detail-copy-left",
+]
+
+function projectPreviewLeadCompactHeight(openHeight) {
+  // The drawer lead's minimum (requestProjectDetailHeaderUpdate).
+  return Math.min(openHeight, window.innerWidth < 560 ? 76 : window.innerWidth < 980 ? 84 : 92)
+}
+
+function projectPreviewLeadStickyTop() {
+  const written = Number.parseFloat(
+    document.documentElement.style.getPropertyValue("--project-preview-sticky-top"),
+  )
+  if (written > 0) return written
+  return Math.max(siteState.headerVisualBottom || 0, readHeaderMetrics().compactHeight)
+}
+
+/**
+ * Viewport top of the preview row's flow box. The row is sticky, so its own
+ * rect reports where it is pinned. Catalogue rows stack with no gap, so the
+ * visible row before it ends where this one begins (the catalogue's content
+ * edge for the first row), at any point in the fold.
+ */
+function projectPreviewLeadFlowTop(row) {
+  for (let previous = row.previousElementSibling; previous; previous = previous.previousElementSibling) {
+    const rect = previous.getBoundingClientRect()
+    if (rect.height > 0) return rect.bottom
+  }
+  const catalog = row.parentElement
+  if (!catalog) return Number.NaN
+  const style = getComputedStyle(catalog)
+  return catalog.getBoundingClientRect().top +
+    (Number.parseFloat(style.borderTopWidth) || 0) +
+    (Number.parseFloat(style.paddingTop) || 0)
+}
+
+function projectPreviewLeadCanFold(card, row) {
+  if (!card?.isConnected || !row?.isConnected) return false
+  if (card.getAttribute("data-project-preview-ready") !== "true") return false
+  if (card.hasAttribute("data-project-preview-motion")) return false
+  if (card.classList.contains("is-project-preview-exit-source-card")) return false
+  if (document.documentElement.dataset.projectPreviewTransition) return false
+  if (isHomeReturnTransitionActive()) return false
+  return getComputedStyle(row).position === "sticky"
+}
+
+/**
+ * Measure the preview as it rests, without the borrowed lead state. Inside a
+ * single task, so the unfolded layout is read but never painted.
+ */
+function measureProjectPreviewLeadRest(card) {
+  const folded = card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
+  const saved = folded
+    ? {
+        attributes: PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.filter((name) => card.hasAttribute(name)),
+        properties: PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.map((name) => [name, card.style.getPropertyValue(name)]),
+      }
+    : null
+  if (folded) {
+    PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
+    PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
+  }
+  const copy = card.querySelector(".project-preview-copy")
+  const copyStyle = copy ? getComputedStyle(copy) : null
+  const rest = {
+    openHeight: Math.max(1, card.getBoundingClientRect().height),
+    copy: ["top", "right", "bottom", "left"].map((side) => copyStyle?.getPropertyValue(`padding-${side}`) || ""),
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }
+  if (saved) {
+    saved.attributes.forEach((name) => card.setAttribute(name, "true"))
+    saved.properties.forEach(([name, value]) => {
+      if (value) card.style.setProperty(name, value)
+    })
+  }
+  return rest
+}
+
+function updateProjectPreviewLead() {
+  const drawer = activeProjectDetailDrawer()
+  const card = drawer ? null : activeProjectPreview()
+  const row = card?.closest(".project-row")
+  const lead = siteState.projectPreviewLead
+  if (lead && lead.card !== card) releaseProjectPreviewLead()
+  if (!card || !row) return
+  // While the preview moves (opening, retracting, a category change) the
+  // fold holds still: an exit snapshot carries the bar as it was painted.
+  if (!projectPreviewLeadCanFold(card, row)) {
+    if (!card.hasAttribute("data-project-preview-motion") &&
+        !card.classList.contains("is-project-preview-exit-source-card")) {
+      releaseProjectPreviewLead()
+    }
+    return
+  }
+
+  const folded = card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
+  let state = siteState.projectPreviewLead
+  if (!state || state.card !== card) {
+    state = { card, row, rest: null, ease: Number.NaN, progress: 0, easeFrame: 0, easeTime: 0 }
+    siteState.projectPreviewLead = state
+  }
+  // At rest the card's own box is the open height. Folded, re-measure only
+  // when the viewport changes the preview's geometry.
+  if (!folded || !state.rest || state.rest.width !== window.innerWidth || state.rest.height !== window.innerHeight) {
+    state.rest = measureProjectPreviewLeadRest(card)
+  }
+  const openHeight = state.rest.openHeight
+  const compactHeight = projectPreviewLeadCompactHeight(openHeight)
+  const travel = openHeight - compactHeight
+  const flowTop = projectPreviewLeadFlowTop(row)
+  if (!(travel > 1) || !Number.isFinite(flowTop)) {
+    releaseProjectPreviewLead()
+    return
+  }
+  // One pixel of scroll past the pin removes one pixel of height: the
+  // mapping the drawer lead uses, so both bars fold identically.
+  const progress = clamp((projectPreviewLeadStickyTop() - flowTop) / travel, 0, 1)
+  if (progress <= PROJECT_DETAIL_HEADER_EASE_EPSILON) {
+    releaseProjectPreviewLead({ keepState: true })
+    return
+  }
+
+  if (!folded) {
+    // The lead's copy insets come from the preview, so its first folded
+    // frame lays the type out exactly where the preview had it.
+    ;["top", "right", "bottom", "left"].forEach((side, index) => {
+      if (state.rest.copy[index]) card.style.setProperty(`--project-detail-copy-${side}`, state.rest.copy[index])
+    })
+    state.ease = Number.NaN
+  }
+  state.progress = progress
+  state.ease = prefersReducedMotion() || !Number.isFinite(state.ease)
+    ? progress
+    : clamp(state.ease, progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL, progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL)
+  applyProjectDetailHeaderProgress(card, progress, state.ease, openHeight, compactHeight)
+  if (!folded) {
+    card.setAttribute("data-project-detail-open", "true")
+    card.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
+    row.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
+  }
+  if (!state.easeFrame && Math.abs(progress - state.ease) >= PROJECT_DETAIL_HEADER_EASE_EPSILON) {
+    state.easeTime = 0
+    state.easeFrame = requestAnimationFrame(easeProjectPreviewLeadInterior)
+  }
+}
+
+// The interior settles a beat behind the edge, as the drawer lead's does
+// (easeProjectDetailHeaderInterior).
+function easeProjectPreviewLeadInterior(time) {
+  const state = siteState.projectPreviewLead
+  if (!state) return
+  state.easeFrame = 0
+  const { card } = state
+  if (!card?.isConnected || !card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE) || !state.rest) return
+  const elapsed = state.easeTime ? Math.min(0.05, (time - state.easeTime) / 1000) : 1 / 60
+  state.easeTime = time
+  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
+  let ease = state.ease + (state.progress - state.ease) * amount
+  if (Math.abs(state.progress - ease) < PROJECT_DETAIL_HEADER_EASE_EPSILON) ease = state.progress
+  state.ease = ease
+  const openHeight = state.rest.openHeight
+  applyProjectDetailHeaderProgress(card, state.progress, ease, openHeight, projectPreviewLeadCompactHeight(openHeight))
+  if (ease === state.progress) {
+    state.easeTime = 0
+    return
+  }
+  state.easeFrame = requestAnimationFrame(easeProjectPreviewLeadInterior)
+}
+
+/**
+ * Hand the card back to the plain preview rules. Only ever undoes the
+ * borrowed state: a card with a real drawer is left alone.
+ */
+function releaseProjectPreviewLead({ keepState = false } = {}) {
+  const state = siteState.projectPreviewLead
+  if (!state) return
+  if (state.easeFrame) cancelAnimationFrame(state.easeFrame)
+  state.easeFrame = 0
+  state.easeTime = 0
+  state.ease = Number.NaN
+  state.progress = 0
+  const { card, row } = state
+  if (card?.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) {
+    PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
+    PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
+  }
+  row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
+  if (!keepState) siteState.projectPreviewLead = null
+}
+
 function beginProjectDetailMotion() {
   document.documentElement.dataset.projectDetailMotion = "moving"
 }
@@ -5560,7 +5841,7 @@ function smoothScrollProjectDetailCardToTop(card, onComplete) {
   beginProjectDetailScrollMotion()
 
   if (Math.abs(distance) <= 1.5 || duration <= 1) {
-    window.scrollTo({ top: targetY, left: 0, behavior: "auto" })
+    setPageScrollTop(targetY)
     syncScrollDrivenVisuals({ publishMoving: false })
     requestProjectDetailHeaderUpdate()
     endProjectDetailScrollMotion()
@@ -5587,7 +5868,9 @@ function smoothScrollProjectDetailCardToTop(card, onComplete) {
     const eased = smoothstep(raw)
     const liveDistance = (projectDetailHeaderStartY(card) ?? targetY) - startY
     const nextY = clamp(startY + (liveDistance * eased), 0, pageMaxScrollY())
-    window.scrollTo({ top: nextY, left: 0, behavior: "auto" })
+    // Each frame must land, or the article starts closing while the reader is
+    // still deep in it (see setPageScrollTop).
+    setPageScrollTop(nextY)
     syncScrollDrivenVisuals({ publishMoving: true })
     requestProjectDetailHeaderUpdate()
 
@@ -7466,7 +7749,7 @@ function scrollToPageSection(hash, options = {}) {
 
   if (options.immediate || prefersReducedMotion()) {
     cancelSectionScroll({ suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
-    window.scrollTo({ top, left: 0, behavior: "auto" })
+    setPageScrollTop(top)
     syncScrollDrivenVisuals({ publishMoving: false })
     publishHeaderMotionState(false)
     return true
@@ -7479,7 +7762,7 @@ function scrollToPageSection(hash, options = {}) {
     : sectionScrollDuration(distance)
   if (Math.abs(distance) <= 1.5 || duration <= 1) {
     cancelSectionScroll({ suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
-    window.scrollTo({ top, left: 0, behavior: "auto" })
+    setPageScrollTop(top)
     syncScrollDrivenVisuals({ publishMoving: false })
     publishHeaderMotionState(false)
     return true
@@ -7809,8 +8092,9 @@ function retractProjectPreviewBeforeFilter(preview) {
     startCatalogFilterTransition()
   }
 
+  const pinned = projectPreviewRowIsPinned(preview)
   preview.setAttribute("data-project-preview-motion", "collapsing")
-  const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(preview)
+  const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(preview, { viewportPinned: pinned })
   clearProjectPreviewExpandMotion(preview)
   clearProjectPreviewHeightLock(preview)
   preview.removeAttribute("data-project-preview-ready")
@@ -8804,6 +9088,8 @@ function flushProjectPreviewTransitionIntent() {
 
 function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   if (!card?.isConnected) return null
+  // A picture still in its opening motion is finished before it is copied.
+  pictureRelayReset(card)
   const side = card.dataset.cardSide === "right" ? "right" : "left"
 
   const rect = card.getBoundingClientRect()
@@ -8834,6 +9120,15 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
       try { clone.getContext("2d")?.drawImage(original, 0, 0) } catch {}
     }
   })
+  // While the bar folds, the title block rides a paint-only transform toward
+  // the picture's middle (styles.css, "lines up with what is drawn"). The list
+  // above does not freeze transforms, and the rule is catalogue-scoped, so
+  // carry it: a close from mid-fold must start with the type where it was.
+  const liveHead = card.querySelector(".project-preview-head")
+  const ghostHead = ghost.querySelector(".project-preview-head")
+  if (liveHead && ghostHead) {
+    ghostHead.style.setProperty("transform", getComputedStyle(liveHead).transform, "important")
+  }
   // Image edge/size values depend on the live layout proxy (the header/logo
   // edge can continue settling during the wipe). Do not freeze those values
   // on a body-level snapshot; the normal preview selectors can resolve them
@@ -10005,6 +10300,8 @@ function finalizeProjectPreviewExpand(card, motionId) {
   card.removeAttribute("data-project-preview-expand-ghosting")
   // The live card takes over under the still-complete clone.
   hideLiveProjectPreviewLayers(card, false)
+  // The bar has landed; the picture's own motion plays now.
+  pictureRelayPlay(card)
   // Meta and summary arrive by the site's typewriter rather than in one
   // frame: reset to the first character here, typing on after the clone lifts.
   card.querySelectorAll(".project-preview-copy .project-preview-meta, .project-preview-copy .project-preview-summary")
@@ -10037,6 +10334,7 @@ function cancelProjectPreviewAnchor() {
     cancelAnimationFrame(siteState.projectPreviewAnchorFrame)
   }
   siteState.projectPreviewAnchorFrame = 0
+  delete document.documentElement.dataset.projectPreviewAnchor
 }
 
 function cancelProjectPreviewScrollMotion() {
@@ -10195,8 +10493,9 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   clearProjectPreviewExitGhosts()
   const held = card.querySelector(".project-media") || card
   const heldTop = held.getBoundingClientRect().top
+  const pinned = projectPreviewRowIsPinned(current)
   current.setAttribute("data-project-preview-motion", "collapsing")
-  const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(current)
+  const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(current, { viewportPinned: pinned })
   clearProjectPreviewExpandMotion(current)
   clearProjectPreviewHeightLock(current)
   current.removeAttribute("data-project-preview-ready")
@@ -10249,30 +10548,39 @@ function requestProjectPreviewExpansion(card) {
 }
 
 function startProjectPreviewAnchor(card, sourceTop, headerHeight) {
+  // Reduced motion has no glide; openProjectDetailDrawer puts the page at the
+  // project in one write once the drawer has its final height.
   if (!card?.isConnected || prefersReducedMotion()) return
   if (!Number.isFinite(sourceTop) || !Number.isFinite(headerHeight)) return
 
-  const startY = window.scrollY || window.pageYOffset || 0
-  const targetY = clamp(startY + sourceTop - headerHeight, 0, pageMaxScrollY())
-  if (Math.abs(targetY - startY) <= 1.5) return
+  const callY = window.scrollY || window.pageYOffset || 0
+  const targetY = clamp(callY + sourceTop - headerHeight, 0, pageMaxScrollY())
+  if (Math.abs(targetY - callY) <= 1.5) return
 
   cancelProjectPreviewAnchor()
   const token = siteState.projectPreviewAnchorToken
-  const startedAt = performance.now()
+  // The loop owns the page position. Left on, scroll anchoring carries the
+  // page with the drawer growing above the reader between its writes.
+  document.documentElement.dataset.projectPreviewAnchor = "moving"
+  // Begin from where the page is on the first frame: a card switch rebases
+  // the catalogue (restoreProjectDetailSwitchAnchor) after this is called.
+  let startY = null
+  let startedAt = 0
   const frame = (time) => {
     if (token !== siteState.projectPreviewAnchorToken || !card.isConnected) return
+    if (startY === null) {
+      startY = window.scrollY || window.pageYOffset || 0
+      startedAt = time
+    }
     const progress = clamp((time - startedAt) / PROJECT_PREVIEW_ANCHOR_MS, 0, 1)
     const eased = smoothstep(progress)
     const liveTarget = activeProjectDetailDrawer()?.card === card
       ? projectDetailHeaderStartY(card) ?? targetY
       : targetY
-    window.scrollTo({
-      top: clamp(startY + (liveTarget - startY) * eased, 0, pageMaxScrollY()),
-      left: 0,
-      behavior: "auto",
-    })
+    setPageScrollTop(clamp(startY + (liveTarget - startY) * eased, 0, pageMaxScrollY()))
     if (progress >= 1) {
       siteState.projectPreviewAnchorFrame = 0
+      delete document.documentElement.dataset.projectPreviewAnchor
       return
     }
     siteState.projectPreviewAnchorFrame = requestAnimationFrame(frame)
@@ -10281,7 +10589,12 @@ function startProjectPreviewAnchor(card, sourceTop, headerHeight) {
 }
 
 function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted = false } = {}) {
+  // An exit snapshot has already copied a folded bar as painted; the live
+  // card leaves the preview state unfolded.
+  releaseProjectPreviewLead()
   const current = activeProjectPreview()
+  if (!expanded) pictureRelayReset(card)
+  if (current && current !== card) pictureRelayReset(current)
   const catalog = card.closest(".catalog")
   const retainsHoverMotion =
     expanded &&
@@ -10363,6 +10676,7 @@ function setProjectPreview(card, expanded) {
     closeProjectDetailDrawer({ immediate: true, refresh: false })
   }
   if (!expanded) {
+    const pinned = projectPreviewRowIsPinned(card)
     const target = measureCollapsedProjectPreview(card)
     const finish = () => {
       clearProjectPreviewExpandGhostState(card)
@@ -10381,7 +10695,7 @@ function setProjectPreview(card, expanded) {
     // the ensuing class commit then exposes a second, compact geometry and
     // reads as a one-frame refresh. The exit ghost owns that entire retract,
     // just as the expand ghost owns the opening wipe.
-    const exitMotion = createProjectPreviewExitGhost(card)
+    const exitMotion = createProjectPreviewExitGhost(card, { viewportPinned: pinned })
     if (!exitMotion) { finish(); return }
     document.documentElement.dataset.projectPreviewTransition = "exiting"
     // Commit the compact layout under the snapshot so the target rect is
@@ -10406,6 +10720,10 @@ function setProjectPreview(card, expanded) {
   card.removeAttribute("data-project-preview-ready")
   // Copy the row before the commit changes it; see the helper for why.
   const sourceLayer = !prefersReducedMotion() && from ? createProjectPreviewSourceLayer(card) : null
+  // A picture with its own opening motion (picture-relay.js) shows its first
+  // frame from here on: the row copied above keeps the finished picture, the
+  // bar about to be copied for the push carries the start.
+  pictureRelayPrepare(card)
   card.setAttribute("data-project-preview-expand-ghosting", "true")
   commitProjectPreviewState(card, true, { refresh: false })
   sourceLayer?.prune()
@@ -10528,6 +10846,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     }
     siteState.projectDetailDrawer = null
     unlockProjectDetailStickyHeader()
+    if (!immediate) settleProjectPreviewAfterDrawer(card)
     if (refresh) refreshAfterProjectPreviewChange()
     afterClose?.(card)
     if (!immediate) flushProjectPreviewTransitionIntent()
@@ -10537,6 +10856,38 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
   // caller scrolls the lead to its expanded position before closing, so no
   // competing grid/height restoration needs to run over the drawer motion.
   animateProjectDetailDrawer(state, false, finish)
+}
+
+// The drawer's row lays its lead out a little lower than the preview row
+// lays the same card (about 25px), so the lead's pin is below the preview's.
+// A drawer closed from the top leaves the page at the lead's pin with the
+// lead back at full height; the preview would read that offset as a fold
+// already under way and give up 25px at once on the next scroll. Put the page
+// at the preview's own pin instead: the bar stays full height at the seam,
+// and everything under it stays where it was painted.
+function settleProjectPreviewAfterDrawer(card) {
+  if (!card?.isConnected || !card.classList.contains("is-project-preview")) return
+  const row = card.closest(".project-row")
+  if (!row || getComputedStyle(row).position !== "sticky") return
+  const flowTop = projectPreviewLeadFlowTop(row)
+  if (!Number.isFinite(flowTop)) return
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  const pinY = scrollY + flowTop - projectPreviewLeadStickyTop()
+  const offset = scrollY - pinY
+  // Only the lead/preview layout difference is corrected; a page left
+  // anywhere else by another motion is not this function's to move.
+  if (offset > 0.5 && offset < 80) setPageScrollTop(clamp(pinY, 0, pageMaxScrollY()))
+}
+
+// A preview stuck under the header lives in viewport coordinates, so the
+// snapshot that carries its close must too: in page coordinates it rode the
+// page when scroll anchoring answered the closing row giving back its
+// footprint, and the bar jumped 32px up on its first frame (2026-12-19).
+function projectPreviewRowIsPinned(card) {
+  const row = card?.closest(".project-row")
+  if (!row || getComputedStyle(row).position !== "sticky") return false
+  const flowTop = projectPreviewLeadFlowTop(row)
+  return Number.isFinite(flowTop) && flowTop < projectPreviewLeadStickyTop() - 0.5
 }
 
 function closeProjectDetailWithPreview() {
@@ -10637,6 +10988,9 @@ function openProjectDetailDrawer(card, target) {
 
   const existing = activeProjectDetailDrawer()
   if (existing?.card === card && existing.element.dataset.drawerState !== "closing") return
+  // A preview folded by the scroll hands the drawer its unfolded geometry:
+  // the lead's open height and copy insets are measured from it below.
+  releaseProjectPreviewLead()
   const switchingDrawer = existing && existing.card !== card
   const switchAnchor = switchingDrawer ? captureProjectDetailSwitchAnchor(existing) : null
   if (switchingDrawer) beginProjectDetailMotion()
@@ -10676,6 +11030,8 @@ function openProjectDetailDrawer(card, target) {
   // A project may give its drawer a surface of its own (OFF SCREEN: the
   // poster's grey) in place of the paper tinted with the lead's colour.
   if (project.drawerSurface) drawer.style.setProperty("--project-detail-surface", project.drawerSurface)
+  // A project with its own type system sets its article in it too.
+  if (project.typeSystem) drawer.dataset.typeSystem = project.typeSystem
   drawer.innerHTML = `<div class="project-detail-drawer-inner">${projectDetailBodyMarkup(project)}</div>`
   drawer.querySelectorAll(".framer-case-footer, .case-study-footer, .framer-derived-footer").forEach((footer) => footer.remove())
   enhanceProjectTables(drawer)
@@ -10775,6 +11131,14 @@ function openProjectDetailDrawer(card, target) {
     if (drawer.dataset.drawerState !== "open") return
     drawer.dataset.drawerState = "settled"
     syncProjectDetailHeaderAnchor(card, drawer)
+    // Reduced motion has no anchor glide (startProjectPreviewAnchor): with the
+    // drawer at its final height, put the lead at the header seam in one
+    // write, or a drawer opened from far down left the page at the article's
+    // end every time.
+    if (prefersReducedMotion()) {
+      const leadY = projectDetailHeaderStartY(card)
+      if (Number.isFinite(leadY)) setPageScrollTop(clamp(leadY, 0, pageMaxScrollY()))
+    }
     requestProjectDetailHeaderUpdate()
   })
 }
@@ -11105,6 +11469,7 @@ window.addEventListener("red:layout-geometry-invalidated", () => {
 }, { passive: true })
 const entryDrawerRoute = claimEntryRouteAsDrawer()
 render()
+preloadPictureRelays()
 installParagraphHoverCaret()
 applyFigmaCaptureState()
 if (entryDrawerRoute) openProjectRouteAsDrawer(entryDrawerRoute)

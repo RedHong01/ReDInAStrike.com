@@ -475,10 +475,12 @@ html[data-header-motion="moving"],
 html[data-scroll-magnet="moving"],
 html[data-project-detail-motion="moving"],
 html[data-project-detail-scroll-motion="moving"],
+html[data-project-preview-anchor="moving"],
 html[data-header-motion="moving"] body,
 html[data-scroll-magnet="moving"] body,
 html[data-project-detail-motion="moving"] body,
-html[data-project-detail-scroll-motion="moving"] body {
+html[data-project-detail-scroll-motion="moving"] body,
+html[data-project-preview-anchor="moving"] body {
   overflow-anchor: none;
 }
 
@@ -5809,6 +5811,33 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   clip-path: none;
 }
 
+/* As the bar folds, the title block leaves its rest place at the top of the
+   column and settles on the picture's middle, so at every height it lines up
+   with what is drawn instead of the empty top of a contained picture (Red,
+   2026-12-19). The picture is contained and centred between equal insets,
+   so its middle is the bar's; the block's rest top is the fold's own copy
+   padding. Weighted by the interior ease, it is all paint: the progress the
+   scroll writes moves it, nothing lays out again, and nothing trails the
+   scroll (the compressed state's transform transition is dropped). A logo
+   picture centres its copy by layout instead (review-emphasis.css), and the
+   minimum bar has its own centred layout. */
+@media (min-width: 981px) and (orientation: landscape) {
+  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-title-logo="true"]):not([data-project-detail-header-minimized="true"]) .project-preview-head {
+    --project-head-align: min(1, var(--project-detail-header-ease, 0) / 0.3);
+    --project-head-bar: calc(
+      var(--project-detail-header-expanded-height, 0px) * (1 - var(--project-detail-header-progress, 0)) +
+      var(--project-detail-header-min-height, 0px) * var(--project-detail-header-progress, 0)
+    );
+    --project-head-rest: calc(8px + (var(--project-detail-copy-top, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)));
+    transform: translate3d(
+      0,
+      calc(var(--project-head-align) * (var(--project-head-bar) / 2 - var(--project-head-rest)) - var(--project-head-align) * 50%),
+      0
+    );
+    transition: gap 180ms var(--responsive-ease);
+  }
+}
+
 @media (min-width: 981px) and (orientation: landscape) {
   .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-media > img {
     top: var(--project-preview-content-block-pad);
@@ -6005,6 +6034,22 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     padding-bottom: 0 !important;
     background: var(--paper) !important;
   }
+}
+
+/* A pinned preview folds into the drawer lead's mini bar on scroll
+   (updateProjectPreviewLead in main.js). The card gives back what it folds as
+   margin, so the sticky row keeps its footprint; that band lies over the
+   catalogue rising beneath the bar, so it paints nothing and lets the pointer
+   through to the cards under it. The full-bleed card still covers the row
+   where it paints. */
+.catalog
+  .project-row.has-project-preview[data-project-preview-lead="true"]:has(> .project-card.is-project-preview) {
+  background: transparent !important;
+  pointer-events: none;
+}
+
+.catalog .project-row[data-project-preview-lead="true"] > .project-card.is-project-preview {
+  pointer-events: auto;
 }
 
 /* Category hover uses this pseudo-element as an invisible hit corridor.  The

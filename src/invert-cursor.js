@@ -210,7 +210,9 @@
     if (card.classList.contains("project-preview-exit-ghost")) return false
     if (card.classList.contains("project-preview-expand-ghost")) return false
     // Once the article drawer is open, the second click has already happened.
-    if (card.hasAttribute("data-project-detail-open")) return false
+    // A preview folded by the scroll borrows the drawer's attribute
+    // (data-project-preview-lead marks it); its click still opens the article.
+    if (card.hasAttribute("data-project-detail-open") && !card.hasAttribute("data-project-preview-lead")) return false
     return LABEL_TEXT
   }
 

@@ -140,6 +140,7 @@ const projects = [
     path: "/myfridge",
     navHash: "interaction",
     image: "assets/framer-live/my-fridge.png",
+    titleLogo: "assets/case-study/title-logos/my-fridge.svg",
     imageFit: "contain",
     imageScale: 0.86,
   },
@@ -236,6 +237,10 @@ const projects = [
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-b.png",
     titleLogo: "assets/case-study/title-logos/space-bounty-hunter.svg",
+    // The name's share of the logo's height: the year and the barcode are part
+    // of the logo (Red, 2026-12-20), and the name is set as large as a logo
+    // that is only a name.
+    titleLogoName: 110 / 174,
   },
   {
     pageTitle: "SushiGo",
@@ -3290,6 +3295,7 @@ function mediaStyle(project) {
     ...(project.titleLogo ? [] : [`--title-length: ${[...(project.pageTitle || project.displayTitle)].length}`]),
     // The shape of a picture flatter than 16:9, and the drawn part of a
     // transparent logo picture (review-emphasis.css, stacked-project-bar.css).
+    ...(project.titleLogoName > 0 ? [`--project-title-logo-name: ${project.titleLogoName.toFixed(4)}`] : []),
     ...(project.pictureAspect > 0 ? [`--picture-aspect: ${project.pictureAspect.toFixed(4)}`] : []),
     ...(Array.isArray(project.pictureInk)
       ? [`--picture-ink-mid: ${((project.pictureInk[0] + project.pictureInk[1]) / 2).toFixed(4)}`]

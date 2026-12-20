@@ -89,10 +89,12 @@ function pictureRegion(text) {
 }
 
 // Logos carry the same visual weight, not the same height: a two-line mark
-// set to the height of a one-line wordmark reads half its size.
-function miniLogoSize(aspect, phone, available) {
-  const area = phone ? 3000 : 3600
-  let h = clamp(Math.sqrt(area / aspect), phone ? 16 : 18, phone ? 36 : 42)
+// set to the height of a one-line wordmark reads half its size. `share` is how
+// much of the logo's height its name takes, where small lines belong to the
+// logo too: the name is what carries the weight.
+function miniLogoSize(aspect, phone, available, share = 1) {
+  const area = (phone ? 3000 : 3600) / share
+  let h = clamp(Math.sqrt(area / aspect), phone ? 16 : 18, (phone ? 36 : 42) / share)
   let w = h * aspect
   if (w > available) { w = available; h = w / aspect }
   return { w, h }
@@ -182,6 +184,8 @@ export function planStackedProjectBar(card, compactHeightFor) {
   const metaHeight = rest.subtitle.h * metaScale
   const drawn = pictureRegion(card.dataset.pictureLogo)
   const region = drawn || pictureRegion(card.dataset.pictureName)
+  // The name's share of the logo's height (`titleLogoName`).
+  const share = (part.logo && Number.parseFloat(card.style.getPropertyValue("--project-title-logo-name"))) || 1
   let name = null
   if (region) {
     const aspect = (picture.w * region.w) / (picture.h * region.h)
@@ -193,7 +197,7 @@ export function planStackedProjectBar(card, compactHeightFor) {
     const aspect = part.logo.naturalWidth > 0 && part.logo.naturalHeight > 0
       ? part.logo.naturalWidth / part.logo.naturalHeight
       : 3
-    name = miniLogoSize(aspect, phone, available)
+    name = miniLogoSize(aspect, phone, available, share)
   } else if (rest.title) {
     const width = Math.min(rest.title.w, rest.titleWidth || rest.title.w)
     const scale = Math.min(
@@ -205,7 +209,8 @@ export function planStackedProjectBar(card, compactHeightFor) {
     )
     name = { w: width * scale, h: rest.title.h * scale, scale }
   }
-  const nameGap = name ? (phone ? 4 : 5) : 0
+  // Small lines under a logo's name need more room to the subtitle.
+  const nameGap = name ? (phone ? 4 : 5) + (1 - share) * 8 : 0
   const blockHeight = (name ? name.h : 0) + nameGap + metaHeight
   const blockTop = (compact - blockHeight) / 2
   const metaTop = blockTop + (name ? name.h : 0) + nameGap
@@ -332,8 +337,9 @@ export function paintStackedProjectBar(card, plan, height) {
     } else {
       const gap = lerp(plan.subtitle.y - pictureBottom, plan.nameGap, span(t, 0, LOGO_REVEAL_FROM))
       // The logo lies under the picture and shows below its lower edge, which
-      // goes on until it is past the bar's upper edge.
-      const uncovered = plan.name ? span(t, LOGO_REVEAL_FROM, 1) * (plan.name.h + plan.nameTop) : 0
+      // goes on until it is past the bar's upper edge: well past, or the last
+      // row of a scaled picture is still painted there as a hairline.
+      const uncovered = plan.name ? span(t, LOGO_REVEAL_FROM, 1) * (plan.name.h + plan.nameTop + 2) : 0
       logoShown = plan.name ? clamp(uncovered / plan.name.h, 0, 1) : 0
       lower = metaY - gap - uncovered
       // Never narrower than the logo it uncovers.

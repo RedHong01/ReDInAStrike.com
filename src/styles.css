@@ -6384,6 +6384,10 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   border-top: 3px solid var(--case-accent, var(--case-ink));
 }
 
+/* A live scene is one picture with edges of its own, not a field of plates:
+   no rule over it (Red, 2026-12-20, on The Silver Version). */
+.case-scene-section .gdd-plates { border-top: 0; }
+
 /* A print project opens on the object (src/print-mockup.js): the same full
    window width and edge as the plates field, about one screen tall, no frame
    and no backdrop. The host reserves the stage height before the engine loads

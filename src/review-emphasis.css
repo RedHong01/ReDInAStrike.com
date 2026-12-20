@@ -341,7 +341,7 @@
 
 .project-preview-logo {
   display: block;
-  height: var(--project-title-logo-height, 0.8em);
+  height: calc(0.8em / var(--project-title-logo-name, 1));
   width: auto;
   max-width: min(100%, 420px);
   object-fit: contain;
@@ -349,7 +349,13 @@
 }
 
 .project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-preview-head h2.has-project-logo {
-  height: var(--project-title-logo-height, 0.8em);
+  height: calc(0.8em / var(--project-title-logo-name, 1));
+}
+
+/* A logo with small lines of its own under its name (titleLogoName) keeps the
+   subtitle a little further off, or the two read as one block. */
+.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-title-logo="true"][data-project-detail-header-minimized="true"] .project-preview-meta {
+  margin-top: calc(clamp(4px, 0.5vw, 6px) + (1 - var(--project-title-logo-name, 1)) * 8px);
 }
 
 /* The compressed and minimized title rules each set their own transition

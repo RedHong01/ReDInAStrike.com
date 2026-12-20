@@ -22,6 +22,7 @@ import { SceneRenderer } from "./print-scene-renderer.js"
 import { printScenes } from "./print-scene-data.js"
 
 export { printScenes }
+export { prepareScene } from "./print-scene-renderer.js"
 
 const BUDGET = 4.6e6
 const MIN_SCALE = 0.4

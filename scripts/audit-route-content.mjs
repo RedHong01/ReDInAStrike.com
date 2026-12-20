@@ -36,16 +36,26 @@ for (const engine of ['chromium', 'webkit']) {
       for (const route of routes) {
         await page.goto(origin + '/' + (route ? route + '/' : ''), { waitUntil: 'domcontentloaded' })
         await page.locator('[data-project-card]').first().waitFor({ state: 'attached' })
-        if (route) await page.waitForSelector('.project-detail-drawer[data-drawer-state="settled"]')
+        if (route) {
+          await page.waitForSelector('.project-detail-drawer[data-drawer-state="settled"]')
+          // The article's later sections follow one by one once it has landed.
+          await page.waitForFunction(() => {
+            const length = document.querySelector('.project-detail-drawer').textContent.length
+            const same = window.__articleLength === length
+            window.__articleLength = length
+            return same
+          }, null, { polling: 700 })
+        }
         await page.evaluate(() => document.fonts.ready)
         const data = await page.evaluate(() => {
           const app = document.querySelector('#app')
           const normalize = value => value.replaceAll(location.origin, '{origin}')
           return {
-            text: app.textContent.replace(/\s+/g, ' ').trim(),
+            text: app.textContent.replace(/\s+/g, ''),
             headings: [...app.querySelectorAll('h1,h2,h3')].map(e => e.textContent),
             images: [...app.querySelectorAll('img')].map(e => [normalize(e.src), e.alt]),
-            iframes: [...app.querySelectorAll('iframe')].map(e => [normalize(e.src), e.title, e.allow]),
+            // A frame gets its address when the reader comes to it.
+            iframes: [...app.querySelectorAll('iframe')].map(e => [normalize(e.src || e.dataset.src), e.title, e.allow]),
             links: [...app.querySelectorAll('a')].map(e => normalize(e.href)),
             cards: app.querySelectorAll('[data-project-card]').length,
           }

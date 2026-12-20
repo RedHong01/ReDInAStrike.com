@@ -49,6 +49,8 @@ const BODY_EXCLUDE_SELECTOR = [
   ".project-lightbox",
   ".project-meta",
   ".footer-gallery-meta",
+  // Buttons and links with a rule under them: they ride in with the article.
+  ".case-study-prototype-toolbar",
   "[data-typewriter-skip]",
 ].join(",")
 
@@ -617,7 +619,18 @@ function finishBodyState(state) {
 }
 
 function animateBodyState(state, time) {
+  // Text whose page is gone has nobody to type for.
+  if (!state.block.isConnected) { state.frame = 0; return }
   if (!state.startedAt) state.startedAt = time
+  // Nor is anything typed on a sheet that is going back under its bar: what is
+  // there stays as it is, and the clock waits.
+  if (state.block.closest("[data-drawer-motion]")) {
+    state.startedAt += Math.max(0, time - (state.seenAt || time))
+    state.seenAt = time
+    state.frame = requestAnimationFrame((nextTime) => animateBodyState(state, nextTime))
+    return
+  }
+  state.seenAt = time
   const elapsed = time - state.startedAt
   const count = findTimelineCount(state.timeline, elapsed)
   setVisibleCharacterCount(state, count)
@@ -702,14 +715,31 @@ function retypeBlock(block) {
   return block.dataset.typewriterBody === "typing"
 }
 
-window.__redTypewriter = Object.freeze({ retype: retypeBlock })
+// An article that is coming out of its bar is one sheet in motion: nothing is
+// typed on it until it lies still. Its blocks are asked about again then
+// (release, called from main.js as the drawer lands).
+const heldBlocks = new Set()
+
+function releaseHeldBlocks() {
+  heldBlocks.forEach((block) => {
+    if (block.isConnected) bodyObserver?.observe(block)
+  })
+  heldBlocks.clear()
+}
+
+window.__redTypewriter = Object.freeze({ retype: retypeBlock, release: releaseHeldBlocks })
 
 function handleBodyIntersections(entries) {
   const entering = entries
     .filter((entry) => entry.isIntersecting)
     .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
 
-  entering.forEach((entry) => startBodyState(entry.target))
+  entering.forEach(({ target }) => {
+    if (target.closest("[data-drawer-motion]")) {
+      bodyObserver?.unobserve(target)
+      heldBlocks.add(target)
+    } else startBodyState(target)
+  })
 }
 
 function configureBodyObserver() {

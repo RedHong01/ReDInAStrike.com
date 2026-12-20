@@ -41,7 +41,7 @@
    towards the viewer and its whole shadow are not clipped by the frame. The
    controller sizes it inline in px (layoutCanvas in print-mockup.js); these
    are only the defaults before it does. It never takes input. */
-.pm-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; pointer-events: none; z-index: 2; transition: opacity .28s ease; }
+.pm-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; pointer-events: none; z-index: 2; }
 .pm-hit { position: absolute; inset: 0; z-index: 3; touch-action: pan-y; outline-offset: -3px; }
 /* Embedded with options.lift, the WebGL canvas itself lives here once the
    pages are ready (liftCanvas in print-mockup.js): a layer at the top of the
@@ -63,6 +63,7 @@
 .pm-lift-hit[data-zoomed]:active { cursor: grabbing; }
 .pm-fallback { position: absolute; inset: 8% 10%; display: flex; align-items: center; justify-content: center; gap: 0; pointer-events: none; z-index: 1; }
 .pm-fallback img { display: block; width: 50%; height: 100%; object-fit: contain; object-position: right center; }
+.pm-fallback img + img { object-position: left center; }
 .pm-fallback img:only-child { width: 70%; object-position: center; }
 .pm-fallback[hidden] { display: none; }
 .pm-footer { border-top: 1px solid var(--pm-rule); flex-wrap: wrap; }
@@ -76,7 +77,10 @@
 .pm-setting-group { grid-column: 1 / -1; margin: 0; padding-top: 12px; border-top: 1px solid var(--pm-rule); font: inherit; text-transform: uppercase; letter-spacing: .05em; color: #62645c; }
 .pm-setting-group:first-child { border-top: 0; padding-top: 0; }
 .pm-readout { grid-column: 1 / -1; margin: -6px 0 0; font-family: var(--mono, monospace); font-size: 11px; color: #55574f; }
-.print-mockup[data-renderer="webgl"][data-ready="false"] .pm-canvas { opacity: 0; }
+.print-mockup[data-ready="false"] .pm-canvas { opacity: 0; }
+/* A canvas that has lost its context is painted white by Chromium, over the
+   flat pages, the caption and whatever its overscan reaches. */
+.print-mockup[data-renderer="flat"] .pm-canvas { visibility: hidden; }
 .pm-setting { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pm-setting > span { display: flex; justify-content: space-between; }
 .pm-setting select, .pm-setting input { width: 100%; min-width: 0; }
@@ -121,14 +125,6 @@
    that element clips sideways instead (set inline by the controller). */
 .print-mockup--embed { margin: 0; border: 0; background: none; overflow-x: clip; font-family: inherit; }
 .print-mockup--embed .pm-stage { background: none; aspect-ratio: auto; height: var(--pm-lead-height, min(56vw, 78svh)); max-height: none; min-height: 240px; }
-/* A phone folds the book: one page faces the viewer, the others are folded
-   round the spine behind it (foldWanted in print-mockup.js, which folds a
-   stage about as tall as it is wide or more). So a phone's lead stage is
-   portrait. The drawer reserves the lead's height from the same variable
-   (styles.css); it belongs there, so it holds before the engine loads. */
-@media (max-width: 640px) {
-  .case-print-lead { --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) * 1.25), calc(100svh - 160px)); }
-}
 .print-mockup--embed .pm-fallback { inset: 6% 14%; }
 .pm-caption { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; min-height: 44px; padding-top: 10px; text-align: left; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; letter-spacing: .015em; }
 .pm-caption .pm-counter { min-width: 0; text-align: left; font-variant-numeric: tabular-nums; color: var(--pm-ink); }

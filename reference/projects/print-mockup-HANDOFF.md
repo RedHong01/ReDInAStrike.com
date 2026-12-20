@@ -7,6 +7,18 @@
 
 ## Status
 
+### How a book opens with its drawer (20 Dec)
+
+Red: every drawer has to open at one speed and smoothly. The engine used to start inside the opening: on a machine that had never met its shaders the page froze for 0.5–0.9 s, the stage was empty, then blank pages, then flat pages, then the book faded in.
+
+- **The still.** The drawer opens on a picture of the engine's own first frame, with its shadow: `public/assets/print-stills/<id>-open.webp` and `-folded.webp` (phones), listed in `src/print-stills.js`. `.print-lead-still` in `styles.css` lays it out in page widths round the stage's centre, so it lies where the live book will (within 1–2 device px at every size tried). `printMockupLeadMarkup()` in `main.js` puts it in.
+- **Take the stills again** with `node scripts/capture-print-stills.mjs` (dev server up, real GPU) when an artwork, a stock, the light, the camera or an opening spread (`printMockup.start`) changes. A still whose `start` differs from the case's is not shown.
+- **Order.** Bar open and idle: the runtime is fetched, the still decoded, the fibre tiles made (`preloadPrintMockup`). Click: the mockup's markup is mounted around the still, without a renderer (`stagePrintMockups`, `options.hold`). Landed: `enhancePrintMockups` calls `start()`. First complete frame: the canvas takes the still's place; the still goes one frame later. The neighbouring pages and the HD pages load 260 ms after that, or when a hand is on the book.
+- **Renderer start** (`print-paper-renderer.js`): the four programs are started together and finished when the driver reports them done (`KHR_parallel_shader_compile`), then each pipeline is built on its own with an empty triangle. Nothing is drawn before every page of the spread is loaded. Fibre tiles come from `print-fibre-worker.js`. Chromium uploads pages as ImageBitmaps, Safari as images (each the faster way there). A shader that fails shows up in the first `render()`, which falls back to the flat pages (`flatten()`).
+- **The scenes further down** (bus shelter, badges, banners) have their shaders compiled in a context of their own as soon as the drawer has landed (`print-gl-prepare.js`). The shelter uploads one picture a frame.
+- **Moved:** the phone's lead height is now in `styles.css`, where the drawer needs it. The lead is no longer centred in its box but at its top.
+- **Measured** with shaders never compiled before: no frame over 36 ms while the drawer moves; after landing the longest is about 0.1 s (was 0.5–0.9 s). Scrolling to Hohhot's badges: longest 130 ms (was 386); to the shelter: 62 ms (was 468).
+
 ### Folded on a phone, like Paper Mono (13 Dec, about 20:30–22:00 PST)
 
 Red, with a screenshot of Paper Mono's folded magazine: 「我希望在小断点的时候，我的所有brochure也可以是这样，有一个折起来的版本」. Asked how, Red chose "Right pages, like Paper Mono": one right-hand page faces the viewer, the pages before it folded behind it.
@@ -32,7 +44,7 @@ Red, with a screenshot of Paper Mono's folded magazine: 「我希望在小断点
   - **Input:** a drag turns on, pinned to the hand as before. A leaf let go past upright goes over, because a phone leaves no room to drag far past the spine. The leaf a turn back takes is behind the page, so ←, a click or tap on the curl, or a drag back across the page (left to right) turns back on its own. There is no hover lift on the curl.
   - The counter reads "Page n / N" (the page facing the viewer), or "Wrapper" for the wrapper's inside flap. The fallback shows one page.
 - **`print-mockup.css`:** on phones (≤ 640 px) the lead stage is portrait: `--pm-lead-height: min((100vw − gutter − 2 × pad) × 1.25, 100svh − 160px)`.
-  - **This rule belongs in `styles.css`**, in the ≤ 640 px `.case-print-lead` rule, so the drawer reserves the height before the engine loads. It sits in `print-mockup.css` only because this session could not touch `styles.css`.
+  - (Since 20 Dec this rule is in `styles.css`.) It belongs there, in the ≤ 640 px `.case-print-lead` rule, so the drawer reserves the height before the engine loads.
   - Until it moves, a phone's lead grows from about 295 to 491 px when the engine's CSS arrives. During the drawer's opening animation that re-targets the animation; on a slow deep link the content below shifts once.
 
 **Measured at 390 × 844:** the stage is 350 × 438. Pitchfork's page is 291 px wide, where an open spread gives each page 156 px. The curl is about 17 px. A step on takes about 1.1 s (turn 0.6–0.7 s, wrap 0.42 s); a step back about 1.05 s.
@@ -666,6 +678,6 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
 - Other sessions and Codex share this checkout. The engine lives entirely in `src/print-*.js` and `src/print-mockup.css`. The hooks into shared files are:
 
 - `src/main.js`: the `enhancePrintMockups` and `destroyPrintMockups` imports, `printMockupLeadMarkup`, and the `printMockup` fields on `/pitchfork` and `/narrative-design-document`;
-- `src/styles.css`: `.case-print-lead`. Its phone height is overridden in `print-mockup.css` for the folded book until it moves there.
+- `src/styles.css`: `.case-print-lead` (with the phone height for the folded book), `.print-lead-stage`, `.print-lead-still`.
 
 Grep for these before reporting done.

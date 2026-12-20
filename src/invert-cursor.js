@@ -32,6 +32,7 @@
   let maskFrame = 0
   let maskTrackUntil = 0
   let recheckFrame = 0
+  let recheckTimer = 0
   // Modal dialogs and fullscreen elements live in the browser's top layer,
   // above any z-index. The cursor is a manual popover so it can live there
   // too; without popover support it stays a fixed layer and the native
@@ -156,9 +157,7 @@
 
       @media ${POINTER_MEDIA} {
         html.${ACTIVE_CLASS},
-        html.${ACTIVE_CLASS} *,
-        html.${ACTIVE_CLASS} *::before,
-        html.${ACTIVE_CLASS} *::after {
+        html.${ACTIVE_CLASS} * {
           cursor: none !important;
         }
 
@@ -349,6 +348,15 @@
   // label follow the page. Before, the square stayed hidden over copy that
   // had scrolled away until the mouse moved.
   function recheckUnderPointer() {
+    if (!pointerVisible) return
+    // And once more when the scroll has stopped: an open bar takes its height
+    // for the last step in the same frame, after this look.
+    window.clearTimeout(recheckTimer)
+    recheckTimer = window.setTimeout(lookUnderPointer, 140)
+    lookUnderPointer()
+  }
+
+  function lookUnderPointer() {
     if (!pointerVisible || recheckFrame) return
     recheckFrame = requestAnimationFrame(() => {
       recheckFrame = 0

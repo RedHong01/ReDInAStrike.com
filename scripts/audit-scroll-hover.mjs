@@ -148,6 +148,21 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
         root.style.scrollBehavior = previousBehavior
       })
       await page.waitForTimeout(720)
+      // Until the page has come to rest at its top. A hover on a card that
+      // still moves makes Playwright scroll it to the window's edge, and the
+      // wheel below is lost in that scroll.
+      await page.evaluate(() => new Promise((resolve) => {
+        let still = 0
+        let last = ""
+        const look = () => {
+          const now = `${window.scrollY} ${document.querySelector(".project-card:not(.is-filter-muted)").getClientRects()[0].top}`
+          still = now === last && window.scrollY < 1 ? still + 1 : 0
+          last = now
+          if (still > 6) resolve()
+          else requestAnimationFrame(look)
+        }
+        look()
+      }))
 
       const includedCard = page.locator(".project-card:not(.is-filter-muted)").first()
       await includedCard.hover()

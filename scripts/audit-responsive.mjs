@@ -99,7 +99,15 @@ async function previewSnapshot(card) {
       rowDisplay: getComputedStyle(row).display,
       cardPosition: getComputedStyle(element).position,
       folded: element.hasAttribute("data-project-preview-lead"),
-      mediaBottom: window.__auditRect.call(element.querySelector(".project-media")).bottom,
+      // Where the picture is drawn: a flat one is centred in its box, and a
+      // logo may have empty PNG under it.
+      mediaBottom: (() => {
+        const image = element.querySelector(".project-media > img")
+        const box = window.__auditRect.call(image)
+        const height = Math.min(box.height, box.width * (image.naturalHeight / image.naturalWidth))
+        const empty = Number.parseFloat(getComputedStyle(element).getPropertyValue("--picture-empty-below")) || 0
+        return box.top + (box.height + height) / 2 - height * empty
+      })(),
       copyTop: window.__auditRect.call(copy).top,
       typeSystem: element.dataset.typeSystem || "",
       siblingVisible: sibling && getComputedStyle(sibling).display !== "none",

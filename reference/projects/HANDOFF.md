@@ -178,7 +178,7 @@
 
 ## 第三轮：版式与导航（2026-09-11 下午，Claude）
 
-- **抽屉内的顶部导航保持迷你版**：`lockProjectDetailStickyHeader()`（`src/main.js`）在冻结吸顶接缝之前先 `setHeaderTarget(1, true)`。页面不会因此回流——header 的视觉高度变小，但它在文档流里的占位由 `--header-flow-gap` 补齐。从首页点开、从网址直接进入，都是 78px 的迷你态；关闭抽屉回到首页顶部时由既有的 `setHeaderTarget(0, true)` 恢复。
+- **抽屉内的顶部导航保持迷你版**（2026-12-20 起改为由滚动位置决定，不再锁定，见 `preview-bar-HANDOFF.md`）：`lockProjectDetailStickyHeader()`（`src/main.js`）在冻结吸顶接缝之前先 `setHeaderTarget(1, true)`。页面不会因此回流——header 的视觉高度变小，但它在文档流里的占位由 `--header-flow-gap` 补齐。从首页点开、从网址直接进入，都是 78px 的迷你态；关闭抽屉回到首页顶部时由既有的 `setHeaderTarget(0, true)` 恢复。
 - **PLO 元素改成大标题**：hero 里的 Iteration / My role / Design goal（`.case-point-label`）从 11px mono 小标签改成 25–26px 衬线大标题（抽屉里 26px），上下用细线分隔；"Who It Is For" 里的 Player Experience Goal / Target Audience 改成 21–22px 衬线标题。
 - **定位图重画成网站自己的图表语言**（不再像参考图）：细线坐标轴（无箭头）、mono 端点标签、墨色圆点 + 直接排在旁边的衬线名字（核心受众实心点、其他空心点），目标区改成带色块的填充（无描边、无圆角），游戏自己的名字排在色块内部、由 `zoneLabelCorner()` 选择碰撞最少的角落。窄屏（≤900px）改为"点上标号 + 下方图例"，避免标签互相压住。13 张图在 1440 和 600 宽下都无重叠、无越界。
 - **单张图片居中**：`.case-study-media-section .case-study-image img` 加 `margin-inline:auto`。之前限制最大高度后，竖图会贴在整幅画面的左边（Butter Beatdown 的两张控制器照、Shroom Pot 的试玩现场照）。

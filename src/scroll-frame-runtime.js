@@ -79,7 +79,9 @@
       pendingSources = 0
       return
     }
-    if (!document.hidden) lastScrollY = window.scrollY || window.pageYOffset || 0
+    // The frame that was thrown away with the last step of a scroll is asked
+    // for again, or what follows the scroll stays a step behind.
+    if (!document.hidden && Math.abs((window.scrollY || window.pageYOffset || 0) - lastScrollY) > 0.5) request(WINDOW_SCROLL)
   })
 
   window.__RED_SCROLL_FRAME__ = Object.freeze({

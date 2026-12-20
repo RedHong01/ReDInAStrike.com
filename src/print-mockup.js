@@ -1,5 +1,5 @@
 import { printPublications, paperStocks } from "./print-mockup-data.js"
-import { PaperRenderer, pageTextureFit } from "./print-paper-renderer.js"
+import { PaperRenderer, pageTextureFit, primeFibre } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
   turnCenter, springStep, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep, wrapperFaces, stackFoldAt,
@@ -30,6 +30,13 @@ const stockKeys = ["grain", "curl", "roughness", "inkGloss", "showThrough", "cal
 const ranges = [["grain", 0, 1], ["curl", 0, 1], ["light", -1, 1], ["tilt", 0, 35], ["gsm", 40, 350], ["caliper", 50, 400], ["roughness", 0.18, 1], ["inkGloss", 0, 1], ["showThrough", 0, 0.2], ["lightElevation", 25, 85], ["softness", 0, 1], ["exposure", 0.7, 1.3]]
 let instanceId = 0
 
+// Ahead of a mounting: the fibre tiles of the papers a publication opens on.
+export function preloadPrintPublication(id) {
+  const publication = printPublications[id]
+  const version = publication?.versions?.find((entry) => entry.id === publication.defaultVersion) || publication?.versions?.[0]
+  for (const stock of [version?.stock || publication?.stock, publication?.wrapper?.stock]) if (Object.hasOwn(paperStocks, stock)) primeFibre(paperStocks[stock].fibre)
+}
+
 // options.mode:
 //   "studio" (default) – the full tool: title, navigation and Paper & light.
 //   "embed" – a frameless object for a case study, after Paper Mono, Pentagram
@@ -37,6 +44,11 @@ let instanceId = 0
 //             names the project), one caption line; Paper & light opens the
 //             studio through options.onOpenStudio.
 // options.start: spread to open on. options.config: initial settings.
+// options.still (embed): the engine's own first frame as a picture, already
+// on the page (print-stills.js). It holds the stage in place of the flat pages
+// until the first complete frame, as long as the book lies as it opened.
+// options.hold: leave the renderer, which takes the main thread and the GPU,
+// until start() is called; the object is on the page before that.
 // options.bleed (embed): an element the canvas may run to the full width of,
 // ignoring its padding, so the shadow is never cut at the stage's sides. It
 // clips sideways, so the page never scrolls; it is restored on destroy.
@@ -82,7 +94,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   const range = (name, label, min, max, step = 1) => `<label class="pm-setting"><span>${label}<output data-value="${name}"></output></span><input type="range" data-setting="${name}" min="${min}" max="${max}" step="${step}" aria-label="${label}" /></label>`
   const versionMarkup = versions ? `<span class="pm-versions" role="group" aria-label="Printed on">${versions.map((entry) => `<button type="button" data-version="${escape(entry.id)}" aria-pressed="${entry.id === variant}">${escape(entry.label)}</button>`).join("")}</span>` : ""
   const stageMarkup = `<div class="pm-stage"><canvas class="pm-canvas" aria-hidden="true"></canvas><div class="pm-hit" tabindex="0" role="img" aria-describedby="${uid}-help"></div><div class="pm-fallback" hidden></div><div class="pm-error" role="status" hidden></div></div>`
-  host.innerHTML = embed ? `<div class="print-mockup print-mockup--embed" id="${uid}">
+  // Not ready from the start: the canvas stays out of sight until it has a
+  // complete frame.
+  host.innerHTML = embed ? `<div class="print-mockup print-mockup--embed" id="${uid}" data-ready="false">
     ${stageMarkup}
     <div class="pm-caption"><span class="pm-counter" role="status" aria-live="polite" aria-atomic="true"></span><span class="pm-meta" id="${uid}-help">Hold any point of a page and drag. Where you hold it shapes the fold. Pinch or Ctrl/⌘-scroll to zoom.</span><span class="pm-caption-actions"><button type="button" data-step="-1" aria-label="Previous page">←</button><button type="button" data-step="1" aria-label="Next page">→</button><span class="pm-views" role="group" aria-label="Print view"><button type="button" data-view="book" aria-pressed="true">Book</button><button type="button" data-view="sheet" aria-pressed="false">Sheet</button></span>${versionMarkup}${options.onOpenStudio ? `<button type="button" data-studio>Paper &amp; light ↗</button>` : ""}</span></div>
   </div>` : `<div class="print-mockup" id="${uid}">
@@ -117,12 +131,23 @@ export function mountPrintMockup(host, publication, options = {}) {
   const liftEnabled = embed && Boolean(options.lift)
   const lift = { layer: null, active: false, left: 0, top: 0, frame: 0, inset: 0, wipe: null }
   let canvasOffset = { left: 0, top: 0 }
+  // A book that waited for its drawer (options.hold) shows its spread first
+  // and fetches the next ones a moment later, or as soon as a hand is on it.
+  let calm = !options.hold, calmTimer = 0
+  const unhurry = () => { calmTimer = setTimeout(hurry, 260) }
+  const hurry = () => { if (calm || destroyed || root.dataset.ready !== "true") return; clearTimeout(calmTimer); calm = true; invalidate() }
   // The loupe's canvas window (see loupeLayout); hit: the enlarged book's
   // own input surface where it has run out past the stage (see liftHit).
   const loupe = { on: false, room: 0, outline: "" }
   const liftHit = liftEnabled ? document.createElement("div") : null
   if (liftHit) liftHit.className = "pm-lift-hit"
   const fallback = root.querySelector(".pm-fallback"), error = root.querySelector(".pm-error")
+  let still = embed && options.still instanceof Element ? options.still : null
+  if (still) { still.alt = ""; stageEl.prepend(still) }
+  const dropStill = () => { still?.remove(); still = null }
+  // How the book lies: the still shows it as it opened.
+  const lying = () => [view, spread, variant, Boolean(layout.fold)].join()
+  let opened = ""
   const counter = root.querySelector(".pm-counter"), original = root.querySelector("[data-original]")
   const on = (target, name, callback, options = {}) => target.addEventListener(name, callback, { ...options, signal: events.signal })
 
@@ -194,6 +219,8 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (!renderer || root.dataset.ready !== "true") showFallback()
   }
   function showFallback() {
+    if (still && (!opened || lying() === opened)) { fallback.hidden = true; return }
+    dropStill()
     fallback.hidden = false
     fallback.replaceChildren()
     // page.fallback: what a flat picture of the face shows (a wrapper's face:
@@ -382,6 +409,9 @@ export function mountPrintMockup(host, publication, options = {}) {
       else {
         // The enlarged book shrinks back into the stage as it sinks.
         if (zoomed()) setZoom(identityZoom, false)
+        // A book that stands clear of the chrome has nothing to sink: it goes
+        // back into its sheet at once, and rides under the bar with it.
+        else if (coveredBy(closingBars()) <= paperTop()) { dropCanvas(); return }
         wipeTo(true, LIFT_SINK_MS)
       }
     }
@@ -477,6 +507,19 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
     return [...bars]
   }
+  // How far below the canvas's top edge the paper starts: above it the canvas
+  // is only room for a lifted page.
+  function paperTop() {
+    if (turn || !(stage.height > 0)) return 0
+    const page = Math.min(stage.height / (1.1 * aspect + 0.04), stage.width / (view === "sheet" ? 1.36 : layout.fold ? 1.2 : 2.24))
+    return canvasOffset.top + Math.max(0, (stage.height - page * aspect) / 2 - 6)
+  }
+  // While its drawer closes, the book also meets the bar the sheet goes back
+  // under, wherever that stands now.
+  function closingBars() {
+    const bar = liftContainer?.previousElementSibling
+    return [...new Set([...findChrome(), ...(bar ? [bar] : [])])]
+  }
   // How far down from the canvas's top edge that chrome covers it (CSS px),
   // read live: the page may scroll while the book rises or sinks.
   function coveredBy(bars) {
@@ -492,7 +535,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   // measured every frame, so a page that scrolls meanwhile cannot leave a
   // step at the hand-over.
   function wipeTo(sink, duration) {
-    lift.wipe = { from: lift.inset, bars: findChrome(), start: performance.now(), duration, sink }
+    const bars = sink ? closingBars() : findChrome()
+    // over: how much of the paper stands over the chrome now.
+    lift.wipe = { from: lift.inset, bars, over: Math.max(0, coveredBy(bars) - Math.max(lift.inset, paperTop())), start: performance.now(), duration, sink }
     if (!lift.frame) lift.frame = requestAnimationFrame(stepLift)
   }
   function stepLift(time) {
@@ -502,7 +547,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     const w = lift.wipe
     if (w) {
       const t = clamp((time - w.start) / w.duration), k = smoothstep(0, 1, t), covered = coveredBy(w.bars)
-      lift.inset = w.sink ? w.from + (covered - w.from) * k : (w.from === null ? covered : w.from) * (1 - k)
+      // Sinking, only the paper that stood over the chrome at the start goes
+      // under it slowly. What the closing sheet carries under the bar after
+      // that is hidden as it gets there.
+      lift.inset = w.sink ? Math.max(0, covered - w.over * (1 - k)) : (w.from === null ? covered : w.from) * (1 - k)
       if (t >= 1) {
         lift.wipe = null
         if (w.sink) { dropCanvas(); return }
@@ -521,7 +569,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     let bottom = 0, top = 0, left = 0, right = 0
     if (lift.active) {
       if (liftContainer?.dataset.drawerState === "closing") {
-        bottom = Math.max(0, canvas.getBoundingClientRect().bottom - liftContainer.getBoundingClientRect().bottom)
+        // The sheet's painted edge: the drawer's box keeps its height while
+        // the sheet goes back (project-drawer-motion.js).
+        const edge = liftContainer.querySelector(":scope > .project-detail-drawer-edge")
+        const end = edge ? edge.getBoundingClientRect().top : liftContainer.getBoundingClientRect().bottom
+        bottom = Math.max(0, canvas.getBoundingClientRect().bottom - end)
       }
       top = lift.inset > 0.01 ? lift.inset : 0
     }
@@ -544,13 +596,15 @@ export function mountPrintMockup(host, publication, options = {}) {
       error.hidden = true
       showFallback()
       updateLift()
-    } catch {
-      renderer = null
-      root.dataset.renderer = "flat"
-      root.dataset.ready = "true"
-      showFallback()
-      showError("Flat preview · 3D rendering is unavailable in this browser.")
-    }
+    } catch { flatten() }
+  }
+  function flatten() {
+    renderer?.destroy()
+    renderer = null
+    root.dataset.renderer = "flat"
+    root.dataset.ready = "true"
+    showFallback()
+    showError("Flat preview · 3D rendering is unavailable in this browser.")
   }
   function mechanicsReadout() {
     const m = paperMechanics({ caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: stock().modulus / plies, curl: settings.curl, pageWidthMm: publication.pageWidthMm || 215.9 })
@@ -794,6 +848,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   function advance(dt) { if (turn) stepTurn(dt); stepZoom(dt) }
   function preloadList() {
+    if (!calm) return variantWanted()
     const base = view === "sheet" ? sheet : spread * 2
     return [...variantWanted(), ...[1, 2, 3, -2, -3, -4, 4, 5, -1, -5, -6, 6, 7].map((offset) => pages[base + offset])].filter(Boolean)
   }
@@ -847,27 +902,64 @@ export function mountPrintMockup(host, publication, options = {}) {
     // How many device px one page spans as drawn: past its base image (a
     // large window), or zoomed in, the renderer swaps in the page's detail.
     const [p0, p1] = [[0, 0, 0], [1, 0, 0]].map((point) => projectToStage(camera, point, stage.width, stage.height))
-    const detail = { zoomed: zoom.s > 1.02, pagePixels: Math.abs(p1[0] - p0[0]) * (globalThis.devicePixelRatio || 1) }
-    const ready = renderer.render({
-      camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, leafFold, fold: view === "book" && layout.fold, mech: layout.inner, detail, loupe: loupe.on,
-      settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
-    })
+    const detail = calm ? { zoomed: zoom.s > 1.02, pagePixels: Math.abs(p1[0] - p0[0]) * (globalThis.devicePixelRatio || 1) } : null
+    let ready
+    try {
+      ready = renderer.render({
+        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, leafFold, fold: view === "book" && layout.fold, mech: layout.inner, detail, loupe: loupe.on,
+        settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
+      })
+    } catch (reason) {
+      // A shader says that it did not compile once it is first asked for.
+      if (root.dataset.ready === "true") throw reason
+      flatten()
+      return
+    }
     // The last page a waiting version needs may have gone up in this very
     // frame, after the check above: swap on the next one.
     if (pendingVariant && renderer.areReady(variantWanted())) invalidate()
     placeLift()
     clipLift()
     outlineLiftHit(camera, stacks)
-    if (ready && root.dataset.ready !== "true") { root.dataset.ready = "true"; fallback.hidden = true; updateLift() }
+    if (ready && root.dataset.ready !== "true") {
+      root.dataset.ready = "true"
+      fallback.hidden = true
+      updateLift()
+      if (queued) hurry()
+      else unhurry()
+      // The still goes one frame after the book has come, never before it. Until
+      // then only its paper is left, under the same paper: two shadows on each
+      // other would darken for a moment.
+      if (still) {
+        still.dataset.yielding = "true"
+        requestAnimationFrame(() => requestAnimationFrame(dropStill))
+      }
+    }
+    if (queued && root.dataset.ready === "true" && turnReady(queued)) {
+      const direction = queued
+      queued = 0
+      requestAnimationFrame(() => { if (!destroyed) step(direction) })
+    }
     root.dataset.frames = String(++renderCount)
   }
 
   /* ---------------- navigation ---------------- */
+  // In a drawer the book's picture is there before the book, and its buttons
+  // work. A step asked for before the book, or the pages it leads to, have
+  // arrived is made when they have.
+  let queued = 0
+  function notYet(direction) {
+    if (!options.hold || root.dataset.renderer === "flat" || (root.dataset.ready === "true" && turnReady(direction))) return false
+    queued = direction
+    hurry()
+    return true
+  }
   function step(direction, grip = null) {
     if (turn && turn.mode !== "hover") return
     // A turn keeps the loupe: the next spread lands under the same magnification.
     const [index, max] = bounds()
     if (index + direction < 0 || index + direction > max) return
+    if (view !== "sheet" && notYet(direction)) return
     // The sheet view passes over blank faces (a wrapper's insides).
     if (view === "sheet") { sheet += direction; while (pages[sheet]?.blank) sheet += direction; announce(); invalidate(); return }
     if (reduced.matches || !renderer || !turnReady(direction)) { turn = null; spread += direction; announce(); invalidate(); return }
@@ -942,6 +1034,8 @@ export function mountPrintMockup(host, publication, options = {}) {
     } catch { if (!destroyed) showError("This preset could not be read. Choose a print mockup preset JSON file.") }
     event.target.value = ""
   })
+  on(root, "pointerover", hurry)
+  on(root, "focusin", hurry)
   on(hitEl, "blur", () => { delete hitEl.dataset.pointerFocus })
   on(hitEl, "keydown", (event) => {
     // The keyboard is in use: the focus ring comes back.
@@ -1141,7 +1235,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   on(hitEl, "pointerleave", () => { if (!pointer && turn?.mode === "hover") { turn.goal = 0; turn.resting = false; invalidate() } })
   on(canvas, "webglcontextlost", (event) => {
     event.preventDefault()
-    renderer?.destroy()
+    // Given up on already (flatten): its own notice stands.
+    if (!renderer) return
+    renderer.destroy()
     renderer = null
     root.dataset.renderer = "flat"
     if (lift.active) dropCanvas()
@@ -1214,6 +1310,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       syncSettings()
       invalidate()
     },
+    start() { if (!destroyed && !renderer && root.dataset.renderer === "held") { createRenderer(); invalidate() } },
     getConfig: () => ({ version: 2, ...settings, view, ...(variant ? { variant } : {}) }),
     getState: () => ({
       view, variant, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
@@ -1266,6 +1363,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       if (destroyed) return
       destroyed = true
       clearTimeout(zoomSettle)
+      clearTimeout(calmTimer)
       events.abort()
       resize.disconnect()
       intersection.disconnect()
@@ -1291,7 +1389,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   const start = Math.round(Number(options.start) || 0)
   if (view === "sheet") sheet = clamp(Number(options.sheet ?? start * 2), 0, pages.length - 1)
   else spread = clamp(start, 0, layout.maxSpread)
-  createRenderer()
+  opened = lying()
+  if (still && still.hasAttribute("data-folded") !== Boolean(layout.fold)) dropStill()
+  if (options.hold) root.dataset.renderer = "held"
+  else createRenderer()
   syncSettings()
   announce()
   invalidate()

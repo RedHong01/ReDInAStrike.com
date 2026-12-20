@@ -191,6 +191,17 @@
   --project-rule-card-gap: calc(var(--project-caption-step) * 1.5);
   --project-first-card-gap: calc(var(--project-caption-step) * 1.5);
   --project-card-column-gap: clamp(25px, 3.2vw, 48px);
+  /* The slot a card takes in the two-column catalogue, from the rule above it
+     to the rule below: its 16:9 picture and six caption steps (the gaps at
+     both rules, the gap over the caption and the caption's two lines). An
+     open bar takes exactly this slot, so nothing above or below it moves when
+     it opens or closes, and its picture stands where the card's stood (Red,
+     2026-12-20: one height, open or not). */
+  --project-slot-media: calc((100vw - var(--page-gutter, 0px) - var(--content-edge-pad) * 2 - var(--project-card-column-gap)) * 9 / 32);
+  --project-slot-height: calc(var(--project-slot-media) + var(--project-caption-step) * 6);
+  /* The open bar's picture is whole, not cropped to 16:9: a hair of room over
+     and under its box keeps one that is nearly 16:9 at the full column. */
+  --project-slot-picture-slack: calc(var(--project-slot-media) * 0.01);
   --project-preview-duration: 280ms;
   --project-preview-media-inset: clamp(18px, 2.5vw, 36px);
   /* Keep the edge wipe visible as a physical colour bar moving across the
@@ -215,6 +226,15 @@
   --type-subtitle-font: var(--mono);
   --name-serif: "Red Noto Serif TC", "Red Noto Serif SC", "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Noto Serif TC", YuMincho, "Yu Mincho", "STSong", "STFangsong", serif;
   --display-italic: "Red EB Garamond", "EB Garamond", "Garamond Premier Pro Display", "Garamond Premier Pro", "Times New Roman", serif;
+}
+
+/* Whole pixels, for rows and bars alike. A bar that ended on half a pixel lost
+   its lower rule: the rule was rounded to the row after the one the bar is cut
+   at. */
+@supports (height: round(up, 1.5px, 1px)) {
+  :root {
+    --project-slot-height: round(up, calc(var(--project-slot-media) + var(--project-caption-step) * 6), 1px);
+  }
 }
 
 * {
@@ -323,11 +343,12 @@ html::-webkit-scrollbar {
   display: none;
 }
 
+/* A pseudo-element takes its element's cursor, so it is not named here: a rule
+   for every ::before and ::after gives every element two more styles to work
+   out each time the page is restyled. */
 @media (any-hover: hover) and (any-pointer: fine) {
   html,
-  html *,
-  html *::before,
-  html *::after {
+  html * {
     cursor: none !important;
   }
 }
@@ -1027,6 +1048,12 @@ body[data-layout-transition="true"] .about-section {
   padding: var(--project-rule-card-gap) 0 var(--project-caption-rule-gap);
 }
 
+@media (min-width: 981px) and (orientation: landscape) {
+  .project-row {
+    min-height: var(--project-slot-height);
+  }
+}
+
 .project-row::after {
   content: "";
   position: absolute;
@@ -1079,7 +1106,9 @@ body[data-layout-transition="true"] .about-section {
   position: sticky;
   top: var(--project-preview-sticky-top, var(--perf-layout-header-height, var(--header-height)));
   z-index: 15;
-  background: var(--paper);
+  /* Only the bar covers what reaches into its row (the portrait's hair, over
+     the line of About). */
+  background: transparent;
 }
 
 .project-row.has-project-preview:first-child {
@@ -1115,7 +1144,7 @@ body[data-layout-transition="true"] .about-section {
 .project-card.is-project-preview {
   position: relative;
   width: 100vw;
-  min-height: var(--project-preview-start-height, clamp(360px, 28.55vw, 432px));
+  min-height: var(--project-slot-height);
   margin-left: calc((100vw - 100%) / -2);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1175,6 +1204,16 @@ body[data-layout-transition="true"] .about-section {
    ink is white and the header's is near-black. The header owns that seam, so
    the card drops its own top rule until it sits clear again. Opacity, not
    display, so nothing in the 100vw bar's layout or paint tree changes. */
+/* Pinned, the bar starts on the header's lower edge, but the two can be painted
+   a pixel row apart (a sticky layer whose row starts at a fraction of a
+   pixel), and that row shows what scrolls behind them. The bar's own ground
+   reaches one row further up, under the header. Never on a bar that is being
+   pushed in or out: its clip is the motion, and !important outranks it. */
+.project-card.is-project-preview[data-project-preview-header-seam="true"]:not(.project-preview-exit-ghost, .project-preview-expand-ghost, [data-project-preview-expanding], [data-project-preview-exiting]) {
+  box-shadow: 0 -1px 0 0 var(--preview-media-bg, var(--media-bg, var(--media-surface)));
+  clip-path: inset(-1px 0 0 0) !important;
+}
+
 .project-card.is-project-preview[data-project-preview-header-seam="true"]::before {
   opacity: 0;
 }
@@ -1222,7 +1261,7 @@ body[data-layout-transition="true"] .about-section {
 
 .project-card.is-project-preview .project-media {
   height: 100%;
-  min-height: clamp(360px, 28.55vw, 432px);
+  min-height: var(--project-slot-height);
   aspect-ratio: auto;
   background: var(--preview-media-bg, var(--media-bg, var(--media-surface)));
 }
@@ -1234,10 +1273,10 @@ body[data-layout-transition="true"] .about-section {
 
 @media (min-width: 981px) and (orientation: landscape) {
   .project-card.is-project-preview .project-media img {
-    top: var(--project-preview-content-block-pad);
+    top: calc(var(--project-rule-card-gap) - var(--project-slot-picture-slack));
     bottom: auto;
     width: calc(100% - var(--content-edge-pad) - var(--project-card-column-gap) / 2);
-    height: calc(100% - var(--project-preview-content-block-pad) * 2);
+    height: calc(var(--project-slot-media) + var(--project-slot-picture-slack) * 2);
     object-fit: contain;
     object-position: center center;
   }
@@ -1471,7 +1510,9 @@ body[data-layout-transition="true"] .about-section {
   min-width: 0;
   margin: 0;
   font-family: var(--serif);
-  font-size: var(--type-preview-title-size);
+  /* One line wherever the column allows it: 0.52em is the widest average
+     letter of the typefaces in use. */
+  font-size: min(var(--type-preview-title-size), calc(100cqw / (var(--title-length, 12) * 0.52)));
   font-weight: 600;
   line-height: var(--type-preview-title-leading);
   letter-spacing: 0;
@@ -1480,7 +1521,7 @@ body[data-layout-transition="true"] .about-section {
 
 @container project-preview-copy (max-width: 440px) {
   .project-preview-head h2 {
-    font-size: var(--type-preview-title-compact-size);
+    font-size: min(var(--type-preview-title-compact-size), calc(100cqw / (var(--title-length, 12) * 0.52)));
   }
 }
 
@@ -2056,15 +2097,20 @@ body[data-layout-transition="true"] .about-section {
 }
 
 .project-detail-drawer {
+  /* The page, the catalogue and the row rewrite these while it scrolls. They
+     stop here: passed on, every write would restyle the whole article, which
+     reads none of them. */
+  --project-preview-sticky-top: 0px;
+  --perf-layout-header-height: 0px;
+  --project-detail-sticky-tail: 0px;
+  --project-preview-runway: 0px;
+  --catalog-rule-transition-ms: 0ms;
   position: relative;
   z-index: 16;
   grid-column: 1 / -1;
   width: 100vw;
-  height: 0;
   max-height: none;
   margin-left: calc((100% - 100vw) / 2);
-  overflow: hidden;
-  overflow: clip;
   background: var(--paper);
   background: var(--project-detail-surface, color-mix(
     in srgb,
@@ -2081,6 +2127,20 @@ body[data-layout-transition="true"] .about-section {
   transform: none;
   transition: none;
   overflow-anchor: none;
+}
+
+/* The sheet's ground goes on under the bar, no further than the lowest bar
+   reaches. The page moves a frame before a script can give the bar its new
+   height, and scrolled back up it showed paper between the two. */
+.project-detail-drawer::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 76px;
+  background: inherit;
+  pointer-events: none;
 }
 
 /* One explicit boundary marks the end of the article. A pseudo-element is
@@ -2105,36 +2165,53 @@ body[data-layout-transition="true"] .about-section {
   border-top: 0;
 }
 
-.project-detail-drawer[data-drawer-state="open"] {
-  height: auto;
+/* Coming out or going back (project-drawer-motion.js), the drawer is only the
+   slot: as tall as what is seen of the article. The article moves in it as one
+   sheet, on its own ground, cut to what is seen (--drawer-from, then
+   --drawer-sheet px of it), with a rule along its leading edge. Landed, it is
+   ordinary flow again. */
+.project-detail-drawer[data-drawer-motion] {
+  height: var(--drawer-sheet);
+  overflow: hidden;
+  overflow: clip;
+  background: transparent;
+  /* The bar and the slot are painted a pixel row apart now and then while the
+     page is scrolled under them. The sheet's ground reaches up under the bar. */
+  box-shadow: 0 -1px 0 0 var(--project-detail-surface, color-mix(
+    in srgb,
+    var(--paper) 88%,
+    var(--project-detail-theme, var(--paper)) 12%
+  ));
 }
 
-/* Once the drawer has finished opening, it becomes ordinary document flow.
-   The measured height is only an opening aid; keeping it as a permanent cap
-   would turn a full project page into a short clipped panel when media or
-   fonts finish loading later. */
-.project-detail-drawer[data-drawer-state="settled"] {
-  height: auto;
-  max-height: none;
-  overflow: visible;
-  clip-path: none;
-  opacity: 1;
-  transform: none;
-  transition: none;
+.project-detail-drawer[data-drawer-motion]::after {
+  content: none;
 }
 
-.project-detail-drawer[data-drawer-state="closing"] {
-  height: 0;
+.project-detail-drawer[data-drawer-motion] > .project-detail-drawer-inner {
+  background: var(--paper);
+  background: var(--project-detail-surface, color-mix(
+    in srgb,
+    var(--paper) 88%,
+    var(--project-detail-theme, var(--paper)) 12%
+  ));
+  clip-path: inset(var(--drawer-from) 0 calc(100% - var(--drawer-from) - var(--drawer-sheet)) 0);
+  pointer-events: none;
+}
+
+.project-detail-drawer-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: 1px;
+  background: var(--rule);
+  pointer-events: none;
 }
 
 .project-detail-drawer-inner {
   min-height: 0;
   padding-bottom: clamp(48px, 7vw, 112px);
-  opacity: 0;
-  transform: translate3d(0, 12px, 0);
-  transition:
-    opacity 240ms ease,
-    transform 420ms var(--project-preview-surface-ease);
 }
 
 .project-row.has-project-preview[data-project-detail-open="true"] {
@@ -2153,12 +2230,6 @@ body[data-layout-transition="true"] .about-section {
 
 .project-row.has-project-preview[data-project-detail-open="true"][data-project-detail-header-exited] {
   z-index: auto;
-}
-
-.project-detail-drawer[data-drawer-state="open"] .project-detail-drawer-inner,
-.project-detail-drawer[data-drawer-state="settled"] .project-detail-drawer-inner {
-  opacity: 1;
-  transform: none;
 }
 
 /* The preview already supplies the lead surface; the drawer continues with
@@ -2185,19 +2256,6 @@ body[data-layout-transition="true"] .about-section {
     transform: none;
   }
 
-  .project-detail-drawer {
-    max-height: none;
-    clip-path: none;
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
-
-  .project-detail-drawer-inner {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
 }
 
 /* The opened lead card becomes the article's secondary header. Only the card
@@ -2319,6 +2377,15 @@ body[data-layout-transition="true"] .about-section {
   transition: opacity 260ms ease, visibility 0s;
 }
 
+/* For the frames in which the bar is measured, or changes hands between the
+   preview and the article (holdProjectBarStill in main.js). */
+.project-card[data-project-bar-still="all"],
+.project-card[data-project-bar-still]::before,
+.project-card[data-project-bar-still]::after,
+.project-card[data-project-bar-still="all"] * {
+  transition: none !important;
+}
+
 /* Once the sticky card reaches its minimum height, the image column no longer
    contributes to the header layout. Let the copy span the full bar so a
    title with no visible secondary type is centered in the entire header. */
@@ -2373,6 +2440,8 @@ body[data-layout-transition="true"] .about-section {
 .project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-summary,
 .project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-enter {
   max-height: 0;
+  /* A summary that is still being typed holds its full height inline. */
+  min-height: 0 !important;
   margin: 0;
   overflow: hidden;
   opacity: 1;
@@ -2431,6 +2500,7 @@ body[data-layout-transition="true"] .about-section {
 }
 
 .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-meta {
+  min-height: 0 !important;
   align-self: center;
   flex-direction: row;
   align-items: baseline;
@@ -3270,6 +3340,7 @@ body[data-layout-transition="true"] .about-section {
 }
 
 .framer-youtube iframe,
+.framer-youtube-still,
 .framer-case-image img {
   position: absolute;
   inset: 0;
@@ -3278,6 +3349,7 @@ body[data-layout-transition="true"] .about-section {
   border: 0;
 }
 
+.framer-youtube-still,
 .framer-case-image img {
   object-fit: cover;
   object-position: center;
@@ -4670,6 +4742,26 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   outline-offset: 7px;
 }
 
+/* An open bar runs from edge to edge of the window, so a ring round it has no
+   place: outside, only its lower side was on the screen, a second rule under
+   the bar; inside, the picture covered half of it. The bar's own two rules
+   carry the focus instead, three times as thick. */
+.project-card.is-project-preview:focus-visible {
+  outline: 0;
+}
+
+.project-card.is-project-preview[data-project-preview-ready="true"]:not([data-pointer-focus]):focus-visible {
+  --project-preview-rule-width: 3px;
+}
+
+/* All of it is for the keyboard. A card that was clicked would show it as soon
+   as any key is pressed, and Escape is how an article is left
+   (data-pointer-focus, main.js). */
+.project-card[data-pointer-focus]:focus-visible {
+  outline: 0;
+}
+
+
 .project-card:not(.is-project-preview) .project-title,
 .footer-gallery-meta span:first-child {
   text-wrap: pretty;
@@ -4777,13 +4869,14 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 /* Preserve the source card's desktop media geometry while the surface grows
    to full bleed. The colour layer owns the expansion; the bitmap keeps the
-   content-edge inset and source aspect ratio so it does not become oversized. */
+   card's own picture box, so the push carries it in level with the picture it
+   pushes out. */
 @media (min-width: 981px) and (orientation: landscape) {
   .project-card.is-project-preview .project-media > img {
-    top: var(--project-preview-content-block-pad);
+    top: calc(var(--project-rule-card-gap) - var(--project-slot-picture-slack));
     bottom: auto;
     width: calc(100% - var(--content-edge-pad) - var(--project-card-column-gap) / 2);
-    height: calc(100% - var(--project-preview-content-block-pad) * 2);
+    height: calc(var(--project-slot-media) + var(--project-slot-picture-slack) * 2);
     object-fit: contain;
     object-position: center center;
   }
@@ -5040,6 +5133,12 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     opacity 260ms ease;
 }
 
+/* The site's own title face reaches a quarter of its size below the line: in
+   the mini bar a "y" or a "g" stood in the subtitle. */
+.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"]:not([data-type-system]):not([data-title-logo="true"]) .project-preview-meta {
+  margin-top: 10px;
+}
+
 /* Keep the shared seam paint on the detail edge itself; the hidden ::before
    layer must not retain its historical negative top during the last frames. */
 .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-preview-header-seam="true"]::before {
@@ -5079,7 +5178,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   padding-top: 0;
   padding-bottom: 0;
   z-index: 15;
-  background: var(--paper);
+  background: transparent;
 }
 
 @media (min-width: 981px) and (orientation: landscape) {
@@ -5091,7 +5190,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) {
   position: relative;
   width: 100vw;
-  min-height: var(--project-preview-start-height, clamp(360px, 28.55vw, 432px));
+  min-height: var(--project-slot-height);
   margin-left: calc((100vw - 100%) / -2);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5107,7 +5206,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   position: relative;
   z-index: 2;
   height: 100%;
-  min-height: clamp(360px, 28.55vw, 432px);
+  min-height: var(--project-slot-height);
   aspect-ratio: auto;
   background: var(--preview-media-bg, var(--media-bg, var(--media-surface)));
 }
@@ -5255,12 +5354,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   z-index: 21;
 }
 
-/* Leave the detail header in the same list rhythm as the card above while it
-   is detached from the homepage header. Sticky positioning still clamps the
-   card's border box to `top`, so this padding disappears naturally at the
-   shared seam instead of pushing the compact bar down. */
+/* The article's lead is the bar that was open, in the same place: flush with
+   the rule above it, and the first one flush with the site header. */
 .catalog .project-row.has-project-preview[data-project-detail-open="true"] {
-  padding-top: var(--project-rule-card-gap);
+  padding-top: 0;
+  /* The bar and the sheet are opaque themselves; the slot around a moving
+     sheet shows the rows it pushes. */
+  background: transparent;
   /* Extend the sticky containing block through the compact header's final
      overlap with the drawer. The negative margin keeps the next homepage row
      at the same document position, while the padding gives native sticky
@@ -5321,9 +5421,22 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 /* The settled ordinary-preview cascade is intentionally kept at the end of
    this file: its generic padding shorthand otherwise wins over the earlier
    edge-alignment rule.  Match that same state here and only replace the
-   outside inset, preserving the top/bottom/inner padding and the mobile
-   single-column layout. */
+   outside inset, preserving the top/inner padding and the mobile
+   single-column layout. The type fits the slot whatever its length (Red,
+   2026-12-20: one height, open or not): it runs on from the head instead of
+   being centred in what is left, may use all of the bar down to the picture's
+   lower edge, and starts a little higher where the bar is low. */
 @media (min-width: 981px) and (orientation: landscape) {
+  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) .project-preview-copy {
+    grid-template-rows: auto 1fr;
+    padding-top: min(clamp(38px, 4.65vw, 72px), calc(15vw - 117px));
+    padding-bottom: calc(var(--project-caption-step) * 3 + 8px);
+  }
+
+  .project-card.is-project-preview .project-preview-summary {
+    align-self: start;
+  }
+
   .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"])[data-card-side="left"] .project-preview-copy {
     padding-right: var(--content-edge-pad);
   }
@@ -5354,16 +5467,16 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     calc(8px + (var(--project-detail-copy-right, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)))
     calc(8px + (var(--project-detail-copy-bottom, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)))
     calc(8px + (var(--project-detail-copy-left, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)));
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr;
   clip-path: none;
 }
 
 /* As the bar folds, the title block leaves its rest place at the top of the
    column and settles on the picture's middle, so at every height it lines up
    with what is drawn instead of the empty top of a contained picture (Red,
-   2026-12-19). The picture is contained and centred between equal insets,
-   so its middle is the bar's; the block's rest top is the fold's own copy
-   padding. Weighted by the interior ease, it is all paint: the progress the
+   2026-12-19). The picture's middle is the bar's, less half of the caption's
+   room under it while that is still there; the block's rest top is the fold's
+   own copy padding. Weighted by the interior ease, it is all paint: the progress the
    scroll writes moves it, nothing lays out again, and nothing trails the
    scroll (the compressed state's transform transition is dropped). A logo
    picture centres its copy by layout instead (review-emphasis.css), and the
@@ -5378,7 +5491,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     --project-head-rest: calc(8px + (var(--project-detail-copy-top, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)));
     transform: translate3d(
       0,
-      calc(var(--project-head-align) * (var(--project-head-bar) / 2 - var(--project-head-rest)) - var(--project-head-align) * 50%),
+      calc(var(--project-head-align) * (var(--project-head-bar) / 2 - var(--project-caption-step) * 1.5 * (1 - var(--project-detail-header-progress, 0)) - var(--project-head-rest)) - var(--project-head-align) * 50%),
       0
     );
     transition: gap 180ms var(--responsive-ease);
@@ -5386,11 +5499,16 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 @media (min-width: 981px) and (orientation: landscape) {
+  /* Folding, the caption's room under the picture is given up with the edge:
+     a level picture at the mini bar, the card's own box at rest. */
   .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-media > img {
-    top: var(--project-preview-content-block-pad);
+    top: calc(var(--project-rule-card-gap) - var(--project-slot-picture-slack));
     bottom: auto;
     width: calc(100% - var(--content-edge-pad) - var(--project-card-column-gap) / 2);
-    height: max(0px, calc(100% - var(--project-preview-content-block-pad) * 2));
+    height: max(0px, calc(
+      100% - (var(--project-rule-card-gap) - var(--project-slot-picture-slack)) * 2 -
+      var(--project-caption-step) * 3 * (1 - var(--project-detail-header-progress, 0))
+    ));
     object-fit: contain;
   }
   .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-card-side="left"] .project-media > img { left: var(--content-edge-pad); }
@@ -5437,7 +5555,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     row-gap: 0 !important;
     padding-top: 0 !important;
     padding-bottom: 0 !important;
-    background: var(--paper) !important;
+    background: transparent !important;
   }
 }
 
@@ -6272,7 +6390,8 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    so the drawer's height animation lands on the final size. */
 .case-print-lead {
   --pm-lead-pad: clamp(20px, 4vw, 78px);
-  --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) / 1.75), calc(100svh - 200px), 820px);
+  --pm-lead-width: calc(100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad));
+  --pm-lead-height: min(calc(var(--pm-lead-width) / 1.75), calc(100svh - 200px), 820px);
   width: calc(100vw - var(--page-gutter, 0px));
   max-width: none;
   margin-left: calc(50% - (100vw - var(--page-gutter, 0px)) / 2);
@@ -6280,16 +6399,55 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 .case-print-lead > [data-print-mockup] {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
   min-height: calc(var(--pm-lead-height) + 54px);
 }
 
-.case-print-lead > [data-print-mockup] > .gdd-note { margin: 0 auto; text-align: center; }
+/* The stage as the engine lays it out (.print-mockup--embed .pm-stage), so the
+   book is in its place before the engine is there. */
+.print-lead-stage { position: relative; height: max(240px, var(--pm-lead-height)); }
 
+/* The engine's own first frame, with its shadow (print-stills.js). It is boxed
+   round the centre of the stage in page widths, and --pm-page is one page as
+   bookCamera fits it to the stage, so it lies exactly where the live book
+   will. Change the three together with scripts/capture-print-stills.mjs. */
+.print-lead-still {
+  --pm-page: min(calc(max(240px, var(--pm-lead-height)) / (1.1 * var(--pm-aspect) + .04)), calc(var(--pm-lead-width) / 2.24));
+  --side: 1.36;
+  --half: 1;
+  --above: .12;
+  --below: .36;
+  position: absolute;
+  left: calc(50% - var(--side) * var(--pm-page));
+  top: calc(50% - (var(--pm-aspect) / 2 + var(--above)) * var(--pm-page));
+  width: calc(2 * var(--side) * var(--pm-page));
+  height: calc((var(--pm-aspect) + var(--above) + var(--below)) * var(--pm-page));
+  max-width: none;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.print-lead-still[data-folded] {
+  --pm-page: min(calc(max(240px, var(--pm-lead-height)) / (1.1 * var(--pm-aspect) + .04)), calc(var(--pm-lead-width) / 1.2));
+  --side: .6;
+  --half: .5;
+  --above: .06;
+  --below: .2;
+}
+
+/* As the live book takes its place: the paper alone, without its shadow. */
+.print-lead-still[data-yielding] {
+  clip-path: inset(
+    calc((var(--above) + .01) * var(--pm-page))
+    calc((var(--side) - var(--half) + .01) * var(--pm-page))
+    calc((var(--below) + .01) * var(--pm-page))
+  );
+}
+
+/* A phone folds the book: one page faces the viewer, the others are folded
+   round the spine behind it (foldWanted in print-mockup.js, which folds a
+   stage about as tall as it is wide or more). So a phone's stage is portrait. */
 @media (max-width: 640px) {
-  .case-print-lead { --pm-lead-height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pm-lead-pad)) / 1.45), calc(100svh - 160px)); }
+  .case-print-lead { --pm-lead-height: min(calc(var(--pm-lead-width) * 1.25), calc(100svh - 160px)); }
 }
 
 /* Hanging print scenes (src/print-hang.js): Hohhot's badge on its cords and

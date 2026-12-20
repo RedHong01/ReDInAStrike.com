@@ -364,31 +364,32 @@
    column, and the top of a contained logo is empty PNG. So the column centres
    its block on the drawn logo instead, at rest and through the fold, and the
    collapsing summary hands its room back on both sides as the bar folds.
-   The picture is contained and centred between equal insets, so the logo's
-   middle sits --title-logo-shift from the bar's (its PNG margins are uneven:
-   --picture-ink-mid, from the project data). A content box whose top padding
-   exceeds its bottom by twice that shift is centred exactly there, whatever
-   the fold's padding is. All layout, so the open and close snapshots, which
-   freeze padding, carry it without a jump. */
+   The logo's middle sits --title-logo-shift from the bar's: its PNG margins
+   are uneven (--picture-ink-mid, from the project data), and under the
+   picture the bar keeps the room of the card's caption until it folds. A
+   content box whose paddings differ by twice that shift is centred exactly
+   there, whatever the fold's padding is. All layout, so the open and close
+   snapshots, which freeze padding, carry it without a jump. */
 @media (min-width: 981px) and (orientation: landscape) {
   .catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-copy {
     --title-logo-bar: calc(
-      var(--project-detail-header-expanded-height, var(--project-preview-start-height, clamp(360px, 28.55vw, 432px))) * (1 - var(--project-detail-header-progress, 0)) +
+      var(--project-detail-header-expanded-height, var(--project-slot-height)) * (1 - var(--project-detail-header-progress, 0)) +
       var(--project-detail-header-min-height, 0px) * var(--project-detail-header-progress, 0)
     );
+    --title-logo-caption: calc(var(--project-caption-step) * 3 * (1 - var(--project-detail-header-progress, 0)));
     --title-logo-paint: min(
-      calc(var(--title-logo-bar) - var(--project-preview-content-block-pad) * 2),
+      calc(var(--title-logo-bar) - var(--project-rule-card-gap) * 2 - var(--title-logo-caption)),
       calc((50vw - var(--content-edge-pad) - var(--project-card-column-gap) / 2) * var(--picture-aspect, 0))
     );
-    --title-logo-shift: calc(var(--title-logo-paint) * (var(--picture-ink-mid, 0.5) - 0.5));
+    --title-logo-shift: calc(var(--title-logo-paint) * (var(--picture-ink-mid, 0.5) - 0.5) - var(--title-logo-caption) / 2);
     --title-logo-pad: calc((
-      (var(--project-detail-copy-top, clamp(38px, 4.65vw, 72px)) - 8px) +
-      (var(--project-detail-copy-bottom, clamp(30px, 3.5vw, 54px)) - 8px)
+      clamp(38px, 4.65vw, 72px) - 8px +
+      clamp(30px, 3.5vw, 54px) - 8px
     ) / 2 * (1 - var(--project-detail-header-ease, 0)) + 8px);
     grid-template-rows: auto auto;
     align-content: center;
-    padding-top: max(0px, calc(var(--title-logo-pad) + var(--title-logo-shift) * 2));
-    padding-bottom: var(--title-logo-pad);
+    padding-top: calc(var(--title-logo-pad) + max(0px, var(--title-logo-shift) * 2));
+    padding-bottom: calc(var(--title-logo-pad) + max(0px, var(--title-logo-shift) * -2));
   }
 }
 
@@ -440,6 +441,13 @@
   max-width: 100%;
   max-height: 82vh;
   margin-inline: auto;
+}
+
+/* Until the picture has come it has no width of its own, and its caption would
+   be set in a column of nothing: it stands as wide as it is going to be
+   (reserveMediaRoom in main.js). */
+.case-study-media-section .case-study-image img[data-media-room] {
+  width: min(var(--media-width), 82vh * var(--media-ratio));
 }
 
 /* The caption belongs to the picture, so it takes the picture's width rather

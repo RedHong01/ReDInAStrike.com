@@ -85,27 +85,18 @@
     averageCostMs: 0,
     quality: 1,
   }
-  nativeSetProperty.call(rootStyle, "--red-render-quality", "1")
-  document.documentElement.dataset.renderQuality = "high"
-
+  // Scripts read it from the kernel (quality, below). It is never written to
+  // the document: on the root element one changed property restyles the whole
+  // page, an open article included, and this one changes nearly every frame.
   function publishRenderQuality(next) {
     const quality = Math.max(0.55, Math.min(1, next))
     if (Math.abs(quality - renderStats.quality) < 0.02) return
     renderStats.quality = quality
-    nativeSetProperty.call(rootStyle, "--red-render-quality", quality.toFixed(2))
-    document.documentElement.dataset.renderQuality = quality >= 0.92
-      ? "high"
-      : quality >= 0.72 ? "balanced" : "economy"
   }
 
   function flushRenderFrame(now) {
     renderFrame = 0
-    if (document.hidden) {
-      for (const task of renderTasks.values()) task.active = false
-      renderTasks.clear()
-      renderQueue.clear()
-      return
-    }
+    if (document.hidden) return
     const queue = renderQueue
     renderQueue = new Map()
     const started = renderNow()
@@ -155,11 +146,14 @@
     return true
   }
 
+  // A hidden tab keeps what it was asked for and goes on with it when it is
+  // seen again, as a browser does by itself. Thrown away, every loop that knows
+  // by its own handle that a frame is on its way stood still for good.
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) return
-    for (const task of renderTasks.values()) task.active = false
-    renderTasks.clear()
-    renderQueue.clear()
+    if (!document.hidden) {
+      if (renderQueue.size && !renderFrame) renderFrame = nativeRequestAnimationFrame(flushRenderFrame)
+      return
+    }
     if (renderFrame) nativeCancelAnimationFrame?.(renderFrame)
     renderFrame = 0
   }, { passive: true })
@@ -179,6 +173,11 @@
     "--glass-blur",
     "--header-glass-shadow-alpha",
     "--header-rule-alpha",
+    "--header-flow-gap",
+    "--header-full-height",
+    "--header-compact-height",
+    "--header-interior-height",
+    "--header-interior-logo-size",
   ])
   const FOOTER_FRAME_CALLBACKS = new Set([
     "animateFooterGallery",

@@ -32,6 +32,10 @@
 @font-face { font-family: "Red Abel"; src: url("../fonts/projects/Abel-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 94%; }
 @font-face { font-family: "Red Mohave"; src: url("../fonts/projects/Mohave-Variable.woff2") format("woff2"); font-weight: 300 700; font-display: swap; size-adjust: 92%; }
 @font-face { font-family: "Red Hubot Sans"; src: url("../fonts/projects/HubotSans-Variable.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; size-adjust: 87%; }
+/* Mohave has no bitcoin sign. Without a face that has one the browser goes
+   through every font of the system for it: a third of a second and more, in
+   the click that opens the article. */
+@font-face { font-family: "Red Bitcoin Sign"; src: url("../fonts/projects/HubotSans-Variable.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; size-adjust: 92%; ascent-override: 60%; descent-override: 15%; line-gap-override: 0%; unicode-range: U+20BF; }
 @font-face { font-family: "Red Baloo"; src: url("../fonts/projects/Baloo-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 92%; }
 @font-face { font-family: "Red Old Standard"; src: url("../fonts/projects/OldStandardTT-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Red Old Standard"; src: url("../fonts/projects/OldStandardTT-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
@@ -166,9 +170,9 @@
 [data-type-system="space-bounty-hunter"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
   --type-system-text: "Red Hubot Sans", "Helvetica Neue", Arial, var(--zh-sans);
-  --type-system-display: "Red Mohave", "Arial Narrow", var(--zh-sans);
-  --type-system-figure: "Red Mohave", "Arial Narrow", var(--zh-sans);
-  --type-system-label: "Red Mohave", "Arial Narrow", var(--zh-sans);
+  --type-system-display: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
+  --type-system-figure: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
+  --type-system-label: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 700;
 }
 

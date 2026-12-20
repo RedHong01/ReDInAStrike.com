@@ -4,7 +4,13 @@
    date, and the summary right under it, all in the catalogue's own column
    (Red, 2026-12-19). stacked-project-bar.js folds it into the mini bar on
    scroll by painting the parts elsewhere; nothing here changes while it
-   folds except the card's height. */
+   folds except the card's height.
+
+   The bar takes the closed card's slot, from the rule above it to the rule
+   below, and no less: flush with the rule (the first one with the site
+   header), its picture in the card's own picture box, so a flat logo stays
+   level with the card it pushes out and the bar is never shorter than it
+   (Red, 2026-12-20). What does not fit under the picture makes it longer. */
 @media (max-width: 980px), (orientation: portrait) {
   /* ---- The bar pins by itself ------------------------------------------
      A row holds two stacked cards, so pinning the row would carry the other
@@ -25,34 +31,23 @@
 
   .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
     > .project-card.is-project-preview[data-project-card][data-card-side] {
-    --stack-above: var(--project-rule-card-gap);
+    --stack-above: 0px;
     position: sticky;
     top: var(--project-preview-sticky-top, var(--perf-layout-header-height, var(--header-height)));
     z-index: 15;
     margin-top: var(--stack-above);
-    /* What the fold gives back, the row's own bottom padding where the bar is
-       the row's last card, and the height still owed to the cards below while
-       the bar opens (main.js, holdProjectPreviewFootprint). */
+    /* What the fold gives back, and the height still owed to the cards below
+       while the bar opens (main.js, holdProjectPreviewFootprint). */
     margin-bottom: calc(
       var(--project-detail-header-progress, 0) *
         (var(--project-detail-header-expanded-height, 0px) - var(--project-detail-header-min-height, 0px)) +
-      var(--stack-below, 0px) + var(--project-preview-footprint, 0px)
+      var(--project-preview-footprint, 0px)
     );
   }
 
-  .catalog .project-row.has-project-preview:first-child:not([data-project-detail-open="true"])
-    > .project-card.is-project-preview:first-child {
-    --stack-above: var(--project-first-card-gap);
-  }
-
   .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
-    > .project-card + .project-card.is-project-preview {
+    > .project-card + .project-card.is-project-preview[data-project-card][data-card-side] {
     --stack-above: var(--project-caption-rule-gap);
-  }
-
-  .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
-    > .project-card.is-project-preview:last-child {
-    --stack-below: var(--project-caption-rule-gap);
   }
 
   .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
@@ -76,10 +71,23 @@
   }
 
   /* An article's row is a grid again (its lead pins by the row's own runway,
-     styles.css). It has no row gap, so a card before the lead keeps it here. */
+     styles.css) with neither padding nor row gap, so a card before the lead
+     keeps both here. */
+  .catalog .project-row.has-project-preview[data-project-detail-open="true"]
+    > .project-card:first-child:not(.is-project-preview) {
+    margin-top: var(--project-rule-card-gap);
+  }
+
   .catalog .project-row.has-project-preview[data-project-detail-open="true"]
     > .project-card:not(.is-project-preview) + .project-card.is-project-preview[data-project-card][data-card-side] {
     margin-top: var(--project-caption-rule-gap);
+  }
+
+  /* And a card after it keeps its space to the next row, or everything below
+     drops by that much when the article is taken out. */
+  .catalog .project-row.has-project-preview[data-project-detail-open="true"]
+    > .project-card.is-project-preview ~ .project-card:not(.is-project-preview) {
+    margin-bottom: var(--project-caption-rule-gap);
   }
 
   /* ---- The stack --------------------------------------------------------- */
@@ -87,8 +95,9 @@
     --stack-gap: clamp(16px, 2.6vw, 24px);
     display: grid;
     /* max-content: a folded card is shorter than its stack, and auto rows
-       would give way to that. */
-    grid-template-rows: max-content max-content;
+       would give way to that. The second row keeps at least the room of the
+       card's caption: the gap over it and its two lines. */
+    grid-template-rows: max-content minmax(calc(var(--project-caption-step) * 3), max-content);
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
     align-content: start;
@@ -96,9 +105,9 @@
     width: 100vw;
     min-height: 0;
     margin-left: calc((100vw - 100%) / -2);
-    /* The column of the cards above and below: percentages here are the
-       catalogue's width. */
-    padding: var(--stack-gap) calc((100vw - 100%) / 2) calc(var(--stack-gap) + 4px);
+    /* The card's own distances to both rules, and the column of the cards
+       above and below: percentages here are the catalogue's width. */
+    padding: var(--project-rule-card-gap) calc((100vw - 100%) / 2) var(--project-caption-rule-gap);
     overflow: hidden;
     overflow: clip;
     transition: none;
@@ -110,13 +119,15 @@
     z-index: 2;
     display: grid;
     align-items: center;
+    /* The closed card's picture box. A taller picture opens it up; on a short
+       window it gives way together with the picture. */
     width: 100%;
     height: auto;
-    /* A wide, flat logo still gets some ground of its own around it. */
-    min-height: min(20vw, 160px);
-    max-height: none;
+    min-height: auto;
+    max-height: 48vh;
+    max-height: 48svh;
     margin: 0;
-    aspect-ratio: auto;
+    aspect-ratio: 16 / 9;
     overflow: visible;
     contain: none;
     background: transparent;
@@ -139,7 +150,15 @@
   }
 
   .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-copy {
+    /* Percentages of the column: this box's margins are measured in it. */
+    --stack-picture: min(100% * var(--picture-aspect, 0.5625), 48svh);
     grid-area: 2 / 1;
+    /* A picture flatter than its box leaves ground under it, and a logo has
+       empty PNG under its drawing: the type comes up to what is drawn. */
+    margin-top: calc(
+      -1 * max(0px, (min(56.25%, 48svh) - var(--stack-picture)) / 2) -
+      var(--stack-picture) * var(--picture-empty-below, 0)
+    );
     /* The mini bar's logo is placed from this corner. */
     position: relative;
     display: grid;
@@ -153,6 +172,10 @@
     clip-path: none;
     transform: none;
     transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-picture-logo] .project-preview-copy {
+    z-index: 3;
   }
 
   .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-head {
@@ -170,8 +193,10 @@
     justify-self: start;
     width: fit-content;
     max-width: 100%;
-    /* One line at any width: the mini bar's title is this very line, smaller. */
-    font-size: min(clamp(30px, 5.4vw, 44px), calc((100vw - 36px) / (var(--title-length, 12) * 0.47)));
+    /* One line at any width: the mini bar's title is this very line, smaller.
+       0.52em is the widest average letter of the typefaces in use (Baloo,
+       Noto Sans: 0.511). */
+    font-size: min(clamp(30px, 5.4vw, 44px), calc((100vw - 36px) / (var(--title-length, 12) * 0.52)));
     line-height: var(--type-preview-title-leading);
     text-align: start;
     transition: none;

@@ -1,7 +1,7 @@
 // Only this small loader is part of the catalog. WebGL and the controls arrive
 // when a publication is near the viewport, or the workbench is requested.
 const mounted = new Map()
-let runtimePromise
+let runtimePromise, runtimeNow = null
 let cssPromise
 let hangPromise
 let hangCssPromise
@@ -18,7 +18,16 @@ function loadRuntime() {
     document.head.append(link)
   })
   runtimePromise ||= import("./print-mockup.js").catch((error) => { runtimePromise = null; throw error })
-  return Promise.all([runtimePromise, cssPromise]).then(([runtime]) => runtime)
+  return Promise.all([runtimePromise, cssPromise]).then(([runtime]) => (runtimeNow = runtime))
+}
+
+// The lead of a print project's article, before its drawer is asked for: the
+// engine's files, and its first frame decoded (print-stills.js).
+export function preloadPrintMockup(root) {
+  const host = root.querySelector("[data-print-mockup]")
+  if (!host) return
+  loadRuntime().then((runtime) => runtime.preloadPrintPublication(host.dataset.printMockup)).catch(() => {})
+  host.querySelector("img")?.decode().catch(() => {})
 }
 
 // The hanging scenes (src/print-hang.js: Hohhot's badges and pole banners)
@@ -112,14 +121,51 @@ export const printSectionRenderers = {
   },
 }
 
+function mountBook(host, { mountPrintMockup, printPublications }, hold = false) {
+  // In a case study the object is embedded, frameless; its paper and
+  // light controls live in the studio, opened on the same page. Its
+  // canvas may run to the full width of the drawer's lead, padding
+  // included, so a lifted page's shadow is never cut at the sides.
+  // It is drawn over the site header and the drawer's title bar at all
+  // times (lift), leaving the drawer only once the drawer has settled.
+  const id = host.dataset.printMockup
+  return mountPrintMockup(host, printPublications[id], {
+    mode: "embed",
+    bleed: host.closest(".case-print-lead"),
+    lift: { container: host.closest(".project-detail-drawer") },
+    start: Number(host.dataset.printStart || 0),
+    still: host.querySelector(".print-lead-still"),
+    hold,
+    onOpenStudio: (config) => openWorkbench(id, config).catch(() => {}),
+  })
+}
+
+// Put the object on the sheet before the sheet is pulled out: its first frame
+// as a picture, its caption and its buttons. The renderer takes the main
+// thread and the GPU, so it starts only with enhancePrintMockups, once the
+// drawer lies still. Without the runtime yet, the picture alone is there.
+export function stagePrintMockups(root) {
+  if (!runtimeNow) return
+  root.querySelectorAll("[data-print-mockup]").forEach((host) => {
+    if (mounted.has(host)) return
+    try { mounted.set(host, { observer: null, engine: mountBook(host, runtimeNow, true), cancelled: false }) } catch { /* enhancePrintMockups tries again */ }
+  })
+}
+
+// The scenes further down an article start as the reader comes near them. Their
+// shaders are compiled from now on (print-gl-prepare.js), so that the start
+// does not hold up the scroll that brings them in.
 export function enhancePrintMockups(root = document) {
   root.querySelectorAll("[data-print-scene]").forEach((host) => {
     if (mounted.has(host)) return
     const record = { observer: null, engine: null, cancelled: false }
     mounted.set(host, record)
+    const prepared = loadSceneRuntime().then((runtime) => runtime.prepareScene())
+    prepared.catch(() => {})
     const start = async () => {
       record.observer?.disconnect()
       try {
+        await prepared
         const { mountPrintScene, printScenes } = await loadSceneRuntime()
         if (record.cancelled || !host.isConnected) return
         const config = printScenes[host.dataset.printScene]
@@ -139,9 +185,12 @@ export function enhancePrintMockups(root = document) {
     if (mounted.has(host)) return
     const record = { observer: null, engine: null, cancelled: false }
     mounted.set(host, record)
+    const prepared = loadHangRuntime().then((runtime) => runtime.prepareHang())
+    prepared.catch(() => {})
     const start = async () => {
       record.observer?.disconnect()
       try {
+        await prepared
         const { mountHangMockup, hangScenes } = await loadHangRuntime()
         if (record.cancelled || !host.isConnected) return
         const config = hangScenes[host.dataset.printHang]
@@ -158,30 +207,18 @@ export function enhancePrintMockups(root = document) {
     } else start()
   })
   root.querySelectorAll("[data-print-mockup]").forEach((host) => {
-    if (mounted.has(host)) return
+    if (mounted.has(host)) { mounted.get(host).engine?.start(); return }
     const record = { observer: null, engine: null, cancelled: false }
     mounted.set(host, record)
     const start = async () => {
       record.observer?.disconnect()
       try {
-        const { mountPrintMockup, printPublications } = await loadRuntime()
+        const runtime = await loadRuntime()
         if (record.cancelled || !host.isConnected) return
-        // In a case study the object is embedded, frameless; its paper and
-        // light controls live in the studio, opened on the same page. Its
-        // canvas may run to the full width of the drawer's lead, padding
-        // included, so a lifted page's shadow is never cut at the sides.
-        // It is drawn over the site header and the drawer's title bar at all
-        // times (lift), leaving the drawer only once the drawer has settled.
-        const id = host.dataset.printMockup
-        record.engine = mountPrintMockup(host, printPublications[id], {
-          mode: "embed",
-          bleed: host.closest(".case-print-lead"),
-          lift: { container: host.closest(".project-detail-drawer") },
-          start: Number(host.dataset.printStart || 0),
-          onOpenStudio: (config) => openWorkbench(id, config).catch(() => {}),
-        })
+        record.engine = mountBook(host, runtime)
       } catch {
-        if (!record.cancelled) host.textContent = "The interactive preview could not load. The full print sheets are below."
+        // The picture stays, with a word under it.
+        if (!record.cancelled) host.insertAdjacentHTML("beforeend", '<p class="gdd-note">The interactive preview could not load. The full print sheets are below.</p>')
       }
     }
     if (typeof IntersectionObserver === "function") {

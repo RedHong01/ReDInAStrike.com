@@ -47,11 +47,13 @@ async function placePreviewTop(page, card, offset) {
   await page.waitForTimeout(100)
 }
 
+// In braces: newer browsers answer scrollBy with a promise that is kept when
+// the scroll ends, and one that is cut short never ends.
 async function scrollToAboutSeam(page, card) {
   for (let step = 0; step < 24; step += 1) {
     const snapshot = await seamSnapshot(card)
     if (Math.abs(snapshot.aboutGap) <= 2) return snapshot
-    await page.evaluate(() => window.scrollBy(0, Math.max(120, innerHeight * 0.42)))
+    await page.evaluate(() => { window.scrollBy(0, Math.max(120, innerHeight * 0.42)) })
     await page.waitForTimeout(100)
   }
   return seamSnapshot(card)
@@ -61,7 +63,7 @@ async function scrollAwayFromAbout(page, card) {
   for (let step = 0; step < 12; step += 1) {
     const snapshot = await seamSnapshot(card)
     if (snapshot.aboutGap > 2) return snapshot
-    await page.evaluate(() => window.scrollBy(0, -Math.max(120, innerHeight * 0.42)))
+    await page.evaluate(() => { window.scrollBy(0, -Math.max(120, innerHeight * 0.42)) })
     await page.waitForTimeout(100)
   }
   return seamSnapshot(card)
@@ -128,14 +130,13 @@ async function checkAboutSeam(width) {
   if (width <= 980) {
     const last = await page.locator("[data-project-card]").last().getAttribute("data-index")
     const card = await openPreviewFully(page, last)
-    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }))
-    await page.waitForTimeout(120)
-    const separated = await seamSnapshot(card)
-    assert(separated.aboutGap > 2, `${width}: single-column preview keeps About clearance`)
-    assert.equal(separated.aboutShared, false, `${width}: single-column preview does not hide About-separated rule`)
-    assert.equal(separated.aboutOpacity, "1", `${width}: single-column bottom rule remains visible`)
+    // A bar runs from rule to rule at every width, so the last one meets the
+    // About section and leaves it the seam, as in the two-column catalogue.
+    const shared = await seamSnapshot(card)
+    assert(Math.abs(shared.aboutGap) <= 2, `${width}: the last bar meets About (${shared.aboutGap})`)
+    assert.equal(shared.aboutShared, true, `${width}: About owns the shared seam`)
     await page.close()
-    console.log(`PASS About clearance ${width}`)
+    console.log(`PASS About seam ${width}`)
     return
   }
 
@@ -400,6 +401,8 @@ function installPaintedBitmap() {
 async function checkDesktopMediaGeometry() {
   const page = await open(1280, 900)
   const card = page.locator('[data-project-card]').first()
+  // From the rule above the closed card to the rule below it.
+  await page.evaluate(() => { window.__closedSlot = document.querySelector(".project-row").getClientRects()[0].height })
   // The open is a push: the bar enters from the viewport edge on the card's
   // side and pushes the clicked row out. Observe the detached snapshot in the
   // mutation microtask before its first target RAF: the bar is a zero-width
@@ -459,7 +462,9 @@ async function checkDesktopMediaGeometry() {
       side: element.dataset.cardSide,
       image: { left: imageRect.left, right: imageRect.right, top: imageRect.top, bottom: imageRect.bottom, width: imageRect.width },
       media: { left: mediaRect.left, right: mediaRect.right, top: mediaRect.top, bottom: mediaRect.bottom },
-      card: { left: cardRect.left, right: cardRect.right, width: cardRect.width },
+      card: { left: cardRect.left, right: cardRect.right, width: cardRect.width, height: cardRect.height },
+      caption: 3 * Number.parseFloat(getComputedStyle(element.querySelector('.project-preview-meta')).lineHeight),
+      slot: window.__closedSlot,
       catalog: { left: catalogRect.left, right: catalogRect.right },
       gap: Number.parseFloat(getComputedStyle(element.closest('.project-row')).columnGap) || 0,
       copyOuterPadding: element.dataset.cardSide === 'left'
@@ -475,7 +480,13 @@ async function checkDesktopMediaGeometry() {
     const topGap = result.image.top - result.media.top
     const bottomGap = result.media.bottom - result.image.bottom
     assert(topGap >= 0 && bottomGap >= 0, `${label}: image stays inside both rules`)
-    assert(Math.abs(topGap - bottomGap) <= 1, `${label}: image is vertically centered`)
+    // Under the picture the bar keeps the room of the card's caption (a gap
+    // and two lines) and gives it up as it folds.
+    assert(bottomGap - topGap >= -1 && bottomGap - topGap <= result.caption + 1, `${label}: image keeps the card's distances to both rules`)
+    if (!rest) {
+      assert(Math.abs(bottomGap - topGap - result.caption) <= 1, `${label}: the caption's room is under the picture`)
+      assert(Math.abs(result.card.height - result.slot) <= 1.5, `${label}: the bar takes the card's slot (${result.card.height} for ${result.slot})`)
+    }
     assert.equal(result.objectFit, 'contain', `${label}: image content is not cropped`)
     assert(result.card.width >= 1279, `${label}: card remains full bleed`)
     const expectedOuterPadding = result.catalog.left - result.card.left
@@ -960,7 +971,181 @@ async function checkStackedFold(width, height, slug) {
   console.log(`PASS ${label}`)
 }
 
+// A bar that stands against the site header (the first one at the page top, or
+// any bar the page has been scrolled to) leaves like every other: its edge
+// travels back across the window. Once a rule for that seam held its clip
+// still, and it stood there until it was taken away (20 Dec 2026).
+async function checkPinnedClose(width, height, index, { past = null } = {}) {
+  const label = `close at the header ${width}x${height} card ${index}${past === null ? "" : ` scrolled ${past}`}`
+  const page = await open(width, height)
+  const card = await openPreviewFully(page, index)
+  if (past !== null) {
+    await card.evaluate((element, extra) => {
+      const header = document.querySelector(".header-rule").getClientRects()[0].bottom
+      window.scrollBy({ top: element.getClientRects()[0].top - header + extra, behavior: "instant" })
+    }, past)
+  } else await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }))
+  await page.waitForTimeout(500)
+  const gap = await card.evaluate((element) => element.getClientRects()[0].top - document.querySelector(".header-rule").getClientRects()[0].bottom)
+  assert(Math.abs(gap) <= 1, `${label}: the bar stands on the header's edge (${gap})`)
+  await page.evaluate(() => {
+    const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
+    const close = window.__pinnedClose = { shares: [], done: false }
+    const sample = () => {
+      const ghost = document.querySelector(".project-preview-exit-ghost")
+      if (!ghost && close.shares.length) { close.done = true; return }
+      if (ghost) {
+        const [top, right = top, bottom = top, left = right] = (getComputedStyle(ghost).clipPath.match(/inset\(([^)]*)\)/)?.[1] || "0").split(/\s+/).map((value) => parseFloat(value) || 0)
+        close.shares.push(Math.max(left, right) / ghost.getBoundingClientRect().width)
+      }
+      afterFrame(sample)
+    }
+    afterFrame(sample)
+  })
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => window.__pinnedClose?.done)
+  const { shares } = await page.evaluate(() => window.__pinnedClose)
+  assert(shares.length > 5, `${label}: sampled the motion`)
+  assert(shares.every((share, at) => !at || share >= shares[at - 1] - 0.001), `${label}: the edge only retreats`)
+  assert(shares.filter((share) => share > 0.05 && share < 0.95).length >= 3, `${label}: the edge travels across the window (${shares.map((share) => share.toFixed(2)).join(" ")})`)
+  assert(shares.at(-1) > 0.9, `${label}: it ends where it came from`)
+  await page.close()
+  console.log(`PASS ${label}`)
+}
+
+// Both snapshots of a bar, the one that is pushed in and the one that leaves,
+// set every line of its type where the live bar does. They stand outside the
+// catalogue, out of reach of its rules, so whatever is not copied shows here: a
+// name in two lines, a date on a line of its own.
+async function checkSnapshotType(width, height) {
+  const page = await open(width, height)
+  const count = await page.locator("[data-project-card]").count()
+  const off = []
+  for (let index = 0; index < count; index += 1) {
+    off.push(...await page.evaluate(async (at) => {
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+      const card = document.querySelector(`[data-project-card][data-index="${at}"]`)
+      const slug = (card.getAttribute("href") || "").replace(/\/$/, "").split("/").pop()
+      window.scrollTo({ top: Math.max(0, scrollY + card.getClientRects()[0].top - 180), behavior: "instant" })
+      await wait(150)
+      const lines = (root, shift = 0) => ["h2:not(.has-project-logo)", ".project-preview-meta-subtitle", ".project-preview-meta-date", ".project-preview-summary"].map((name) => {
+        const element = root.querySelector(`.project-preview-copy ${name}`)
+        if (!element) return []
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        return [...range.getClientRects()].filter((line) => line.width > 1).map((line) => [line.left - shift, line.top, line.width])
+      })
+      const compare = (what, live, copy) => live.flatMap((block, part) => block.length !== copy[part].length
+        ? [`${slug} ${what}: part ${part} has ${copy[part].length} lines, not ${block.length}`]
+        : block.flatMap((line, number) => line.some((value, side) => Math.abs(value - copy[part][number][side]) > 1.5) ? [`${slug} ${what}: part ${part}, line ${number} ${line.map(Math.round)} -> ${copy[part][number].map(Math.round)}`] : []))
+      card.click()
+      let coming = null
+      for (let t = 0; t < 600; t += 1) {
+        await frame()
+        const ghost = document.querySelector(".project-preview-expand-ghost")
+        if (ghost) coming = lines(ghost)
+        if (card.getAttribute("data-project-preview-ready") === "true" && !document.documentElement.dataset.projectPreviewTransition) break
+      }
+      await wait(4200)
+      const live = lines(card)
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      let ghost = null
+      for (let t = 0; t < 30 && !ghost; t += 1) {
+        await frame()
+        ghost = document.querySelector(".project-preview-exit-ghost")
+      }
+      const [top, right = top, , left = right] = (getComputedStyle(ghost).clipPath.match(/inset\(([^)]*)\)/)?.[1] || "0").split(/\s+/).map((value) => parseFloat(value) || 0)
+      const leaving = lines(ghost, ghost.dataset.projectPreviewMotionSide === "right" ? left : -right)
+      for (let t = 0; t < 80 && document.querySelector(".is-project-preview, .project-preview-exit-ghost"); t += 1) await wait(50)
+      return [...compare("coming", live, coming), ...compare("leaving", live, leaving)]
+    }, index))
+  }
+  assert.deepEqual(off, [], `${width}: the snapshots' type`)
+  await page.close()
+  console.log(`PASS the type of both snapshots, ${count} bars ${width}x${height}`)
+}
+
+// An article comes out as one sheet (project-drawer-motion.js): the window is
+// the way it goes, not its own length, and what stands under the bar keeps its
+// distance to the sheet's edge, up to and over the frame it lands in.
+async function checkDrawerSheet(width, height, slug, { mini = false } = {}) {
+  const label = `drawer ${width}x${height} ${slug}${mini ? " from the mini bar" : ""}`
+  const page = await open(width, height)
+  const index = await page.evaluate((name) => [...document.querySelectorAll("[data-project-card]")]
+    .find((card) => (card.getAttribute("href") || "").replace(/\/$/, "").endsWith(`/${name}`))?.dataset.index, slug)
+  const card = await openPreviewFully(page, index)
+  if (mini) {
+    await card.evaluate((element) => {
+      const rect = element.getClientRects()[0]
+      window.scrollBy({ top: rect.top - document.querySelector(".header-rule").getClientRects()[0].bottom + rect.height, behavior: "instant" })
+    })
+  }
+  await page.waitForTimeout(600)
+  const film = await card.evaluate((element) => new Promise((resolve) => {
+    const frames = []
+    let clock = null
+    let landed = 0
+    const row = element.closest(".project-row")
+    const below = () => {
+      for (const from of [element, row]) {
+        for (let node = from.nextElementSibling; node; node = node.nextElementSibling) {
+          if (node.matches(".project-detail-drawer, .project-detail-sticky-tail")) continue
+          const rect = node.getClientRects()[0]
+          if (rect?.height > 0) return rect.top
+        }
+      }
+      return NaN
+    }
+    const look = () => {
+      const drawer = document.querySelector(".project-detail-drawer")
+      const edge = drawer?.querySelector(".project-detail-drawer-edge")?.getClientRects()[0]
+      const settled = drawer?.dataset.drawerState === "settled"
+      if (edge && !clock) clock = document.getAnimations().map((animation) => animation.effect).find((effect) => effect?.target?.matches?.(".project-detail-drawer-edge"))?.getTiming().duration
+      if (edge || settled) frames.push({ bar: element.getClientRects()[0].bottom, edge: edge ? edge.bottom : drawer.getClientRects()[0].bottom, below: below(), settled })
+      if (settled) landed += 1
+      if (landed < 4) requestAnimationFrame(() => setTimeout(look, 0))
+      else resolve({ clock, frames, height: window.innerHeight })
+    }
+    element.click()
+    requestAnimationFrame(() => setTimeout(look, 0))
+  }))
+  const moving = film.frames.filter((frame) => !frame.settled)
+  assert(moving.length > 8, `${label}: sampled the motion`)
+  const inside = moving.filter((frame) => frame.edge > frame.bar + 2 && frame.edge < film.height)
+  assert(inside.length >= 3, `${label}: the sheet's edge is seen on its way (${inside.length} frames)`)
+  for (const frame of moving) if (frame.below < film.height) assert(Math.abs(frame.below - frame.edge) <= 24, `${label}: what is below goes with the edge (${frame.below} at ${frame.edge})`)
+  for (const [at, frame] of moving.entries()) if (at) assert(frame.edge >= moving[at - 1].edge - 1.5, `${label}: the edge only goes down`)
+  const last = moving.at(-1)
+  const first = film.frames.find((frame) => frame.settled)
+  assert(Math.abs(first.bar - last.bar) <= 2.5, `${label}: the bar lands where it stands (${last.bar} -> ${first.bar})`)
+  if (first.below < film.height) assert(Math.abs(first.below - last.below) <= 8, `${label}: nothing jumps as it lands (${last.below} -> ${first.below})`)
+  await page.close()
+  console.log(`PASS ${label}`)
+  return film.clock
+}
+
 const groups = {
+  async drawer() {
+    const clocks = []
+    for (const [width, height] of [[1280, 900], [844, 1069], [430, 932]]) {
+      for (const slug of ["frontrooms-3d", "to-be-chosen"]) clocks.push(await checkDrawerSheet(width, height, slug))
+    }
+    clocks.push(await checkDrawerSheet(1280, 900, "frontrooms-3d", { mini: true }))
+    assert(clocks.every((clock) => clock > 0 && clock === clocks[0]), `every article comes out on the same clock (${clocks.join(" ")})`)
+    console.log(`PASS one clock for the shortest and the longest article: ${clocks[0]} ms`)
+  },
+  async snapshot() {
+    await Promise.all([[390, 844], [1280, 900]].map((size) => checkSnapshotType(...size)))
+  },
+  async close() {
+    await checkPinnedClose(1280, 900, 0)
+    await checkPinnedClose(1280, 900, 4, { past: 0 })
+    await checkPinnedClose(1280, 900, 4, { past: 600 })
+    await checkPinnedClose(844, 1069, 2, { past: 500 })
+    await checkPinnedClose(430, 932, 3, { past: 0 })
+    await checkPinnedClose(430, 932, 3, { past: 400 })
+  },
   async seams() {
     for (const width of [430, 940, 1280]) await checkHeaderSeam(width)
     for (const width of [430, 940, 1280]) await checkAboutSeam(width)

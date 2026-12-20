@@ -91,6 +91,11 @@ const projects = [
     // The masthead cut from the issue's cover (booklets/pitchfork-01.jpg).
     titleLogo: "assets/case-study/pitchfork-wordmark.png",
     imagePosition: "center top",
+    // A print piece sits whole on the card's paper white, not cropped to the
+    // card's edges with its type against them (Red, 2026-12-19). Contain plus
+    // a scale is the one fit the CSS and the dither/snow engines draw alike.
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   {
     pageTitle: "Build and Shoot",
@@ -107,6 +112,8 @@ const projects = [
     path: "/myfridge",
     navHash: "interaction",
     image: "assets/framer-live/my-fridge.png",
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   {
     pageTitle: "Assets Hub",
@@ -115,6 +122,8 @@ const projects = [
     path: "/assethub",
     navHash: "interaction",
     image: "assets/case-study/assets-hub/poster.jpg",
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   {
     pageTitle: "Curtain",
@@ -163,6 +172,7 @@ const projects = [
     path: "/service-game-ui",
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-a.png",
+    titleLogo: "assets/case-study/title-logos/the-mystery-of-instrument.svg",
   },
   {
     pageTitle: "Super99",
@@ -171,6 +181,7 @@ const projects = [
     path: "/alt-controller-2025-a",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-a.png",
+    titleLogo: "assets/case-study/title-logos/super99.png",
   },
   {
     pageTitle: "Shroom Pot Showdown",
@@ -188,6 +199,7 @@ const projects = [
     path: "/service-game-ui-2",
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-b.png",
+    titleLogo: "assets/case-study/title-logos/space-bounty-hunter.svg",
   },
   {
     pageTitle: "SushiGo",
@@ -196,6 +208,7 @@ const projects = [
     path: "/alt-controller-2025-b",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-b.png",
+    titleLogo: "assets/case-study/title-logos/sushigo.png",
   },
   {
     pageTitle: "Slow'em Down",
@@ -204,6 +217,7 @@ const projects = [
     path: "/game-prototype",
     navHash: "ongoing",
     image: "assets/framer-live/game-prototype-2026.png",
+    titleLogo: "assets/case-study/title-logos/slow-em-down.svg",
     webglEmbed: "innovative-game-mechanic-redw/",
   },
   {
@@ -241,6 +255,7 @@ const projects = [
     path: "/ongoing-game-project",
     navHash: "ongoing",
     image: "assets/framer-live/ongoing-game-project.png",
+    titleLogo: "assets/case-study/title-logos/dad.svg",
     imageFit: "contain",
     mediaBackground: "#2f2f2f",
     // Keep the playable build on the same Pages origin as the portfolio so
@@ -256,6 +271,8 @@ const projects = [
     navHash: "ongoing",
     image: "assets/framer-live/narrative-doc-2025-b.jpeg",
     imagePosition: "center top",
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   // Enlargements, OFF SCREEN and Hohhot (Type 3, Fall 2026): src/type3-cases.js.
   ...type3Projects,

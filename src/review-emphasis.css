@@ -390,14 +390,18 @@
     padding-top: max(0px, calc(var(--title-logo-pad) + var(--title-logo-shift) * 2));
     padding-bottom: var(--title-logo-pad);
   }
+}
 
-  .catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-head {
-    row-gap: 0;
-  }
+/* With no title in the slot, the head's title-to-subtitle gap and the
+   subtitle's top margin only push the subtitle away from nothing (Red,
+   2026-12-19: "the spacing doesn't need to be this dramatic"). At every
+   width; the minimum bar sets its own spacing when the logo slot opens. */
+.catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-head {
+  row-gap: 0;
+}
 
-  .catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-meta {
-    margin-top: 0;
-  }
+.catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-meta {
+  margin-top: 0;
 }
 
 /* A project with its own type system is set only in it (Red, 2026-12-19):

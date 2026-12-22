@@ -518,8 +518,9 @@ function audience(section, { escapeHtml, gddPair }) {
     )
     .join("")
   // Narrow screens cannot hold free-set labels without them colliding, so the
-  // points keep numbers there and the names move into a key under the plane.
-  const key = map.groups
+  // points keep numbers there and the names move into a key under the plane,
+  // the game's own first: the field it names keeps its tint, nothing else.
+  const key = `<li class="case-audience-key-item is-zone"><span aria-hidden="true"></span><b><em>This game</em>${escapeHtml(zone.label)}</b></li>` + map.groups
     .map((group, index) => `<li class="case-audience-key-item${group.core ? " is-core" : ""}"><span>${index + 1}</span>${escapeHtml(group.label)}</li>`)
     .join("")
   const plane = `

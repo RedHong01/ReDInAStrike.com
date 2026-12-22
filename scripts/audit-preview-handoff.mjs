@@ -5,8 +5,9 @@ import { join } from "node:path"
 
 const require = createRequire(import.meta.url)
 let chromium
-try { ({ chromium } = require("playwright")) } catch {
-  ({ chromium } = require(join(
+let webkit
+try { ({ chromium, webkit } = require("playwright")) } catch {
+  ({ chromium, webkit } = require(join(
     homedir(),
     ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright",
   )))
@@ -17,10 +18,12 @@ const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:51
 // Run part of the suite, e.g. --only=seams,stack (the groups at the end).
 const only = args.find((arg) => arg.startsWith("--only="))?.slice("--only=".length).split(",")
 const browser = await chromium.launch({ headless: true })
+let safari = null
 const errors = []
 
-async function open(width, height = 932) {
-  const page = await browser.newPage({ viewport: { width, height } })
+async function open(width, height = 932, { engine = "chromium" } = {}) {
+  if (engine === "webkit") safari ||= await webkit.launch({ headless: true })
+  const page = await (engine === "webkit" ? safari : browser).newPage({ viewport: { width, height } })
   page.on("pageerror", (error) => errors.push(`${width}: ${error.message}`))
   await page.goto(new URL("/", origin).href, { waitUntil: "domcontentloaded" })
   await page.evaluate(() => document.fonts.ready)
@@ -30,8 +33,7 @@ async function open(width, height = 932) {
 async function settlePreview(page) {
   await page.waitForFunction(() =>
     !document.documentElement.hasAttribute("data-project-preview-transition") &&
-    !document.querySelector(".project-preview-exit-ghost") &&
-    !document.querySelector(".project-preview-expand-ghost"),
+    !document.querySelector(".project-preview-exit-ghost"),
   )
 }
 
@@ -168,12 +170,7 @@ async function sampleOutgoingPreview(page, duration = 260) {
       await new Promise(requestAnimationFrame)
       const ghosts = [...document.querySelectorAll(".project-preview-exit-ghost")]
       samples.push(ghosts.map((ghost) => {
-        const style = getComputedStyle(ghost)
-        return {
-          animation: style.animationName,
-          clip: style.clipPath,
-          progress: ghost.getAnimations().find((a) => a.effect?.target === ghost)?.effect.getComputedTiming().progress,
-        }
+        return { exiting: ghost.hasAttribute("data-project-preview-exiting"), clip: getComputedStyle(ghost).clipPath }
       }))
     }
     return { frames: samples }
@@ -200,25 +197,15 @@ function checkReverseRetraction(result, label) {
   // one is present, it must be the edge anchored reverse gesture rather than
   // the old instant disappearance.
   if (!frames.length) return
-  assert(
-    frames.every((frame) => frame.animation.startsWith("project-preview-stage-retract")),
-    `${label}: outgoing snapshot uses the reverse retract motion`,
-  )
+  assert(frames.every((frame) => frame.exiting), `${label}: outgoing snapshot uses the reverse retract motion`)
   const insets = frames.map((frame) => parseClipInsets(frame.clip)).filter(Boolean)
-  if (insets.length > 1) {
-    const changed = insets.some((inset, index) => index > 0 && inset.some((value, axis) => Math.abs(value - insets[index - 1][axis]) > 0.25))
-    // A rapid click may sample only the eased tail of the previous motion.
-    // Require measurable travel while it is active, not after it has arrived.
-    if (frames.some((frame) => frame.progress != null && frame.progress < 0.95)) {
-      assert(changed, `${label}: reverse retract changes geometry`)
-    }
-    for (let index = 1; index < insets.length; index += 1) {
-      assert(
-        insets[index].every((value, axis) => value + 0.75 >= insets[index - 1][axis]),
-        `${label}: clip retract is monotonic`,
-      )
-    }
+  for (let index = 1; index < insets.length; index += 1) {
+    assert(
+      insets[index].every((value, axis) => value + 0.75 >= insets[index - 1][axis]),
+      `${label}: clip retract is monotonic`,
+    )
   }
+  return insets
 }
 
 // A category chosen while a preview is open: the preview leaves by its own push
@@ -232,12 +219,7 @@ async function checkCategoryHandoff() {
     const sample = () => {
       const phase = document.querySelector(".catalog")?.dataset.filterPhase
       const ghosts = [...document.querySelectorAll(".project-preview-exit-ghost")].map((ghost) => {
-        const style = getComputedStyle(ghost)
-        return {
-          animation: style.animationName,
-          clip: style.clipPath,
-          progress: ghost.getAnimations().find((a) => a.effect?.target === ghost)?.effect.getComputedTiming().progress,
-        }
+        return { exiting: ghost.hasAttribute("data-project-preview-exiting"), clip: getComputedStyle(ghost).clipPath }
       })
       result.frames.push(ghosts)
       result.overlap ||= Boolean(phase && ghosts.length)
@@ -251,7 +233,8 @@ async function checkCategoryHandoff() {
   await page.waitForFunction(() => window.__categoryHandoff.done)
   const samples = await page.evaluate(() => window.__categoryHandoff)
   assert(samples.frames.some((frame) => frame.length), "category handoff: the open preview retracts")
-  checkReverseRetraction(samples, "category handoff")
+  const insets = checkReverseRetraction(samples, "category handoff")
+  assert(Math.max(...insets.at(-1)) > 1280 * 0.8, "category handoff: the bar's edge goes all the way back")
   assert.equal(samples.overlap, false, "category handoff: the preview is gone before the category moves")
   assert.equal(samples.sawSnow, true, "category handoff leaves Fine Signal Snow in control")
   assert.equal(await page.locator(".project-card.is-project-preview").count(), 0, "category handoff collapses live full-bleed card")
@@ -404,50 +387,32 @@ async function checkDesktopMediaGeometry() {
   // From the rule above the closed card to the rule below it.
   await page.evaluate(() => { window.__closedSlot = document.querySelector(".project-row").getClientRects()[0].height })
   // The open is a push: the bar enters from the viewport edge on the card's
-  // side and pushes the clicked row out. Observe the detached snapshot in the
-  // mutation microtask before its first target RAF: the bar is a zero-width
-  // full-height strip on that edge, the row copy has not moved, and the
-  // picture is already at its final size, one bar width back.
+  // side and pushes the clicked row out. Observe it in the mutation microtask
+  // before its first frame: a zero-width, full-height strip on that edge with
+  // nothing printed on it yet, and the row copy has not moved.
   await page.evaluate(installPaintedBitmap)
   const firstFrame = await card.evaluate((element) => new Promise((resolve) => {
-    const paintedBitmap = window.__paintedBitmap
     const observer = new MutationObserver(() => {
-      const ghost = document.querySelector('.project-preview-expand-ghost')
-      const image = ghost?.querySelector('.project-media > img')
-      if (!image) return
+      if (!element.hasAttribute("data-project-bar-push") || !element.style.clipPath) return
       observer.disconnect()
-      const { top, right, bottom, left } = window.__clipInset(getComputedStyle(ghost).clipPath)
       const row = document.querySelector('.project-preview-source-layer:not(.project-preview-source-lines)')
-      const shift = row ? new DOMMatrixReadOnly(getComputedStyle(row).transform).m41 : null
       resolve({
-        side: ghost.dataset.projectPreviewMotionSide,
-        width: ghost.getBoundingClientRect().width,
-        inset: { top, right, bottom, left },
-        image: paintedBitmap(image),
-        rowShift: shift,
+        side: element.dataset.cardSide,
+        width: element.getClientRects()[0].width,
+        inset: window.__clipInset(getComputedStyle(element).clipPath),
+        shown: [...element.querySelectorAll(".project-media > img, .project-preview-copy *")].filter((node) => getComputedStyle(node).visibility !== "hidden").length,
+        rowShift: row ? new DOMMatrixReadOnly(getComputedStyle(row).transform).m41 : null,
       })
     })
-    observer.observe(document.body, { childList: true })
+    observer.observe(element, { attributes: true, attributeFilter: ["style", "data-project-bar-push"] })
     element.click()
   }))
   await settlePreview(page)
-  await page.evaluate(installPaintedBitmap)
-  const landed = await card.locator('.project-media > img').evaluate((image) => window.__paintedBitmap(image))
-  const sign = firstFrame.side === 'right' ? 1 : -1
   const lead = firstFrame.side === 'right' ? firstFrame.inset.left : firstFrame.inset.right
   assert(Math.abs(lead - firstFrame.width) <= 1, 'push: the bar starts as a zero-width strip on the card side')
   assert(firstFrame.inset.top <= 0.5 && firstFrame.inset.bottom <= 0.5, 'push: the bar is full height from its first frame')
   assert(firstFrame.rowShift !== null && Math.abs(firstFrame.rowShift) <= 0.5, 'push: the clicked row has not moved on the first frame')
-  // The clone's image box differs from the live one (no catalogue inset in
-  // <body>); what must match is the painted bitmap, which the push only moves.
-  assert(
-    Math.abs(firstFrame.image.width - landed.width) <= 1 && Math.abs(firstFrame.image.height - landed.height) <= 1,
-    'push: the picture is not resized between its first frame and the hand-off',
-  )
-  assert(
-    sign * (firstFrame.image.left - landed.left) >= firstFrame.width * 0.9,
-    'push: the picture starts one bar width back toward the card side',
-  )
+  assert.equal(firstFrame.shown, 0, 'push: nothing is printed on the bar yet')
   const snapshot = async () => card.evaluate((element) => {
     const image = element.querySelector('.project-media > img')
     const media = element.querySelector('.project-media')
@@ -546,9 +511,10 @@ async function checkDesktopMediaGeometry() {
 }
 
 // The push, sampled on every frame. Open: the copied row sits the bar's width
-// minus the edge's remaining travel out on the far side, and the picture rides
-// the edge without changing size. Close: the live row is pulled back in by the
-// same rule and keeps no transform once the snapshot is gone.
+// minus the edge's remaining travel out on the far side; the picture and the
+// type are not there until the ground is all but full bleed, and then come up
+// where they stay. Close: the live row is pulled back in by the same rule and
+// keeps no transform once the snapshot is gone.
 async function checkPushContinuity() {
   const page = await open(1280, 900)
   await page.evaluate(installPaintedBitmap)
@@ -563,22 +529,32 @@ async function checkPushContinuity() {
     const parse = window.__clipInset
     const frames = []
     const started = performance.now()
+    const image = element.querySelector(".project-media > img")
     const sample = () => {
-      const ghost = document.querySelector(".project-preview-expand-ghost")
-      if (!ghost) {
+      const state = element.getAttribute("data-project-bar-push")
+      if (!state) {
         // A click without hover runs the card's colour hand-off first, so the
-        // snapshot can mount a few frames after the click.
+        // bar can start a few frames after the click.
         if (frames.length || performance.now() - started > 3000) resolve(frames)
         else afterFrame(sample)
         return
       }
       const row = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
+      const shown = (node) => node && getComputedStyle(node).visibility !== "hidden"
       frames.push({
-        side: ghost.dataset.projectPreviewMotionSide,
-        width: ghost.getBoundingClientRect().width,
-        clip: parse(getComputedStyle(ghost).clipPath),
+        state,
+        side: element.dataset.cardSide,
+        width: element.getClientRects()[0].width,
+        clip: parse(getComputedStyle(element).clipPath),
         rowShift: row ? new DOMMatrixReadOnly(getComputedStyle(row).transform).m41 : null,
-        picture: window.__paintedBitmap(ghost.querySelector(".project-media > img")),
+        picture: shown(image) ? window.__paintedBitmap(image) : null,
+        type: [...element.querySelectorAll(".project-preview-copy :is(h2, p, span)")].some(shown),
+        lines: [...element.querySelectorAll(".project-bar-line > span")].map((line) => {
+          const range = document.createRange()
+          range.selectNodeContents(line)
+          const rect = range.getClientRects()[0]
+          return { text: line.textContent, left: rect.left, top: rect.top }
+        }),
       })
       afterFrame(sample)
     }
@@ -587,16 +563,46 @@ async function checkPushContinuity() {
   }))
   await settlePreview(page)
   const landed = await card.locator(".project-media > img").evaluate((image) => window.__paintedBitmap(image))
-  assert(opened.length > 20, "push open: sampled the motion")
+  const words = await card.evaluate((element) => {
+    const place = (text) => {
+      for (const block of element.querySelectorAll(".project-preview-head h2, .project-preview-meta span, .project-preview-summary")) {
+        const at = block.textContent.indexOf(text)
+        if (at < 0) continue
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+        const range = document.createRange()
+        range.setStart(walker.nextNode(), at)
+        range.setEnd(range.startContainer, at + 1)
+        const rect = range.getClientRects()[0]
+        return { left: rect.left, top: rect.top }
+      }
+      return null
+    }
+    window.__placeOf = place
+    return true
+  })
+  assert(words && opened.length > 20, "push open: sampled the motion")
   const sign = opened[0].side === "right" ? 1 : -1
   let lastTravel = Infinity
   for (const [index, frame] of opened.entries()) {
     const travel = frame.side === "right" ? frame.clip.left : frame.clip.right
     assert(travel <= lastTravel + 0.5, `push open ${index}: the edge only advances`)
     lastTravel = travel
-    assert(Math.abs(frame.rowShift + sign * (frame.width - travel)) <= 1.5, `push open ${index}: the row is pushed edge against edge`)
-    assert(Math.abs(frame.picture.width - landed.width) <= 1 && Math.abs(frame.picture.height - landed.height) <= 1, `push open ${index}: the picture keeps its size`)
-    assert(Math.abs(frame.picture.left - landed.left - sign * travel) <= 1.5, `push open ${index}: the picture rides the edge`)
+    if (frame.rowShift !== null) assert(Math.abs(frame.rowShift + sign * (frame.width - travel)) <= 1.5, `push open ${index}: the row is pushed edge against edge`)
+    if (frame.state === "ground") {
+      assert(!frame.picture && !frame.type, `push open ${index}: the ground comes first, with nothing on it`)
+      continue
+    }
+    assert(travel <= frame.width * 0.12, `push open ${index}: the print waits until the ground is all but full bleed`)
+    // Near its place at most: a line of type is moved by its own height, the
+    // picture by a few steps.
+    const near = (a, b) => Math.abs(a.left - b.left) <= 1.5 && Math.abs(a.top - b.top) <= 40
+    assert(Math.abs(frame.picture.width - landed.width) <= 1 && near(frame.picture, landed), `push open ${index}: the picture comes up where it stays`)
+  }
+  const printed = opened.findLast((frame) => frame.lines.length)
+  assert(printed?.lines.length >= 3, "push open: the type comes up line by line")
+  const stays = await card.evaluate((element, lines) => lines.map((line) => window.__placeOf(line.text.slice(0, 12))), printed.lines)
+  for (const [at, line] of printed.lines.entries()) {
+    assert(stays[at] && Math.abs(stays[at].left - line.left) <= 1.5 && Math.abs(stays[at].top - line.top) <= 1.5, `push open: line ${at} ("${line.text.slice(0, 20)}") comes up where it stays`)
   }
 
   await page.evaluate(() => {
@@ -682,14 +688,14 @@ async function checkSwitchRetractsFirst(width, from, to) {
     const started = performance.now()
     const sample = () => {
       const exit = document.querySelector(".project-preview-exit-ghost")
-      const expand = document.querySelector(".project-preview-expand-ghost")
+      const expand = document.querySelector("[data-project-bar-push]")
       const copy = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
       const copyIndex = [...(copy?.querySelectorAll(".project-card") || [])]
         .findIndex((card) => card.getAttribute("aria-label") === element.getAttribute("aria-label"))
       const copyCard = copyIndex >= 0 ? copy.querySelectorAll(".project-card")[copyIndex] : null
       frames.push({
         exit: Boolean(exit),
-        exitAnimation: exit ? getComputedStyle(exit).animationName : "",
+        exiting: Boolean(exit?.hasAttribute("data-project-preview-exiting")),
         expand: Boolean(expand),
         mediaTop: mediaTop(),
         copyMediaTop: copyCard?.querySelector(".project-media")?.getBoundingClientRect().top ?? null,
@@ -701,7 +707,7 @@ async function checkSwitchRetractsFirst(width, from, to) {
     element.click()
     afterFrame(sample)
   }))
-  assert(frames.some((frame) => frame.exit && frame.exitAnimation.startsWith("project-preview-stage-retract")),
+  assert(frames.some((frame) => frame.exit && frame.exiting),
     `${label}: the open preview retracts by its reverse push`)
   assert(frames.some((frame) => frame.expand), `${label}: the clicked card then pushes in`)
   assert(!frames.some((frame) => frame.exit && frame.expand), `${label}: the retract lands before the push starts`)
@@ -710,7 +716,7 @@ async function checkSwitchRetractsFirst(width, from, to) {
   assert(pushStart > 0, `${label}: the pushed copy carries the clicked card`)
   assert(Math.abs(frames[pushStart].copyMediaTop - frames[pushStart - 1].mediaTop) <= 1,
     `${label}: the copy is pushed out from where the card stood`)
-  assert.equal(await page.locator(".project-preview-exit-ghost, .project-preview-expand-ghost").count(), 0,
+  assert.equal(await page.locator(".project-preview-exit-ghost, .project-preview-exit-slab, [data-project-bar-push]").count(), 0,
     `${label}: no snapshot is left behind`)
   await page.close()
   console.log(`PASS ${label}`)
@@ -783,7 +789,7 @@ async function checkRuleAboveTravels() {
       const copyCard = [...(copy?.querySelectorAll(".project-card") || [])]
         .find((node) => node.getAttribute("aria-label") === element.getAttribute("aria-label"))
       const lines = [...document.querySelectorAll(".project-preview-source-lines > span")]
-      if (document.querySelector(".project-preview-expand-ghost") && copyCard && lines.length) {
+      if (document.querySelector("[data-project-bar-push]") && copyCard && lines.length) {
         const mediaTop = copyCard.querySelector(".project-media").getBoundingClientRect().top
         resolve(lines.map((line) => mediaTop - line.getBoundingClientRect().top))
         return
@@ -1013,8 +1019,8 @@ async function checkPinnedClose(width, height, index, { past = null } = {}) {
   console.log(`PASS ${label}`)
 }
 
-// Both snapshots of a bar, the one that is pushed in and the one that leaves,
-// set every line of its type where the live bar does. They stand outside the
+// The lines of type that come up one by one, and the snapshot that leaves, set
+// every line where the bar does at rest. The snapshot stands outside the
 // catalogue, out of reach of its rules, so whatever is not copied shows here: a
 // name in two lines, a date on a line of its own.
 async function checkSnapshotType(width, height) {
@@ -1029,12 +1035,18 @@ async function checkSnapshotType(width, height) {
       const slug = (card.getAttribute("href") || "").replace(/\/$/, "").split("/").pop()
       window.scrollTo({ top: Math.max(0, scrollY + card.getClientRects()[0].top - 180), behavior: "instant" })
       await wait(150)
-      const lines = (root, shift = 0) => ["h2:not(.has-project-logo)", ".project-preview-meta-subtitle", ".project-preview-meta-date", ".project-preview-summary"].map((name) => {
+      const lines = (root) => ["h2:not(.has-project-logo)", ".project-preview-meta-subtitle", ".project-preview-meta-date", ".project-preview-summary"].map((name) => {
         const element = root.querySelector(`.project-preview-copy ${name}`)
         if (!element) return []
+        // The letters only: a line that comes up by itself is an element, too.
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
         const range = document.createRange()
-        range.selectNodeContents(element)
-        return [...range.getClientRects()].filter((line) => line.width > 1).map((line) => [line.left - shift, line.top, line.width])
+        const found = []
+        while (walker.nextNode()) {
+          range.selectNodeContents(walker.currentNode)
+          found.push(...range.getClientRects())
+        }
+        return found.filter((line) => line.width > 1).map((line) => [line.left, line.top, line.width])
       })
       const compare = (what, live, copy) => live.flatMap((block, part) => block.length !== copy[part].length
         ? [`${slug} ${what}: part ${part} has ${copy[part].length} lines, not ${block.length}`]
@@ -1043,8 +1055,7 @@ async function checkSnapshotType(width, height) {
       let coming = null
       for (let t = 0; t < 600; t += 1) {
         await frame()
-        const ghost = document.querySelector(".project-preview-expand-ghost")
-        if (ghost) coming = lines(ghost)
+        if (card.getAttribute("data-project-bar-push") === "print" && card.querySelector(".project-bar-line")) coming = lines(card)
         if (card.getAttribute("data-project-preview-ready") === "true" && !document.documentElement.dataset.projectPreviewTransition) break
       }
       await wait(4200)
@@ -1055,15 +1066,14 @@ async function checkSnapshotType(width, height) {
         await frame()
         ghost = document.querySelector(".project-preview-exit-ghost")
       }
-      const [top, right = top, , left = right] = (getComputedStyle(ghost).clipPath.match(/inset\(([^)]*)\)/)?.[1] || "0").split(/\s+/).map((value) => parseFloat(value) || 0)
-      const leaving = lines(ghost, ghost.dataset.projectPreviewMotionSide === "right" ? left : -right)
+      const leaving = lines(ghost)
       for (let t = 0; t < 80 && document.querySelector(".is-project-preview, .project-preview-exit-ghost"); t += 1) await wait(50)
       return [...compare("coming", live, coming), ...compare("leaving", live, leaving)]
     }, index))
   }
   assert.deepEqual(off, [], `${width}: the snapshots' type`)
   await page.close()
-  console.log(`PASS the type of both snapshots, ${count} bars ${width}x${height}`)
+  console.log(`PASS the type that comes up and that leaves, ${count} bars ${width}x${height}`)
 }
 
 // An article comes out as one sheet (project-drawer-motion.js): the window is
@@ -1125,7 +1135,165 @@ async function checkDrawerSheet(width, height, slug, { mini = false } = {}) {
   return film.clock
 }
 
+// The bar and the row it takes the place of stand on one line, above and below,
+// in every painted frame between the click and the landing, and on the way back,
+// however far the page is scrolled and whether or not it is still moving (Red,
+// 22 Dec 2026). Where cards stack, the bar is taller than its card: there its
+// lower edge goes with the cards below.
+// `past`: how much of the row is under the site header at the click. `wheel`:
+// how the page is moving: "nudge" ends the glide to the card with one pixel,
+// "run" is a wheel still turning at the click, "on" scrolls while it moves.
+async function installEdgeLog(page) {
+  await page.evaluate(() => {
+    const stacked = matchMedia("(max-width: 980px), (orientation: portrait)").matches
+    const box = (node) => {
+      const rect = node?.getClientRects()[0]
+      return rect?.height ? { top: rect.top, bottom: rect.bottom } : null
+    }
+    const painted = (node) => {
+      const rect = box(node)
+      if (!rect) return null
+      const values = (/inset\(([^)]*)\)/.exec(getComputedStyle(node).clipPath)?.[1] || "0").trim().split(/\s+/).map((value) => Number.parseFloat(value) || 0)
+      return { top: rect.top + Math.max(0, values[0]), bottom: rect.bottom - Math.max(0, values.length > 2 ? values[2] : values[0]) }
+    }
+    const after = (card) => {
+      let next = stacked ? card.nextElementSibling : null
+      while (next && !next.matches("[data-project-card]")) next = next.nextElementSibling
+      return next || card.closest(".project-row").nextElementSibling
+    }
+    const log = window.__edgeLog = []
+    let last = null
+    const read = () => {
+      const phase = document.documentElement.dataset.projectPreviewTransition || ""
+      const header = document.querySelector(".site-header").getClientRects()[0].bottom
+      const live = document.querySelector("[data-project-card].is-project-preview")
+      if (live) last = live
+      let bar = null
+      let row = null
+      if (phase === "expanding" && document.querySelector(".project-preview-source-layer")) {
+        bar = painted(live)
+        const copy = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
+        row = stacked ? bar && { top: bar.top, bottom: box(after(live)).top } : box(copy)
+      } else if (phase === "exiting" && last) {
+        bar = painted(document.querySelector(".project-preview-exit-ghost"))
+        const slab = painted(document.querySelector(".project-preview-exit-slab"))
+        if (bar && slab && slab.bottom > header) bar = { top: Math.min(bar.top, slab.top), bottom: Math.max(bar.bottom, slab.bottom) }
+        row = stacked ? null : box(last.closest(".project-row"))
+      }
+      log.push({ phase, header, page: scrollY, bar, row, mini: Boolean(document.querySelector(".project-preview-exit-slab")) })
+    }
+    // Sizes are observed after every frame callback has run and before the
+    // paint; an observer made in this frame is asked after the page's own.
+    const probe = document.body.appendChild(Object.assign(document.createElement("i"), { style: "position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;contain:strict" }))
+    const frame = () => {
+      const observer = new ResizeObserver(() => { observer.disconnect(); read() })
+      observer.observe(probe)
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+}
+
+function assertOneLine(frames, label) {
+  assert(frames.length > 5, `${label}: sampled the motion (${frames.length} frames)`)
+  for (const [at, { header, bar, row, mini }] of frames.entries()) {
+    const off = (side) => Math.max(bar[side], header) - Math.max(row[side], header)
+    assert(Math.abs(off("top")) <= 1.5, `${label}, frame ${at}: the upper edges are ${off("top").toFixed(1)}px apart`)
+    // The mini bar is no shorter than it is; its row may end above that.
+    const low = mini ? Math.min(0, off("bottom")) : off("bottom")
+    assert(Math.abs(low) <= 1.5, `${label}, frame ${at}: the lower edges are ${low.toFixed(1)}px apart`)
+  }
+}
+
+async function checkEdges(engine, width, height, slug, { past = 0, wheel = "", fold = 0 } = {}) {
+  const label = `edges ${engine} ${width}x${height} ${slug}, ${past}px under the header${wheel ? `, ${wheel}` : ""}, closed at ${fold}px`
+  const page = await open(width, height, { engine })
+  const card = page.locator(`[data-project-card][href*="${slug}"]`).first()
+  await card.evaluate(async (element, under) => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    const stacked = matchMedia("(max-width: 980px), (orientation: portrait)").matches
+    const unit = stacked ? element : element.closest(".project-row")
+    for (let turn = 0; turn < 12; turn += 1) {
+      const off = unit.getClientRects()[0].top - document.querySelector(".site-header").getClientRects()[0].bottom + under
+      if (Math.abs(off) < 0.6) break
+      window.scrollBy({ top: off, behavior: "instant" })
+      await wait(60)
+    }
+    await wait(300)
+  }, past)
+  await installEdgeLog(page)
+  const at = await card.evaluate((element) => {
+    const rect = element.getClientRects()[0]
+    const top = Math.max(rect.top, document.querySelector(".site-header").getClientRects()[0].bottom)
+    return { x: rect.left + rect.width / 2, y: (top + Math.min(rect.bottom, innerHeight)) / 2 }
+  })
+  const turn = async (steps, by) => { for (let i = 0; i < steps; i += 1) { await page.mouse.wheel(0, by); await page.waitForTimeout(30) } }
+  await page.mouse.move(at.x, at.y)
+  if (wheel === "run") await page.mouse.wheel(0, 8)
+  await page.mouse.click(at.x, at.y)
+  if (wheel === "nudge") { await page.waitForTimeout(90); await page.mouse.wheel(0, 1) }
+  if (wheel === "run") await turn(7, 9)
+  if (wheel === "on") {
+    await page.waitForFunction(() => document.documentElement.dataset.projectPreviewTransition === "expanding")
+    await turn(8, 20)
+  }
+  const ready = () => page.waitForFunction(() => document.querySelector(".is-project-preview")?.getAttribute("data-project-preview-ready") === "true" && !document.documentElement.dataset.projectPreviewTransition)
+  await ready()
+  const opened = await page.evaluate(() => window.__edgeLog.splice(0))
+  assertOneLine(opened.filter((frame) => frame.phase === "expanding" && frame.bar && frame.row), `${label}: opening`)
+
+  await page.evaluate(async (by) => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    const bar = document.querySelector(".is-project-preview")
+    for (let turn = 0; turn < 8; turn += 1) {
+      const off = bar.getClientRects()[0].top - document.querySelector(".site-header").getClientRects()[0].bottom
+      if (Math.abs(off) < 0.6) break
+      window.scrollBy({ top: off, behavior: "instant" })
+      await wait(60)
+    }
+    window.scrollBy({ top: by, behavior: "instant" })
+    await wait(600)
+    window.__edgeLog.splice(0)
+  }, fold)
+  await page.keyboard.press("Escape")
+  if (wheel) await turn(6, wheel === "on" ? -20 : 20)
+  await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-preview-exit-ghost"))
+  const closed = await page.evaluate(() => window.__edgeLog.splice(0))
+  if (width > 980 && width > height) assertOneLine(closed.filter((frame) => frame.phase === "exiting" && frame.bar && frame.row), `${label}: closing`)
+  await page.close()
+  console.log(`PASS ${label}`)
+}
+
+// Safari answers every change of height above the reader by moving the page,
+// and the bar's own height follows the page: once, a wheel tick in the first
+// moments of an opening sent the page thousands of pixels down.
+async function checkPageStaysWhereItIsScrolled(engine) {
+  const page = await open(1211, 908, { engine })
+  const card = page.locator("[data-project-card]").first()
+  const at = await card.evaluate((element) => { const rect = element.getClientRects()[0]; return { x: rect.left + rect.width / 2, y: rect.top + 90 } })
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.click(at.x, at.y)
+  await page.waitForTimeout(40)
+  for (let i = 0; i < 3; i += 1) { await page.mouse.wheel(0, 11); await page.waitForTimeout(30) }
+  await page.waitForFunction(() => document.querySelector(".is-project-preview")?.getAttribute("data-project-preview-ready") === "true")
+  await page.waitForTimeout(900)
+  const y = await page.evaluate(() => scrollY)
+  assert(Math.abs(y - 33) <= 2, `${engine}: 33px on the wheel while a project opens move the page 33px (${y})`)
+  await page.close()
+  console.log(`PASS the page stays where it is scrolled, ${engine}`)
+}
+
 const groups = {
+  async edges() {
+    await Promise.all(["chromium", "webkit"].map(async (engine) => {
+      await checkPageStaysWhereItIsScrolled(engine)
+      await checkEdges(engine, 1440, 900, "/curtain", { past: 120, wheel: "nudge", fold: 150 })
+      await checkEdges(engine, 1211, 908, "/serialdeminer", { wheel: "on", fold: 60 })
+      await checkEdges(engine, 844, 1069, "/curtain", { past: 60, wheel: "run", fold: 300 })
+    }))
+    await checkEdges("chromium", 1440, 900, "/analog-game", { past: 60, wheel: "run", fold: 420 })
+    await checkEdges("chromium", 390, 844, "/curtain", { past: 120, wheel: "on", fold: 0 })
+  },
   async drawer() {
     const clocks = []
     for (const [width, height] of [[1280, 900], [844, 1069], [430, 932]]) {
@@ -1192,4 +1360,5 @@ try {
   assert.deepEqual(errors, [], "page errors")
 } finally {
   await browser.close()
+  await safari?.close()
 }

@@ -207,12 +207,11 @@
   /* Keep the edge wipe visible as a physical colour bar moving across the
      viewport. The gentler curve avoids front-loading almost the whole travel
      into the first frames, which made the last part read as a small tail. */
-  --project-preview-surface-duration: 740ms;
+  --project-preview-surface-duration: 560ms;
   --project-preview-surface-retract-duration: 280ms;
   --project-detail-open-duration: 640ms;
   --project-detail-close-duration: 520ms;
   --project-preview-surface-ease: cubic-bezier(0.42, 0, 0.58, 1);
-  --project-preview-exit-fade-duration: 120ms;
   --project-preview-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --nav-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --nav-detail-ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -492,20 +491,14 @@ img {
   isolation: isolate;
 }
 
-html[data-header-motion="moving"],
-html[data-scroll-magnet="moving"],
-html[data-project-detail-motion="moving"],
-html[data-project-detail-scroll-motion="moving"],
-html[data-project-preview-anchor="moving"],
-html[data-project-preview-open],
-html[data-project-preview-transition],
-html[data-header-motion="moving"] body,
-html[data-scroll-magnet="moving"] body,
-html[data-project-detail-motion="moving"] body,
-html[data-project-detail-scroll-motion="moving"] body,
-html[data-project-preview-anchor="moving"] body,
-html[data-project-preview-open] body,
-html[data-project-preview-transition] body {
+/* No scroll anchoring, ever. Whatever here changes the height of something
+   above the reader (the header folding, a bar opening, an article put in or
+   taken out) writes the page position itself. Switched off only while such a
+   change was under way, it came too late: Safari picks its anchor when a wheel
+   starts, and a bar opened right after that sent the page thousands of pixels
+   away (Red, 2026-12-22). */
+html,
+body {
   overflow-anchor: none;
 }
 
@@ -1309,19 +1302,50 @@ body[data-layout-transition="true"] .about-section {
   animation-name: project-preview-stage-expand-right;
 }
 
-/* The open gesture is a horizontal FLIP between the card's original rect and
-   the full-bleed preview rect. Keep the real card as the document anchor while
-   this paint-only snapshot carries the visual expansion, so sticky/grid
-   reflow never flashes through the motion. */
-.project-card.is-project-preview[data-project-preview-expand-ghosting="true"] {
-  visibility: hidden;
+/* The bar on its way in (project-bar-motion.js): its ground first, with nothing
+   on it, then what is printed on it (project-bar-print.js). */
+.project-card.is-project-preview[data-project-bar-push] .project-preview-copy {
+  clip-path: none !important;
 }
 
-/* Effect canvases that mount on the live card after the clone has taken over
-   (binary pixel handoff, colour snow) must not paint under it either: their
-   halftone copy of the picture showed around the moving clone. The picture
-   itself is hidden inline by hideLiveProjectPreviewLayers() in main.js. */
-.project-card.is-project-preview[data-project-preview-expand-ghosting="true"] .project-media canvas,
+.project-card.is-project-preview[data-project-bar-push="ground"] :is(.project-media, .project-media *, .project-preview-copy, .project-preview-copy *) {
+  visibility: hidden !important;
+}
+
+/* A line of the bar's type while it comes up or goes: a window on itself, with
+   a little room above and below, or its edge would cut the letters. Nothing
+   here may take part in the layout: the line stands where the text has it. */
+.project-bar-line {
+  display: block;
+  clip-path: inset(-0.14em -0.1em);
+  white-space: nowrap;
+}
+
+.project-bar-line > span {
+  display: block;
+}
+
+.project-bar-picture {
+  position: absolute;
+  z-index: 19;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.project-bar-picture > img {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+}
+
+/* Its lower rule is on its lower edge, wherever that is yet. */
+.project-card.is-project-preview[data-project-bar-push]::after {
+  bottom: var(--project-bar-lower, 0px) !important;
+}
+
+/* Effect canvases (binary pixel handoff, colour snow) that are still going out
+   as the card opens or closes must not paint in the moving picture. */
+.project-card.is-project-preview[data-project-bar-push] .project-media canvas,
 .project-card.is-project-preview-exit-source-card .project-media canvas {
   visibility: hidden !important;
 }
@@ -1345,66 +1369,14 @@ body[data-layout-transition="true"] .about-section {
 
 /* A rule the close carries back in with the returning card (main.js,
    carryProjectPreviewRules) is drawn by that copy until the card lands on it. */
-.project-row[data-project-preview-rule-carried="true"]::after {
+.project-row[data-project-preview-rule-carried="true"]::after,
+.project-card[data-project-preview-rule-carried="true"]::before {
   visibility: hidden !important;
-}
-
-.project-preview-expand-ghost {
-  position: fixed !important;
-  /* The sticky project row paints a paper backdrop at z-index 15. Keep the
-     transition snapshot above that backdrop or the opening edge disappears
-     behind white for its first frames. */
-  z-index: 80 !important;
-  display: grid !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  margin: 0 !important;
-  overflow: hidden;
-  overflow: clip;
-  pointer-events: none;
-  contain: layout paint;
-  isolation: isolate;
-  transform: translateZ(0);
-  clip-path: inset(var(--project-preview-ghost-start-top, 0px) var(--project-preview-ghost-start-right, 0px) var(--project-preview-ghost-start-bottom, 0px) var(--project-preview-ghost-start-left, 0px));
-  -webkit-clip-path: inset(var(--project-preview-ghost-start-top, 0px) var(--project-preview-ghost-start-right, 0px) var(--project-preview-ghost-start-bottom, 0px) var(--project-preview-ghost-start-left, 0px));
-  transition-property: clip-path;
-  -webkit-transition-property: -webkit-clip-path;
-  transition-duration: var(--project-preview-surface-duration);
-  -webkit-transition-duration: var(--project-preview-surface-duration);
-  transition-timing-function: var(--project-preview-surface-ease);
-  -webkit-transition-timing-function: var(--project-preview-surface-ease);
-  will-change: clip-path;
-}
-
-/* The snapshot is the expanded bar at its final, fixed geometry; the open
-   pushes it in from the card's side by its clip alone (main.js,
-   createProjectPreviewExpandGhost), and its content is carried by the same
-   edge. */
-.project-preview-expand-ghost .project-media {
-  height: 100% !important;
-  min-height: 0 !important;
-  aspect-ratio: auto !important;
-}
-
-.project-preview-expand-ghost {
-  grid-template-rows: minmax(0, 1fr) !important;
-}
-
-.project-preview-expand-ghost .project-preview-copy {
-  height: 100% !important;
-  min-height: 0 !important;
-}
-
-.project-preview-expand-ghost .project-preview-copy {
-  clip-path: inset(0 0 0 0);
-  opacity: 1 !important;
-  transform: none !important;
-  transition: none !important;
 }
 
 @media (max-width: 700px), (orientation: portrait) {
   :root {
-    --project-preview-surface-duration: 600ms;
+    --project-preview-surface-duration: 480ms;
   }
 }
 
@@ -1433,20 +1405,19 @@ body[data-layout-transition="true"] .about-section {
 }
 
 .project-card.project-preview-exit-ghost[data-project-preview-exiting="true"] {
-  /* `.is-project-preview` disables the live card animation with !important;
-     the snapshot must explicitly win that rule while it retracts. The close is
-     the open's push played backwards: one edge sliding back to the card's
-     side on the surface curve (main.js, applyProjectPreviewExitTarget). */
-  animation: project-preview-stage-retract var(--project-preview-surface-retract-duration) var(--project-preview-surface-ease) both !important;
-  will-change: clip-path, opacity;
-  opacity: 1;
+  will-change: clip-path;
 }
 
-.project-card.project-preview-exit-ghost[data-project-preview-exit-mode="switching"] {
-  animation: none !important;
-  transition: opacity var(--project-preview-exit-fade-duration, 180ms) cubic-bezier(0.22, 0.61, 0.36, 1);
-  transition-delay: 0ms;
-  will-change: opacity;
+/* The ground of a row whose mini bar is leaving (main.js,
+   seatProjectPreviewExit): it lies under the bar's snapshot, on the page. */
+.project-preview-exit-slab {
+  position: absolute;
+  left: var(--project-preview-ghost-left, 0);
+  top: var(--project-preview-ghost-top, 0);
+  z-index: 2;
+  width: var(--project-preview-ghost-width, 100vw);
+  height: var(--project-preview-ghost-height, 0);
+  pointer-events: none;
 }
 
 .project-card.is-project-preview[data-card-side="left"] .project-media,
@@ -1616,20 +1587,6 @@ body[data-layout-transition="true"] .about-section {
   }
 }
 
-@keyframes project-preview-stage-retract {
-  from {
-    clip-path: inset(0 0 0 0);
-  }
-  to {
-    clip-path: inset(
-      var(--project-preview-exit-top, 0px)
-      var(--project-preview-exit-right, 0px)
-      var(--project-preview-exit-bottom, 0px)
-      var(--project-preview-exit-left, 0px)
-    );
-  }
-}
-
 @keyframes project-preview-rule-expand {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
@@ -1644,22 +1601,6 @@ body[data-layout-transition="true"] .about-section {
 .project-card.is-project-preview[data-project-preview-expanding="true"]:not([data-project-preview-expand-ghosting="true"])::before {
   transform-origin: center;
   animation: project-preview-rule-expand 360ms cubic-bezier(0.22, 0.61, 0.36, 1) 110ms both;
-}
-
-.project-preview-expand-ghost::after,
-.project-preview-expand-ghost::before {
-  /* The parent clip-path already carries the full surface from the viewport
-     edge. A second scale animation from the center made the rules look like
-     the bar was growing out of the middle, so keep them at full width and let
-     the same edge wipe reveal them. */
-  transform-origin: left center;
-  transform: none !important;
-  animation: none !important;
-}
-
-.project-preview-expand-ghost[data-project-preview-motion-side="right"]::after,
-.project-preview-expand-ghost[data-project-preview-motion-side="right"]::before {
-  transform-origin: right center;
 }
 
 .project-card.project-preview-exit-ghost[data-project-preview-exiting="true"]::after,
@@ -5427,6 +5368,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    being centred in what is left, may use all of the bar down to the picture's
    lower edge, and starts a little higher where the bar is low. */
 @media (min-width: 981px) and (orientation: landscape) {
+  /* As tall as its closed row, never taller: a long summary on a small window
+     takes a little of the room under it instead. */
+  .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) {
+    grid-template-rows: minmax(0, 1fr);
+    height: var(--project-slot-height);
+  }
+
   .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) .project-preview-copy {
     grid-template-rows: auto 1fr;
     padding-top: min(clamp(38px, 4.65vw, 72px), calc(15vw - 117px));
@@ -5516,9 +5464,10 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 /* The live card owns the surface until it settles. Freeze responsive layout
-   transitions during measurement so its destination cannot move underneath. */
+   transitions during measurement so its destination cannot move underneath.
+   Inside a bar on its way in they play: it folds with the page meanwhile. */
 .project-card[data-project-preview-motion],
-.project-card[data-project-preview-motion] *,
+.project-card[data-project-preview-motion]:not([data-project-bar-push]) *,
 .project-card[data-project-preview-motion]::before,
 .project-card[data-project-preview-motion]::after {
   transition: none !important;
@@ -5617,7 +5566,11 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    project preview edges remain owned by their own elements. */
 .catalog[data-active-filter] .project-row::after,
 .catalog[data-active-filter] .project-card + .project-card:not(.is-project-preview)::before {
-  display: none !important;
+  /* Drawn back into nothing, and out again afterwards: a rule neither goes nor
+     comes in one frame. */
+  transform: scaleX(0);
+  visibility: hidden;
+  transition: transform 240ms cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0s 240ms;
 }
 
 /* -------------------------------------------------------------------------

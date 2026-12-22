@@ -139,10 +139,12 @@
 
 /* Where this game sits: a tinted field rather than an outlined box, with its
    name set inside it so no label ever crosses an axis. */
-.case-audience-zone {
-  position: absolute;
+.case-audience-zone,
+.case-audience-key-item.is-zone > span {
   background: linear-gradient(rgb(0 17 34 / 0.07), rgb(0 17 34 / 0.07)), color-mix(in srgb, var(--case-accent, #6da7ec) 30%, transparent);
 }
+
+.case-audience-zone { position: absolute; }
 
 .case-audience-zone-label {
   position: absolute;
@@ -156,7 +158,8 @@
   color: var(--case-ink);
 }
 
-.case-audience-zone-label em {
+.case-audience-zone-label em,
+.case-audience-key-item.is-zone em {
   margin-right: 8px;
   font-family: var(--type-subtitle-font);
   font-size: 9.5px;
@@ -250,7 +253,7 @@
   .case-audience-copy,
   .case-audience-map { grid-column: 1 / -1; }
   .case-audience-plane { aspect-ratio: 4 / 3; margin: 34px 54px 36px; }
-  .case-audience-zone-label { font-size: 15px; }
+  .case-audience-zone-label { display: none; }
 
   .case-audience-section .case-audience-chips > .case-audience-chip {
     gap: 5px;
@@ -296,7 +299,15 @@
     align-items: baseline;
   }
 
-  .case-audience-key-item.is-core { color: var(--case-ink); }
+  .case-audience-key-item:is(.is-core, .is-zone) { color: var(--case-ink); }
+  .case-audience-key-item b { font-weight: inherit; }
+
+  /* The field's own tint, as big as a figure of the key. */
+  .case-audience-key-item.is-zone > span {
+    align-self: center;
+    width: 10px;
+    height: 10px;
+  }
 
   .case-audience-key-item > span {
     font-family: var(--type-subtitle-font);

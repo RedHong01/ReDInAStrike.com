@@ -1338,11 +1338,6 @@ body[data-layout-transition="true"] .about-section {
   max-height: none;
 }
 
-/* Its lower rule is on its lower edge, wherever that is yet. */
-.project-card.is-project-preview[data-project-bar-push]::after {
-  bottom: var(--project-bar-lower, 0px) !important;
-}
-
 /* Effect canvases (binary pixel handoff, colour snow) that are still going out
    as the card opens or closes must not paint in the moving picture. */
 .project-card.is-project-preview[data-project-bar-push] .project-media canvas,
@@ -1360,17 +1355,31 @@ body[data-layout-transition="true"] .about-section {
   content: none !important;
 }
 
-/* A closing snapshot's rules are drawn by the rule overlay, which retracts
-   them to the card's side; the snapshot's own copies would be cut by its clip. */
-.project-card.project-preview-exit-ghost[data-project-preview-rules-overlaid="true"]::before,
-.project-card.project-preview-exit-ghost[data-project-preview-rules-overlaid="true"]::after {
-  visibility: hidden !important;
+/* While a bar comes or goes, its rules and the list's are drawn together
+   (main.js, createProjectBarSeams). */
+.project-bar-seams {
+  position: absolute;
+  z-index: 19;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
 }
 
-/* A rule the close carries back in with the returning card (main.js,
-   carryProjectPreviewRules) is drawn by that copy until the card lands on it. */
-.project-row[data-project-preview-rule-carried="true"]::after,
-.project-card[data-project-preview-rule-carried="true"]::before {
+.project-bar-seams > span {
+  position: absolute;
+  display: block;
+}
+
+.project-bar-seams > span[hidden] {
+  display: none;
+}
+
+.project-card.is-project-preview[data-project-bar-seams]::before,
+.project-card.is-project-preview[data-project-bar-seams]::after,
+.project-row[data-project-bar-seam]::after,
+.project-card[data-project-bar-seam]::before {
   visibility: hidden !important;
 }
 
@@ -1384,7 +1393,6 @@ body[data-layout-transition="true"] .about-section {
   position: absolute;
   left: var(--project-preview-ghost-left, 0);
   top: var(--project-preview-ghost-top, 0);
-  z-index: 60;
   width: var(--project-preview-ghost-width, 100vw);
   height: var(--project-preview-ghost-height, auto);
   min-height: 0;
@@ -1414,7 +1422,7 @@ body[data-layout-transition="true"] .about-section {
   position: absolute;
   left: var(--project-preview-ghost-left, 0);
   top: var(--project-preview-ghost-top, 0);
-  z-index: 2;
+  z-index: 17;
   width: var(--project-preview-ghost-width, 100vw);
   height: var(--project-preview-ghost-height, 0);
   pointer-events: none;
@@ -1709,6 +1717,18 @@ body[data-layout-transition="true"] .about-section {
 .catalog[data-active-filter]:not([data-filter-phase]) .project-card.is-filter-muted.is-muted-restore-return[data-active-color-return="true"] .project-media > img {
   opacity: 0;
   visibility: hidden;
+}
+
+/* As a project opens, the other cards turn to dots over their picture
+   (dither-public-scheduler.js), and the picture stands on its own ground. */
+.catalog[data-project-preview-filter="true"]:not([data-filter-phase]) .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media {
+  background: var(--media-bg, var(--media-surface));
+}
+
+@media (max-width: 980px), (orientation: portrait) {
+  .catalog[data-project-preview-filter="true"]:not([data-filter-phase]) .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media:not(.has-media-background) {
+    background: transparent;
+  }
 }
 
 .catalog[data-active-filter][data-filter-phase] .project-card.is-filter-muted .project-media > img {

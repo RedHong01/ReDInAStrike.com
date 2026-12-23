@@ -788,10 +788,10 @@ async function checkRuleAboveTravels() {
       const copy = document.querySelector(".project-preview-source-layer:not(.project-preview-source-lines)")
       const copyCard = [...(copy?.querySelectorAll(".project-card") || [])]
         .find((node) => node.getAttribute("aria-label") === element.getAttribute("aria-label"))
-      const lines = [...document.querySelectorAll(".project-preview-source-lines > span")]
-      if (document.querySelector("[data-project-bar-push]") && copyCard && lines.length) {
+      const line = document.querySelector('.project-bar-seams > [data-seam="list-upper"]')
+      if (document.querySelector("[data-project-bar-push]") && copyCard && line) {
         const mediaTop = copyCard.querySelector(".project-media").getBoundingClientRect().top
-        resolve(lines.map((line) => mediaTop - line.getBoundingClientRect().top))
+        resolve([mediaTop - line.getBoundingClientRect().top])
         return
       }
       if (performance.now() - started > 4000) resolve([])
@@ -809,8 +809,8 @@ async function checkRuleAboveTravels() {
     const afterFrame = (callback) => requestAnimationFrame(() => setTimeout(callback, 0))
     const started = performance.now()
     const sample = () => {
-      const lines = [...document.querySelectorAll(".project-preview-carried-rules > span")]
-      if (lines.length) { resolve(lines.map((line) => line.getBoundingClientRect().top)); return }
+      const line = document.querySelector('.project-bar-seams > [data-seam="list-upper"]')
+      if (line) { resolve([line.getBoundingClientRect().top]); return }
       if (performance.now() - started > 3000) resolve([])
       else afterFrame(sample)
     }
@@ -825,8 +825,8 @@ async function checkRuleAboveTravels() {
     const style = getComputedStyle(previous, "::after")
     return {
       ruleTop: previous.getBoundingClientRect().bottom - (parseFloat(style.bottom) || 0) - (parseFloat(style.height) || 1),
-      carriedLeft: document.querySelectorAll(".project-preview-carried-rules").length,
-      held: previous.hasAttribute("data-project-preview-rule-carried"),
+      carriedLeft: document.querySelectorAll(".project-bar-seams").length,
+      held: previous.hasAttribute("data-project-bar-seam"),
     }
   })
   assert(returned.some((top) => Math.abs(top - landed.ruleTop) <= 1), "rule above: the close carries it back in")
@@ -1154,7 +1154,7 @@ async function installEdgeLog(page) {
       const rect = box(node)
       if (!rect) return null
       const values = (/inset\(([^)]*)\)/.exec(getComputedStyle(node).clipPath)?.[1] || "0").trim().split(/\s+/).map((value) => Number.parseFloat(value) || 0)
-      return { top: rect.top + Math.max(0, values[0]), bottom: rect.bottom - Math.max(0, values.length > 2 ? values[2] : values[0]) }
+      return { top: rect.top + Math.max(0, values[0]), bottom: rect.bottom - (values.length > 2 ? values[2] : Math.max(0, values[0])) }
     }
     const after = (card) => {
       let next = stacked ? card.nextElementSibling : null
@@ -1180,7 +1180,11 @@ async function installEdgeLog(page) {
         if (bar && slab && slab.bottom > header) bar = { top: Math.min(bar.top, slab.top), bottom: Math.max(bar.bottom, slab.bottom) }
         row = stacked ? null : box(last.closest(".project-row"))
       }
-      log.push({ phase, header, page: scrollY, bar, row, mini: Boolean(document.querySelector(".project-preview-exit-slab")) })
+      // What was folded away lies under the site header, never over it.
+      const depth = (node) => node ? Number(getComputedStyle(node).zIndex) || 0 : 0
+      const over = [".project-preview-exit-ghost", ".project-preview-exit-slab", ".project-bar-seams", ".project-preview-source-layer"]
+        .some((name) => depth(document.querySelector(name)) >= depth(document.querySelector(".site-header")))
+      log.push({ phase, header, page: scrollY, bar, row, over, mini: Boolean(document.querySelector(".project-preview-exit-slab")) })
     }
     // Sizes are observed after every frame callback has run and before the
     // paint; an observer made in this frame is asked after the page's own.
@@ -1196,7 +1200,8 @@ async function installEdgeLog(page) {
 
 function assertOneLine(frames, label) {
   assert(frames.length > 5, `${label}: sampled the motion (${frames.length} frames)`)
-  for (const [at, { header, bar, row, mini }] of frames.entries()) {
+  for (const [at, { header, bar, row, over, mini }] of frames.entries()) {
+    assert(!over, `${label}, frame ${at}: the bar lies over the site header`)
     const off = (side) => Math.max(bar[side], header) - Math.max(row[side], header)
     assert(Math.abs(off("top")) <= 1.5, `${label}, frame ${at}: the upper edges are ${off("top").toFixed(1)}px apart`)
     // The mini bar is no shorter than it is; its row may end above that.
@@ -1260,8 +1265,225 @@ async function checkEdges(engine, width, height, slug, { past = 0, wheel = "", f
   await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-preview-exit-ghost"))
   const closed = await page.evaluate(() => window.__edgeLog.splice(0))
   if (width > 980 && width > height) assertOneLine(closed.filter((frame) => frame.phase === "exiting" && frame.bar && frame.row), `${label}: closing`)
+  else assert(closed.every((frame) => !frame.over), `${label}: closing: the bar lies under the site header`)
   await page.close()
   console.log(`PASS ${label}`)
+}
+
+// One seam, one line (Red, 22 Dec 2026). The bar's own rule and the list's lie
+// on one height wherever they meet, and never one beside the other: two of them
+// a pixel apart read as a thick line with a step in it.
+async function checkOneLineAtTheSeams(engine, width, height, slug) {
+  const label = `one line at each seam ${engine} ${width}x${height} ${slug}`
+  const page = await open(width, height, { engine })
+  const card = page.locator(`[data-project-card][href*="${slug}"]`).first()
+  await card.evaluate(async (element) => {
+    for (let turn = 0; turn < 6; turn += 1) {
+      const header = document.querySelector(".site-header").getClientRects()[0].bottom
+      const rect = element.getClientRects()[0]
+      window.scrollBy({ top: rect.top + rect.height / 2 - header - (innerHeight - header) / 2, behavior: "instant" })
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    }
+  })
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const log = window.__seamLog = []
+    const read = () => {
+      const bar = document.querySelector(".project-preview-exit-ghost, [data-project-bar-push]")
+      if (!document.documentElement.dataset.projectPreviewTransition || !bar) return
+      const lines = []
+      const add = (what, left, top, width, height) => {
+        if (width > 0.5 && height > 0 && height <= 3) lines.push({ what, left, right: left + width, top: Math.round(top * devicePixelRatio) / devicePixelRatio })
+      }
+      for (const element of document.querySelectorAll(".catalog .project-row, .catalog .project-card, .project-preview-exit-ghost")) {
+        for (const pseudo of ["::before", "::after"]) {
+          const style = getComputedStyle(element, pseudo)
+          if (style.content === "none" || style.display === "none" || style.visibility === "hidden" || !(Number(style.opacity) > 0)) continue
+          const rect = element.getClientRects()[0]
+          const thick = Number.parseFloat(style.height)
+          if (!rect || !(thick > 0 && thick <= 3)) continue
+          const long = Number.parseFloat(style.width)
+          const scale = Number.parseFloat(/matrix\(([^,]+)/.exec(style.transform)?.[1] ?? 1)
+          add(`${element.className.split(" ")[0]}${pseudo}`, rect.left + long * (1 - scale) / 2, pseudo === "::after" ? rect.bottom - thick : rect.top + (Number.parseFloat(style.top) || 0), long * scale, thick)
+        }
+      }
+      for (const line of document.querySelectorAll(".project-bar-seams > span")) {
+        const rect = line.getClientRects()[0]
+        if (rect) add(line.dataset.seam, rect.left, rect.top, rect.width, rect.height)
+      }
+      const rect = bar.getClientRects()[0]
+      const clip = (/inset\(([^)]*)\)/.exec(getComputedStyle(bar).clipPath)?.[1] || "0").split(/\s+/).map((value) => Number.parseFloat(value) || 0)
+      log.push({ ends: [rect.top + Math.max(0, clip[0]), rect.bottom - Math.max(0, clip.length > 2 ? clip[2] : clip[0])], lines })
+    }
+    const probe = document.body.appendChild(Object.assign(document.createElement("i"), { style: "position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;contain:strict" }))
+    const frame = () => {
+      const observer = new ResizeObserver(() => { observer.disconnect(); read() })
+      observer.observe(probe)
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  await card.evaluate((element) => element.click())
+  await page.waitForFunction(() => document.querySelector(".is-project-preview")?.getAttribute("data-project-preview-ready") === "true")
+  const coming = await page.evaluate(() => window.__seamLog.splice(0))
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-preview-exit-ghost"))
+  const leaving = await page.evaluate(() => window.__seamLog.splice(0))
+  for (const [way, frames] of [["opening", coming], ["closing", leaving]]) {
+    assert(frames.length > 5, `${label}: sampled the ${way} (${frames.length} frames)`)
+    let met = 0
+    for (const [at, { ends, lines }] of frames.entries()) {
+      for (const end of ends) {
+        const near = lines.filter((line) => Math.abs(line.top - end) <= 4)
+        if (near.length > 1) met += 1
+        for (const line of near) assert.equal(line.top, near[0].top, `${label}: ${way}, frame ${at}: ${line.what} at ${line.top}, ${near[0].what} at ${near[0].top}`)
+      }
+    }
+    assert(met > 0, `${label}: ${way}: the bar's rule and the list's were seen together`)
+  }
+  await page.close()
+  console.log(`PASS ${label}`)
+}
+
+// The cards beside an open project turn to dots over their picture, and come
+// back from them, dot by dot: how much of a card's picture shows never changes
+// much from one frame to the next. It used to go in one, for blank paper.
+async function checkNeighboursGiveWay() {
+  const page = await open(1440, 1100)
+  const card = page.locator('[data-project-card][href*="/analog-game"]').first()
+  await card.evaluate((element) => window.scrollTo({ top: scrollY + element.getClientRects()[0].top - 300, behavior: "instant" }))
+  await page.waitForTimeout(500)
+  const read = () => page.evaluate(() => window.__plate.splice(0))
+  await page.evaluate(() => {
+    const neighbour = document.querySelector('[data-project-card][href*="/curtain"]')
+    const log = window.__plate = []
+    const seen = (node) => {
+      if (!node) return false
+      const style = getComputedStyle(node)
+      return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0.01
+    }
+    const frame = () => {
+      setTimeout(() => {
+        const picture = seen(neighbour.querySelector(".project-media > img"))
+        const dots = [".dither-preview-canvas", ".dither-reveal-canvas", ".dither-resize-snow-canvas"].some((name) => seen(neighbour.querySelector(name)))
+        const plate = neighbour.querySelector(".binary-pixel-handoff-canvas")
+        let laid = 0
+        if (seen(plate)) {
+          const pixels = plate.getContext("2d").getImageData(0, 0, plate.width, plate.height).data
+          for (let at = 3; at < pixels.length; at += 4) laid += pixels[at]
+          laid /= pixels.length / 4 * 255
+        }
+        log.push(picture && !dots ? 1 - laid : 0)
+      }, 0)
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  const smooth = (shares, label) => {
+    assert(shares.some((share) => share > 0.95) && shares.some((share) => share < 0.05), `${label}: seen from end to end`)
+    assert(shares.filter((share) => share > 0.1 && share < 0.9).length >= 4, `${label}: sampled on the way`)
+    for (const [at, share] of shares.entries()) if (at) assert(Math.abs(share - shares[at - 1]) <= 0.4, `${label}, frame ${at}: ${Math.round(Math.abs(share - shares[at - 1]) * 100)}% of the picture changes at once`)
+  }
+  await card.evaluate((element) => element.click())
+  await page.waitForFunction(() => document.querySelector(".is-project-preview")?.getAttribute("data-project-preview-ready") === "true")
+  await page.waitForTimeout(500)
+  smooth(await read(), "opening: the card beside it")
+  await page.keyboard.press("Escape")
+  await page.waitForTimeout(1100)
+  smooth(await read(), "closing: the card beside it")
+  await page.close()
+  console.log("PASS the cards beside an open project give way dot by dot")
+}
+
+// The dots of a card lie on its picture. Six covers are drawn smaller than
+// their box and stand at its top or bottom; their dots were laid 24px off, so
+// the picture dropped when the pointer brought its colours back. The dots are
+// compared with the picture as the browser places it: how far would the dots
+// have to be moved to fit it best?
+async function checkDotsLieOnThePicture(engine, width, height) {
+  const page = await open(width, height, { engine })
+  const measure = () => page.evaluate(() => {
+    const laid = {}
+    for (const card of document.querySelectorAll(".project-card.is-filter-muted")) {
+      const image = card.querySelector(".project-media > img")
+      const dots = card.querySelector(".dither-preview-canvas[data-active='true']")
+      const box = card.getClientRects()[0]
+      if (!dots?.width || !image?.naturalWidth || box.bottom < 0 || box.top > innerHeight) continue
+      const [w, h] = [image.offsetWidth, image.offsetHeight]
+      const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h })
+      const context = canvas.getContext("2d", { willReadFrequently: true })
+      // Ink by row and by column, over a few pixels.
+      const profiles = (draw) => {
+        context.setTransform(1, 0, 0, 1, 0, 0)
+        context.fillStyle = "#f8f7f5"
+        context.fillRect(0, 0, w, h)
+        draw()
+        const pixels = context.getImageData(0, 0, w, h).data
+        const rows = new Float64Array(h)
+        const columns = new Float64Array(w)
+        for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+          const at = (y * w + x) * 4
+          const ink = 255 - (pixels[at] * 0.2126 + pixels[at + 1] * 0.7152 + pixels[at + 2] * 0.0722)
+          rows[y] += ink / w
+          columns[x] += ink / h
+        }
+        const soft = (line) => line.map((_, i) => { let sum = 0; for (let k = -6; k <= 6; k += 1) sum += line[Math.min(line.length - 1, Math.max(0, i + k))]; return sum / 13 })
+        return [soft(columns), soft(rows)]
+      }
+      const style = getComputedStyle(image)
+      const picture = profiles(() => {
+        const fit = style.objectFit === "cover" ? Math.max : Math.min
+        const scale = fit(w / image.naturalWidth, h / image.naturalHeight)
+        const [px, py] = style.objectPosition.split(" ").map((part) => parseFloat(part) / 100)
+        const [ox, oy] = style.transformOrigin.split(" ").map(parseFloat)
+        context.translate(ox, oy)
+        context.transform(...["a", "b", "c", "d", "e", "f"].map((key) => new DOMMatrix(style.transform)[key]))
+        context.translate(-ox, -oy)
+        context.drawImage(image, (w - image.naturalWidth * scale) * px, (h - image.naturalHeight * scale) * py, image.naturalWidth * scale, image.naturalHeight * scale)
+        context.setTransform(1, 0, 0, 1, 0, 0)
+      })
+      const raster = profiles(() => context.drawImage(dots, 0, 0, w, h))
+      laid[card.getAttribute("href")] = picture.map((line, axis) => {
+        let best = { alike: -1, off: 0 }
+        for (let off = -40; off <= 40; off += 1) {
+          let [n, a, b, aa, bb, ab] = [0, 0, 0, 0, 0, 0]
+          for (let i = 40; i < line.length - 40; i += 1) {
+            const p = line[i]
+            const q = raster[axis][i + off]
+            n += 1; a += p; b += q; aa += p * p; bb += q * q; ab += p * q
+          }
+          const alike = (ab - a * b / n) / Math.sqrt(Math.max(1e-9, (aa - a * a / n) * (bb - b * b / n)))
+          if (alike > best.alike) best = { alike, off }
+        }
+        return best
+      })
+    }
+    return laid
+  })
+  // Each category leaves its own cards in colour: two of them show all as dots.
+  const seen = {}
+  for (const category of ["game", "graphic"]) {
+    await page.evaluate((name) => document.querySelector(`[data-nav-category="${name}"]`).click(), category)
+    await page.waitForTimeout(900)
+    await page.waitForFunction(() => document.querySelector(".catalog[data-active-filter]") && !document.querySelector(".catalog[data-filter-phase]"))
+    const bottom = await page.evaluate(() => document.querySelector(".catalog").getClientRects()[0].bottom + scrollY)
+    for (let top = 0; top < bottom; top += height * 0.6) {
+      await page.evaluate((at) => window.scrollTo({ top: at, behavior: "instant" }), top)
+      await page.waitForTimeout(350)
+      Object.assign(seen, await measure())
+    }
+  }
+  const cards = await page.locator("[data-project-card]").count()
+  assert.equal(Object.keys(seen).length, cards, `${engine} ${width}: every card seen as dots`)
+  let judged = 0
+  for (const [href, axes] of Object.entries(seen)) for (const [axis, { alike, off }] of axes.entries()) {
+    if (alike < 0.7) continue // too pale to say
+    judged += 1
+    assert(Math.abs(off) <= 5, `${engine} ${width}, ${href}: the dots lie ${Math.abs(off)}px ${[["left of", "right of"], ["above", "below"]][axis][Number(off > 0)]} the picture`)
+  }
+  assert(judged >= cards * 1.5, `${engine} ${width}: enough cards compared (${judged} of ${Object.keys(seen).length * 2})`)
+  await page.close()
+  console.log(`PASS the dots lie on the picture ${engine} ${width}: ${Object.keys(seen).length} cards`)
 }
 
 // Safari answers every change of height above the reader by moving the page,
@@ -1284,6 +1506,15 @@ async function checkPageStaysWhereItIsScrolled(engine) {
 }
 
 const groups = {
+  async lines() {
+    await Promise.all(["chromium", "webkit"].map(async (engine) => {
+      // Cards one above the other: the first and the second of their row, whose
+      // rules are drawn by different elements. And two columns.
+      await checkOneLineAtTheSeams(engine, 390, 844, "/analog-game")
+      await checkOneLineAtTheSeams(engine, 844, 1069, "/curtain")
+      await checkOneLineAtTheSeams(engine, 1280, 900, "/analog-game")
+    }))
+  },
   async edges() {
     await Promise.all(["chromium", "webkit"].map(async (engine) => {
       await checkPageStaysWhereItIsScrolled(engine)
@@ -1293,6 +1524,8 @@ const groups = {
     }))
     await checkEdges("chromium", 1440, 900, "/analog-game", { past: 60, wheel: "run", fold: 420 })
     await checkEdges("chromium", 390, 844, "/curtain", { past: 120, wheel: "on", fold: 0 })
+    // A phone held sideways: there the bar is lower than its card.
+    await checkEdges("chromium", 844, 390, "/analog-game", { past: 0, fold: 0 })
   },
   async drawer() {
     const clocks = []
@@ -1319,8 +1552,12 @@ const groups = {
     for (const width of [430, 940, 1280]) await checkAboutSeam(width)
   },
   async category() {
+    await checkNeighboursGiveWay()
     await checkCategoryHandoff()
     await checkLiveCategorySurfaceHandoff()
+  },
+  async place() {
+    await Promise.all([["chromium", 1440, 900], ["webkit", 834, 1194]].map((size) => checkDotsLieOnThePicture(...size)))
   },
   async hover() {
     for (const width of [430, 940, 1280]) {

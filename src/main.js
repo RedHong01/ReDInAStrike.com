@@ -7596,18 +7596,16 @@ function getHalftoneImageRect(img, cssWidth, cssHeight, styleOverride = null) {
     height = imageHeight
   }
 
+  // Placed at full size, then made smaller round the middle of its box, as the
+  // browser does it (and dither-engine.js).
   const displayScale = readImageDisplayScale(computed)
-  if (displayScale !== 1) {
-    width *= displayScale
-    height *= displayScale
-  }
-
   const position = parseObjectPositionRatio(computed.objectPosition)
+  const place = (room, size, ratio) => room / 2 + ((room - size) * ratio - room / 2) * displayScale
   return {
-    x: (cssWidth - width) * position.x,
-    y: (cssHeight - height) * position.y,
-    width,
-    height,
+    x: place(cssWidth, width, position.x),
+    y: place(cssHeight, height, position.y),
+    width: width * displayScale,
+    height: height * displayScale,
   }
 }
 
@@ -9396,6 +9394,8 @@ function createProjectPreviewExitGhost(card) {
   // switched. Reassert the detached layer's containing mode after the class
   // is added so its top/left variables remain document coordinates.
   ghost.style.setProperty("position", rides ? "absolute" : "fixed", "important")
+  // Under the site header, where the folded part of it lies.
+  ghost.style.setProperty("z-index", "18", "important")
   ghost.style.setProperty("left", "var(--project-preview-ghost-left, 0px)", "important")
   ghost.style.setProperty("top", "var(--project-preview-ghost-top, 0px)", "important")
   ghost.style.setProperty("width", "var(--project-preview-ghost-width, 100vw)", "important")
@@ -9446,21 +9446,10 @@ function createProjectPreviewExitGhost(card) {
   const siblingsStay = Boolean(sourceRow && [...sourceRow.children].some((child) =>
     child !== card && child.classList.contains("project-card") &&
     getComputedStyle(child).display !== "none" && child.getBoundingClientRect().height > 0))
-  // The rules the bar stood in for. The compact commit draws them again; the
-  // close carries them in with the returning card instead (see
-  // carryProjectPreviewRules).
-  const previousRow = sourceRow?.previousElementSibling?.classList?.contains("project-row")
-    ? sourceRow.previousElementSibling
-    : null
-  // Where cards stack, the next card in the row draws the rule between the two.
-  const nextCard = stacked && card.nextElementSibling?.matches(".project-card") ? card.nextElementSibling : null
-  const hiddenRules = [[previousRow, "::after"], [sourceRow, "::after"], [nextCard, "::before"]]
-    .filter(([element, pseudo]) => element && !projectPreviewRuleLine(element, pseudo))
-
   document.body.appendChild(ghost)
   siteState.projectPreviewExitGhosts.add(ghost)
   return {
-    ghost, sourceRect, siblingsStay, hiddenRules, stacked, follower, followerTop, footprint: null,
+    ghost, sourceRect, siblingsStay, stacked, follower, followerTop, footprint: null,
     held, rides,
     // Where the bar's place ends on the page, folded or not.
     flowBottom: rides ? sourceRect.bottom : sourceRect.top - held + (lead?.rest?.openHeight || sourceRect.height),
@@ -9526,7 +9515,7 @@ function projectPreviewRect(rect) {
 // places. Then what is printed on it comes up where it belongs. The bar itself
 // stands in its place all the while (project-bar-motion.js), so it folds with
 // the page as it always does.
-function playProjectPreviewOpen(card, motionId, sourceLayer, footprint) {
+function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeams) {
   const drift = footprint?.drift || 0
   const side = card.dataset.cardSide === "right" ? "right" : "left"
   const row = card.closest(".project-row")
@@ -9552,6 +9541,7 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint) {
   // transition of its own on that account.
   holdProjectBarStill(card)
   card.setAttribute("data-project-bar-push", "ground")
+  card.setAttribute("data-project-bar-seams", "drawn")
   const ground = projectBarGround(card, side)
   const print = projectBarPrint(card, side, {
     picture: () => pictureRelayPlay(card),
@@ -9562,11 +9552,35 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint) {
   if (kept) livePicture.style.setProperty("visibility", "hidden", "important")
   const curve = projectBarCurve(projectPreviewSurfaceEasing())
   const groundMs = projectPreviewSurfaceDurationMs()
+  const below = projectBarSeamRules(card).lower
+  const stacked = isStackedProjectBar()
+  const seams = createProjectBarSeams(card, side, listSeams, {
+    stays: stacked,
+    places() {
+      const now = place()
+      if (!now) return null
+      const top = now.top - window.scrollY
+      const next = stacked && (below[1] === "::before" ? below[0] : row.nextElementSibling)?.getClientRects()[0]
+      return {
+        left: now.left - window.scrollX,
+        width: now.width,
+        upper: top + (listSeams.upper?.offset || 0),
+        lower: next ? next.top - 1 + (listSeams.lower?.offset || 0) : top + now.height - 1,
+      }
+    },
+  })
+  let still = 1
+  const drawSeams = () => {
+    const box = card.getClientRects()[0]
+    if (box) seams.paint(still, { left: box.left, right: box.right, top: box.top, bottom: box.bottom - drift * still })
+  }
   let landed = false
   const groundLanded = () => {
     if (landed) return
     landed = true
     ground.clear()
+    seams.remove()
+    card.removeAttribute("data-project-bar-seams")
     sourceLayer?.remove()
     footprint?.(0)
     if (!kept) return
@@ -9584,9 +9598,11 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint) {
     paint(at) {
       if (!landed) {
         const share = 1 - curve(at / groundMs)
-        ground.paint(share, Math.max(0, drift) * share)
+        ground.paint(share, drift * share)
         sourceLayer?.push(share)
         footprint?.(share)
+        still = share
+        drawSeams()
         if (kept) {
           const to = paintedPicture(livePicture)
           if (to) kept.paint(to, 1 - share)
@@ -9605,7 +9621,9 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint) {
     cancel() { if (clock.cancel()) over() },
     follow() {
       const now = !landed && home && place()
-      if (now) sourceLayer?.follow(home, now)
+      if (!now) return
+      sourceLayer?.follow(home, now)
+      drawSeams()
     },
   }
   // Before its first frame: folded as far as the page is scrolled past its
@@ -9613,6 +9631,7 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint) {
   updateProjectPreviewLead({ settled: true })
   syncProjectPreviewSeams(readViewportBoundaryContext())
   home = place()
+  drawSeams()
 }
 
 // The small type of a bar that has just come in is typed, as body text is
@@ -9715,36 +9734,112 @@ function projectPreviewRuleElement(line, offset = { left: 0, top: 0 }) {
   return element
 }
 
-// The close's half of the rule hand-over. The open pushes the rules the bar
-// stands in for out with the row (createProjectPreviewSourceLayer); the close
-// brings them back the same way: each one the compact commit draws again
-// (`[element, pseudo]`) is copied onto a body-level layer that rides in with
-// the returning card, and the live rule stays hidden until the card has landed
-// on it. Page coordinates, so a scroll moves them with the row. `lower`: how
-// much further down than at landing the rules under the card stand by now (the
-// cards below still have to come up).
-function carryProjectPreviewRules(rules, { above, lower = 0 } = {}) {
-  const lines = []
-  for (const [element, pseudo] of rules || []) {
-    const line = projectPreviewRuleLine(element, pseudo)
-    if (!line) continue
-    if (element !== above) line.rect.top -= lower
-    element.setAttribute("data-project-preview-rule-carried", "true")
-    lines.push({ element, line })
-  }
-  if (!lines.length) return null
-  const layer = document.createElement("div")
-  layer.className = "project-preview-carried-rules"
-  layer.setAttribute("aria-hidden", "true")
-  layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;margin:0;padding:0;overflow:visible;pointer-events:none;z-index:19"
-  for (const { line } of lines) layer.append(projectPreviewRuleElement(line))
-  document.body.append(layer)
+// One seam, one line (Red, 2026-12-22). A bar lies between two rules of the
+// list. Wherever it takes one over or gives it back, both are drawn together:
+// on one height, one line thick, the bar's part from the edge of the window to
+// the bar's own edge, the list's part beyond it. At rest the two may lie a row
+// of pixels apart (a divider can be the last row of the slot above, the bar's
+// rule is always the bar's own first or last row), so on the way the line goes
+// from the one to the other and neither end has a jump in it.
+function projectBarSeamRules(card) {
+  const row = card.closest(".project-row")
+  const stacked = isStackedProjectBar()
+  const beside = (element) => stacked && element?.matches(".project-card") ? element : null
+  const above = row.previousElementSibling?.matches(".project-row") ? row.previousElementSibling : null
+  const next = beside(card.nextElementSibling)
   return {
-    shift(transform) { layer.style.transform = transform },
-    remove() {
-      layer.remove()
-      for (const { element } of lines) element.removeAttribute("data-project-preview-rule-carried")
+    upper: beside(card.previousElementSibling) ? [card, "::before"] : above && [above, "::after"],
+    lower: next ? [next, "::before"] : [row, "::after"],
+  }
+}
+
+// The list's two rules as they are painted round a closed card, for the way in
+// before the commit hides them, for the way out after it has drawn them again.
+// `offset`: how far off the bar's own rule they lie.
+function readProjectBarSeams(card, slot) {
+  const rules = projectBarSeamRules(card)
+  const read = (rule, barY) => {
+    const line = rule && projectPreviewRuleLine(...rule)
+    if (!line) return null
+    const offset = Math.round(line.rect.top - window.scrollY - barY)
+    return Math.abs(offset) <= 2 ? { rule, offset, color: line.color, opacity: line.opacity, thickness: line.rect.height, weight: projectBarRuleWeight(line.transform) } : null
+  }
+  return { upper: read(rules.upper, slot.top), lower: read(rules.lower, slot.bottom - 1) }
+}
+
+// Near the window's ends a divider is drawn shorter, from its middle.
+function projectBarRuleWeight(transform) {
+  const weight = Number.parseFloat(/matrix\(([^,]+)/.exec(transform || "")?.[1])
+  return Number.isFinite(weight) ? weight : 1
+}
+
+/**
+ * Draws the seams of a bar on its way. `places()` gives, on screen and as of
+ * now, the column and where the list has its own two rules. Where cards stack
+ * (`stays`) the lower one belongs to the card below, which stays on screen: it
+ * is covered and uncovered in its place instead of going with the row.
+ * `live`: the list's rules exist (hidden) and say themselves how long they are.
+ */
+function createProjectBarSeams(bar, side, seams, { places, stays = false, live = false }) {
+  const layer = document.createElement("div")
+  layer.className = "project-bar-seams"
+  layer.setAttribute("aria-hidden", "true")
+  const color = getComputedStyle(bar).getPropertyValue("--preview-rule").trim() || "var(--rule)"
+  const line = (name, background, opacity = 1, height = 1) => {
+    const element = document.createElement("span")
+    element.dataset.seam = name
+    element.style.background = background
+    element.style.opacity = opacity
+    element.style.height = `${height}px`
+    layer.append(element)
+    return element
+  }
+  const list = (name) => seams[name] && line(`list-${name}`, seams[name].color, seams[name].opacity, seams[name].thickness)
+  const elements = { barUpper: line("bar-upper", color), barLower: line("bar-lower", color), listUpper: list("upper"), listLower: list("lower") }
+  document.body.append(layer)
+  // On whole rows of pixels, all of them the same way.
+  const set = (element, left, right, y) => {
+    if (!element) return
+    const row = Math.round(y * window.devicePixelRatio) / window.devicePixelRatio
+    element.style.left = `${(left + window.scrollX).toFixed(2)}px`
+    element.style.top = `${(row + window.scrollY).toFixed(2)}px`
+    element.style.width = `${Math.max(0, right - left).toFixed(2)}px`
+  }
+  return {
+    // `share`: the part of the way the bar's edge still has to go; `box`: the
+    // bar as it is painted, on screen, were it full bleed.
+    paint(share, box) {
+      const width = box.right - box.left
+      const edge = side === "right" ? box.right - width * (1 - share) : box.left + width * (1 - share)
+      const ends = side === "right" ? [edge, box.right] : [box.left, edge]
+      elements.barUpper.hidden = bar.hasAttribute(PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE)
+      elements.barLower.hidden = bar.hasAttribute(PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE)
+      const own = {
+        upper: box.top + (seams.upper?.offset || 0) * share,
+        lower: box.bottom - 1 + (seams.lower?.offset || 0) * share,
+      }
+      set(elements.barUpper, ...ends, own.upper)
+      set(elements.barLower, ...ends, own.lower)
+      const now = places()
+      if (!now) return
+      const ride = (side === "right" ? -1 : 1) * width * (1 - share)
+      for (const name of ["upper", "lower"]) {
+        const seam = seams[name]
+        if (!seam) continue
+        const weight = live ? projectBarRuleWeight(getComputedStyle(seam.rule[0], seam.rule[1]).transform) : seam.weight
+        const left = now.left + now.width * (1 - weight) / 2
+        const right = left + now.width * weight
+        // Measured on two things, a hair apart: one height for both. A mini
+        // bar, or one under the header, is somewhere else than its row.
+        const its = now[name] - seam.offset * (1 - share)
+        const y = Math.abs(its - own[name]) < 1 ? own[name] : its
+        const element = name === "upper" ? elements.listUpper : elements.listLower
+        if (name === "upper" || !stays) set(element, left + ride, right + ride, y)
+        else if (side === "right") set(element, left, Math.min(right, edge), y)
+        else set(element, Math.max(left, edge), right, y)
+      }
     },
+    remove() { layer.remove() },
   }
 }
 
@@ -9766,6 +9861,7 @@ function createProjectPreviewSourceLayer(card) {
   const originals = [row, ...row.querySelectorAll("*")]
   const clones = [body, ...body.querySelectorAll("*")]
   const lines = []
+  const seamRules = Object.values(projectBarSeamRules(card)).filter(Boolean)
   originals.forEach((original, index) => {
     const clone = clones[index]
     if (!clone) return
@@ -9779,17 +9875,11 @@ function createProjectPreviewSourceLayer(card) {
     // Rules are pseudo-elements, and catalogue selectors do not reach <body>:
     // carry each 1-2px line over as an element at its painted position.
     for (const pseudo of ["::before", "::after"]) {
+      if (seamRules.some(([element, name]) => element === original && name === pseudo)) continue
       const line = projectPreviewRuleLine(original, pseudo)
       if (line) lines.push({ ...line, owner: clone, original, pseudo })
     }
   })
-  // The rule above the row belongs to the row before it, and the commit hides
-  // it (the bar's own top rule takes over that seam). It is the rule the
-  // clicked card sat under, so it leaves with the pushed row, edge against the
-  // bar, instead of vanishing on the click frame.
-  const previousRow = row.previousElementSibling?.classList?.contains("project-row") ? row.previousElementSibling : null
-  const ruleAbove = previousRow ? projectPreviewRuleLine(previousRow, "::after") : null
-  if (ruleAbove) lines.push({ ...ruleAbove, owner: null, original: previousRow, pseudo: "::after" })
   for (const node of clones) {
     node.removeAttribute("id")
     node.removeAttribute("data-project-card")
@@ -9852,9 +9942,7 @@ function createProjectPreviewSourceLayer(card) {
         const rect = child.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0 || getComputedStyle(child).visibility === "hidden") return
         for (const line of lines) {
-          // The rule between the two cards goes as well, if the commit hid it.
-          if (line.owner && (line.owner === clone || clone.contains(line.owner)) &&
-              projectPreviewRuleLine(line.original, line.pseudo)) line.element.remove()
+          if (line.owner === clone || clone.contains(line.owner)) line.element.remove()
         }
         // Every node carries an inline `visibility: visible` from the copy,
         // so hiding the card alone would leave its children painting.
@@ -9889,36 +9977,6 @@ function createProjectPreviewSourceLayer(card) {
       body.remove()
       lineLayer.remove()
     },
-  }
-}
-
-// The leaving bar's top and bottom rules are the bar's own edges: 1px lines
-// spanning exactly its painted width (`span`, on screen), so they leave with
-// the slab. The snapshot cannot carry them: its pseudo-element rules resolve to
-// catalogue-only geometry on its clipped edge. A rule the header owns stays off.
-function createProjectPreviewRuleOverlay(ghost) {
-  const layer = document.createElement("div")
-  layer.className = "project-preview-motion-rules"
-  layer.setAttribute("aria-hidden", "true")
-  const lines = ["::before", "::after"].map((pseudo) => {
-    const style = getComputedStyle(ghost, pseudo)
-    const thickness = parseFloat(style.height) || 0
-    if (style.content === "none" || style.display === "none" || !(Number(style.opacity) > 0) || !(thickness > 0 && thickness <= 2)) return null
-    const line = document.createElement("div")
-    line.style.cssText = `position:absolute;left:0;top:0;width:0;height:${thickness}px;margin:0;padding:0;pointer-events:none;z-index:19;background:${style.backgroundColor};opacity:${style.opacity}`
-    layer.append(line)
-    return { line, thickness, upper: pseudo === "::before" }
-  }).filter(Boolean)
-  document.body.appendChild(layer)
-  return {
-    update(span) {
-      for (const { line, thickness, upper } of lines) {
-        line.style.left = `${(span.left + window.scrollX).toFixed(2)}px`
-        line.style.top = `${((upper ? span.top : span.bottom - thickness) + window.scrollY).toFixed(2)}px`
-        line.style.width = `${Math.max(0, span.right - span.left).toFixed(2)}px`
-      }
-    },
-    remove() { layer.remove() },
   }
 }
 
@@ -10074,8 +10132,10 @@ function runProjectPreviewExitGhost(
   const side = ghost.dataset.projectPreviewMotionSide === "right" ? "right" : "left"
   const sign = side === "right" ? 1 : -1
   // How much taller than its card the bar was: its lower edge brings the cards
-  // below up with it.
-  const taller = Math.max(0, -(exitMotion.footprint?.drift || 0))
+  // below up with it (or down, if it was the lower one of the two).
+  const taller = -(exitMotion.footprint?.drift || 0)
+  let gone = 0
+  let shift = 0
   const seat = seatProjectPreviewExit(exitMotion, targetCard)
   ghost.setAttribute("data-project-preview-exiting", "true")
 
@@ -10095,15 +10155,27 @@ function runProjectPreviewExitGhost(
     holdInline(row, "contain", "layout")
     holdInline(pulled, "transition", "none")
   }
-  // The rules the bar stood in for come back with the returning card, edge
-  // against the retreating bar, rather than being drawn at once. A row pulled
-  // whole already carries its own bottom rule.
-  const carriedRules = pulled
-    ? carryProjectPreviewRules(exitMotion.hiddenRules.filter(([element]) => !(pulled === row && element === row)), {
-      above: row.previousElementSibling,
-      lower: exitMotion.stacked ? taller : 0,
-    })
-    : null
+  // The list's rules round the card come back by the seams' hand; their own stay
+  // hidden until the card has landed between them.
+  const slot = projectPreviewSlot(targetCard)
+  const listSeams = readProjectBarSeams(targetCard, slot)
+  const seams = createProjectBarSeams(ghost, side, listSeams, {
+    stays: exitMotion.stacked,
+    live: true,
+    places() {
+      const now = projectPreviewSlot(targetCard)
+      const column = (exitMotion.stacked ? targetCard : row).getClientRects()[0]
+      // The returning row is off to the side by its own transform.
+      return {
+        left: column.left - shift,
+        width: column.width,
+        upper: now.top + (listSeams.upper?.offset || 0),
+        lower: now.bottom - 1 + (listSeams.lower?.offset || 0),
+      }
+    },
+  })
+  const hidden = Object.values(listSeams).filter(Boolean).map(({ rule }) => rule[0])
+  hidden.forEach((element) => element.setAttribute("data-project-bar-seam", "drawn"))
   // The live row is on screen under the retract from its first frame, set out
   // on the far side below before that frame paints.
   if (pulled) releaseProjectPreviewExitSource(ghost)
@@ -10115,25 +10187,24 @@ function runProjectPreviewExitGhost(
   const kept = keptTo ? projectPictureLayer(ghostPicture, paintedPicture(ghostPicture)) : null
   if (kept) {
     holdInline(homePicture, "visibility", "hidden")
+    holdInline(homePicture.parentElement, "background-color", "transparent")
     ghostPicture.style.setProperty("visibility", "hidden", "important")
   }
 
   const ground = projectBarGround(ghost, side)
   const slabGround = exitMotion.slab ? projectBarGround(exitMotion.slab, side) : null
   const print = projectBarPrint(ghost, side)
-  const barRules = createProjectPreviewRuleOverlay(ghost)
-  ghost.setAttribute("data-project-preview-rules-overlaid", "true")
+  ghost.setAttribute("data-project-bar-seams", "drawn")
   const curve = projectBarCurve(projectPreviewSurfaceEasing())
   const groundMs = projectPreviewSurfaceRetractDurationMs()
   const groundFrom = print.away
-  let gone = 0
   const seatBar = () => {
     seat()
     const box = ghost.getBoundingClientRect()
     const slab = exitMotion.slab?.getBoundingClientRect()
-    barRules.update({
-      left: box.left + (side === "right" ? sourceRect.width * gone : 0),
-      right: box.right - (side === "right" ? 0 : sourceRect.width * gone),
+    seams.paint(gone, {
+      left: box.left,
+      right: box.right,
       top: box.top,
       bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone,
     })
@@ -10156,8 +10227,8 @@ function runProjectPreviewExitGhost(
       if (value || priority) element.style.setProperty(name, value, priority)
       else element.style.removeProperty(name)
     }
-    carriedRules?.remove()
-    barRules.remove()
+    seams.remove()
+    hidden.forEach((element) => element.removeAttribute("data-project-bar-seam"))
     exitMotion.footprint?.(0)
     releaseProjectPreviewExitSource(ghost)
     siteState.projectPreviewExitGhosts.delete(ghost)
@@ -10176,9 +10247,8 @@ function runProjectPreviewExitGhost(
       ground.paint(gone, taller * gone)
       slabGround?.paint(gone, taller * gone)
       exitMotion.footprint?.(1 - gone)
-      const back = `translate3d(${(-sign * sourceRect.width * (1 - gone)).toFixed(2)}px, 0, 0)`
-      pulled?.style.setProperty("transform", back, "important")
-      carriedRules?.shift(back)
+      shift = -sign * sourceRect.width * (1 - gone)
+      pulled?.style.setProperty("transform", `translate3d(${shift.toFixed(2)}px, 0, 0)`, "important")
       if (kept) {
         const down = keptPage - window.scrollY
         const at = (box) => ({ ...box, y: box.y + down })
@@ -10255,6 +10325,14 @@ function projectPreviewSlotTop(card) {
   const under = isStackedProjectBar() && card.previousElementSibling?.matches(".project-card")
   return (under ? null : card.closest(".project-row")?.getClientRects()[0]?.top) ??
     card.getClientRects()[0].top - (Number.parseFloat(getComputedStyle(card).marginTop) || 0)
+}
+
+// Both ends of that place. Below, it reaches to the next card where cards
+// stack; in paired columns it is the row.
+function projectPreviewSlot(card) {
+  const row = card.closest(".project-row")
+  const next = isStackedProjectBar() && card.nextElementSibling?.matches(".project-card") ? card.nextElementSibling : null
+  return { top: projectPreviewSlotTop(card), bottom: next ? next.getClientRects()[0].top : row.getClientRects()[0].bottom }
 }
 
 function projectPreviewCardCenterTargetY(card) {
@@ -10658,6 +10736,7 @@ function setProjectPreview(card, expanded) {
   card.removeAttribute("data-project-preview-ready")
   // Copy the row before the commit changes it; see the helper for why.
   const sourceLayer = !prefersReducedMotion() && from ? createProjectPreviewSourceLayer(card) : null
+  const listSeams = sourceLayer && readProjectBarSeams(card, projectPreviewSlot(card))
   // A picture with its own opening motion (picture-relay.js) shows its first
   // frame from here on: the row copied above keeps the finished picture, the
   // bar about to be pushed in carries the start.
@@ -10684,7 +10763,7 @@ function setProjectPreview(card, expanded) {
   // In the same task as the layout it stands in: a frame later, the finished
   // bar would have been seen.
   document.documentElement.dataset.projectPreviewTransition = "expanding"
-  playProjectPreviewOpen(card, motionId, sourceLayer, footprint)
+  playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeams)
 }
 
 function projectDetailBodyMarkup(project) {

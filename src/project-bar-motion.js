@@ -81,10 +81,13 @@ export function projectBarCurve(easing) {
 /**
  * The bar's ground, as far as its edge has got. `share` is the part of the way
  * the edge still has to go (1 out of sight, 0 full bleed); `lower` is how much
- * of the bar's lower end is not there yet, in px (where cards stack, the bar is
- * taller than the card it takes the place of).
+ * of the bar's lower end is not there yet, in px. Where cards stack, the bar is
+ * taller than the card it takes the place of; on a phone held sideways it is
+ * lower than the card, and below 0 its ground reaches that much further down,
+ * to the cards below, which still have to come up.
  */
 export function projectBarGround(bar, side) {
+  const color = getComputedStyle(bar).backgroundColor
   // One pixel row more at the top: a pinned bar's ground reaches up under the
   // header (styles.css, data-project-preview-header-seam).
   const upper = bar.hasAttribute("data-project-preview-header-seam") || bar.hasAttribute("data-project-bar-push") ? "-1px" : "0px"
@@ -93,11 +96,12 @@ export function projectBarGround(bar, side) {
       const travel = `${(share * 100).toFixed(4)}vw`
       const end = `${lower.toFixed(2)}px`
       bar.style.setProperty("clip-path", side === "right" ? `inset(${upper} 0px ${end} ${travel})` : `inset(${upper} ${travel} ${end} 0px)`, "important")
-      bar.style.setProperty("--project-bar-lower", end)
+      if (lower < 0) bar.style.setProperty("box-shadow", `0 ${(-lower).toFixed(2)}px 0 0 ${color}, 0 -1px 0 0 ${color}`, "important")
+      else bar.style.removeProperty("box-shadow")
     },
     clear() {
       bar.style.removeProperty("clip-path")
-      bar.style.removeProperty("--project-bar-lower")
+      bar.style.removeProperty("box-shadow")
     },
   }
 }

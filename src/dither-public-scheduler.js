@@ -25,7 +25,7 @@ const PUBLIC_STYLE_ID = "red-dither-public-runtime-style"
 // muted card must keep its original image painted until its replacement
 // dither canvas has produced a complete frame; hiding it at class-toggle time
 // creates a one-frame paper flash across the whole column.
-const PUBLIC_STYLE_VERSION = "10"
+const PUBLIC_STYLE_VERSION = "11"
 const ROOT_MODE_ATTRIBUTE = "data-red-published-dither"
 const ACTIVE_COLOR_RETURN_ATTRIBUTE = "data-active-color-return"
 const ACTIVE_COLOR_MOTION_ATTRIBUTE = "data-active-color-motion"
@@ -278,6 +278,23 @@ function ensurePublicStyles() {
     html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
       .catalog[data-active-filter] .project-card.is-filter-muted[${HOVER_BINARY_RETURN_ATTRIBUTE}="true"]
       .dither-preview-canvas[data-active="true"] {
+      opacity: 0 !important;
+      visibility: hidden !important;
+    }
+    /* Giving way to an open project, a card turns to dots the way it comes back
+       from them: the plate is laid over the picture dot by dot
+       (binary-pixel-handoff.js), and until it is complete the picture stays
+       under it, not the finished dots. */
+    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
+      .catalog[data-active-filter][data-project-preview-filter="true"]:not([data-filter-phase])
+      .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media > img {
+      opacity: 1 !important;
+      visibility: visible !important;
+    }
+    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
+      .catalog[data-active-filter][data-project-preview-filter="true"]:not([data-filter-phase])
+      .project-card.is-filter-muted[data-binary-handoff^="in"]
+      :is(.dither-preview-canvas[data-active="true"], .dither-reveal-canvas) {
       opacity: 0 !important;
       visibility: hidden !important;
     }
@@ -577,11 +594,17 @@ function renderOne(card, catalog, generation, tier) {
 
   const media = card.querySelector(".project-media")
   const activeCanvas = media?.querySelector('.dither-preview-canvas[data-active="true"]')
-  const initialSnowReason = allowCategoryEnterDitherSnow(card, catalog, activeCanvas)
-    ? "category-enter"
-    : allowInitialDitherSnow(catalog)
-      ? "initial"
-      : ""
+  // Printed in from blank paper, a card that was in colour a moment ago would
+  // lose its picture in one frame: beside an open project the plate alone does
+  // it (see the styles above).
+  const givesWay = catalog?.dataset.projectPreviewFilter === "true" && !catalog.dataset.filterPhase
+  const initialSnowReason = givesWay
+    ? ""
+    : allowCategoryEnterDitherSnow(card, catalog, activeCanvas)
+      ? "category-enter"
+      : allowInitialDitherSnow(catalog)
+        ? "initial"
+        : ""
   const preparedSnow = activeCanvas
     ? prepareDitherResizeSnow(card, PUBLISHED_DITHER_CONFIG)
     : initialSnowReason

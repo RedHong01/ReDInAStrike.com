@@ -15,7 +15,7 @@ const results = []
 const errors = []
 const settled = (page) => page.waitForFunction(() =>
   !document.documentElement.hasAttribute("data-project-preview-transition") &&
-  !document.querySelector(".project-preview-expand-ghost, .project-preview-exit-ghost"))
+  !document.querySelector("[data-project-bar-push], .project-preview-exit-ghost"))
 
 async function openDrawer(page, index) {
   await page.goto(origin, { waitUntil: "domcontentloaded" })
@@ -48,7 +48,7 @@ async function checkSwitch(browser, engine, width, source, target, reduced = fal
           header: document.querySelector(".site-header").getClientRects()[0].bottom,
           ghost: !!ghost, ghostTop: ghost?.getClientRects()[0].top,
           clip: ghost && getComputedStyle(ghost).clipPath,
-          expand: !!document.querySelector(".project-preview-expand-ghost") }
+          expand: !!document.querySelector("[data-project-bar-push]") }
       }
       window.__switchBefore = read()
       const start = performance.now()

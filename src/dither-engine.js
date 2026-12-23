@@ -194,13 +194,14 @@ function getImageRect(img, width, height, style = getComputedStyle(img)) {
     w = iw
     h = ih
   }
+  // In the browser's order: fitted and placed at full size, then made smaller
+  // round the middle of its box (styles.css, --image-scale). Placed after it had
+  // been made smaller, a picture that stands at the top of its box had its dots
+  // 24px above it, and dropped by that when the pointer brought the picture back.
   const displayScale = readImageDisplayScale(style)
-  if (displayScale !== 1) {
-    w *= displayScale
-    h *= displayScale
-  }
   const pos = parseObjectPositionRatio(style.objectPosition)
-  return { x: (width - w) * pos.x, y: (height - h) * pos.y, width: w, height: h }
+  const place = (room, size, ratio) => room / 2 + ((room - size) * ratio - room / 2) * displayScale
+  return { x: place(width, w, pos.x), y: place(height, h, pos.y), width: w * displayScale, height: h * displayScale }
 }
 
 function readColors() {

@@ -1,12 +1,36 @@
 # 交接：项目条、迷你 header、文章抽屉、标题 logo、项目字体
 
-> 最后更新：2026-12-20（Claude，会话"迷你版本滑动行为"的续接会话）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
+> 最后更新：2026-12-22（Claude）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
 > 精确的本地路径（字体和 logo 源文件、测试脚本、工作流日志）不进公开仓库，写在仓库外：`~/Downloads/preview-bar-handoff/README.md`。
 > 规则依据：`MOTION_SYSTEM_SPEC.md` 第 7、9 节。
 
 ## 当前状态
 
-Red 的提交 `047ba53`（12-20 01:41，已推送）包含：窄屏项目条的钉住和收缩、12 套项目字体、To Be Chosen 的 logo。**之后的改动全部未提交**，`docs/` 也没有重新生成，线上还是旧版。
+截至 `ba86f98`（12-20 12:31）的内容都已提交。12-22 的工作（见第 0 节）中途被 Red 提交过一次（`e3ca555`，15:10），之后的改动未提交。`docs/` 没有重新生成（最后一次 12-13），线上还是旧版。
+
+### 0. 展开和收起的过渡重做（12-22）
+
+Red 的要求，按时间顺序：
+1. 「内外 vertically 不等高」：点开被滚动过一点的卡片时，条和原来那一行的上下边缘必须始终对齐。
+2. 「颜色的 bar 先 full bleed 之后，上面的内容再以同样的方式显现」，但不能让演出时间翻倍。
+3. 「type 还有图片应该是在他们原本应该在的位置的附近显示出来的」，并要求调研近两年的专业作品集，给出几套常见做法。
+4. 「不要有这种地方，显得不够专业」（圈出收起时条的底线和分隔线叠成 2px、还有台阶）。
+
+现在的做法（规格见 `MOTION_SYSTEM_SPEC.md` 第 9 节）：
+
+- **推进来的是条本身，不再是快照**（`src/project-bar-motion.js`，一个时钟）。条从第一帧起就在自己的位置上，钉住、按页面位置收缩，只有裁切在动，所以和被推走的行天然同高。原来的快照不会收缩，滚动时最多差 161px，落定后还会缩一下。
+- **先底色，后内容**（`src/project-bar-print.js`）。底色 560ms（窄屏 480ms），走完约 94% 时内容起步，总共 0.75–0.85 秒。以前条 740ms，小字的打字机再打 0.9–1.9 秒。
+- **收起时快照跟着它那一行走**（`seatProjectPreviewExit()`），不再固定在屏幕上。原来切换项目时最多差 190px（桌面）/ 364px（窄屏）。迷你条例外：它已经和行脱开，从钉住的地方离开。
+- **一条缝只有一条线**（`createProjectBarSeams()`）：条的线和列表的线同一高度、同一粗细地画。
+- **其他卡片一粒一粒变成点阵**，和关闭时对称（`dither-public-scheduler.js` 的 `givesWay`、`binary-pixel-handoff.js`）。原来是彩图一帧消失，再从白纸印出来。
+- **scroll anchoring 永久关闭**（`styles.css`）。开着的时候，Safari 里点开项目的瞬间动一下滚轮，页面会自己滚走几千像素。
+- 滚轮累计 24px 以上才接管「滑到卡片」的动作；1px 的余震不再让条停在半路。
+- 打开的条高度钉死为行高；Hohhot 在约 1000px 宽的窗口里曾高出 4.7px。
+- 其他行的分隔线 240ms 缩回、伸出，不再一帧消失或出现。
+- 手机上的受众图：游戏名从图里移到下面的图例（带色块），不再压住编号。
+- Curtain 的卡片图四边各裁 3px：原图右边有一条亮线、上边有一条黑线，在深色条上看得见。
+
+**等 Red 选内容的出现方式。** 地址加 `?reveal=cut|fade|rise|wipe|stay|typed` 可以在本地直接看，不加就是 `wipe`。选定之后：在 `project-bar-print.js` 里只留那一种，删掉 `projectBarWay()` 和其余的 `WAYS`；没选 `stay` 的话，一并删掉 `projectPictureLayer()`、`main.js` 里的 `kept` / `sourceLayer.picture` 和 `.project-bar-picture`；没选 `typed` 的话，删掉 `typeProjectPreviewCopy()`。选了 `stay` 还要补：开着一个项目、用手指点另一张（点阵状态的）卡片时，图不能一下子变彩色。
 
 ### 1. 任何宽度都会缩成小 header（Red：「任何断点我都希望它能够变成小的header」）
 
@@ -66,7 +90,11 @@ Red 的提交 `047ba53`（12-20 01:41，已推送）包含：窄屏项目条的�
 - 新版 Chrome 的 `scrollBy` / `scrollTo` 会返回一个"滚动结束"的 Promise；在 Playwright 的 `evaluate` 里直接返回它，滚动被打断就永远等不到。用花括号包住。
 - `performance-prelude.js` 以前会丢掉隐藏标签页里等待的帧，凡是用自己的句柄判断"已经排了一帧"的循环都会从此停住。现在和浏览器原生一致，保留并继续。
 
-## 12 月 20 日下午（Red 看过之后的修改，未提交）
+- 要量「画出来的那一帧」，不能在 `requestAnimationFrame` 里直接读：读到的是上一帧脚本改动之前的样子。每帧新建一个 `ResizeObserver` 再读（在所有帧回调和页面自己的观察器之后、绘制之前），见 `installEdgeLog()`。
+- 拆成一行一行的文字不能参与排版：用负边距加内边距给字母留余地，相邻的负边距会合并，行距每行多 1.9px，落定时跳一下。现在用 `clip-path: inset(-0.14em …)`。
+- 快照的 `min-height` 也是被复制的计算值，行变矮时快照缩不下去。
+
+## 12 月 20 日下午（Red 看过之后的修改）
 
 - Space Bounty Hunter 的 logo 原来只有中间那行字，现在是完整的：YEAR 4039、下面的线、名字、条码。矢量来自 Figma「Game as Sevice」的 `1443:2782`（年份 `1443:2787`、名字 `1443:2784`、条码 `1477:7051`）。`titleLogoName: 110 / 174` 让名字保持原来的大小，年份和条码加在外面。
 - MyFridge 现在用自己的 logo（`title-logos/my-fridge.svg`），颜色是站点的黑（#001122，Red 要求）。文字的矢量来自 Figma「Interaction G4」的 `1466:1661`。原来的冰箱图标是苹果 SF Symbols 的符号，许可不允许用在 logo 里，Red 同意按网站的风格重画：两块实心方角的门，上门对齐「My」，下门底边压在「Fridge」的基线上，两只脚的底边对齐「g」的最低点（含 overshot，Red 选定的 A3），把手是镂空的。卡片封面图里画着的还是旧图标。
@@ -76,11 +104,10 @@ Red 的提交 `047ba53`（12-20 01:41，已推送）包含：窄屏项目条的�
 
 ## 还没做
 
-1. Red 看过录像后的修改。
+1. Red 选定内容的出现方式后收尾（见第 0 节）。
 2. 提交（等 Red 说）。提交前 `git status --porcelain`，多个会话共用这个仓库。`docs/` 只在 Red 要求时用 `node scripts/build.mjs` 生成。
 3. 桌面条改成和窄屏一样的连续收缩（现在有两个阈值，图片和简介用 260ms 淡出）。可选。
-4. 手机上受众图的标签重叠（原有问题）。
-   其他原有的小处，都没动：换项目时旧卡片瞬间失色；关闭的第一帧其他行的线一起出现，鼠标下那张彩色卡先变点再回彩色；站点菜单从竖列一帧变成一行；窄屏关闭时条的底线下面多一条分隔线（共 2px）；1024×1366 页面顶部的条会先长高 81px 再收缩；Super99、DAD、Space Bounty Hunter、Slow'em Down、SushiGo、Enlargements、OFF SCREEN 在收缩到八九成时，图里的名字和露出来的 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
+4. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；站点菜单从竖列一帧变成一行；1024×1366 页面顶部的条会先长高 81px 再收缩；Super99、DAD、Space Bounty Hunter、Slow'em Down、SushiGo、Enlargements、OFF SCREEN 在收缩到八九成时，图里的名字和露出来的 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
 5. MyFridge 的 Figma 原型链接 404：文件还在，需要 Red 把分享设成知道链接的人可看。
 
 ## Red 待决定
@@ -99,7 +126,7 @@ Red 的提交 `047ba53`（12-20 01:41，已推送）包含：窄屏项目条的�
 ## 怎么验证
 
 - 开发服务器端口 5173（`.claude/launch.json`）。
-- 审计脚本：`audit:preview-handoff`（九组，可用 `--only=`：seams, category, hover, push, switch, stack, close, drawer, snapshot；两三组可以同时跑）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
+- 审计脚本：`audit:preview-handoff`（十一组，可用 `--only=`：lines, edges, seams, category, hover, push, switch, stack, close, drawer, snapshot；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
 - 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。
 - 改了作品图、纸张、灯光、相机或起始页后，重新运行 `scripts/capture-print-stills.mjs`。

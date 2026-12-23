@@ -711,18 +711,16 @@ function getImageRect(img, width, height, style = getComputedStyle(img)) {
     h = ih
   }
 
+  // Placed at full size, then made smaller round the middle of its box, as the
+  // browser does it and as the dots are drawn (dither-engine.js).
   const displayScale = readImageDisplayScale(style)
-  if (displayScale !== 1) {
-    w *= displayScale
-    h *= displayScale
-  }
-
   const pos = parseObjectPositionRatio(style.objectPosition)
+  const place = (room, size, ratio) => room / 2 + ((room - size) * ratio - room / 2) * displayScale
   return {
-    x: (width - w) * pos.x,
-    y: (height - h) * pos.y,
-    width: w,
-    height: h,
+    x: place(width, w, pos.x),
+    y: place(height, h, pos.y),
+    width: w * displayScale,
+    height: h * displayScale,
   }
 }
 

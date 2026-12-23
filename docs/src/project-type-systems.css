@@ -1,0 +1,214 @@
+/* A project with its own typefaces is set only in them (Red, 2026-12-19:
+   beside a project's own logo the site's Garamond and Courier made too many
+   faces; "every project that has its own typeface can just use it"). The scope
+   is the open bar and its article (`typeSystem` in the project data,
+   data-type-system on the card and the drawer). The grid caption and the
+   body-level cursor chip stay in the site's system.
+
+   Every role in the site resolves through four variables; two of them were
+   resolved at :root, so all four are restated here. A system names its faces:
+
+     --type-system-text     running text
+     --type-system-display  h1, h2 and the other heading roles
+     --type-system-figure   large names and numerals set through --serif
+     --type-system-label    kickers, captions, dates, table heads
+
+   Served files are open fonts only (public/fonts/projects, OFL.txt). System
+   faces (Avenir Next, SF Pro, Hiragino Sans GB) are named, never served: they
+   show where the reader's own device has them. Commercial faces wait for a
+   licence (reference/projects/preview-bar-HANDOFF.md lists them).
+
+   Two more say how Chinese stands beside the faces in an article
+   (project-article.css): --zh-heading-weight, the weight nearest to the
+   English headings, and --zh-rise / --zh-heading-rise, how far Chinese moves up
+   to share their baseline.
+
+   size-adjust brings the faces to one apparent size: EB Garamond's x-height is
+   0.40 em, most of these are above 0.5. */
+
+@font-face { font-family: "Red Bayon"; src: url("../fonts/projects/Bayon-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Red Source Serif 4"; src: url("../fonts/projects/SourceSerif4-Variable.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Red Jersey 20"; src: url("../fonts/projects/Jersey20-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 114%; }
+@font-face { font-family: "Red Besley"; src: url("../fonts/projects/Besley-Variable.woff2") format("woff2"); font-weight: 400 900; font-display: swap; size-adjust: 86%; }
+@font-face { font-family: "Red Noto Sans"; src: url("../fonts/projects/NotoSans-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 85%; }
+@font-face { font-family: "Red Noto Sans"; src: url("../fonts/projects/NotoSans-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; size-adjust: 85%; }
+@font-face { font-family: "Red Noto Sans"; src: url("../fonts/projects/NotoSans-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; size-adjust: 85%; }
+@font-face { font-family: "Red Castoro Titling"; src: url("../fonts/projects/CastoroTitling-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 82%; }
+@font-face { font-family: "Red Abel"; src: url("../fonts/projects/Abel-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 94%; }
+@font-face { font-family: "Red Mohave"; src: url("../fonts/projects/Mohave-Variable.woff2") format("woff2"); font-weight: 300 700; font-display: swap; size-adjust: 92%; }
+@font-face { font-family: "Red Hubot Sans"; src: url("../fonts/projects/HubotSans-Variable.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; size-adjust: 87%; }
+/* Mohave has no bitcoin sign. Without a face that has one the browser goes
+   through every font of the system for it: a third of a second and more, in
+   the click that opens the article. */
+@font-face { font-family: "Red Bitcoin Sign"; src: url("../fonts/projects/HubotSans-Variable.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; size-adjust: 92%; ascent-override: 60%; descent-override: 15%; line-gap-override: 0%; unicode-range: U+20BF; }
+@font-face { font-family: "Red Baloo"; src: url("../fonts/projects/Baloo-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; size-adjust: 92%; }
+@font-face { font-family: "Red Old Standard"; src: url("../fonts/projects/OldStandardTT-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Red Old Standard"; src: url("../fonts/projects/OldStandardTT-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Red Old Standard"; src: url("../fonts/projects/OldStandardTT-Bold.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+/* Reader's own copies, brought to the same apparent size. */
+@font-face { font-family: "Red Hiragino Latin"; src: local("HiraginoSansGB-W3"), local("Hiragino Sans GB W3"), local("Hiragino Sans GB"); size-adjust: 88%; unicode-range: U+0020-007E, U+00A0-00FF; }
+/* Hiragino's quotes and dashes are a Chinese full width wide. */
+@font-face { font-family: "Red Latin Marks"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); size-adjust: 88%; unicode-range: U+2010-2026, U+2190-2193; }
+@font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-Regular"), local("Avenir Next"); font-weight: 400; size-adjust: 92%; }
+@font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-DemiBold"), local("Avenir Next Demi Bold"); font-weight: 500 600; size-adjust: 92%; }
+@font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-Bold"), local("Avenir Next Bold"); font-weight: 700; size-adjust: 92%; }
+
+/* The served files each system needs, loaded when a pointer or the focus
+   reaches its card (main.js, warmProjectTypeSystem). */
+[data-type-system="frontroomsss"] { --type-system-files: 400 1em "Red Source Serif 4", 400 1em "Red Bayon"; }
+[data-type-system="curtain"] { --type-system-files: 400 1em "Red Bayon"; }
+[data-type-system="dad"] { --type-system-files: 400 1em "Red Jersey 20"; }
+[data-type-system="to-be-chosen"] { --type-system-files: 400 1em "Red Besley"; }
+[data-type-system="hohhot"] { --type-system-files: 400 1em "Red Noto Sans", 500 1em "Red Noto Sans", 700 1em "Red Noto Sans"; }
+[data-type-system="enlargements"] { --type-system-files: 400 1em "Red Castoro Titling"; }
+[data-type-system="instrument"] { --type-system-files: 400 1em "Red Abel"; }
+[data-type-system="space-bounty-hunter"] { --type-system-files: 400 1em "Red Mohave", 400 1em "Red Hubot Sans"; }
+[data-type-system="shroom-pot"] { --type-system-files: 400 1em "Red Baloo"; }
+[data-type-system="butter-beatdown"] { --type-system-files: 400 1em "Red Old Standard", 700 1em "Red Old Standard"; }
+
+[data-type-system]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-sans: "Hiragino Sans GB", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --serif: var(--type-system-figure, var(--type-system-text));
+  --body-latin-font: var(--type-system-text);
+  --mono: var(--type-system-label, var(--type-system-text));
+  --type-subtitle-font: var(--type-system-label, var(--type-system-text));
+  font-family: var(--type-system-text);
+  /* Never fake a weight a face does not have. */
+  font-synthesis-weight: none;
+}
+
+/* The heading roles: every heading of an article, and the bar's title where
+   there is no logo. */
+.project-detail-drawer[data-type-system] h2,
+.catalog .project-card.is-project-preview[data-type-system] .project-preview-head > h2 {
+  font-family: var(--type-system-display, var(--type-system-text));
+  font-weight: var(--type-system-display-weight, 600);
+  letter-spacing: var(--type-system-display-tracking, 0);
+  text-transform: var(--type-system-display-case, none);
+}
+
+/* Chinese sits at its own size next to a face that is scaled down. */
+[data-type-system] :is([lang|="zh"], .body-copy-zh) {
+  font-size-adjust: none;
+}
+
+/* Controls, code and the prototype toolbar name fonts of their own. */
+.project-detail-drawer[data-type-system] :is(.case-study-prototype-toolbar, button, input, select, textarea, code, kbd, samp) {
+  font-family: inherit;
+}
+
+/* FRONTROOMSSS: the pair of the game's own App Store pages
+   (public/frontroomsss/style.css). Chinese keeps the site's CJK serif. */
+[data-type-system="frontroomsss"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --type-system-text: "Red Source Serif 4", Georgia, var(--zh-serif);
+  --type-system-display: "Red Bayon", "Arial Narrow", var(--zh-serif);
+  --type-system-display-weight: 400;
+  --type-system-display-case: uppercase;
+  --type-system-display-tracking: 0.03em;
+  font-variation-settings: "opsz" 20;
+}
+
+.project-detail-drawer[data-type-system="frontroomsss"] .case-study-prototype-toolbar {
+  font-variation-settings: "opsz" 20;
+}
+
+/* Curtain: the room labels and key line are Bayon capitals, set tight; its
+   interface and dialogue are Hiragino Sans GB in both languages. */
+[data-type-system="curtain"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: var(--zh-sans);
+  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-display: "Red Bayon", "Arial Narrow", var(--zh-sans);
+  --type-system-display-weight: 400;
+  --type-system-display-case: uppercase;
+  --type-system-display-tracking: -0.02em;
+}
+
+/* DAD: the game sets its title, its HUD and its sentences in Jersey 20. */
+[data-type-system="dad"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: var(--zh-sans);
+  --type-system-text: "Red Jersey 20", "Arial Narrow", var(--zh-sans);
+  --type-system-display-weight: 400;
+}
+
+/* To Be Chosen: the design documents and the deck's title are Besley. */
+[data-type-system="to-be-chosen"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --type-system-text: "Red Besley", Rockwell, Georgia, var(--zh-serif);
+  --type-system-display-weight: 500;
+}
+
+/* Hohhot: Noto Sans is the typeface's companion in every printed piece. */
+[data-type-system="hohhot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: var(--zh-sans);
+  --type-system-text: "Red Noto Sans", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-display-weight: 500;
+}
+
+/* Enlargements: the cover and the section titles are Castoro Titling
+   capitals. The brochure's text face (LTC Caslon) is an Adobe font and waits
+   for a web project; until then the text stays in the site's old-style serif. */
+[data-type-system="enlargements"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --type-system-text: "Red EB Garamond", "Garamond Premier Pro", var(--zh-serif);
+  --type-system-display: "Red Castoro Titling", "Red EB Garamond", var(--zh-serif);
+  --type-system-display-weight: 400;
+  --type-system-display-case: uppercase;
+  --type-system-display-tracking: 0.02em;
+  --zh-heading-weight: 400;
+  --zh-heading-rise: -0.18em;
+}
+
+/* The Mystery of Instrument: Abel carries the game's buttons and labels. */
+[data-type-system="instrument"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: var(--zh-sans);
+  --type-system-text: "Red Abel", "Arial Narrow", var(--zh-sans);
+  --type-system-display-weight: 400;
+  --zh-heading-weight: 400;
+}
+
+/* Space Bounty Hunter: Mohave for names, titles and labels, Hubot Sans for the
+   descriptions. */
+[data-type-system="space-bounty-hunter"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: var(--zh-sans);
+  --type-system-text: "Red Hubot Sans", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-display: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
+  --type-system-figure: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
+  --type-system-label: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
+  --type-system-display-weight: 700;
+}
+
+/* Shroom Pot Showdown: Baloo, the team's final choice for logo and interface.
+   The one open file at hand is a single heavy weight, so it sets names,
+   headings and labels; running text takes the game's other face, the Hiragino
+   its interface falls back to, until Baloo 2 is added. */
+[data-type-system="shroom-pot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: var(--zh-sans);
+  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-display: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
+  --type-system-figure: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
+  --type-system-label: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
+  --type-system-display-weight: 400;
+  --zh-heading-rise: -0.12em;
+}
+
+/* Butter Beatdown 2: the final presentation's Old Standard. The logo's Hansel
+   Rough and the game's two faces are not licensed for the web. */
+[data-type-system="butter-beatdown"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --type-system-text: "Red Old Standard", "Old Standard TT", Georgia, var(--zh-serif);
+  --type-system-display-weight: 700;
+  --zh-rise: -0.125em;
+}
+
+/* Build and Shoot: the game's own rulebook is set in Avenir Next, its Chinese
+   in PingFang. */
+[data-type-system="build-and-shoot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: "PingFang SC", var(--zh-sans);
+  --type-system-text: "Red Avenir Next", "Avenir Next", Avenir, "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
+  --type-system-display-weight: 700;
+}
+
+/* Assets Hub (a macOS app) and SushiGo (visionOS): SF Pro, the system's face. */
+[data-type-system="apple-system"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: "PingFang SC", var(--zh-sans);
+  --type-system-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", "PingFang SC", var(--zh-sans);
+  --type-system-display-weight: 600;
+  font-size-adjust: 0.46;
+}

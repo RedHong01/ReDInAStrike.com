@@ -241,7 +241,7 @@ function applyRevealPreset(panel, presetId) {
 async function getCombinedConfig() {
   const [{ PUBLISHED_DITHER_CONFIG }, engine] = await Promise.all([
     import("./dither-default.js?v=20260905-perf1"),
-    import("./dither-engine.js?v=20260905-perf1"),
+    import("./dither-engine.js?v=20261222-tone1"),
   ])
   const params = new URLSearchParams(location.search)
   const shared = params.get("ditherConfig")

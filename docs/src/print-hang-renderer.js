@@ -13,6 +13,7 @@
 //   comparison, so they cannot crawl as a badge swings.
 import { surfaceVertex, surfaceFragment, wallVertex, wallFragment, maskVertex, maskFragment } from "./print-hang-shaders.js"
 import { makePaperFibre } from "./print-paper-renderer.js"
+import { prepareShaders } from "./print-gl-prepare.js"
 
 const MASK_SIZE = 1024
 const SAMPLES = 4
@@ -44,6 +45,12 @@ function program(gl, vertexSource, fragmentSource, uniforms) {
   }
   return { handle, u: Object.fromEntries(uniforms.map((name) => [name, gl.getUniformLocation(handle, `u${name}`)])) }
 }
+
+let prepared
+export const prepareHang = () => (prepared ||= prepareShaders(
+  [[surfaceVertex, surfaceFragment], [wallVertex, wallFragment], [maskVertex, maskFragment]],
+  ["aPosition", "aNormal", "aUV"],
+))
 
 export class HangRenderer {
   constructor(canvas, { invalidate = () => {}, onError = () => {}, resolveUrl = (url) => url } = {}) {

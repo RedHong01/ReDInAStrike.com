@@ -39,6 +39,7 @@
   text-decoration: none;
   cursor: pointer;
 }
+.case-study-prototype-arrow { width: .8em; height: .8em; fill: none; stroke: currentColor; stroke-width: .8; vertical-align: -.02em; }
 .case-study-prototype-actions :is(a, button):hover { text-decoration: underline; }
 .case-study-prototype-actions :is(a, button):focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
 .case-study-prototype-status:empty { display: none; }

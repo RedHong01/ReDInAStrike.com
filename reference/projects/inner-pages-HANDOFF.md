@@ -2,6 +2,8 @@
 
 > 2026-12-23（Claude）。Red 的原话：「抽屉式内页展开之后的 information hierarchy 和 typography 还是不够简洁大方，而且很多地方有不说人话的情况……找那种专业的 graphic design 的 portfolio 网站作为参考……极大程度上的把很多东西弄得更加言简意赅一些」。
 
+**状态**：内页重做已经在 Red 的提交 `101a015` 里（12-23 13:06，已推送）。`docs/` 当天按 Red 说的「生成 docs」重新生成了，用的就是这份源码，还没有提交。Red 提交并推送以后，线上才会从 12-13 的旧版换成新版。
+
 ## 现在的样子
 
 22 个内页共用一套版式，一个地方改，全部跟着变。
@@ -57,10 +59,13 @@
 
 顺手修的一个老毛病：iPhone 和 iPad 上点内页的图没有反应。Safari 只把自己带点击监听的元素当成可点的，而看图的监听挂在整个页面上（`main.js` 的 `buildProjectDetailDrawer` 里有说明）。
 
+## Red 定了的
+
+- **SushiGo、Squirrel Samurai、FRONTROOMSSS 三页先不放画面**（12-23，问要不要从录像里挑不露脸的截图，Red：「先不放」）。三页只有文字，版式是完整的。Red 自己提起之前，不要再问，也不要从录像里截图：前两个的录像里有玩家和队友出镜，第三个是还没发布的游戏。
+
 ## 等 Red 决定
 
 - **MyFridge 的 Figma 原型先收起来了。** 文件没有公开，访客看到的是「登录 Figma」。把文件设成「知道链接的人可看」，再删掉 `src/prototype-embeds.js` 里那一行的 `closed: true`，原型就回到页面上。
-- **三页还没有作品画面**：SushiGo、Squirrel Samurai、FRONTROOMSSS。本地有录像，但前两个里有玩家和队友出镜，第三个是还没发布的游戏。
 - **印刷成品里的错字**（网站照原图展示，没有改图）：Pitchfork 目录页「Music Revivews」「Sabrina Carpeter」、内页「Billie Eillish」、封底「Muisc Reviews and News」，封面「Beyonce」没有重音符号；Enlargements 有几条图注还写着「Source to confirm」。
 - Shroom Pot 的队友名字没有确认过，现在写「Group project」。
 - Curtain 的另一位成员没有写名字，现在写「Two people」。

@@ -32,12 +32,6 @@ const BODY_SELECTOR = [
   "#app .resume-education-program",
   "#app .resume-project-head p",
   "#app .resume-project-head time",
-  "#app .detail-heading p",
-  "#app .detail-heading span",
-  "#app .framer-derived-year",
-  "#app .framer-derived-category",
-  "#app .framer-case-year",
-  "#app .framer-case-category",
   "#app .body-copy-en",
   "#app .body-copy-zh",
 ].join(",")
@@ -49,6 +43,8 @@ const BODY_EXCLUDE_SELECTOR = [
   ".project-lightbox",
   ".project-meta",
   ".footer-gallery-meta",
+  // Buttons and links with a rule under them: they ride in with the article.
+  ".case-study-prototype-toolbar",
   "[data-typewriter-skip]",
 ].join(",")
 
@@ -97,6 +93,21 @@ function ensureStyles() {
       visibility: visible !important;
     }
 
+    /* In the large header the line stands in the column. Its room opens and
+       closes, instead of the whole column being half a line higher with the
+       first letter and lower with the last. */
+    body:not([data-header-compact="true"]) .nav-detail[data-typewriter-nav="true"] {
+      height: 0;
+    }
+
+    body:not([data-header-compact="true"]) .nav-detail[data-typewriter-nav="true"].is-typewriter-visible {
+      height: 1lh;
+    }
+
+    body:not([data-header-compact="true"]) .nav-list:not([data-nav-folding], [data-nav-measuring]) .nav-detail[data-typewriter-nav="true"] {
+      transition: height 240ms var(--nav-ease) !important;
+    }
+
     body[data-nav-density="full"] .nav-detail[data-typewriter-nav="true"] {
       max-width: min(260px, calc(100vw - var(--header-pad) * 2 - var(--logo-width) - 80px)) !important;
       max-height: 18px !important;
@@ -116,11 +127,18 @@ function ensureStyles() {
       display: inline-block;
       width: var(--tw-caret-width, 1px);
       height: 0.92em;
-      margin-left: 0.08em;
+      /* It takes no room: neither a new line at the end of a full one, nor a
+         higher one where type is set solid. */
+      margin: -0.92em calc(-0.08em - var(--tw-caret-width, 1px)) 0 0.08em;
       vertical-align: -0.08em;
       background: currentColor;
       animation: typewriter-caret-blink var(--tw-caret-blink, 520ms) steps(1, end) infinite;
       pointer-events: none;
+    }
+
+    /* Where a block is made of parts, the caret would be one more of them. */
+    [data-typewriter-body="typing"][data-typewriter-caret="none"]::after {
+      content: none;
     }
 
     .nav-item {
@@ -607,17 +625,57 @@ function findTimelineCount(timeline, elapsed) {
   return low
 }
 
+// A block keeps the size it has with all of its text, in both directions, while
+// that is being typed: what stands beside it and under it stays where it is.
+function holdTypedSize(block, rect) {
+  const { display } = getComputedStyle(block)
+  block.style.minHeight = `${Math.ceil(rect.height)}px`
+  if (display !== "inline") block.style.minWidth = `${rect.width.toFixed(2)}px`
+  // A block made of parts: they share the room by what stands in them, and a
+  // caret after the last of them would be a line of its own.
+  const inParts = /grid|flex/.test(display) ||
+    [...block.children].some((part) => !/^(inline|contents|none)/.test(getComputedStyle(part).display))
+  if (!inParts) return
+  block.dataset.typewriterCaret = "none"
+  const parts = [...block.children].map((part) => [part, part.getClientRects()[0]])
+  for (const [part, box] of parts) {
+    if (!box) continue
+    part.style.minWidth = `${box.width.toFixed(2)}px`
+    part.style.minHeight = `${box.height.toFixed(2)}px`
+  }
+}
+
+function releaseTypedSize(block) {
+  const held = block.dataset.typewriterCaret === "none" ? [block, ...block.children] : [block]
+  for (const part of held) {
+    part.style.removeProperty("min-height")
+    part.style.removeProperty("min-width")
+  }
+  delete block.dataset.typewriterCaret
+}
+
 function finishBodyState(state) {
   setVisibleCharacterCount(state, state.total)
   state.block.dataset.typewriterBody = "done"
-  state.block.style.removeProperty("min-height")
+  releaseTypedSize(state.block)
   state.block.removeAttribute("aria-busy")
   state.frame = 0
   bodyObserver?.unobserve(state.block)
 }
 
 function animateBodyState(state, time) {
+  // Text whose page is gone has nobody to type for.
+  if (!state.block.isConnected) { state.frame = 0; return }
   if (!state.startedAt) state.startedAt = time
+  // Nor is anything typed on a sheet that is going back under its bar: what is
+  // there stays as it is, and the clock waits.
+  if (state.block.closest("[data-drawer-motion]")) {
+    state.startedAt += Math.max(0, time - (state.seenAt || time))
+    state.seenAt = time
+    state.frame = requestAnimationFrame((nextTime) => animateBodyState(state, nextTime))
+    return
+  }
+  state.seenAt = time
   const elapsed = time - state.startedAt
   const count = findTimelineCount(state.timeline, elapsed)
   setVisibleCharacterCount(state, count)
@@ -669,7 +727,7 @@ function startBodyState(block) {
     const readable = (block.textContent || "").trim()
     if (readable) block.setAttribute("aria-label", readable)
   }
-  block.style.minHeight = `${Math.ceil(rect.height)}px`
+  holdTypedSize(block, rect)
   setVisibleCharacterCount(state, 0)
 
   const sequenceDelay = Math.min(motion.blockStaggerMs * 3, bodyStartSequence * motion.blockStaggerMs)
@@ -696,20 +754,37 @@ function retypeBlock(block) {
   bodyObserver?.unobserve(block)
   block.removeAttribute("data-typewriter-body")
   block.removeAttribute("aria-busy")
-  block.style.removeProperty("min-height")
+  releaseTypedSize(block)
   if (prefersReducedMotion()) return false
   startBodyState(block)
   return block.dataset.typewriterBody === "typing"
 }
 
-window.__redTypewriter = Object.freeze({ retype: retypeBlock })
+// An article that is coming out of its bar is one sheet in motion: nothing is
+// typed on it until it lies still. Its blocks are asked about again then
+// (release, called from main.js as the drawer lands).
+const heldBlocks = new Set()
+
+function releaseHeldBlocks() {
+  heldBlocks.forEach((block) => {
+    if (block.isConnected) bodyObserver?.observe(block)
+  })
+  heldBlocks.clear()
+}
+
+window.__redTypewriter = Object.freeze({ retype: retypeBlock, release: releaseHeldBlocks })
 
 function handleBodyIntersections(entries) {
   const entering = entries
     .filter((entry) => entry.isIntersecting)
     .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
 
-  entering.forEach((entry) => startBodyState(entry.target))
+  entering.forEach(({ target }) => {
+    if (target.closest("[data-drawer-motion]")) {
+      bodyObserver?.unobserve(target)
+      heldBlocks.add(target)
+    } else startBodyState(target)
+  })
 }
 
 function configureBodyObserver() {
@@ -720,7 +795,7 @@ function configureBodyObserver() {
   if (!("IntersectionObserver" in window) || prefersReducedMotion()) {
     observing.forEach((block) => {
       block.dataset.typewriterBody = "done"
-      block.style.removeProperty("min-height")
+      releaseTypedSize(block)
     })
     return
   }
@@ -757,7 +832,7 @@ function releaseStaticMetaBlocks() {
     }
     block.removeAttribute("data-typewriter-body")
     block.removeAttribute("aria-busy")
-    block.style.removeProperty("min-height")
+    releaseTypedSize(block)
     bodyObserver?.unobserve(block)
   })
 }

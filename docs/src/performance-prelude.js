@@ -4,7 +4,7 @@
 
   const ROOT_CLASS = "red-perf-pass-1"
   const PROJECT_MEDIA_SETTLE_MS = 120
-  const LAYOUT_LOGO_BUCKET_PX = 1
+  const LAYOUT_LOGO_BUCKET_PX = 0.25
   const LAYOUT_HEADER_BUCKET_PX = 1
   const HEADER_HEIGHT_VISUAL_STEP_PX = 0.5
   const LOGO_VISUAL_STEP_PX = 0.25
@@ -85,27 +85,18 @@
     averageCostMs: 0,
     quality: 1,
   }
-  nativeSetProperty.call(rootStyle, "--red-render-quality", "1")
-  document.documentElement.dataset.renderQuality = "high"
-
+  // Scripts read it from the kernel (quality, below). It is never written to
+  // the document: on the root element one changed property restyles the whole
+  // page, an open article included, and this one changes nearly every frame.
   function publishRenderQuality(next) {
     const quality = Math.max(0.55, Math.min(1, next))
     if (Math.abs(quality - renderStats.quality) < 0.02) return
     renderStats.quality = quality
-    nativeSetProperty.call(rootStyle, "--red-render-quality", quality.toFixed(2))
-    document.documentElement.dataset.renderQuality = quality >= 0.92
-      ? "high"
-      : quality >= 0.72 ? "balanced" : "economy"
   }
 
   function flushRenderFrame(now) {
     renderFrame = 0
-    if (document.hidden) {
-      for (const task of renderTasks.values()) task.active = false
-      renderTasks.clear()
-      renderQueue.clear()
-      return
-    }
+    if (document.hidden) return
     const queue = renderQueue
     renderQueue = new Map()
     const started = renderNow()
@@ -155,11 +146,14 @@
     return true
   }
 
+  // A hidden tab keeps what it was asked for and goes on with it when it is
+  // seen again, as a browser does by itself. Thrown away, every loop that knows
+  // by its own handle that a frame is on its way stood still for good.
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) return
-    for (const task of renderTasks.values()) task.active = false
-    renderTasks.clear()
-    renderQueue.clear()
+    if (!document.hidden) {
+      if (renderQueue.size && !renderFrame) renderFrame = nativeRequestAnimationFrame(flushRenderFrame)
+      return
+    }
     if (renderFrame) nativeCancelAnimationFrame?.(renderFrame)
     renderFrame = 0
   }, { passive: true })
@@ -173,12 +167,16 @@
   })
 
   const HEADER_ONLY_PROPERTIES = new Set([
-    "--nav-scale",
     "--detail-opacity",
     "--glass-alpha",
     "--glass-blur",
     "--header-glass-shadow-alpha",
     "--header-rule-alpha",
+    "--header-flow-gap",
+    "--header-full-height",
+    "--header-compact-height",
+    "--header-interior-logo-size",
+    "--header-interior-height",
   ])
   const FOOTER_FRAME_CALLBACKS = new Set([
     "animateFooterGallery",
@@ -248,6 +246,13 @@
     writeNative(rootStyle, name, next, priority)
   }
 
+  function setLayoutLogo(value, priority) {
+    if (rootProxyCache.get("--perf-layout-logo-size") === value) return
+    setRootProxy("--perf-layout-logo-size", value, priority)
+    // Every row has moved: nothing that was measured before still holds.
+    window.dispatchEvent(new Event("red:layout-geometry-invalidated"))
+  }
+
   CSSStyleDeclaration.prototype.setProperty = function performanceScopedSetProperty(name, value, priority) {
     if (this !== rootStyle || typeof name !== "string") {
       return nativeSetProperty.call(this, name, value, priority)
@@ -256,21 +261,19 @@
     if (name === "--logo-size") {
       const visualValue = quantizedPx(value, LOGO_VISUAL_STEP_PX)
       setHeaderProperty("--logo-size", visualValue, priority)
-      // Once the layout synchronizer is loaded it owns this proxy and eases
-      // toward the visual value. Avoid overwriting its in-between frame with
-      // the prelude's quantized target on every header update.
-      if (!window.__RED_LAYOUT_SURFACE_SYNC__) {
-        setRootProxy("--perf-layout-logo-size", quantizedPx(value, LAYOUT_LOGO_BUCKET_PX), priority)
-      }
+      // The catalogue stands beside the logo and widens as the logo shrinks, so
+      // every row's place on the page depends on this. It belongs to the edge
+      // (scroll-fold.js): in the scroll's own frame, before anything is measured
+      // in it. Until 22 December 2026 it was eased on a clock of its own, and
+      // the page went on sliding after the scroll had stopped.
+      setLayoutLogo(quantizedPx(value, LAYOUT_LOGO_BUCKET_PX), priority)
       return
     }
 
     if (name === "--header-height") {
       const visualValue = quantizedPx(value, HEADER_HEIGHT_VISUAL_STEP_PX)
       setHeaderProperty("--header-height", visualValue, priority)
-      if (!window.__RED_LAYOUT_SURFACE_SYNC__) {
-        setRootProxy("--perf-layout-header-height", quantizedPx(value, LAYOUT_HEADER_BUCKET_PX), priority)
-      }
+      setRootProxy("--perf-layout-header-height", visualValue, priority)
       return
     }
 
@@ -285,8 +288,26 @@
   window.requestAnimationFrame = requestRenderFrame
   window.cancelAnimationFrame = cancelRenderFrame
 
+  // A sticky preview row and the drawer lead card move with the scroll, so a
+  // document-space record cannot be projected for them: once one scroll step
+  // carried the projection past the margin, the stale record was served for
+  // good (2026-12-19: the lead reported top 3811 / height 92 while painted at
+  // 78 / 432, which grew the lead's push and once opened a drawer with a 92px
+  // lead). They are always measured.
+  function isScrollMovingProjectGeometry(element) {
+    const list = element.classList
+    if (list.contains("is-project-preview") || list.contains("has-project-preview")) return true
+    if (element.parentElement?.classList?.contains("has-project-preview")) return true
+    // The row's class lands a step after its card's; cover that step while a
+    // preview is open.
+    return list.contains("project-row") &&
+      Boolean(element.parentElement?.hasAttribute?.("data-project-preview")) &&
+      Boolean(element.querySelector(":scope > .is-project-preview"))
+  }
+
   function isProjectRuleTarget(element) {
     if (!element?.classList) return false
+    if (isScrollMovingProjectGeometry(element)) return false
     if (element.classList.contains("project-row")) return true
     return Boolean(
       element.classList.contains("project-card") &&

@@ -27,8 +27,11 @@ export const printPublications = {
   specimen: {
     title: "Untitled Sans",
     subtitle: "Type specimen · 16 pages",
-    aspect: 1500 / 1156,
-    pageWidthMm: 215.9,
+    // The pages at their trim size, 666 × 873 pt, exported from the design file
+    // without marks (Red, 2026-12-22). The images before them were whole press
+    // sheets, crop marks and all.
+    aspect: 1500 / 1144,
+    pageWidthMm: 234.95,
     // Printed like Pitchfork: colour laser on bond, every black as rich black.
     stock: "laserBond",
     pages: Array.from({ length: 16 }, (_, i) => ({

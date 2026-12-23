@@ -1,0 +1,245 @@
+/* The open project's bar where cards stack in one column: <= 980px, or
+   portrait at any width. One layout for the first-click preview and for an
+   open article's lead: the enlarged picture, then the name, the subtitle and
+   date, and the summary right under it, all in the catalogue's own column
+   (Red, 2026-12-19). stacked-project-bar.js folds it into the mini bar on
+   scroll by painting the parts elsewhere; nothing here changes while it
+   folds except the card's height.
+
+   The bar takes the closed card's slot, from the rule above it to the rule
+   below, and no less: flush with the rule (the first one with the site
+   header), its picture in the card's own picture box, so a flat logo stays
+   level with the card it pushes out and the bar is never shorter than it
+   (Red, 2026-12-20). What does not fit under the picture makes it longer. */
+@media (max-width: 980px), (orientation: portrait) {
+  /* ---- The bar pins by itself ------------------------------------------
+     A row holds two stacked cards, so pinning the row would carry the other
+     card along. While a preview is open its row steps out of the layout
+     (display: contents) and both cards sit in the catalogue's own flow: the
+     bar sticks under the header for the whole catalogue, the other card keeps
+     its place in the list, and no node moves. The row's paddings and gap are
+     restated on the cards, as margins on the bar (its sticky edge is its
+     border box) and as padding on a card under it (two margins would
+     collapse). */
+  .catalog {
+    display: flow-root;
+  }
+
+  .catalog .project-row.has-project-preview:not([data-project-detail-open="true"]) {
+    display: contents;
+  }
+
+  .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
+    > .project-card.is-project-preview[data-project-card][data-card-side] {
+    --stack-above: 0px;
+    position: sticky;
+    top: var(--project-preview-sticky-top, var(--perf-layout-header-height, var(--header-height)));
+    z-index: 15;
+    margin-top: var(--stack-above);
+    /* What the fold gives back, and the height still owed to the cards below
+       while the bar opens (main.js, holdProjectPreviewFootprint). */
+    margin-bottom: calc(
+      var(--project-detail-header-progress, 0) *
+        (var(--project-detail-header-expanded-height, 0px) - var(--project-detail-header-min-height, 0px)) +
+      var(--project-preview-footprint, 0px)
+    );
+  }
+
+  .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
+    > .project-card + .project-card.is-project-preview[data-project-card][data-card-side] {
+    --stack-above: var(--project-caption-rule-gap);
+  }
+
+  .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
+    > .project-card:not(.is-project-preview) {
+    display: block;
+    visibility: visible;
+    margin-top: var(--project-rule-card-gap);
+    pointer-events: auto;
+  }
+
+  .catalog .project-row.has-project-preview:first-child:not([data-project-detail-open="true"])
+    > .project-card:first-child:not(.is-project-preview) {
+    margin-top: var(--project-first-card-gap);
+  }
+
+  .catalog .project-row.has-project-preview:not([data-project-detail-open="true"])
+    > .project-card.is-project-preview + .project-card:not(.is-project-preview) {
+    margin-top: 0;
+    margin-bottom: var(--project-caption-rule-gap);
+    padding-top: var(--project-caption-rule-gap);
+  }
+
+  /* An article's row is a grid again (its lead pins by the row's own runway,
+     styles.css) with neither padding nor row gap, so a card before the lead
+     keeps both here. */
+  .catalog .project-row.has-project-preview[data-project-detail-open="true"]
+    > .project-card:first-child:not(.is-project-preview) {
+    margin-top: var(--project-rule-card-gap);
+  }
+
+  .catalog .project-row.has-project-preview[data-project-detail-open="true"]
+    > .project-card:not(.is-project-preview) + .project-card.is-project-preview[data-project-card][data-card-side] {
+    margin-top: var(--project-caption-rule-gap);
+  }
+
+  /* And a card after it keeps its space to the next row, or everything below
+     drops by that much when the article is taken out. */
+  .catalog .project-row.has-project-preview[data-project-detail-open="true"]
+    > .project-card.is-project-preview ~ .project-card:not(.is-project-preview) {
+    margin-bottom: var(--project-caption-rule-gap);
+  }
+
+  /* ---- The stack --------------------------------------------------------- */
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] {
+    --stack-gap: clamp(16px, 2.6vw, 24px);
+    display: grid;
+    /* max-content: a folded card is shorter than its stack, and auto rows
+       would give way to that. The second row keeps at least the room of the
+       card's caption: the gap over it and its two lines. */
+    grid-template-rows: max-content minmax(calc(var(--project-caption-step) * 3), max-content);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    align-content: start;
+    align-items: start;
+    width: 100vw;
+    min-height: 0;
+    margin-left: calc((100vw - 100%) / -2);
+    /* The card's own distances to both rules, and the column of the cards
+       above and below: percentages here are the catalogue's width. */
+    padding: var(--project-rule-card-gap) calc((100vw - 100%) / 2) var(--project-caption-rule-gap);
+    overflow: hidden;
+    overflow: clip;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-media {
+    grid-area: 1 / 1;
+    position: relative;
+    z-index: 2;
+    display: grid;
+    align-items: center;
+    /* The closed card's picture box. A taller picture opens it up; on a short
+       window it gives way together with the picture. */
+    width: 100%;
+    height: auto;
+    min-height: auto;
+    max-height: 48vh;
+    max-height: 48svh;
+    margin: 0;
+    aspect-ratio: 16 / 9;
+    overflow: visible;
+    contain: none;
+    background: transparent;
+    opacity: 1;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-media > img {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: auto;
+    /* Landscape pictures run the full column; a portrait poster or cover
+       stops while the whole bar still fits the screen. */
+    max-height: min(68vw, 48vh);
+    max-height: min(68vw, 48svh);
+    object-fit: contain;
+    object-position: center;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-copy {
+    /* Percentages of the column: this box's margins are measured in it. */
+    --stack-picture: min(100% * var(--picture-aspect, 0.5625), 48svh);
+    grid-area: 2 / 1;
+    /* A picture flatter than its box leaves ground under it, and a logo has
+       empty PNG under its drawing: the type comes up to what is drawn. */
+    margin-top: calc(
+      -1 * max(0px, (min(56.25%, 48svh) - var(--stack-picture)) / 2) -
+      var(--stack-picture) * var(--picture-empty-below, 0)
+    );
+    /* The mini bar's logo is placed from this corner. */
+    position: relative;
+    display: grid;
+    grid-template-rows: max-content max-content;
+    align-content: start;
+    gap: clamp(10px, 1.6vw, 14px);
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    padding: var(--stack-gap) 0 0;
+    clip-path: none;
+    transform: none;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-picture-logo] .project-preview-copy {
+    z-index: 3;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-head {
+    display: grid;
+    align-items: start;
+    justify-items: start;
+    gap: clamp(6px, 1vw, 10px);
+    width: 100%;
+    text-align: start;
+    transform: none;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-head > h2 {
+    justify-self: start;
+    width: fit-content;
+    max-width: 100%;
+    /* One line at any width: the mini bar's title is this very line, smaller.
+       0.52em is the widest average letter of the typefaces in use (Baloo,
+       Noto Sans: 0.511). */
+    font-size: min(clamp(30px, 5.4vw, 44px), calc((100vw - 36px) / (var(--title-length, 12) * 0.52)));
+    line-height: var(--type-preview-title-leading);
+    text-align: start;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-head > h2.has-project-logo {
+    position: static;
+    height: 0;
+    margin-bottom: calc(-1 * clamp(6px, 1vw, 10px));
+    overflow: visible;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-logo {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: none;
+    max-width: none;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-meta {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 2px 1.1em;
+    max-height: none;
+    margin: 0;
+    font-size: var(--project-caption-size);
+    line-height: var(--project-caption-leading);
+    white-space: nowrap;
+    transform: none;
+    transition: none;
+  }
+
+  .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] .project-preview-summary {
+    align-self: start;
+    max-width: 60ch;
+    max-height: none;
+    margin: 0;
+    transform: none;
+    transition: none;
+  }
+
+}

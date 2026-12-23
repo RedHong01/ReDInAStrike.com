@@ -10,7 +10,7 @@ import {
   renderCard,
   resetSampleCache,
   sanitizeConfig,
-} from "./dither-engine.js?v=20260905-perf1"
+} from "./dither-engine.js?v=20261222-tone1"
 
 const WORKING_CONFIG_KEY = "red-dither-working-config-v2"
 const PRESETS_KEY = "red-dither-presets-v2"

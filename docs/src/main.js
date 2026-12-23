@@ -6,28 +6,43 @@ import {
   smooth01,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
-import { renderCard as renderDitherCard } from "./dither-engine.js?v=20260905-perf1"
-import { supportingReadableSections } from "./readable-source-sections.js"
-import { editorialReadableSections } from "./editorial-readable-sections.js"
-import { bnsGddSections } from "./bns-gdd-sections.js"
-import { dadSections } from "./dad-sections.js"
-import { slowSections } from "./slow-sections.js"
-import { butterSections } from "./butter-sections.js"
-import { pitchforkPlates, specimenPlates } from "./booklet-plates.js"
-import { type3Projects, type3CaseStudies } from "./type3-cases.js"
-import { enhancePrintMockups, destroyPrintMockups, printSectionRenderers } from "./print-mockup-entry.js"
-import { tbcSections } from "./tbc-sections.js"
-import { myfridgeSections } from "./myfridge-sections.js"
-import { shroomSections } from "./shroom-sections.js"
-import { extraSectionRenderers } from "./extra-section-renderers.js"
-import { rebuiltCaseStudies } from "./rebuilt-case-studies.js"
-import { sbhCaseStudies, sbhCopyTranslations } from "./sbh-sections.js"
-import { sbhSectionRenderers } from "./sbh-renderers.js"
-import { extendInstrumentCase, instrumentCopyTranslations } from "./instrument-sections.js"
-import { instrumentSectionRenderers } from "./instrument-renderers.js"
+import { renderCard as renderDitherCard } from "./dither-engine.js?v=20261222-tone1"
+import { type3Projects } from "./type3-cases.js"
+import { enhancePrintMockups, destroyPrintMockups, preloadPrintMockup, stagePrintMockups } from "./print-mockup-entry.js"
+import { printStills } from "./print-stills.js"
+import { mediaSizes } from "./media-sizes.js"
 import { prototypeHeroMarkup, projectPrototypes } from "./prototype-embeds.js"
-import { enhanceProjectTables } from "./table-row-focus.js"
 import { losslessImagePairs } from "./lossless-image-pairs.js"
+import { projectArticleMarkup } from "./project-article.js"
+import { projectPages } from "./project-pages.js"
+import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
+import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
+import { createScrollFold } from "./scroll-fold.js"
+import { createHeaderNavFold } from "./header-nav-fold.js"
+import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
+import { isStackedProjectBar } from "./stacked-project-bar.js"
+import {
+  dropProjectBar,
+  foldProjectBar,
+  projectBarColumn,
+  projectBarCompactHeight,
+  projectBarInside,
+  projectBarMoment,
+  projectBarPlan,
+  restProjectBar,
+  resumeProjectBar,
+  staleProjectBarPlan,
+} from "./project-bar-fold.js"
+import {
+  boundDrawer,
+  captureDrawerScene,
+  driveDrawerMotion,
+  drawerSheetLength,
+  playDrawerClosing,
+  playDrawerOpening,
+  resizeDrawer,
+  unboundDrawer,
+} from "./project-drawer-motion.js"
 import {
   boundaryMetrics,
   boundaryVisibility,
@@ -60,7 +75,6 @@ const MEDIA_EDGE_SAMPLE_MIN_PX = 2
 // Keep the original edge-to-header anchor motion in the same temporal range as
 // the surface reveal so the full-bleed expansion still reads as physically
 // rising out of the viewport edge.
-const PROJECT_PREVIEW_ANCHOR_MS = 720
 
 const projects = [
   {
@@ -70,6 +84,16 @@ const projects = [
     path: "/serialdeminer",
     navHash: "game",
     image: "assets/framer-live/serial-deminer.png",
+    titleLogo: "assets/framer-live/serial-deminer.png",
+    // Where the drawn logo sits in its transparent PNG (top, bottom as a
+    // share of the height) and the PNG's height/width, measured from the
+    // file: the copy beside it centres on the artwork, not on empty PNG.
+    pictureInk: [0.0437, 0.8624],
+    pictureAspect: 458 / 1024,
+    // The picture is the logo: where its drawn logo sits in it (x, y, width,
+    // height as shares). Where cards stack, the folding bar shrinks the
+    // picture itself into the mini bar's logo (stacked-project-bar.js).
+    pictureLogo: [0.0273, 0.0437, 0.9561, 0.8188],
     imageFit: "contain",
     imageScale: 0.90,
     mediaBackground: "#f4a000",
@@ -80,14 +104,28 @@ const projects = [
     date: "12/9/2024",
     path: "/pitchfork",
     navHash: "graphic",
+    // The whole cover as it was printed, its white margins included (Red,
+    // 2026-12-22): from September on the picture had been cut to the ink.
     image: "assets/framer-live/pitchfork.jpg",
+    // The masthead cut from the issue's cover (booklets/pitchfork-01.jpg).
+    titleLogo: "assets/case-study/pitchfork-wordmark.png",
+    // Where the picture draws the project's name on plain ground, the bar's own
+    // colour (x, y, width, height as shares): stacked, that name itself goes to
+    // the mini bar (stacked-project-bar.js).
+    pictureName: [76 / 1275, 140 / 1650, 1122 / 1275, 306 / 1650],
     imagePosition: "center top",
+    // A print piece sits whole on the card's paper white, not cropped to the
+    // card's edges with its type against them (Red, 2026-12-19). Contain plus
+    // a scale is the one fit the CSS and the dither/snow engines draw alike.
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   {
     pageTitle: "Build and Shoot",
     displayTitle: "Analog Game",
     date: "11/15/2024",
     path: "/analog-game",
+    typeSystem: "build-and-shoot",
     navHash: "game",
     image: "assets/framer-live/analog-game.png",
   },
@@ -98,20 +136,27 @@ const projects = [
     path: "/myfridge",
     navHash: "interaction",
     image: "assets/framer-live/my-fridge.png",
+    titleLogo: "assets/case-study/title-logos/my-fridge.svg",
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   {
     pageTitle: "Assets Hub",
     displayTitle: "Production Design",
     date: "8/14/2024",
     path: "/assethub",
+    typeSystem: "apple-system",
     navHash: "interaction",
     image: "assets/case-study/assets-hub/poster.jpg",
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   {
     pageTitle: "Curtain",
     displayTitle: "Curtain",
     date: "3/26/2026-Present",
     path: "/curtain",
+    typeSystem: "curtain",
     navHash: "ongoing",
     image: "assets/framer-live/youtube-pjbu-hq.jpg",
     webglEmbed: "curtain-play/",
@@ -122,7 +167,21 @@ const projects = [
     date: "10/2/2026-Present",
     path: "/frontrooms-3d",
     navHash: "ongoing",
-    image: "assets/case-study/FrontRoomsLogo.png",
+    // The game's own vector lockup (Frontrooms3D Assets/Brand), so the logo
+    // relay below lands on exactly what the static picture draws. The picture
+    // copies widen its viewBox (-248.5 -49.5 1462 291) so the lockup is drawn
+    // at 66% of the picture box wherever the picture appears (Red,
+    // 2026-12-19: too big); the title logo keeps the tight file.
+    image: "assets/case-study/frontroomsss/logo-picture.svg",
+    titleLogo: "assets/case-study/frontroomsss/logo.svg",
+    // The game's title relay plays on the picture when the card opens
+    // (picture-relay.js): the bar arrives with this wordmark-only lockup.
+    pictureRelay: { wordmark: "assets/case-study/frontroomsss/logo-picture-wordmark.svg" },
+    pictureInk: [0.2285, 0.7233],
+    pictureAspect: 291 / 1462,
+    pictureLogo: [248.5 / 1462, 49.5 / 291, 965 / 1462, 192 / 291],
+    // Shown in the game's own type, not the site's (project-type-systems.css).
+    typeSystem: "frontroomsss",
     imageFit: "contain",
     mediaBackground: "#f4df3b",
   },
@@ -131,6 +190,7 @@ const projects = [
     displayTitle: "Game Design Document",
     date: "12/9/2024",
     path: "/bns_gdd",
+    typeSystem: "build-and-shoot",
     navHash: "game",
     image: "assets/framer-live/analog-game.png",
   },
@@ -139,8 +199,11 @@ const projects = [
     displayTitle: "Service Game UI Prototype",
     date: "3/10/2026",
     path: "/service-game-ui",
+    typeSystem: "instrument",
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-a.png",
+    titleLogo: "assets/case-study/title-logos/the-mystery-of-instrument.svg",
+    pictureName: [159 / 1024, 152 / 576, 697 / 1024, 206 / 576],
   },
   {
     pageTitle: "Super99",
@@ -149,12 +212,14 @@ const projects = [
     path: "/alt-controller-2025-a",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-a.png",
+    titleLogo: "assets/case-study/title-logos/super99.png",
   },
   {
     pageTitle: "Shroom Pot Showdown",
     displayTitle: "Alternative Controller Game Prototype",
     date: "3/30/2026-Present",
     path: "/shroom-pot-showdown",
+    typeSystem: "shroom-pot",
     navHash: "ongoing",
     image: "assets/case-study/shroom-gameplay.png",
     imagePosition: "center center",
@@ -164,16 +229,27 @@ const projects = [
     displayTitle: "MMORPG Design & UI Prototype",
     date: "3/10/2026",
     path: "/service-game-ui-2",
+    typeSystem: "space-bounty-hunter",
     navHash: "interaction",
     image: "assets/framer-live/service-game-ui-2026-b.png",
+    titleLogo: "assets/case-study/title-logos/space-bounty-hunter.svg",
+    // The name's share of the logo's height: the year and the barcode are part
+    // of the logo (Red, 2026-12-20), and the name is set as large as a logo
+    // that is only a name.
+    titleLogoName: 110 / 174,
   },
   {
     pageTitle: "SushiGo",
     displayTitle: "Alternative Controller Game Prototype",
     date: "11/4/2025-Present",
     path: "/alt-controller-2025-b",
+    typeSystem: "apple-system",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-b.png",
+    // The game's logo since 22 December 2026, in one line (Red chose it for the
+    // mini bar; the cover shows the stacked one) and in the version for small
+    // sizes, where the fish is not cut.
+    titleLogo: "assets/case-study/title-logos/sushigo.svg",
   },
   {
     pageTitle: "Slow'em Down",
@@ -182,6 +258,7 @@ const projects = [
     path: "/game-prototype",
     navHash: "ongoing",
     image: "assets/framer-live/game-prototype-2026.png",
+    titleLogo: "assets/case-study/title-logos/slow-em-down.svg",
     webglEmbed: "innovative-game-mechanic-redw/",
   },
   {
@@ -189,9 +266,12 @@ const projects = [
     displayTitle: "Alternative Controller Final Project",
     date: "12/10/2025",
     path: "/butter-beatdown",
+    typeSystem: "butter-beatdown",
     navHash: "game",
     image: "assets/case-study/butter-logo.png",
-    logo: "assets/case-study/butter-logo.png",
+    titleLogo: "assets/case-study/butter-logo.png",
+    pictureLogo: [0, 0, 1, 1],
+    pictureAspect: 451 / 1341,
     imageFit: "contain",
     imageScale: 0.78,
     mediaBackground: "#f3ead3",
@@ -209,16 +289,22 @@ const projects = [
     displayTitle: "Narrative Design Document",
     date: "3/10/2025",
     path: "/to-be-chosen",
+    typeSystem: "to-be-chosen",
     navHash: "game",
     image: "assets/framer-live/narrative-doc-2025-a.png",
+    // The title as set in the deck: Besley, outlined from its Figma text.
+    titleLogo: "assets/case-study/title-logos/to-be-chosen.svg",
+    pictureName: [253 / 1024, 451 / 576, 520 / 1024, 49 / 576],
   },
   {
     pageTitle: "DAD",
     displayTitle: "Ongoing Game Project",
     date: "11/4/2025-Present",
     path: "/ongoing-game-project",
+    typeSystem: "dad",
     navHash: "ongoing",
     image: "assets/framer-live/ongoing-game-project.png",
+    titleLogo: "assets/case-study/title-logos/dad.svg",
     imageFit: "contain",
     mediaBackground: "#2f2f2f",
     // Keep the playable build on the same Pages origin as the portfolio so
@@ -234,6 +320,8 @@ const projects = [
     navHash: "ongoing",
     image: "assets/framer-live/narrative-doc-2025-b.jpeg",
     imagePosition: "center top",
+    imageFit: "contain",
+    imageScale: 0.86,
   },
   // Enlargements, OFF SCREEN and Hohhot (Type 3, Fall 2026): src/type3-cases.js.
   ...type3Projects,
@@ -274,16 +362,8 @@ const BINARY_HANDOFF_SKIP_ATTRIBUTE = "data-binary-handoff-skip"
 // Ignore tiny jitter-frame weight changes so subpixel boundary drift does not
 // continuously flip transition direction while scrolling.
 const PROJECT_RULE_WEIGHT_UPDATE_EPSILON = 0.004
-// How quickly the sticky lead's interior catches up with the edge that the
-// scroll has already moved. ~90ms of trail: enough for the copy to read as
-// settling rather than snapping, short enough that it is finished by the time
-// a reader stops scrolling.
-const PROJECT_DETAIL_HEADER_EASE_SPEED = 11
-const PROJECT_DETAIL_HEADER_EASE_EPSILON = 0.001
-// A flick can move the edge faster than the interior can follow. Cap how far
-// behind it is allowed to fall, so the copy is never still laid out for a
-// tall card inside a bar that has already collapsed around it.
-const PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL = 0.22
+// A share of the fold too small to be one.
+const PROJECT_BAR_REST_EPSILON = 0.001
 // Thickness of the article's closing rule (.project-detail-drawer::after).
 const PROJECT_DETAIL_SEAM_RULE_PX = 1
 // The incoming rule takes the seam over once it is within this distance of
@@ -308,12 +388,10 @@ const PROJECT_EXPAND_MASK_FADE_MS = 260
 // Keep the paint-only colour wipe mounted for its full visual lifetime. The
 // CSS values are mirrored here so the state teardown never truncates a slow,
 // physical-looking edge motion.
-const PROJECT_PREVIEW_SURFACE_DURATION_MS = 740
+const PROJECT_PREVIEW_SURFACE_DURATION_MS = 560
 const PROJECT_PREVIEW_SURFACE_RETRACT_DURATION_MS = 280
 // The site's one black (`--rich-black` in styles.css), for colours JS writes.
 const RICH_BLACK = Object.freeze({ css: "rgb(0, 17, 34)", red: 0, green: 17, blue: 34 })
-const PROJECT_PREVIEW_EXIT_SOURCE_REVEAL_MS = 150
-const PROJECT_PREVIEW_EXIT_FADE_MS = 120
 const ROUTE_EXIT_SNOW_MAX_CELLS = 76000
 const ROUTE_EXIT_SNOW_MIN_COLUMNS = 144
 const ROUTE_EXIT_SNOW_SOFTNESS = 0.105
@@ -327,20 +405,27 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
-// The nav switches layout (full ↔ titles) around 0.7 of the header's interior
-// progress, with a dead band, so a scroll resting near the threshold cannot
-// flip it back and forth.
+// Which of the menu's two layouts (column, row) lies under its words while
+// they are on their way between the two (header-nav-fold.js): the nearer one,
+// with a dead band.
 const HEADER_COMPACT_ENTER = 0.74
 const HEADER_COMPACT_EXIT = 0.66
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-height",
   "--logo-size",
-  "--nav-scale",
   "--detail-opacity",
   "--glass-alpha",
   "--glass-blur",
   "--header-glass-shadow-alpha",
   "--header-rule-alpha",
+  // With HEADER_ONLY_PROPERTIES in performance-prelude.js: only the header
+  // reads these, so they are written on it and not on the root element, where
+  // each frame of its fold would restyle the whole page.
+  "--header-flow-gap",
+  "--header-full-height",
+  "--header-compact-height",
+  "--header-interior-logo-size",
+  "--header-interior-height",
 ])
 
 function projectDateRank(project) {
@@ -417,7 +502,7 @@ const DRAWER_SECTION_RAIL_ENABLED = false
 
 function drawerSectionRailSections(drawer) {
   if (!drawer) return []
-  const selector = "section.framer-case-section, section.gdd-section, section.case-section, section.case-study-flow-section"
+  const selector = ".pa-section"
   const all = [...drawer.querySelectorAll(selector)]
   return all.filter((section) => !section.parentElement?.closest(selector))
 }
@@ -450,7 +535,7 @@ function showDrawerSectionPreview(button) {
   if (!button || !section || !state.popover) return
   state.activeButton?.removeAttribute("data-active")
   state.activeButton = button; button.setAttribute("data-active", "true")
-  const title = section.querySelector("h2, h3, .gdd-h2, .sbh-sub")?.textContent?.replace(/\s+/g, " ").trim() || section.getAttribute("aria-label") || `Section ${index + 1}`
+  const title = section.querySelector("h2")?.textContent?.replace(/\s+/g, " ").trim() || section.getAttribute("aria-label") || `Section ${index + 1}`
   const summary = section.querySelector("p")?.textContent?.replace(/\s+/g, " ").trim() || ""
   const kicker = document.createElement("span"); kicker.className = "drawer-section-preview-popover__kicker"; kicker.textContent = "SECTION"
   const heading = document.createElement("strong"); heading.className = "drawer-section-preview-popover__title"; heading.textContent = title
@@ -490,7 +575,7 @@ function syncDrawerSectionPreviewRail() {
   state.rail.toggleAttribute("data-outside", !viewportVisible)
   const nearDrawerEnd = drawerRect.bottom <= innerHeight + 180
   state.rail.toggleAttribute("data-collapsed", nearDrawerEnd)
-  const headerBottom = projectDetailPinnedHeaderBottom?.() || 0
+  const headerBottom = siteState.headerVisualBottom || 0
   let activeIndex = 0
   sections.forEach((section, index) => {
     const button = state.rail.querySelector(`[data-preview-target="${index}"]`); if (!button) return
@@ -524,464 +609,13 @@ function ensureDrawerSectionPreviewRail(drawer) {
     rail.addEventListener("pointerout", (event) => { if (!event.relatedTarget || !rail.contains(event.relatedTarget)) hideDrawerSectionPreview() }, { passive: true })
     rail.addEventListener("focusin", (event) => { const button = event.target.closest?.("[data-preview-target]"); if (button) showDrawerSectionPreview(button) })
     rail.addEventListener("focusout", (event) => { if (!rail.contains(event.relatedTarget)) hideDrawerSectionPreview() })
-    rail.addEventListener("click", (event) => { const button = event.target.closest?.("[data-preview-target]"); const section = drawerSectionRailSections(drawer)[Number(button?.dataset.previewTarget)]; if (!button || !section) return; event.preventDefault(); const top = section.getBoundingClientRect().top + scrollY - (projectDetailPinnedHeaderBottom?.() || 0) - 12; scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion() ? "auto" : "smooth" }) })
+    rail.addEventListener("click", (event) => { const button = event.target.closest?.("[data-preview-target]"); const section = drawerSectionRailSections(drawer)[Number(button?.dataset.previewTarget)]; if (!button || !section) return; event.preventDefault(); const top = section.getBoundingClientRect().top + scrollY - (siteState.headerVisualBottom || 0) - 12; scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion() ? "auto" : "smooth" }) })
   }
   state.scrollHandler ||= () => { hideDrawerSectionPreview(true); syncDrawerSectionPreviewRail() }; state.resizeHandler ||= () => syncDrawerSectionPreviewRail()
   window.addEventListener("scroll", state.scrollHandler, { passive: true }); window.addEventListener("resize", state.resizeHandler, { passive: true })
   state.resizeObserver?.disconnect(); state.resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncDrawerSectionPreviewRail) : null; state.resizeObserver?.observe(drawer)
   syncDrawerSectionPreviewRail()
 }
-
-const framerProjectDetails = {
-  "/myfridge": {
-    year: "2024 Spring",
-    title: "MyFridge",
-    category: "UI/UX Prototype",
-    routeImage: "assets/framer-routes/04-myfridge.jpg",
-    leadImage: "assets/framer-live/my-fridge.png",
-    leadAlt: "MyFridge mobile app interface overview",
-    summary:
-      "A refrigerator management and food-waste monitoring app prototype for tracking purchases, freshness status, storage planning, and shopping decisions.",
-    points: [
-      "Team project by Red, Mika, and Kaiyi.",
-      "Research includes problem statement, interviews, insights, persona, competitor analysis, user flow, and wireframes.",
-      "Final output includes high-fidelity mobile screens for onboarding, inventory, receipt scanning, waste tracking, and item details.",
-    ],
-    blocks: [
-      {
-        title: "Problem",
-        body: "Fresh food often exceeds its shelf life because users do not plan purchase quantity, storage, and cooking timing clearly enough. The prototype focuses on reducing waste of both money and food.",
-      },
-      {
-        title: "How Might We",
-        body: "How might an app help users organize refrigerator storage, raw materials, leftovers, freshness reminders, meal plans, and shopping plans in one coherent flow?",
-      },
-    ],
-  },
-  "/assethub": {
-    year: "2024 Spring",
-    title: "AssetHub",
-    category: "Interaction Prototype",
-    routeImage: "assets/framer-routes/05-assethub.jpg",
-    leadImage: "assets/framer-live/youtube-pjbu-hq.jpg",
-    leadAlt: "AssetHub interface prototype",
-    summary:
-      "An interaction prototype for managing large collections of digital assets across online and offline resource locations.",
-    points: [
-      "Targets images, videos, 3D models, and text resources across multiple devices and platforms.",
-      "Explores a concise system for locating and organizing files without losing context.",
-      "Prototype documentation is presented through a layered interface and embedded design preview.",
-    ],
-    blocks: [
-      {
-        title: "Overview",
-        body: "Managing vast collections of digital assets can become overwhelming and time-consuming. AssetHub proposes a central place that helps users target resources efficiently.",
-      },
-      {
-        title: "Interaction",
-        body: "The page frames the tool as a practical interface system rather than a marketing concept, emphasizing access, file context, and cross-platform organization.",
-      },
-    ],
-  },
-  "/pitchfork": {
-    year: "2024 Fall",
-    title: "Pitchfork Magazine",
-    category: "Graphic Design",
-    routeImage: "assets/framer-routes/06-pitchfork.jpg",
-    leadImage: "assets/framer-live/pitchfork.jpg",
-    leadAlt: "Pitchfork magazine cover design",
-    summary:
-      "A print-focused graphic design exercise reimagining a Pitchfork magazine cover with a high-contrast editorial hierarchy.",
-    points: [
-      "Cover subject: Beyonce, Cowboy Carter.",
-      "Format explores masthead scale, editorial image cropping, barcode placement, and magazine-cover typography.",
-      "The design uses a restrained black-and-white system to keep the image and title hierarchy dominant.",
-    ],
-    blocks: [
-      {
-        title: "Graphic System",
-        body: "The page centers a single magazine cover as the finished artifact, with visual emphasis on typographic proportion, portrait placement, and print layout balance.",
-      },
-      {
-        title: "Output",
-        body: "The final cover is presented as a clean editorial object rather than a process-heavy case study.",
-      },
-    ],
-  },
-}
-
-const caseStudyDetails = {
-  "/ongoing-game-project": {
-    year: "2025\u2013Present",
-    title: "DAD",
-    category: "Game Design / Systems / Playtest Analysis",
-    summary: { en: "A survival game about a year of being helped. You shoot coins at the bills chasing you and buy the ground under your feet; your father clears what you cannot reach, and every time he does it goes on a tab you settle at the end of the year.", zh: "一个关于“被帮助的一年”的生存游戏。你用硬币射击追着你的账单，买下脚下的土地；父亲会替你清掉够不着的账单，而他每帮一次，都会记在账上，到年底一次算清。" },
-    heroImage: null,
-    heroAlt: "DAD gameplay grid with money and survival state",
-    audience: {
-      goal: { en: "Players should feel help as relief in January and as weight by December: every coin they accept makes this month easier and the ending harder.", zh: "玩家应该在一月把帮助当作解脱，到十二月却感到它的重量：每接受一枚硬币，这个月就轻松一点，结局就更难一点。" },
-      audience: { en: "Solo players of short arcade survival games like Vampire Survivors who also want the systems to carry a story, the way Papers, Please does.", zh: "喜欢《吸血鬼幸存者》这类短局街机生存游戏、同时希望系统本身能讲故事（就像《请出示文件》那样）的单人玩家。" },
-      map: { target: { label: "DAD", x0: -0.92, x1: -0.18, y0: -0.3, y1: 0.7 }, groups: [{ label: "Vampire Survivors players", x: -0.5, y: 0.05, core: true }, { label: "Papers, Please players", x: -0.55, y: 0.5, core: true }, { label: "Twin-stick shooter fans", x: 0.3, y: 0.55 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Testers could not tell when DAD became the enemy, so making that turn readable is the iteration I am on now.", zh: "测试者分辨不出 DAD 是什么时候变成敌人的，所以让这个转折变得看得懂，是我现在正在做的迭代。" },
-      { label: "My role", en: "My project from system diagram to playable build: design, economy and tuning.", zh: "从系统图到可玩版本都是我的项目：设计、经济系统和数值调校。" },
-    ],
-    sections: dadSections,
-    access: "Play the current build. The tuned values on this page are the ones in it.",
-  },
-  "/game-prototype": {
-    year: "2026 Spring",
-    title: "Slow\u2019em Down",
-    category: "Game Prototype / Innovative Mechanic",
-    summary: { en: "An old woman is about to walk onto a level crossing and a train is already coming. You cannot move her and you cannot stop it — you can drop a pocket of slowed time on one part of the scene and buy the seconds to do something about it.", zh: "一位老奶奶正要走上铁道口，火车已经开过来了。你不能移动她，也拦不住火车——你能做的，是在场景的某一处放下一团减慢的时间，替自己争取几秒钟去做点什么。" },
-    heroImage: null,
-    heroAlt: "Slow\u2019em Down local time-slow zone",
-    audience: {
-      goal: { en: "Players should feel the comic panic of an accident assembling in front of them, and the relief of buying just enough seconds to stop it. The skill is noticing early, not reacting fast.", zh: "玩家应该感受到一场意外在眼前一点点成形时那种带点滑稽的慌张，以及刚好争取到几秒、及时阻止它的如释重负。技巧在于及早察觉，而不是反应快。" },
-      audience: { en: "Solo players of quick, dark-comic puzzle games like Dumb Ways to Die, and fans of time-bending action like Superhot who enjoy reading a scene and stepping in once.", zh: "喜欢《Dumb Ways to Die》这类短促黑色幽默解谜的单人玩家，以及喜欢《Superhot》这类操控时间玩法、享受“先读懂场景再出手一次”的玩家。" },
-      map: { target: { label: "Slow’em Down", x0: -0.92, x1: -0.12, y0: -0.78, y1: 0.2 }, groups: [{ label: "Dumb Ways to Die players", x: -0.52, y: -0.42, core: true }, { label: "Superhot players", x: -0.5, y: 0.52 }, { label: "Casual puzzle players", x: 0.12, y: -0.62 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Slowing the whole scene left nothing to decide; cutting it to local zones turned it into a choice of target.", zh: "减慢整个场景让玩家无从选择；把它缩成局部区域后，它变成了“选目标”的决定。" },
-      { label: "Playtest", en: "Two of three sessions agreed the train works and the other setups do not yet; the kitchen level is my answer on paper.", zh: "三次测试里有两次得出同样的结论：火车那一段成立，其他设置还不行；厨房关是我在纸上给出的答案。" },
-    ],
-    sections: slowSections,
-    access: "Playable on itch.io. The tuned values on this page are the ones in that build.",
-  },
-  "/shroom-pot-showdown": {
-    year: "2026 Spring",
-    title: "Shroom Pot Showdown",
-    category: "Alternative Controller / Two Player",
-    summary: { en: "Two players share one pot: the mushroom leans and bounces to escape while the chopstick player tracks, catches, and holds it long enough to eat. The controller turns body movement into the timing and prediction of a chase.", zh: "两名玩家共用一口锅：蘑菇倾身、弹跳着逃跑，筷子玩家则追踪、夹住它，而且要夹得够久才能吃掉。控制器把身体动作变成了追逐中的时机与预判。" },
-    heroImage: "assets/case-study/shroom-gameplay.png",
-    heroAlt: "Shroom Pot Showdown shared pot gameplay",
-    audience: {
-      goal: { en: "Two players should feel a chase they read in each other’s bodies: the mushroom’s lean, the chopsticks’ hesitation, and the laugh when a catch slips.", zh: "两名玩家应该感受到一场从对方身体上读出来的追逐：蘑菇的倾身、筷子的迟疑，以及一夹落空时的大笑。" },
-      audience: { en: "Friends side by side at showcases and parties who like physical, local multiplayer: the crowd for Overcooked-style couch play and alternative-controller arcades.", zh: "在展会和聚会上并排玩的朋友，喜欢身体参与的本地多人游戏——也就是《胡闹厨房》式沙发游戏和另类控制器街机的那群玩家。" },
-      map: { target: { label: "Shroom Pot Showdown", x0: 0.18, x1: 0.95, y0: -0.88, y1: -0.05 }, groups: [{ label: "Couch co-op players", x: 0.6, y: -0.32, core: true }, { label: "Alt-controller showcase visitors", x: 0.52, y: -0.7, core: true }, { label: "Motion game players", x: -0.3, y: -0.25 }] },
-    },
-    points: [
-      { label: "Iteration", en: "In March, leaning forward tipped the view instead of moving the mushroom; we remapped the ball, and in April it became the favourite controller, 10 of 19.", zh: "三月时，身体前倾只会让画面倾斜，蘑菇并不前进；我们重新映射了瑜伽球，到了四月，它成了最受欢迎的控制器（19 人中 10 人）。" },
-      { label: "My role", en: "Team C: I built the yoga-ball base and gyro, and reworked the controller calibration between rounds.", zh: "Team C：我做了瑜伽球底座和陀螺仪，并在两轮测试之间重做了控制器校准。" },
-    ],
-    sections: shroomSections,
-    access: "Both recordings are on this page. The playtest numbers come from the team's two survey rounds, 22 March and 5–22 April 2026.",
-  },
-  "/alt-controller-2025-a": {
-    year: "2025 Fall",
-    title: "Super99",
-    category: "Game Design / Data Mapping / Physical Input",
-    summary: { en: "A supermarket shift at the checkout. Read what the customer wants — the brand, the size, sugar-free, the discount they expect — find it on the shelf and scan it before their patience runs out. Product data stops being a menu and becomes a decision under pressure.", zh: "一场超市收银台前的轮班。读懂顾客要什么——品牌、尺寸、无糖、他们期待的折扣——在货架上找到它，并在顾客失去耐心之前扫码。商品数据不再是一张菜单，而是一个在压力下做出的决定。" },
-    heroImage: null,
-    heroAlt: "Super99 Figma pitch showing cashier and scanner concept",
-    audience: {
-      goal: { en: "Players should feel the pressure of a queue and the small pride of reading a request right the first time.", zh: "玩家应该感受到排队的压力，以及第一次就读对顾客需求时那一点小小的得意。" },
-      audience: { en: "Casual players and learners who enjoy job simulators like Supermarket Simulator and want to understand product information by using it.", zh: "喜欢《超市模拟器》这类职业模拟游戏的休闲玩家和学习者，他们想在使用中读懂商品信息。" },
-      map: { target: { label: "Super99", x0: -0.92, x1: -0.1, y0: -0.88, y1: -0.12 }, groups: [{ label: "Supermarket Simulator players", x: -0.48, y: -0.36, core: true }, { label: "Learners", x: -0.7, y: -0.72, core: true }, { label: "Overcooked players", x: 0.55, y: -0.42 }] },
-    },
-    points: [
-      { label: "Design decision", en: "I kept product data off menus: every field decides which physical item you take from the shelf, with a barcode scanner as the input.", zh: "我不让商品数据停留在菜单上：每一个字段都决定你从货架上拿哪一件实物，输入方式则是条码扫描枪。" },
-      { label: "My role", en: "Solo: concept, data design and the Unity build.", zh: "个人项目：概念、数据设计和 Unity 制作。" },
-    ],
-    sections: [
-      {
-        kind: "copy-grid",
-        left: {
-          title: "Player Job",
-          en: "The player receives a customer request, finds the item, checks name, size, brand, quantity, and filters, then completes the sale before patience runs out.",
-          zh: "玩家接收顾客需求，依名称、尺寸、品牌、数量与过滤条件找到商品，再在耐心耗尽前完成交易。",
-        },
-        right: {
-          title: "Design Focus",
-          en: "I did not want product data to sit on a menu. Name, size, brand, quantity, and special requirements determine which physical item the player chooses and whether the customer accepts it.",
-          zh: "我不希望商品资料只停留在选单上。名称、尺寸、品牌、数量与特殊需求，应该直接决定玩家从货架上拿哪一件商品，以及顾客是否接受它。",
-        },
-      },
-      {
-        kind: "source-breakdown",
-        title: "From a Customer Request to a Checkout Decision",
-        source: "FIGMA / DATA GAME PITCH / 67:113",
-        lead: { en: "I started from the customer’s side of the counter: a product, a quantity, and the conditions a cashier has to check. Taking an item and scanning its barcode turns those details into an answer the customer can accept or refuse, so every sale is a small test of how well the player read the request.", zh: "我从柜台另一侧的顾客出发：一件商品、一个数量，以及收银员必须核对的条件。拿起商品、扫描条码，会把这些细节变成顾客可以接受或拒绝的回应，所以每一笔交易，都是在检验玩家有没有读懂需求。" },
-        blocks: [
-          { title: "Request Fields", en: "The request can specify product name, size, brand, quantity, gluten-free or sugar-free requirements, and discount conditions. These fields are meant to change what the player takes from the shelf.", zh: "顾客需求可以指定商品名称、尺寸、品牌、数量、无麸质或无糖条件，以及折扣条件。这些栏位应该改变玩家从货架上拿取的商品。" },
-          { title: "Cashier Pressure", en: "Customer patience turns a data lookup into a timed decision. The pitch also explores the tension between earning more and honoring a discount instead of treating the sale as a neutral database operation.", zh: "顾客耐心把资料查找变成限时决策。Pitch 也探索多赚钱与执行折扣之间的张力，而不是把交易当成中性的资料库操作。" },
-          { title: "Learning Emphasis", en: "The board frames the project as a learning-focused data game. The player learns the relationship between a request, a product attribute, a barcode, and the customer’s response through repeated checkout decisions.", zh: "这张板把专案定位成以学习为重点的资料游戏。玩家透过重复结帐决策，理解需求、商品属性、条码与顾客回应之间的关系。" },
-          { title: "Why a Scanner", en: "A scanner makes the decision physical: the player commits to one product with a gesture every cashier knows, and the customer answers at once. Reading, choosing and committing happen in the hands rather than on a menu.", zh: "扫描枪让决定变成实体的动作：玩家用每个收银员都熟悉的手势认定一件商品，顾客立刻给出回应。读懂、选择和确认，都发生在双手之间，而不是在菜单上。" },
-        ],
-      },
-      {
-        kind: "flow",
-        title: "Player Loop / Design Target",
-        steps: [
-          ["Request", "Read customer fields", "读取顾客栏位"],
-          ["Shelf", "Find the physical match", "找到货架上的匹配物件"],
-          ["Scan", "Map input to feedback", "把输入映射到回馈"],
-          ["Decision", "Verify, sell, or retry", "验证、售出或重试"],
-        ],
-      },
-      {
-        kind: "callout",
-        kicker: "Player experience",
-        title: "What the Loop Teaches",
-        en: "Request, shelf, scan, response: each pass through the loop teaches one more link between what a customer says, what a product label shows and what the barcode confirms. The player learns product data by being wrong in front of a customer, not by reading a list.",
-        zh: "需求、货架、扫描、回应：每走一次这个循环，玩家就多学会一层联系——顾客说的话、商品标签上写的内容、条码确认的结果。玩家是在顾客面前出错、再修正的过程中学会读懂商品数据，而不是靠背一张清单。",
-      },
-    ],
-    access: "A solo data game: the pitch, the player loop and the checkout decision are on this page.",
-  },
-}
-
-// Short supporting pages use the same evidence order as the four review cases.
-// They stay deliberately narrow where the local archive does not contain a
-// matched playtest or a complete interaction recording.
-Object.assign(caseStudyDetails, {
-  "/myfridge": {
-    year: "2024 Spring",
-    title: "MyFridge",
-    category: "UI/UX Prototype",
-    summary:
-      "A fridge app for people in their first job who live alone: food comes in from the receipt instead of a shopping list, the app warns before anything goes off, and a weekly report puts the waste in dollars.",
-    heroImage: null,
-    heroAlt: "MyFridge onboarding screen",
-    points: [
-      "Group 4 in Interaction 1 (IxD 101), Spring 2024: Kaiyi, Mika, Allen and me.",
-      "Picked from three candidate problems, then narrowed by seven interviews.",
-      "I put together the findings and drew one of the two wireframe sets.",
-      "No shopping list anywhere: almost nobody we interviewed keeps one.",
-    ],
-    sections: myfridgeSections,
-    access: "Made with Kaiyi, Mika and Allen for Interaction 1 (IxD 101), Spring 2024.",
-  },
-  "/to-be-chosen": {
-    year: "2025 Spring \u2192 Fall",
-    title: "To Be Chosen",
-    category: "Narrative Design / Multi-POV Structure",
-    summary: { en: "A cheer squad’s bus breaks down on the way home and the driver goes missing. Every beat is played through whichever girl is carrying the scene, so each of them ends holding an incomplete account — and the player is the only one who sees all of them.", zh: "一支啦啦队在回家路上遇上巴士抛锚，司机随后失踪。每一段剧情都通过当时承担这场戏的那个女孩来体验，于是每个人最后都只握有一份不完整的经过——而玩家是唯一看见全部的人。" },
-    heroImage: null,
-    heroAlt: "To Be Chosen POV switch chart",
-    audience: {
-      goal: { en: "Players should feel dread coming from the world, never from the girls, and the unease of being the only one who holds the whole picture.", zh: "玩家应该感受到恐惧来自这个世界、而不是女孩们之间，以及“只有自己握有全貌”的那种不安。" },
-      audience: { en: "Players of choice-driven, multi-perspective horror like Until Dawn and The Quarry, often played on a couch with friends calling out the choices.", zh: "喜欢《直到黎明》《采石场惊魂》这类选择驱动、多视角恐怖游戏的玩家——常常是几个朋友坐在沙发上一起喊着做选择。" },
-      map: { target: { label: "To Be Chosen", x0: -0.5, x1: 0.6, y0: -0.4, y1: 0.45 }, groups: [{ label: "Until Dawn players", x: 0.12, y: 0.05, core: true }, { label: "Narrative adventure fans", x: -0.28, y: -0.32, core: true }, { label: "Horror fans", x: -0.35, y: 0.72 }] },
-    },
-    points: [
-      { label: "Iteration", en: "One girl who saw everything became a mystery she solved for the player, so I rebuilt it around five limited viewpoints.", zh: "一个看见一切的女孩，等于替玩家解开了谜，所以我把它重建成五个有限视角。" },
-      { label: "My role", en: "Narrative Director on a team of four: I owned the perspective structure and wrote the revision pass.", zh: "四人团队中的叙事总监：我负责视角结构，并亲自写了修订方案。" },
-    ],
-    sections: tbcSections,
-    access: "Written with Jinqi Chang, Kris Kuerten and Bedi Ruan for Storytelling For Games, Fall 2025.",
-  },
-  "/analog-game": {
-    year: "2024 Fall",
-    title: "Build and Shoot",
-    category: "Analog Game / Rules and Systems",
-    summary: "A turn-based game for up to four players on a floating 15 × 15 island. Players move with cards, build territory, manage inventory weight, and shoot across a board that changes with every turn.",
-    heroImage: "assets/framer-live/analog-game.png",
-    heroAlt: "Build and Shoot analog game board and rules reference",
-    points: ["Player action: spend a turn moving, building, managing weight, or shooting.", "Design question: how much rule memory can the board ask for before the turn stops being readable?", "Current version: the GDD and rules are available; a matched playtest recording is still needed before I describe a final result."],
-    sections: supportingReadableSections["/analog-game"],
-    access: "The fourth-iteration GDD documents the rules and playtest concerns. A recorded match is still needed to show the complete turn sequence in use.",
-  },
-  "/curtain": {
-    year: "2026 Spring → Present",
-    title: "Curtain",
-    category: "Game Prototype / Spatial Rules",
-    summary: { en: "A horror game about building a house room by room while something outside asks to be let in: “I’m so cold, may I come in?” Rooms that touch fuse into one space, doors appear where they meet, and every opening you make for light or passage is also a way in.", zh: "一个“一间一间盖房子”的恐怖游戏，而屋外有个东西一直在请求进来：“我好冷，可以让我进来吗？”相接的房间会融合成一个空间，门会出现在它们交会的地方，而你为了光线或通行打开的每一个口子，也都是它进来的路。" },
-    heroImage: null,
-    heroAlt: "Curtain spatial prototype grid and units",
-    audience: {
-      goal: { en: "Players should feel hospitality turn into threat: the house they built to be comfortable is the house the visitor walks into.", zh: "玩家应该感受到“待客”变成威胁：为了住得舒服而盖起来的房子，正是访客走进来的那座房子。" },
-      audience: { en: "Solo players of slow, domestic horror, the audience for That’s Not My Neighbor and Five Nights at Freddy’s, who also like shaping their own space.", zh: "喜欢缓慢、居家式恐怖的单人玩家——《那不是我的邻居》《玩具熊的五夜后宫》的受众——同时也喜欢亲手塑造自己的空间。" },
-      map: { target: { label: "Curtain", x0: -0.92, x1: -0.12, y0: -0.35, y1: 0.62 }, groups: [{ label: "That’s Not My Neighbor players", x: -0.5, y: 0.05, core: true }, { label: "Five Nights at Freddy’s fans", x: -0.5, y: 0.45, core: true }, { label: "Cozy builders", x: -0.3, y: -0.66 }] },
-    },
-    points: [
-      { label: "Iteration", en: "My first version ran on windows and daylight money; the current build rebuilds the house around rooms that fuse, with doors only where three cells meet.", zh: "我的第一版靠窗户和阳光赚钱运转；现在的版本把房子重建为会融合的房间，只有在三格相接处才会出现门。" },
-      { label: "My role", en: "I designed the rules and built the game, with a second contributor in the repository.", zh: "规则由我设计、游戏由我制作，仓库里还有一位合作者参与。" },
-    ],
-    sections: supportingReadableSections["/curtain"],
-    access: "Open the playable build below to try the house-building half of the game.",
-  },
-  "/bns_gdd": {
-    year: "2024 Fall",
-    title: "Build n Shoot",
-    category: "Analog Game / Game Design Document",
-    summary: { en: "The rulebook for Build n Shoot, rebuilt so a new player can learn the game from the page: the component key, the turn, the purchase matrix and the AI guards’ behaviour, each set as live type.", zh: "Build n Shoot 的规则书，重建成新玩家看着页面就能学会的样子：元件图例、回合流程、购买矩阵和 AI 守卫的行为，全部用可读的文字排版。" },
-    heroImage: null,
-    heroAlt: "Build n Shoot design document",
-    points: [
-      { label: "Player", en: "Two to four players who like tactics with a little chaos: strategy fans, achievers and hunters, fantasy fans.", zh: "两到四名喜欢带点混乱的战术游戏的玩家：策略爱好者、成就型与杀手型玩家、奇幻题材爱好者。" },
-      { label: "Experience", en: "Movement builds the battlefield: every square you cross is territory, and territory buys the cover you fight from.", zh: "移动就是在搭建战场：你走过的每一格都是领地，而领地换来你作战时依靠的掩体。" },
-      { label: "Iteration", en: "Four iterations: an inventory, then AI guards, then guard behaviour rewritten as clear situations.", zh: "四次迭代：先加入物品栏，再加入 AI 守卫，最后把守卫行为改写成清楚的情境规则。" },
-      { label: "My role", en: "Designed, written and playtested by me.", zh: "由我设计、撰写并组织试玩。" },
-    ],
-    sections: bnsGddSections,
-    access: "The case study for the game itself is on the Build and Shoot page.",
-  },
-  "/pitchfork": {
-    year: "2024 Fall",
-    title: "Pitchfork Magazine",
-    category: "Editorial Design / Typography",
-    summary:
-      "A full twenty-page issue, not a cover study. The brief was to rebuild an existing music publication\u2019s editorial system \u2014 masthead, grid, image treatment, typographic hierarchy \u2014 and then run an entire issue through it without the system breaking.",
-    heroImage: null,
-    heroAlt: "Pitchfork magazine issue",
-    // The magazine leads the case as an interactive object (print-mockup.js).
-    // Opens on the contents spread, the strongest first image of the issue.
-    printMockup: { publication: "pitchfork", start: 2 },
-    points: [
-      "Twenty pages: a cover, nine spreads and a back, laid out as eleven print sheets.",
-      "Black and white throughout, so hierarchy has to come from scale and position alone.",
-      "The masthead sets the measure; every interior page is built against it.",
-    ],
-    sections: [
-      {
-        kind: "copy-grid",
-        left: {
-          title: "The System First",
-          en: "I started with the masthead, because on a music magazine it is the one element that has to survive every cover. Once its proportion was fixed, it set the measure for the grid, and the interior pages were built against that measure rather than designed one at a time.",
-          zh: "我從刊頭開始，因為在一本音樂雜誌上，它是唯一必須撐過每一期封面的元素。刊頭的比例一旦定下來，網格的基準也就定了；之後的內頁是依著這個基準長出來的，而不是一頁一頁單獨設計。",
-        },
-        right: {
-          title: "Why Black and White",
-          en: "Working without colour removes the easiest way to make a page look organised. What is left is scale, weight and position \u2014 which is the part of editorial design I wanted to be forced to get right.",
-          zh: "不用顏色，就等於放棄了讓版面看起來有秩序的最省事的手段。剩下的只有尺度、字重與位置\u2014\u2014而那正是我希望被逼著做對的那部分編輯設計。",
-        },
-      },
-      pitchforkPlates,
-    ],
-    access: "The issue is shown here as the print sheets it was laid out on.",
-  },
-  "/butter-beatdown": {
-    year: "2025 Fall",
-    title: "Butter Beatdown 2: No Churning Back",
-    category: "Alternative Controller / Fabrication / Physical Computing",
-    summary: { en: "A waist-high wooden butter churn you play by churning to a beat. Andrew built the first controller out of a laundry basket and wrote the game; I designed and built the second generation and the physical computing inside it.", zh: "一台齐腰高的木制搅乳桶，玩法是跟着节拍搅动。Andrew 用洗衣篮做了第一代控制器，也写了游戏；第二代控制器和里面的电路则由我设计和制作。" },
-    heroImage: null,
-    heroAlt: "Butter Beatdown 2 controller",
-    audience: {
-      goal: { en: "Players should feel churning as labour and as rhythm at once, and laugh at how hard they are working.", zh: "玩家应该同时感受到搅动是体力活、也是节奏，并为自己这么卖力而笑出来。" },
-      audience: { en: "Anyone at a showcase table: party and rhythm players who want a game they understand from the object in front of them, not from a tutorial.", zh: "展会桌前的任何人：喜欢聚会游戏和节奏游戏、希望靠眼前的物件而不是教程就能看懂的玩家。" },
-      map: { target: { label: "Butter Beatdown 2", x0: -0.15, x1: 0.9, y0: -0.9, y1: -0.08 }, groups: [{ label: "Showcase visitors", x: 0.42, y: -0.66, core: true }, { label: "Party game players", x: 0.62, y: -0.3, core: true }, { label: "Rhythm game players", x: 0.1, y: 0.35 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Andrew’s laundry basket proved the motion; my wooden barrel made it feel like a real churn.", zh: "Andrew 的洗衣篮证明了这个动作成立；我的木桶让它真正有了搅乳桶的手感。" },
-      { label: "My role", en: "I led the second-generation controller — design, fabrication and wiring — with Andrew on the game.", zh: "我主导了第二代控制器的设计、制作和布线，Andrew 负责游戏本身。" },
-    ],
-    sections: butterSections,
-    access: "Built with Andrew Villasenor for Alternative Controllers, Fall 2025.",
-  },
-  "/alt-controller-2025-b": {
-    year: "2025 Fall",
-    title: "SushiGo",
-    category: "Alternative Controller / VisionOS Prototype",
-    summary: { en: "A sushi counter you work with your bare hands: pick up the knife, cut the salmon, lay the slice on rice, plate it and send it out. On Apple Vision Pro there is no controller — your grip, your wrist and your aim are the whole interface.", zh: "一个用双手经营的寿司吧台：拿起刀、切三文鱼、把鱼片放到米饭上、装盘、出餐。在 Apple Vision Pro 上没有任何控制器——你的抓握、手腕和目光就是全部的操作界面。" },
-    heroImage: "assets/framer-live/alt-controller-2025-b.png",
-    heroAlt: "SushiGo spatial cooking prototype",
-    audience: {
-      goal: { en: "Players should feel the satisfaction of a clean cut, and a kitchen that runs on their own two hands.", zh: "玩家应该感受到一刀切好的满足，以及一个完全靠自己双手运转的厨房。" },
-      audience: { en: "People trying spatial computing for the first time, and fans of hands-on job sims like Job Simulator and Cooking Simulator VR.", zh: "第一次接触空间计算的人，以及喜欢《工作模拟》《料理模拟器 VR》这类亲手操作的职业模拟游戏的玩家。" },
-      map: { target: { label: "SushiGo", x0: -0.92, x1: -0.1, y0: -0.9, y1: -0.1 }, groups: [{ label: "Job Simulator players", x: -0.46, y: -0.38, core: true }, { label: "Vision Pro first-timers", x: -0.66, y: -0.74, core: true }, { label: "Cooking sim fans", x: 0.3, y: -0.25 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Leap Motion hand tracking first, then Apple Vision Pro, where a grasp holds food and a look-and-pinch presses buttons.", zh: "先用 Leap Motion 做手部追踪，再转到 Apple Vision Pro：抓握用来拿食物，看向并捏合用来按按钮。" },
-      { label: "My role", en: "The first version was made with Susan and Conred; I designed the gesture sequence and the interface.", zh: "第一版与 Susan、Conred 合作完成；手势流程和界面由我设计。" },
-    ],
-    sections: supportingReadableSections["/alt-controller-2025-b"],
-    access: "Read the serving sequence before the platform notes. The current version uses the verified visionOS interaction materials.",
-  },
-  "/alt-controller-2025-c": {
-    year: "2025 Fall",
-    title: "Squirrel Samurai",
-    category: "Alternative Controller / Physical Computing",
-    summary: { en: "A two-player duel fought with your feet. Each squirrel samurai attacks and defends by direction, and stepping on a floor pedal commits your body to a lane before the hit lands, so every strike is a small bet you make standing up.", zh: "一场用双脚进行的双人对决。每只松鼠武士都按方向进攻和防守，踩下地面踏板，就等于在攻击落下之前用身体选定一条路线，所以每一击都是你站着下的一个小赌注。" },
-    heroImage: "assets/framer-live/alt-controller-2025-c.png",
-    heroAlt: "Squirrel Samurai physical controller prototype",
-    audience: {
-      goal: { en: "Players should feel commitment: the body picks a lane before the hit, so every strike is a bet made standing up.", zh: "玩家应该感受到“决断”：身体在出手之前就选好了路线，所以每一击都是站着下的赌注。" },
-      audience: { en: "Two players side by side who like quick local duels: the crowd for Nidhogg and for fighting games at a party.", zh: "喜欢快节奏本地对决、并排站着玩的两名玩家——聚会上玩《Nidhogg》和格斗游戏的那群人。" },
-      map: { target: { label: "Squirrel Samurai", x0: 0.2, x1: 0.95, y0: -0.45, y1: 0.58 }, groups: [{ label: "Nidhogg players", x: 0.58, y: 0.12, core: true }, { label: "Fighting game fans", x: -0.45, y: 0.72 }, { label: "Party players", x: 0.66, y: -0.62 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Players read attacks at once but hesitated on defence, so my next build separates the defence pedal and its feedback.", zh: "玩家一眼就能读懂攻击，却在防守上犹豫，所以我的下一版会把防守踏板和它的反馈单独拆出来。" },
-      { label: "My role", en: "I designed the pedal mapping and the attack and defence feedback.", zh: "踏板映射以及攻防反馈都由我设计。" },
-    ],
-    sections: [
-      { kind: "copy-grid", left: { title: "Body as Direction", en: "The controller uses four buttons and floor pedals. A step strengthens a directional attack, so the player’s body commits to a lane before the result appears.", zh: "控制器使用四个按键与地面踏板。踩下踏板会强化一个方向的攻击，因此玩家在结果出现前，先用身体选定一条路线。" }, right: { title: "What Players Read", en: "Players understood the attack and the damage it did almost at once. Defence was where they hesitated, which told me the problem was feedback, not the pedal: a block has to look as decisive as a hit.", zh: "攻击与造成伤害的回馈通常能被理解。防御比较不清楚，下一轮应该单独测试防御踏板与它的回馈。" } },
-      { kind: "flow", title: "Input → Result", steps: [["Step", "Commit to a direction", "踩下踏板选定方向"], ["Attack", "Strengthen the action", "强化攻击"], ["Hit", "Read damage feedback", "阅读伤害回馈"], ["Defend", "Check the other pedal", "确认另一个防御踏板"]] },
-      { kind: "callout", kicker: "Design problem", title: "Making Defence Readable", en: "My next build splits attack and defence into separate short tasks. Before each action the player points to the direction they expect, and the feedback has to confirm it, so both moves read as clearly as the hit already does.", zh: "把攻击与防御拆成两个短任务。玩家行动前先指出预期方向，再记录回馈是否确认了这个预期。" },
-    ],
-    access: "A two-player floor-pedal duel: the input, the attack read and the defence change are on this page.",
-  },
-  "/service-game-ui": {
-    year: "2026 Spring",
-    title: "The Mystery of Instrument",
-    category: "Service Game UI Prototype",
-    summary: "A service-game interface prototype. The case study focuses on how a player reads a task and acts through the interface; the long recording remains supporting evidence rather than a claim about the whole game loop.",
-    heroImage: "assets/framer-live/service-game-ui-2026-a.png",
-    heroAlt: "The Mystery of Instrument service game interface",
-    audience: {
-      goal: { en: "Players should feel an inheritance becoming theirs: every song they play restores a piece of their father’s instrument, and of his memory.", zh: "玩家应该感受到一份遗产慢慢变成自己的：每演奏一首歌，就修好父亲乐器的一部分，也找回一段他的记忆。" },
-      audience: { en: "Mobile players who love music, collection and story, the audience for Deemo and Cytus, with orchestras for those who want to play alongside others.", zh: "热爱音乐、收藏和故事的手游玩家——《Deemo》《Cytus》的受众——乐团玩法则留给想和别人一起玩的人。" },
-      map: { target: { label: "The Mystery of Instrument", x0: -0.75, x1: 0.35, y0: -0.85, y1: 0.08 }, groups: [{ label: "Deemo and Cytus players", x: -0.3, y: -0.28, core: true }, { label: "Collection gacha players", x: 0.15, y: -0.6, core: true }, { label: "Rhythm game regulars", x: 0.05, y: 0.45 }] },
-    },
-    points: ["Player task: read the service state and choose the next interface action.", "Design question: which information must be visible before a player can complete the task?", "Current version: interface material is confirmed; a full game loop and measured outcome are still open."],
-    sections: [
-      { kind: "copy-grid", left: { title: "Task First", en: "The interface is organized around one task. The player needs to know what is pending, what can be selected, and what confirms completion.", zh: "介面圍繞一個任務來整理。玩家需要知道什麼尚未完成、可以選什麼，以及什麼會確認完成。" }, right: { title: "Evidence Boundary", en: "The available recording is long and does not yet show a complete loop. The next short walkthrough should end with the service result.", zh: "目前錄影很長，還沒有展示完整循環。下一段短錄影需要一路拍到服務結果。" } },
-      { kind: "callout", title: "Next Evidence", en: "Add a short task recording with the starting state, the player’s selection, and the confirmation state. Keep the long archive as optional reference.", zh: "加入一段短任務錄影，包含起始狀態、玩家選擇與確認狀態。長錄影保留作為選讀資料。" },
-    ],
-    access: "The interface is the current case focus. A short task walkthrough is the next useful recording.",
-  },
-  "/narrative-design-document": {
-    year: "2025 Spring",
-    title: "Untitled Sans",
-    category: "Type Specimen / Editorial Layout",
-    summary: "A type specimen booklet exploring Untitled Sans through letterform observation, editorial references, and page-level composition.",
-    heroImage: "assets/framer-live/narrative-doc-2025-b.jpeg",
-    heroAlt: "Untitled Sans type specimen booklet",
-    printMockup: { publication: "specimen", start: 1 },
-    points: ["Design task: make letterform behaviour visible through scale, rhythm, and layout.", "Design question: how can a specimen show the type system instead of only displaying a font name?", "Current version: the booklet is a graphic and type case, separate from To Be Chosen narrative design."],
-    sections: [
-      specimenPlates,
-      { kind: "copy-grid", left: { title: "Type as Material", en: "The booklet studies the typeface through its shapes, spacing, and repeated text. Reference images and the Under the Skin comparison give the pages a visual question before the specimen becomes a catalogue.", zh: "小冊子透過字形、字距與重複文字研究這套字體。參考圖片與 Under the Skin 的比較先提出視覺問題，再讓 specimen 成為目錄。" }, right: { title: "Layout Goal", en: "Scale, crop, and page rhythm should make the letterforms felt at different distances. The work is a type and layout case, not a narrative chart.", zh: "字級、裁切與頁面節奏應該讓讀者在不同距離感受到字形。這是字體與版面案例，不是敘事圖表。" } },
-      { kind: "callout", title: "Reading Order", en: "Read the booklet as a sequence of observation, reference, specimen, and layout decision. Keep it separate from the To Be Chosen player journey.", zh: "把小冊子按觀察、參考、字體展示與版面決定的順序閱讀。它與 To Be Chosen 的玩家旅程分開。" },
-    ],
-    access: "This is a graphic design case. The source images remain the reference for the final specimen pages.",
-  },
-})
-for (const [path, sections] of Object.entries(editorialReadableSections)) {
-  const route = path === "untitled-sans" ? "/narrative-design-document" : `/${path}`
-  const detail = framerProjectDetails[route]
-  if (detail) detail.readableSections = sections
-  // Untitled Sans is a case-study route, so keep its existing native layout
-  // and add the editorial reading as ordinary bilingual sections. This keeps
-  // the source board available as an archive link without shrinking it into
-  // the body of the page.
-  if (path === "untitled-sans" && caseStudyDetails[route]) {
-    caseStudyDetails[route].sections = [
-      ...(caseStudyDetails[route].sections || []),
-      ...sections.map((section) => ({
-        kind: "text",
-        title: section.heading,
-        paragraphs: [{ en: section.body, zh: section.zh }],
-      })),
-    ]
-  }
-}
-
-// The two rebuilt cases are sourced from the local archive and replace the
-// older image-only records. The historical UI/UX URL remains a drawer alias.
-Object.assign(caseStudyDetails, rebuiltCaseStudies)
-// Space Bounty Hunter is rebuilt in its own module, with its own section kinds.
-Object.assign(caseStudyDetails, sbhCaseStudies)
-// The three Type 3 print projects, each opening on its booklet.
-Object.assign(caseStudyDetails, type3CaseStudies)
-caseStudyDetails["/service-game-ui"] = extendInstrumentCase(caseStudyDetails["/service-game-ui"])
-Object.assign(extraSectionRenderers, instrumentSectionRenderers)
-Object.assign(extraSectionRenderers, sbhSectionRenderers)
-// Hanging print scenes (Hohhot's badges and pole banners): print-mockup-entry.js.
-Object.assign(extraSectionRenderers, printSectionRenderers)
-framerProjectDetails["/uiux-prototype"] = framerProjectDetails["/assethub"]
 
 const app = document.querySelector("#app")
 const base = document.body.dataset.base || "/"
@@ -1111,7 +745,6 @@ const siteState = {
   // While a project detail drawer is open, sticky-lead geometry must not track
   // live site-header height. Upward wheel otherwise expands the header, moves
   // --project-preview-sticky-top, and yanks 1:1 collapse progress into a jump.
-  detailStickyHeaderBottom: 0,
   catalogContentBottomDocument: null,
   catalogContentBottomHeaderHeight: null,
   catalogContentBottomDirty: true,
@@ -1126,25 +759,19 @@ const siteState = {
   projectPreviewTransitionIntent: null,
   projectPreviewRefreshFrame: 0,
   projectPreviewRefreshPending: false,
-  projectPreviewExpandGhosts: new Set(),
   projectPreviewExitGhosts: new Set(),
   projectPreviewAnchorFrame: 0,
   projectPreviewAnchorToken: 0,
   projectPreviewScrollFrame: 0,
   projectPreviewScrollToken: 0,
   projectPreviewScrollCard: null,
+  projectScrollWheel: 0,
   projectPreviewScrollPreviousBehavior: null,
   scrollDirection: 1,
   projectDetailDrawer: null,
-  projectDetailHeaderProgress: Number.NaN,
-  projectDetailHeaderEase: Number.NaN,
-  projectDetailHeaderEaseFrame: 0,
-  projectDetailHeaderEaseTime: 0,
-  projectDetailHeaderOpenHeight: 0,
-  projectDetailHeaderCompactHeight: 0,
-  projectDetailHeaderStickyStart: 0,
-  projectDetailScrollFrame: 0,
-  projectDetailScrollToken: 0,
+  // A pinned first-click preview folding into the drawer lead's mini bar
+  // without an open drawer (updateProjectPreviewLead).
+  projectPreviewLead: null,
   catalogRuleScrollTimer: 0,
   catalogRuleScrollSettleAt: 0,
   catalogRuleScrollActive: false,
@@ -1266,7 +893,7 @@ function isSectionScrollMotionActive() {
 function isHeaderMotionActive() {
   return Boolean(siteState.followFrame) ||
     Boolean(siteState.headerTrackSettleTimer) ||
-    Boolean(siteState.headerInteriorFrame) ||
+    headerFold.moving ||
     Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
 }
 
@@ -1392,12 +1019,12 @@ function asset(path) {
 // identically (verified mean/max channel delta 0/0), so the dither engine's
 // getImageData palette derivation is unaffected. The three JPEG sources are
 // lossy re-encodes, measured through Chrome's own decoder as mean/max channel
-// delta: pitchfork 0.61/17, youtube-pjbu-hq 1.91/21, narrative-doc-2025-b
-// 3.13/65. None is dithered stipple art — narrative-doc-2025-b is a halftone
-// poster over heavy film grain, where the delta is grain reshuffling rather
-// than structural loss (checked at 3x on the densest halftone region: diamonds
-// sharp, no ringing, no chroma fringing). The snow engine quantizes to 9-28
-// palette levels on a downsampled grid, so none of this can surface.
+// delta: pitchfork 0.91/27, youtube-pjbu-hq 1.91/21, narrative-doc-2025-b
+// 3.24/28. None is dithered stipple art — narrative-doc-2025-b (the Untitled
+// Sans specimen's cover, from its design file) is a halftone over heavy film
+// grain, where the delta is grain reshuffling rather than structural loss. The
+// snow engine quantizes to 9-28 palette levels on a downsampled grid, so none
+// of this can surface.
 // Keep the original as the src fallback so the image remains a direct child of
 // .project-media and older browsers still get a usable source; browsers with
 // WebP support select the smaller candidate through srcset.
@@ -1420,24 +1047,12 @@ const EXACT_WEBP_IMAGE_PAIRS = new Map([
   ["assets/framer-live/youtube-pjbu-hq.jpg", "assets/framer-live/youtube-pjbu-hq.webp"],
 ])
 
-// Sources whose original file is unfit to ship as the no-WebP fallback. The
-// narrative-doc-2025-b master is a 1,562,396 B CMYK press export carrying a
-// 557,168 B "U.S. Web Coated (SWOP) v2" profile; the .opt.jpeg beside it is the
-// same 789x1024 frame converted to sRGB through that profile at relative
-// colorimetric intent (what Chrome itself does) and weighs 273,244 B. Swap only
-// the src here — the srcset WebP above still wins wherever it is supported, and
-// the untouched master stays on disk as the archival original.
-const OPTIMIZED_FALLBACK_IMAGE_PAIRS = new Map([
-  ["assets/framer-live/narrative-doc-2025-b.jpeg", "assets/framer-live/narrative-doc-2025-b.opt.jpeg"],
-])
-
 function imageSourceAttrs(path) {
   const sourcePath = String(path || "")
   const queryStart = sourcePath.search(/[?#]/)
   const basePath = queryStart === -1 ? sourcePath : sourcePath.slice(0, queryStart)
   const suffix = queryStart === -1 ? "" : sourcePath.slice(queryStart)
-  const fallbackPath = OPTIMIZED_FALLBACK_IMAGE_PAIRS.get(basePath) || basePath
-  const sourceUrl = asset(`${fallbackPath}${suffix}`)
+  const sourceUrl = asset(`${basePath}${suffix}`)
   const webpPath = EXACT_WEBP_IMAGE_PAIRS.get(basePath)
 
   if (!webpPath) return `src="${escapeHtml(sourceUrl)}"`
@@ -2392,6 +2007,18 @@ function sectionScrollTop(hash) {
   return Math.max(0, target.getBoundingClientRect().top + currentY - headerOffset)
 }
 
+// Every JS write that expects the page to be at `top` from this frame on
+// goes through here. html keeps `scroll-behavior: smooth` for in-page
+// fragment links, and scrollTo({ behavior: "auto" }) inherits it: a per-frame
+// loop then restarts a native glide on every frame, and WebKit cancels a
+// just-started glide whenever scroll anchoring adjusts (an opening drawer
+// adjusts it every frame), so the page climbed with the drawer and landed
+// only if the last glide survived (2026-12-19: 8 failed opens in 36, 0 in 48
+// with this). "instant" is synchronous in WebKit and Chromium.
+function setPageScrollTop(top) {
+  window.scrollTo({ top, left: 0, behavior: "instant" })
+}
+
 function pageMaxScrollY() {
   return Math.max(
     0,
@@ -2630,7 +2257,7 @@ function navigateRouteWithoutTransition(value = homeUrl(), options = {}) {
   cancelSectionScroll({ suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
   cancelHomeReturnTransition({ syncHeaderToScroll: false })
   if (options.updateHistory !== false) pushRouteUrl(target)
-  if (target.scrollMode !== "section") window.scrollTo({ top: 0, left: 0, behavior: "auto" })
+  if (target.scrollMode !== "section") setPageScrollTop(0)
   render()
   if (target.scrollMode === "section" && target.hash) {
     scrollToPageSection(target.hash, { immediate: true })
@@ -2990,115 +2617,6 @@ function formatChineseHtml(value) {
 
 const copyTranslations = new Map([
   [
-    "A turn-based strategy shooting board-game prototype built around movement, building, territory control, and tactical combat on a 15 by 15 grid.",
-    "一個回合制策略射擊桌遊原型，以移動、建造、領地控制，以及 15 × 15 棋盤上的戰術戰鬥為核心。",
-  ],
-  ["Player Format: PvP, maximum 4 players.", "玩家形式：PvP，最多 4 名玩家。"],
-  ["Estimated Play Time: 30 minutes.", "預估遊玩時間：30 分鐘。"],
-  [
-    "Primary Goal: eliminate the other player and be the last one standing.",
-    "主要目標：淘汰其他玩家，成為最後留在場上的人。",
-  ],
-  [
-    "Core hook: use movement to create building and shooting opportunities, reshaping the map into tactical advantage.",
-    "核心機制：透過移動創造建造與射擊機會，將地圖重新塑造成戰術優勢。",
-  ],
-  [
-    "The design defines cards, avatars, dice, blocks, territory marks, power-ups, procedures, purchasing, combat range, and inventory rules as a complete board-game document.",
-    "此設計將卡牌、角色棋子、骰子、方塊、領地標記、增益道具、流程、購買、戰鬥範圍與庫存規則整理成一份完整的桌遊文件。",
-  ],
-  [
-    "The prototype connects traversal, building, shooting, and resource management into one turn structure, so each action can change both board state and future strategy.",
-    "原型將移動、建造、射擊與資源管理整合進同一個回合結構，使每個行動都能同時改變棋盤狀態與後續策略。",
-  ],
-  [
-    "A refrigerator management and food-waste monitoring app prototype for tracking purchases, freshness status, storage planning, and shopping decisions.",
-    "一個冰箱管理與食物浪費監測 App 原型，用於追蹤購買紀錄、新鮮度狀態、收納規劃與購物決策。",
-  ],
-  ["Team project by Red, Mika, and Kaiyi.", "由 Red、Mika 與 Kaiyi 共同完成的團隊專案。"],
-  [
-    "Research includes problem statement, interviews, insights, persona, competitor analysis, user flow, and wireframes.",
-    "研究內容包含問題定義、訪談、洞察、使用者角色、競品分析、使用者流程與線框稿。",
-  ],
-  [
-    "Final output includes high-fidelity mobile screens for onboarding, inventory, receipt scanning, waste tracking, and item details.",
-    "最終輸出包含高保真手機介面，涵蓋新手引導、庫存、收據掃描、浪費追蹤與品項細節。",
-  ],
-  [
-    "Fresh food often exceeds its shelf life because users do not plan purchase quantity, storage, and cooking timing clearly enough. The prototype focuses on reducing waste of both money and food.",
-    "新鮮食材常因使用者沒有清楚規劃購買數量、儲存方式與烹調時間而超過保存期限。此原型聚焦於降低金錢與食物的雙重浪費。",
-  ],
-  [
-    "How might an app help users organize refrigerator storage, raw materials, leftovers, freshness reminders, meal plans, and shopping plans in one coherent flow?",
-    "一個 App 如何能在同一套連貫流程中，協助使用者整理冰箱收納、原材料、剩菜、新鮮度提醒、餐食計畫與購物計畫？",
-  ],
-  [
-    "An interaction prototype for managing large collections of digital assets across online and offline resource locations.",
-    "一個互動原型，用於管理分散在線上與離線資源位置中的大量數位素材。",
-  ],
-  [
-    "Targets images, videos, 3D models, and text resources across multiple devices and platforms.",
-    "目標涵蓋跨裝置與跨平台的圖片、影片、3D 模型與文字資源。",
-  ],
-  [
-    "Explores a concise system for locating and organizing files without losing context.",
-    "探索一套簡潔的定位與整理檔案系統，同時保留檔案原本的脈絡。",
-  ],
-  [
-    "Prototype documentation is presented through a layered interface and embedded design preview.",
-    "原型文件透過分層介面與嵌入式設計預覽呈現。",
-  ],
-  [
-    "Managing vast collections of digital assets can become overwhelming and time-consuming. AssetHub proposes a central place that helps users target resources efficiently.",
-    "管理龐大的數位素材集合容易變得繁瑣且耗時。AssetHub 提出一個集中位置，協助使用者更有效率地鎖定所需資源。",
-  ],
-  [
-    "The page frames the tool as a practical interface system rather than a marketing concept, emphasizing access, file context, and cross-platform organization.",
-    "此頁面將工具定位為實用的介面系統，而非行銷概念，並強調存取、檔案脈絡與跨平台整理。",
-  ],
-  [
-    "A print-focused graphic design exercise reimagining a Pitchfork magazine cover with a high-contrast editorial hierarchy.",
-    "一個以印刷為核心的平面設計練習，重新想像 Pitchfork 雜誌封面，並建立高對比的編輯層級。",
-  ],
-  ["Cover subject: Beyonce, Cowboy Carter.", "封面主題：Beyonce，Cowboy Carter。"],
-  [
-    "Format explores masthead scale, editorial image cropping, barcode placement, and magazine-cover typography.",
-    "版式探索刊頭尺度、編輯影像裁切、條碼位置與雜誌封面字體排印。",
-  ],
-  [
-    "The design uses a restrained black-and-white system to keep the image and title hierarchy dominant.",
-    "設計使用克制的黑白系統，使影像與標題層級保持主導。",
-  ],
-  [
-    "The page centers a single magazine cover as the finished artifact, with visual emphasis on typographic proportion, portrait placement, and print layout balance.",
-    "頁面以單一雜誌封面作為完成品核心，視覺重點放在字體比例、人像位置與印刷版面平衡。",
-  ],
-  [
-    "The final cover is presented as a clean editorial object rather than a process-heavy case study.",
-    "最終封面被呈現為乾淨的編輯物件，而不是以流程為主的案例研究。",
-  ],
-  [
-    "A narrative game pitch about slow-paced, non-aggressive storytelling, visual interactive narrative language, and post-modern social problems.",
-    "一個敘事遊戲提案，關於慢節奏、非攻擊性的故事講述、視覺互動敘事語言，以及後現代社會問題。",
-  ],
-  ["Tone: slow-paced and non-aggressive.", "語氣：慢節奏且非攻擊性。"],
-  [
-    "Narrative mode: visual interactive storytelling with music, narration, and sensory audiovisual language.",
-    "敘事模式：結合音樂、旁白與感官視聽語言的視覺互動敘事。",
-  ],
-  [
-    "Theme: personal struggle expanding into broader social challenges including identity, culture, depression, economics, and political shifts.",
-    "主題：個人掙扎延展至更廣泛的社會挑戰，包含身分、文化、憂鬱、經濟與政治變動。",
-  ],
-  [
-    "The story is told from a teenager's perspective in a semi-autobiographical mode, following a young individual across social classes and cultural fragmentation.",
-    "故事以青少年的視角和半自傳式方式講述，跟隨一名年輕個體穿越社會階層與文化碎片化。",
-  ],
-  [
-    "The pitch emphasizes an intuitive, sensory narrative style where visuals, music, and narration work together to carry emotion and story.",
-    "提案強調直覺且感官化的敘事風格，讓視覺、音樂與旁白共同承載情感與故事。",
-  ],
-  [
     "Created a decision-making gameplay structure centered around information reading, judgment, and player actions.",
     "建立一套以資訊閱讀、判斷與玩家行動為核心的決策型遊戲結構。",
   ],
@@ -3121,8 +2639,6 @@ const copyTranslations = new Map([
     "協助 Chesley Nesaeny 教授的 Type 1 與 Type 2 課程。帶領個人與小組評圖，協助學生發展字體排印概念、建立清楚結構，並理解印刷實務。",
   ],
 ])
-for (const [english, chinese] of sbhCopyTranslations) copyTranslations.set(english, chinese)
-for (const [english, chinese] of instrumentCopyTranslations) copyTranslations.set(english, chinese)
 
 function bilingualText(value) {
   const english = escapeHtml(value)
@@ -3182,44 +2698,19 @@ function mediaStyle(project) {
     `--media-bg: ${background}`,
     `--preview-ink: ${rgb === null ? "var(--ink)" : previewInkForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
     `--preview-rule: ${rgb === null ? "var(--rule)" : previewRuleForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
+    // Sets the stacked bar's title to one line (stacked-project-bar.css).
+    ...(project.titleLogo ? [] : [`--title-length: ${[...(project.pageTitle || project.displayTitle)].length}`]),
+    // The shape of a picture flatter than 16:9, and the drawn part of a
+    // transparent logo picture (review-emphasis.css, stacked-project-bar.css).
+    ...(project.titleLogoName > 0 ? [`--project-title-logo-name: ${project.titleLogoName.toFixed(4)}`] : []),
+    ...(project.pictureAspect > 0 ? [`--picture-aspect: ${project.pictureAspect.toFixed(4)}`] : []),
+    ...(Array.isArray(project.pictureInk)
+      ? [`--picture-ink-mid: ${((project.pictureInk[0] + project.pictureInk[1]) / 2).toFixed(4)}`]
+      : []),
+    ...(Array.isArray(project.pictureLogo)
+      ? [`--picture-empty-below: ${Math.max(0, 1 - project.pictureLogo[1] - project.pictureLogo[3]).toFixed(4)}`]
+      : []),
   ].join("; ")
-}
-
-function projectPreviewSummary(project) {
-  if (project.path === "/serialdeminer") {
-    return "A 48-hour game jam project combining mine-detection tools, first-person exploration, and compact puzzle levels in one playable prototype."
-  }
-
-  const caseStudyLeadSummaries = {
-    "/ongoing-game-project": "A 2D survival prototype about turning family help into a resource the player must manage.",
-    "/frontrooms-3d": "A first-person room-stream prototype about reading a shifting Backrooms-inspired sequence and finding a route through it.",
-    "/game-prototype": "A mechanic prototype about reading a moving event and placing a local time-slowing zone.",
-    "/shroom-pot-showdown": "An asymmetric chase between a drifting mushroom and hungry chopsticks.",
-    "/alt-controller-2025-a": "A data-driven supermarket game about turning customer fields into shelf decisions.",
-    "/myfridge": "A fridge app for people in their first job: food comes in from the receipt, and the waste is counted in dollars.",
-    "/assethub": "A single searchable desktop for the images, clips, 3D files, and documents scattered across computer and cloud drives.",
-    "/analog-game": "A turn-based fight where movement paints territory, building changes cover, and every shot reshapes the floating island.",
-  }
-  if (caseStudyLeadSummaries[project.path]) return caseStudyLeadSummaries[project.path]
-
-  const knownSummary = framerProjectDetails[project.path]?.summary
-  if (knownSummary) return knownSummary
-
-  // Case study summaries are bilingual pairs where the copy was rewritten for
-  // the drawer. The lead is a single line of English, so take that half.
-  const caseStudySummary = caseStudyDetails[project.path]?.summary
-  if (caseStudySummary) {
-    return typeof caseStudySummary === "object" ? caseStudySummary.en : caseStudySummary
-  }
-
-  const practice = {
-    game: "game design",
-    ongoing: "ongoing game and narrative",
-    interaction: "interaction design",
-    graphic: "graphic design",
-  }[project.navHash] || "interdisciplinary design"
-
-  return `A selected project from Red Wang’s ${practice} practice. The full project page documents its process, system, and final outcome.`
 }
 
 function projectLeadSide(project) {
@@ -3228,43 +2719,33 @@ function projectLeadSide(project) {
   return projects.indexOf(project) % 2 === 0 ? "left" : "right"
 }
 
-// A game that has its own logo shows it in the pinned title band, where the
-// project's name is otherwise set in type. The name stays in the markup for
-// screen readers and for the expanded state.
+// A project whose own logo is its name (titleLogo) is never titled in the
+// site's type: beside a picture that already shows the logo, a set name in a
+// third typeface only competes with it (Red, 2026-12-19, on FRONTROOMSSS and
+// Pitchfork). The title slot stays empty while the picture shows, and the
+// logo itself becomes the title once the bar folds to its minimum and the
+// picture leaves (review-emphasis.css). The name stays in the markup for
+// screen readers. Eager: the slot opens mid-scroll and must not wait on it.
 function projectHeadTitleMarkup(project) {
   const title = project.pageTitle || project.displayTitle
-  if (!project.logo) return `<h2>${escapeHtml(title)}</h2>`
-  return `<h2 class="has-project-logo"><span class="project-preview-title-text">${escapeHtml(title)}</span><img class="project-preview-logo" ${imageSourceAttrs(project.logo)} alt="" aria-hidden="true" loading="lazy" decoding="async" /></h2>`
+  if (!project.titleLogo) return `<h2>${escapeHtml(title)}</h2>`
+  return `<h2 class="has-project-logo"><span class="project-preview-title-text">${escapeHtml(title)}</span><img class="project-preview-logo" ${imageSourceAttrs(project.titleLogo)} alt="" aria-hidden="true" loading="eager" decoding="async" /></h2>`
 }
 
-function projectLeadMarkup(project, { detail = false } = {}) {
-  const side = projectLeadSide(project)
-  const title = project.pageTitle || project.displayTitle
-  const leadLabel = detail ? `${title} project introduction` : `${title} project preview`
-
-  return `
-    <section class="project-lead project-card is-project-preview" data-card-side="${side}" data-media-bg-mode="${project.mediaBackground ? "fixed" : "image"}" aria-label="${escapeHtml(leadLabel)}" style="${mediaStyle(project)}">
-      <figure class="project-media${project.mediaBackground ? " has-media-background" : ""}">
-        <img
-          ${imageSourceAttrs(project.image)}
-          alt="${escapeHtml(title)}"
-          sizes="(max-width: 700px) calc(100vw - 36px), (max-width: 980px) min(760px, calc(100vw - 48px)), 44vw"
-          loading="eager"
-          fetchpriority="high"
-          decoding="async"
-        />
-      </figure>
-      <div class="project-preview-copy">
-        <div class="project-preview-head">
-          ${projectHeadTitleMarkup(project)}
-          <p class="project-preview-meta">
-            <span class="project-preview-meta-subtitle">${escapeHtml(project.displayTitle)}</span>
-            <span class="project-preview-meta-date">${escapeHtml(project.date)}</span>
-          </p>
-        </div>
-        <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPreviewSummary(project))}</p>
-      </div>
-    </section>`
+// Identity flags the card's own CSS reads in every state, including the
+// snapshots that copy it (they keep its attributes).
+function projectIdentityAttributes(project) {
+  const relay = project.pictureRelay?.wordmark
+    ? ` data-picture-relay="true" data-picture-relay-lockup="${escapeHtml(asset(project.image))}" data-picture-relay-wordmark="${escapeHtml(asset(project.pictureRelay.wordmark))}"`
+    : ""
+  const type = project.typeSystem ? ` data-type-system="${escapeHtml(project.typeSystem)}"` : ""
+  const pictureName = Array.isArray(project.pictureName)
+    ? ` data-picture-name="${project.pictureName.map((value) => Number(value.toFixed(5))).join(" ")}"`
+    : ""
+  const pictureLogo = Array.isArray(project.pictureLogo)
+    ? ` data-picture-logo="${project.pictureLogo.map((value) => Number(value.toFixed(5))).join(" ")}"`
+    : ""
+  return `${project.titleLogo ? ` data-title-logo="true"` : ""}${pictureLogo}${pictureName}${type}${relay}`
 }
 
 function projectCard(project, index, loadingIndex = index, options = {}) {
@@ -3286,7 +2767,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
   const cardSide = loadingIndex % 2 === 0 ? "left" : "right"
 
   return `
-    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}" aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
+    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
       <figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
@@ -3310,7 +2791,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
             <span class="project-preview-meta-date">${escapeHtml(project.date)}</span>
           </p>
         </div>
-        <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPreviewSummary(project))}</p>
+        <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPages[project.path].summary)}</p>
       </div>
     </a>`
 }
@@ -3537,12 +3018,6 @@ function publishCaseAccent(card, background) {
     return
   }
 
-  const detailMain = card.closest(".site-main.detail-page")
-  if (detailMain) {
-    applyCaseAccentToScope(detailMain, background)
-    return
-  }
-
   // Expanded catalog lead is a sibling of its drawer, not a child. Carry the
   // sampled header colour onto that drawer only — never onto homepage site-main.
   const drawerState = siteState.projectDetailDrawer
@@ -3563,16 +3038,6 @@ function resolvedCardThemeBackground(card) {
     computed.getPropertyValue("--media-bg").trim() ||
     computed.getPropertyValue("--media-surface").trim()
   )
-}
-
-function syncDetailPageCaseAccent(root = document) {
-  const main = root.querySelector?.(".site-main.detail-page") ||
-    (root.matches?.(".site-main.detail-page") ? root : null)
-  if (!main) return
-  const lead = main.querySelector(".project-lead")
-  const background = resolvedCardThemeBackground(lead) ||
-    main.style.getPropertyValue("--case-accent").trim()
-  if (background) applyCaseAccentToScope(main, background)
 }
 
 function bindDominantMediaBackground(card) {
@@ -3884,200 +3349,12 @@ function homeMarkup() {
     </main>`
 }
 
-// The Build n Shoot GDD lives in the project drawer, not on a page of its own,
-// so it is expressed in the drawer's own section vocabulary — system-grid, flow
-// and copy-grid — plus three kinds the document genuinely needs and the site did
-// not yet have: a symbol key for the physical components, a spec table for the
-// purchase matrix, and a state matrix for the AI. Diagrams are drawn as inline
-// SVG in the same ink/rule/soft-surface language as the rest of the case pages.
-
-function gddPair(pair) {
-  if (!pair) return ""
-  return typeof pair === "string" ? bilingualText(pair) : caseStudyPair(pair)
-}
-
-function gddSymbolKey(section) {
-  const items = section.items
-    .map(
-      (item) => `
-        <li class="gdd-symbol">
-          <span class="gdd-symbol-mark" aria-hidden="true">${item.symbol}</span>
-          <span class="gdd-symbol-body">
-            <span class="gdd-symbol-name">${escapeHtml(item.name)}</span>
-            ${item.qty ? `<span class="gdd-symbol-qty">${escapeHtml(item.qty)}</span>` : ""}
-            <span class="gdd-symbol-copy">${gddPair(item.copy)}</span>
-          </span>
-        </li>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <ul class="gdd-symbol-key">${items}</ul>
-    </section>`
-}
-
-function gddSpecTable(section) {
-  const head = section.head.map((cell) => `<th scope="col">${escapeHtml(cell)}</th>`).join("")
-  const rows = section.rows
-    .map(
-      (row) =>
-        `<tr>${row
-          .map((cell, index) =>
-            index === 0
-              ? `<th scope="row">${escapeHtml(cell)}</th>`
-              : `<td>${escapeHtml(cell)}</td>`,
-          )
-          .join("")}</tr>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-table-scroll"><table class="gdd-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
-}
-
-function gddMatrix(section) {
-  const head = section.states.map((state) => `<th scope="col">${escapeHtml(state)}</th>`).join("")
-  const rows = section.rows
-    .map(
-      (row) =>
-        `<tr><th scope="row">${escapeHtml(row.condition)}</th>${row.cells
-          .map((cell) => {
-            if (!cell || cell === "N/A") return `<td class="gdd-cell-na">N/A</td>`
-            const keep = /^Keep/.test(cell)
-            return `<td class="${keep ? "gdd-cell-keep" : "gdd-cell-switch"}">${escapeHtml(cell)}</td>`
-          })
-          .join("")}</tr>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-table-scroll"><table class="gdd-table gdd-matrix"><thead><tr><th scope="col">Condition</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-      ${section.legend ? `<p class="gdd-note">${gddPair(section.legend)}</p>` : ""}
-    </section>`
-}
-
-function gddDiagram(section) {
-  return `
-    <section class="framer-case-section gdd-section gdd-diagram-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      <figure class="gdd-figure">
-        <div class="gdd-figure-art">${section.svg}</div>
-        <figcaption><span class="gdd-figure-label">${escapeHtml(section.label || "DIAGRAM")}</span><span class="gdd-figure-copy">${gddPair(section.caption)}</span></figcaption>
-      </figure>
-    </section>`
-}
-
-function gddQuestionList(section) {
-  const groups = section.groups
-    .map((group) => {
-      const items = group.questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")
-      return `
-        <div class="gdd-qgroup">
-          <h3 class="gdd-qgroup-label">${escapeHtml(group.group)}</h3>
-          <ol class="gdd-qlist">${items}</ol>
-        </div>`
-    })
-    .join("")
-  const count = section.groups.reduce((n, g) => n + g.questions.length, 0)
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <p class="gdd-qmeta"><span class="gdd-qcount">${count} questions</span><span class="gdd-qstate">no answers recorded in the source</span></p>
-      <div class="gdd-qgroups">${groups}</div>
-      ${section.source ? `<p class="gdd-note"><a href="${escapeHtml(section.source)}" target="_blank" rel="noreferrer">Original survey form ↗</a></p>` : ""}
-    </section>`
-}
-
-// A booklet laid out as plates on a field rather than a filmstrip: varied scale,
-// deliberate offsets, some overlap. Hovering lifts a plate out of the stack;
-// clicking it opens the existing project lightbox, which binds itself to any
-// image inside .detail-page, so no extra wiring is needed here.
 // 100vw includes the classic scrollbar, so a full-bleed field overflows by its
 // width and the page gains a horizontal scroll. Publish the difference once and
 // keep it current on resize; overlay scrollbars simply report 0.
 function syncPageGutter() {
   const gutter = Math.max(0, window.innerWidth - document.documentElement.clientWidth)
   document.documentElement.style.setProperty("--page-gutter", `${gutter}px`)
-}
-
-function gddPlates(section) {
-  const plates = section.plates
-    .map((plate, index) => {
-      const style = [
-        plate.span ? `--plate-span:${plate.span}` : "",
-        plate.offset ? `--plate-offset:${plate.offset}` : "",
-        plate.rotate ? `--plate-rotate:${plate.rotate}deg` : "",
-        plate.lift ? `--plate-lift:${plate.lift}` : "",
-      ].filter(Boolean).join(";")
-      // The .project-media wrapper is not decoration: it is the box the dither
-      // engine and the colour halftone both mount their canvases into, which is
-      // what lets a held plate use the same surface a filtered card uses.
-      return `
-        <figure class="gdd-plate${plate.wide ? " gdd-plate--wide" : ""}" style="${style}">
-          <div class="project-media">
-            <img ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt || section.title)}" loading="lazy" decoding="async" />
-          </div>
-          ${plate.label ? `<figcaption>${escapeHtml(plate.label)}</figcaption>` : ""}
-        </figure>`
-    })
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section gdd-plates-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-plates">${plates}</div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
-}
-
-// Reference imagery is shown through the site's own halftone — the same effect
-// the catalog applies to a card that falls outside the selected category. The
-// engine only paints when it sees .catalog[data-active-filter] wrapping a
-// .project-card.is-filter-muted with a .project-media, so the markup reproduces
-// that shape exactly and the existing runtime CSS makes the canvas visible.
-function gddHalftone(section) {
-  const plate = (entry, variant) => `
-        <figure class="project-card is-filter-muted gdd-halftone-plate gdd-halftone-plate--${variant}">
-          <div class="project-media">
-            <img ${imageSourceAttrs(entry.image)} alt="${escapeHtml(entry.alt || section.title)}" loading="lazy" decoding="async" data-lightbox-disabled="true" />
-          </div>
-        </figure>`
-  const cast = section.cast
-    .map((member) => {
-      const [lead, ...rest] = member.plates
-      // Source credits belong to the typographic system, not baked into the picture.
-      const credits = member.credits?.length
-        ? `<ul class="gdd-cast-credits">${member.credits.map((entry) => `<li>${escapeHtml(entry)}</li>`).join("")}</ul>`
-        : ""
-      return `
-      <article class="gdd-cast-member" style="--cast-span:${member.span}">
-        ${plate(lead, "lead")}
-        ${rest.length ? `<div class="gdd-cast-subs">${rest.map((entry) => plate(entry, "sub")).join("")}</div>` : ""}
-        <div class="gdd-cast-note">
-          <span class="gdd-cast-name">${escapeHtml(member.name)}</span>
-          <span class="gdd-cast-role">${escapeHtml(member.role)}</span>
-          <p class="gdd-cast-copy">${gddPair(member.copy)}</p>
-          ${credits}
-        </div>
-      </article>`
-    })
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section gdd-halftone-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="catalog gdd-halftone-field" data-active-filter="halftone">${cast}</div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
 }
 
 function paintHalftonePlates(root = document) {
@@ -4091,498 +3368,43 @@ function paintHalftonePlates(root = document) {
   }
 }
 
-// A section can carry a short kicker naming what it answers — Player experience,
-// Design problem, Iteration, Playtest, Team — set above its heading so a
-// reviewer can find the evidence while scrolling.
-function gddSectionMarkup(section) {
-  const html = gddSectionBody(section)
-  if (!section.kicker) return html
-  return html.replace(/^(\s*<section\b[^>]*>)/, `$1<p class="case-section-tag">${escapeHtml(section.kicker)}</p>`)
-}
-
-function gddSectionBody(section) {
-  const extra = extraSectionRenderers[section.kind]
-  if (extra) return extra(section, { escapeHtml, gddPair, imageSourceAttrs })
-  if (section.kind === "symbol-key") return gddSymbolKey(section)
-  if (section.kind === "spec-table") return gddSpecTable(section)
-  if (section.kind === "matrix") return gddMatrix(section)
-  if (section.kind === "diagram") return gddDiagram(section)
-  if (section.kind === "question-list") return gddQuestionList(section)
-  if (section.kind === "plates") return gddPlates(section)
-  if (section.kind === "halftone") return gddHalftone(section)
-  return caseStudySectionMarkup(section)
-}
-
-function detailMarkup(project) {
-  if (project.path === "/serialdeminer") return serialDeminerDetailMarkup(project)
-  if (caseStudyDetails[project.path]) return caseStudyDetailMarkup(project, caseStudyDetails[project.path])
-  if (framerProjectDetails[project.path] && !project.webglEmbed) {
-    return framerProjectDetailMarkup(project, framerProjectDetails[project.path])
-  }
-
-  const projectMedia = project.webglEmbed || project.itchEmbed
-    ? projectPlayableMarkup(project)
-    : `<figure class="detail-screenshot">
-        <img ${imageSourceAttrs(project.image)} alt="${escapeHtml(project.pageTitle)} full-page reference" loading="lazy" fetchpriority="low" decoding="async" />
-      </figure>`
-
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page" data-route="${escapeHtml(project.path)}">
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="detail-shell">
-        ${projectMedia}
-      </article>
-    </main>`
-}
-
-// Render playable builds independently of the article's editorial sections.
-// Both standalone routes and homepage drawers use this same markup.
-function projectPlayableMarkup(project) {
-  if (!project.webglEmbed && !project.itchEmbed) return ""
-  const source = project.webglEmbed ? asset(project.webglEmbed) : project.itchEmbed
-  return `
-    <section class="framer-case-section case-study-playable-section" aria-label="Play ${escapeHtml(project.pageTitle)}">
-      <div class="case-study-playable-heading">
-        <h2>Play ${escapeHtml(project.pageTitle)}</h2>
-        <a href="${escapeHtml(source)}" target="_blank" rel="noreferrer">Open game in a new tab ↗</a>
-      </div>
-      <p>${caseStudyPair({ en: "Click inside the game to use its keyboard and mouse controls. You can also switch to full screen from the game window.", zh: "點擊遊戲畫面後，即可使用鍵盤與滑鼠操作。也可以在遊戲視窗內切換全螢幕。" })}</p>
-      <figure class="detail-playable${project.webglEmbed ? " detail-playable-webgl" : ""}">
-        <iframe
-          src="${escapeHtml(source)}"
-          title="Play ${escapeHtml(project.pageTitle)}"
-          allow="autoplay; fullscreen; gamepad"
-          allowfullscreen
-          loading="lazy"
-          referrerpolicy="strict-origin-when-cross-origin"
-        ></iframe>
-      </figure>
-    </section>`
-}
-
-function caseStudyPair(pair) {
-  return bilingualRich(escapeHtml(pair.en), escapeHtml(pair.zh))
-}
-
-function caseStudyMediaImage(section) {
-  return `
-    <figure class="case-study-media case-study-image">
-      <img ${imageSourceAttrs(section.image)} alt="${escapeHtml(section.alt)}" loading="lazy" decoding="async" />
-      <figcaption>
-        <span class="case-study-media-label">${escapeHtml(section.label)}</span>
-        <span class="case-study-media-copy">${caseStudyPair(section.caption)}</span>
-      </figcaption>
-    </figure>`
-}
-
-function caseStudyMediaVideo(section) {
-  return `
-    <figure class="case-study-media case-study-video">
-      <video controls preload="metadata" playsinline poster="${asset(section.poster)}">
-        <source src="${asset(section.video)}" type="video/mp4" />
-      </video>
-      <figcaption>
-        <span class="case-study-media-label">${escapeHtml(section.label)}</span>
-        <span class="case-study-media-copy">${caseStudyPair(section.caption)}</span>
-      </figcaption>
-    </figure>`
-}
-
-function caseStudyFlow(section) {
-  const steps = section.steps
-    .map(
-      ([label, en, zh], index) => `
-        <li class="case-study-flow-step">
-          <span class="case-study-flow-label">${escapeHtml(label)}</span>
-          <strong>${escapeHtml(en)}</strong>
-          <span class="case-study-flow-zh" lang="zh-Hant">${escapeHtml(zh)}</span>
-          ${index < section.steps.length - 1 ? '<span class="case-study-flow-arrow" aria-hidden="true">→</span>' : ""}
-        </li>`
-    )
-    .join("")
-
-  return `
-    <section class="case-study-flow-section" aria-label="${escapeHtml(section.title)}">
-      <h2>${escapeHtml(section.title)}</h2>
-      <ol class="case-study-flow">${steps}</ol>
-    </section>`
-}
-
-function caseStudySourceBreakdown(section) {
-  const blocks = section.blocks
-    .map(
-      (block) => `
-        <article class="case-study-source-block">
-          <h3>${escapeHtml(block.title)}</h3>
-          <p>${caseStudyPair({ en: block.en, zh: block.zh })}</p>
-        </article>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section case-study-source-section">
-      <div class="case-study-source-heading">
-        <div><span class="case-study-media-label">${escapeHtml(section.source)}</span><h2>${escapeHtml(section.title)}</h2></div>
-        <p>${caseStudyPair(section.lead)}</p>
-      </div>
-      <div class="case-study-source-grid">${blocks}</div>
-    </section>`
-}
-
-function caseStudySectionMarkup(section) {
-  if (section.kind === "copy-grid") {
-    return `
-      <section class="framer-case-section framer-copy-grid case-study-copy-grid">
-        <div><h2>${escapeHtml(section.left.title)}</h2><p>${caseStudyPair(section.left)}</p></div>
-        <div><h2>${escapeHtml(section.right.title)}</h2><p>${caseStudyPair(section.right)}</p></div>
-      </section>`
-  }
-  if (section.kind === "video") {
-    return `<section class="framer-case-section framer-media-section case-study-media-section">${caseStudyMediaVideo(section)}</section>`
-  }
-  if (section.kind === "image") {
-    return `<section class="framer-case-section framer-media-section case-study-media-section">${caseStudyMediaImage(section)}</section>`
-  }
-  if (section.kind === "system-grid") {
-    const items = section.items
-      .map(([label, en, zh]) => `<li><span class="case-study-system-label">${escapeHtml(label)}</span><strong>${escapeHtml(en)}</strong><span lang="zh-Hant">${escapeHtml(zh)}</span></li>`)
-      .join("")
-    return `<section class="framer-case-section case-study-system-section"><h2>${escapeHtml(section.title)}</h2><ul class="case-study-system-grid">${items}</ul></section>`
-  }
-  if (section.kind === "source-breakdown") return caseStudySourceBreakdown(section)
-  if (section.kind === "flow") return caseStudyFlow(section)
-  if (section.kind === "callout") {
-    return `
-      <section class="framer-case-section case-study-callout">
-        <h2>${escapeHtml(section.title)}</h2>
-        <p>${caseStudyPair(section)}</p>
-      </section>`
-  }
-  return `
-    <section class="framer-case-section framer-text-section case-study-text-section">
-      <h2>${escapeHtml(section.title)}</h2>
-      ${section.paragraphs.map((paragraph) => `<p>${caseStudyPair(paragraph)}</p>`).join("")}
-    </section>`
-}
-
 // A print project opens on the object itself: full width, frameless, before
 // the pitch, where Pentagram, Made Thought and Order put the book. It opens on
-// a spread rather than the closed cover, which the card already shows.
+// a spread rather than the closed cover, which the card already shows. The
+// spread is there as a picture from the first frame of the drawer; the live
+// book takes its place once the drawer lies still (print-mockup-entry.js).
 function printMockupLeadMarkup(lead) {
+  const still = printStills[lead.publication]?.start === lead.start ? printStills[lead.publication] : null
+  const folded = printLeadFolds()
+  const picture = still
+    ? `<img class="print-lead-still" ${folded ? "data-folded " : ""}src="${escapeHtml(asset(folded ? still.folded : still.open))}" style="--pm-aspect:${still.aspect}" alt="${escapeHtml(still.alt)}" decoding="async" data-lightbox-disabled="true" />`
+    : ""
   return `
         <section class="case-print-lead" aria-label="Interactive print preview">
-          <div data-print-mockup="${escapeHtml(lead.publication)}" data-print-start="${Number(lead.start) || 0}"><p class="gdd-note">Interactive print preview. Drag a page to turn it; the original sheets follow below.</p></div>
+          <div data-print-mockup="${escapeHtml(lead.publication)}" data-print-start="${Number(lead.start) || 0}"><div class="print-lead-stage">${picture}</div></div>
         </section>`
 }
 
-function caseStudyDetailMarkup(project, detail) {
-  // A point can be a plain string, or { label, en, zh } — a labelled answer
-  // (Player, Experience, Iteration, My role) that a reviewer can scan.
-  const points = detail.points
-    .map((point) =>
-      point && typeof point === "object"
-        ? `<li class="case-point"><span class="case-point-label">${escapeHtml(point.label)}</span><span class="case-point-copy">${caseStudyPair(point)}</span></li>`
-        : `<li>${bilingualText(point)}</li>`,
-    )
-    .join("")
-  const sections = detail.sections.map(gddSectionMarkup).join("")
-  const sourceLinks = {
-    "/ongoing-game-project": "https://www.figma.com/design/xmD79sBtEvt0lfst75cMDz/Game-Development-4?node-id=447-58",
-    "/game-prototype": "https://www.figma.com/design/0tCbAiVUlrPId3RWd9LRif/AltControl?node-id=644-422",
-    "/shroom-pot-showdown": "https://www.figma.com/design/174btXmgZagM2UU2Ud7TXz/Alt2Team3_ShroomPotShowdown?node-id=102-487",
-    "/alt-controller-2025-a": "https://www.figma.com/design/xmD79sBtEvt0lfst75cMDz/Game-Development-4?node-id=67-113",
-    "/to-be-chosen": "https://www.figma.com/slides/wSwsDkCUN6ki055dD6gZpG",
-    "/curtain": "https://www.figma.com/design/0tCbAiVUlrPId3RWd9LRif/AltControl?node-id=963-1231",
-    "/alt-controller-2025-b": "https://www.figma.com/design/0tCbAiVUlrPId3RWd9LRif/AltControl?node-id=176-77",
-  }
-  const sourceLink = sourceLinks[project.path]
-  const detailSourceLinks = detail.sourceLinks || []
-  const accentBackground = project.mediaBackground || ""
-  const accentContrast = accentBackground ? caseAccentContrast(accentBackground) : null
-  const accentStyle = accentBackground
-    ? ` style="--case-accent: ${escapeHtml(accentBackground)}; --case-accent-stroke: ${escapeHtml(accentContrast.stroke)}"`
-    : ""
-  const accentContrastAttr = accentContrast?.needsStroke ? ` data-case-accent-contrast="light"` : ""
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page framer-case-page case-study-page" data-route="${escapeHtml(project.path)}"${accentStyle}${accentContrastAttr}>
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="framer-case-shell case-study-shell" aria-label="${escapeHtml(detail.title)} case study">
-        ${detail.printMockup ? printMockupLeadMarkup(detail.printMockup) : ""}
-        <header class="framer-case-hero case-study-hero">
-          <div class="case-study-hero-grid${(detail.heroImage && !detail.printMockup) || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
-            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage && !detail.printMockup ? `<figure class="case-study-hero-image"><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
-          <div class="case-study-hero-copy"><p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p><ul>${points}</ul></div>
-          </div>
-        </header>
-        ${detail.audience ? gddSectionMarkup({ kind: "audience", kicker: "Player experience", ...detail.audience }) : ""}
-        ${projectPlayableMarkup(project)}
-        ${sections}
-        <footer class="framer-case-footer case-study-footer">
-          <div><h2>Access</h2><p>${bilingualText(detail.access)}</p>${project.webglEmbed ? `<p><a href="${asset(project.webglEmbed)}" target="_blank" rel="noreferrer">Open playable build ↗</a></p>` : ""}${sourceLink ? `<p><a href="${sourceLink}" target="_blank" rel="noreferrer">Open Figma source board ↗</a></p>` : ""}${detailSourceLinks.map((link) => `<p><a href="${escapeHtml(link.href)}"${link.external ? ' target="_blank" rel="noreferrer"' : ""}>${escapeHtml(link.label)}</a></p>`).join("")}</div>
-          <div><h2>Current version</h2><p>${detail.currentVersion ? bilingualText(detail.currentVersion) : "Built from the current project files, recorded gameplay, and editable design sources. Open tests are labeled where they occur."}</p></div>
-        </footer>
-      </article>
-    </main>`
-}
-
-function framerProjectDetailMarkup(project, detail) {
-  const points = detail.points
-    .map((point) => `<li>${bilingualText(point)}</li>`)
-    .join("")
-  const blocks = detail.blocks
-    .map(
-      (block) => `
-        <section>
-          <h2>${escapeHtml(block.title)}</h2>
-          <p>${bilingualText(block.body)}</p>
-        </section>`
-    )
-    .join("")
-
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page framer-derived-page" data-route="${escapeHtml(project.path)}">
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="framer-derived-shell" aria-label="${escapeHtml(detail.title)} project page">
-        ${prototypeHeroMarkup(project, { escapeHtml }) ? `<section class="framer-case-section framer-prototype-section" aria-label="Interactive Figma prototype">${prototypeHeroMarkup(project, { escapeHtml })}</section>` : ""}
-        <section class="framer-derived-intro">
-          <figure>
-            <img ${imageSourceAttrs(detail.leadImage)} alt="${escapeHtml(detail.leadAlt)}" loading="eager" decoding="async" />
-          </figure>
-          <div>
-            <p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p>
-            <ul>${points}</ul>
-          </div>
-        </section>
-
-        <section class="framer-derived-blocks">
-          ${blocks}
-        </section>
-        ${detail.readableSections?.length ? `<section class="framer-derived-readable" aria-label="Readable design process">${detail.readableSections.map(section => `<section><h2>${escapeHtml(section.heading)}</h2><p>${section.zh ? caseStudyPair({en: section.body, zh: section.zh}) : escapeHtml(section.body)}</p></section>`).join("")}</section>` : ""}
-
-        <p class="framer-derived-source-note"><a href="${asset(detail.routeImage)}" target="_blank" rel="noreferrer">Open the original design board ↗</a></p>
-
-        <section class="framer-derived-footer">
-          <div>
-            <h2>Overview</h2>
-            <p>${escapeHtml(project.displayTitle)}</p>
-            <p>${escapeHtml(project.date)}</p>
-          </div>
-          <div>
-            <h2>Access</h2>
-            <p><a href="mailto:zwang29@inside.artcenter.edu">zwang29@inside.artcenter.edu</a></p>
-          </div>
-        </section>
-      </article>
-    </main>`
-}
-
-const SERIAL_DEMINER_ASSET_VERSION = "20260831-rgb1"
-
-function caseImagePath(path) {
-  if (path.includes("?")) return path
-  if (path.startsWith("assets/serial-deminer/")) {
-    return `${path}?v=${SERIAL_DEMINER_ASSET_VERSION}`
-  }
-  return path
-}
-
-function caseImage(path, alt, className = "") {
-  return `
-    <figure class="framer-case-image ${className}">
-      <img ${imageSourceAttrs(caseImagePath(path))} alt="${escapeHtml(alt)}" loading="lazy" decoding="async" />
-    </figure>`
-}
-
-function youtubeEmbed(id, className = "") {
-  return `
-    <div class="framer-youtube ${className}">
-      <iframe
-        src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}"
-        title="Serial Deminer video"
-        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        allowfullscreen
-        loading="lazy"
-      ></iframe>
-    </div>`
-}
-
-// Serial Deminer opens with the same player-experience block as the case
-// studies; the research sections further down explain how we arrived at it.
-const serialDeminerAudience = {
-  goal: { en: "Players should feel one key action set off a chain of events like falling dominoes: seamless, satisfying, unpredictable and a little dangerous, at a relaxed pace that lets them read the puzzle first.", zh: "玩家应该感受到一个关键动作引发一连串事件，像骨牌一样倒下：流畅、痛快、难以预料，还带点危险，同时节奏放松，让他们先读懂谜题。" },
-  audience: { en: "Casual puzzle players, and the game jam crowd around them: designers, students and critics browsing jam entries for clever ideas.", zh: "休闲解谜玩家，以及围绕着他们的 game jam 人群：浏览参赛作品、寻找巧妙点子的设计师、学生和评论者。" },
-  map: { target: { label: "Serial Deminer", x0: -0.92, x1: 0.1, y0: -0.85, y1: 0.2 }, groups: [{ label: "Casual puzzle players", x: -0.5, y: -0.45, core: true }, { label: "Windowframe and Blueprint Hell players", x: -0.45, y: 0.02, core: true }, { label: "Jam designers and critics", x: 0.45, y: 0.5 }] },
-}
-
-function serialDeminerDetailMarkup(project) {
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page framer-case-page" data-route="${escapeHtml(project.path)}">
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="framer-case-shell" aria-label="Serial Deminer case study">
-        <section class="framer-case-section framer-media-section">
-          ${youtubeEmbed("yZgmrNLV1Pg", "framer-youtube-wide")}
-          <div class="framer-media-grid framer-media-grid-three">
-            ${caseImage("assets/serial-deminer/01-iPBd_9mAN.png", "Serial Deminer gameplay view")}
-            ${caseImage("assets/serial-deminer/02-we8S3oXEt.png", "Serial Deminer title menu")}
-            ${caseImage("assets/serial-deminer/03-O5UGVmFqY.png", "Serial Deminer level select menu")}
-          </div>
-        </section>
-
-        ${gddSectionMarkup({ kind: "audience", kicker: "Player experience", ...serialDeminerAudience })}
-        <section class="framer-case-section framer-copy-grid framer-copy-sans">
-          <div>
-            <h2>Brief</h2>
-            <p>${bilingualRich(
-              `In <em>Serial Deminer</em>, you take on the role of a skilled de-miner on a high-stakes mission to clear hazardous landmines and create a safe path for an incoming convoy. Using a suite of specialized gadgets — including a marking flag, a metal detector, and explosives — your objective is to locate, mark, and detonate mines in a strategic, precise manner.`,
-              `在 <em>Serial Deminer</em> 中，玩家扮演一名熟练的拆弹人员，执行高风险任务，清除危险地雷并为即将抵达的车队建立安全路径。玩家会使用一系列专用工具，包含标记旗、金属探测器与爆裂物；目标是以策略性且精准的方式定位、标记并引爆地雷。`,
-            )}</p>
-          </div>
-          <div>
-            <h2>Key Features</h2>
-            <p>${bilingualRich(
-              `<strong>Marking Flag</strong>: Place flags to identify mines you've found, helping you avoid rechecking areas and making your path safer.`,
-              `<strong>标记旗</strong>：放置旗帜来标示已找到的地雷，避免重复检查同一区域，并让路径更安全。`,
-            )}</p>
-            <p>${bilingualRich(
-              `<strong>Metal Detector</strong>: Sweeps for hidden mines; listen for beeps that indicate the proximity of a mine.`,
-              `<strong>金属探测器</strong>：扫描隐藏地雷；透过哔声判断地雷的接近程度。`,
-            )}</p>
-            <p>${bilingualRich(
-              `<strong>Explosives</strong>: Carefully place explosives on mines to clear them. Only use this gadget when in detonation range.`,
-              `<strong>爆裂物</strong>：小心地将爆裂物放置在地雷上以清除它们。只有在可引爆范围内才能使用此工具。`,
-            )}</p>
-          </div>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          ${caseImage("assets/serial-deminer/04-h_Ht3aFZJ.png", "GMTK Game Jam 2024", "framer-image-wide")}
-          <div class="framer-media-grid framer-media-grid-three">
-            ${caseImage("assets/serial-deminer/05-ouNqxE_cR.png", "Windowframe game reference")}
-            ${caseImage("assets/serial-deminer/06-Oz6q4Ddvz.png", "Blueprint Hell game reference")}
-            ${caseImage("assets/serial-deminer/07-L4wEXwwl6.png", "Puzzle game reference")}
-          </div>
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Target Audience</h2>
-          <p>${bilingualRich(
-            `After reflecting on the theme for this game jam, I first considered our target audience. Following discussions with my teammates and reviewing our research, we reached the following conclusions:`,
-            `在思考这次 game jam 主题后，我首先考虑的是我们的目标受众。经过与队友讨论并整理研究内容后，我们得到以下结论：`,
-          )}</p>
-          <p>${bilingualRich(
-            `We analyzed the winning entries from the GMTK 2024 Game Jam on itch.io. After playing and discussing these games, one keyword stood out: “<strong>Puzzle</strong>.” Beyond impressive visuals and arts, we noticed that clever and engaging puzzle designs consistently captivated us and left a lasting impression. Based on this, we concluded that our target audience should be players who enjoy a <strong>Casual gaming experience</strong> and are <strong>Enthusiastic about solving puzzles</strong>.`,
-            `我们分析了 itch.io 上 GMTK 2024 Game Jam 的获奖作品。游玩并讨论这些作品后，一个关键词变得非常明确：「<strong>解谜</strong>」。除了令人印象深刻的视觉与美术，我们也注意到聪明且有趣的谜题设计总是能吸引我们并留下深刻印象。基于此，我们认为目标受众应该是喜欢 <strong>休闲游戏体验</strong> 并且 <strong>热衷解谜</strong> 的玩家。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Secondly, as a 48-hour game jam project, an important target audience of our project includes <strong>Game design professionals and students</strong> like us. These individuals value design details, the game’s relevance to the theme, and its overall completeness as a finished product.`,
-            `其次，作为一个 48 小时 game jam 专案，我们的重要目标受众也包含像我们一样的 <strong>游戏设计专业人士与学生</strong>。这类人会重视设计细节、作品与主题的关联性，以及它作为完成品的整体完整度。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Of course, another key audience includes <strong>Game enthusiasts and critics</strong> interested in exploring jam entries—those who enjoy browsing diverse games and experiencing the creative ideas these lightweight projects deliver.`,
-            `当然，另一个重要受众是对探索 jam 作品有兴趣的 <strong>游戏爱好者与评论者</strong>；他们喜欢浏览各式各样的游戏，并体验这些轻量专案所传达的创意想法。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Player Experience</h2>
-          <p>${bilingualRich(
-            `Based on our target audience and the competition's theme, we began brainstorming the game experience we wanted to create. Expanding on the theme of “chain reaction,” we envisioned an experience where a single trigger sets off a series of automatic events like dominoes falling. This experience should feel exciting—seamless, satisfying, unpredictable, and chaotically dangerous.`,
-            `基于目标受众与比赛主题，我们开始发想想要创造的游戏体验。延伸「连锁反应」的主题，我们想像一种由单一触发点启动一连串自动事件的体验，就像骨牌倒下一样。这种体验应该令人兴奋、流畅、满足、不可预测，并带有混乱的危险感。`,
-          )}</p>
-          <p>${bilingualRich(
-            `From a puzzle perspective, solving puzzles is a slow yet deliberate process. Therefore, our game experience should encourage a steady pace, allowing players to explore and understand the puzzles at their own rhythm.`,
-            `从解谜角度来看，解谜是一个缓慢但需要深思熟虑的过程。因此，我们的游戏体验应鼓励稳定的节奏，让玩家能依照自己的步调探索并理解谜题。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Thus, our game’s experience prompt is: <strong>“Explore and solve puzzles in a relaxed and enjoyable atmosphere, while experiencing how a single key action can influence the entire puzzle-solving process.”</strong>`,
-            `因此，我们的游戏体验提示是：<strong>「在轻松愉快的氛围中探索并解决谜题，同时体验一个关键行动如何影响整个解谜过程。」</strong>`,
-          )}</p>
-          <p>${bilingualRich(
-            `The gameplay is designed to last 3-5 minutes, allowing players to make numerous attempts within a short time without losing progress upon failure. Players are immersed in a relaxed and enjoyable environment, focused on exploring puzzles and mastering the game mechanics.`,
-            `游玩时长被设计为 3 到 5 分钟，让玩家能在短时间内多次尝试，并且不会因失败而失去大量进度。玩家会沉浸在轻松愉快的环境中，专注于探索谜题与掌握游戏机制。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          <div class="framer-media-grid framer-media-grid-two">
-            ${caseImage("assets/serial-deminer/08-kqrm2l48I.png", "Death Coming reference")}
-            ${caseImage("assets/serial-deminer/09-impQt8jik.png", "Bejeweled reference")}
-            ${youtubeEmbed("0yMnnqxGgME", "framer-youtube-half")}
-            ${youtubeEmbed("Unz-V2NGGCg", "framer-youtube-half")}
-          </div>
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Research &amp; Exploration</h2>
-          <p>${bilingualRich(
-            `When brainstorming the game’s format and mechanics, we explored various directions and references. I initially proposed “Bejeweled” as the inspiration for our project. I believe its gameplay, where players rearrange a 2D grid of gems through simple drag-and-drop actions, aligns well with the theme of “chain reaction.” A single, light action can trigger potential chain explosions, allowing players to enjoy the automatic interactions between gems of different colors and properties while earning score rewards.`,
-            `在发想游戏形式与机制时，我们探索了不同方向与参考。我最初提出以 “Bejeweled” 作为专案灵感来源。我认为它让玩家透过简单拖放动作重新排列 2D 格子中的宝石，这种玩法与「连锁反应」主题相当契合。一个轻量的单一步骤就能触发潜在的连锁爆发，让玩家在获得分数奖励的同时，享受不同颜色与属性宝石之间的自动互动。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Another game reference comes from the Chinese 2D puzzle game <em>“死神来了” (Death Coming)</em>. Unlike <em>Bejeweled</em>, this game focuses more on the connection between narrative and gameplay. Players take on the role of a trainee grim reaper, interacting with objects in each level’s scene. Using fewer steps to trigger more object interactions and cause more character deaths results in higher scores. The key takeaway from this game is its engaging premise and setting, which are tightly integrated with the gameplay, creating a cohesive and immersive experience.`,
-            `另一个游戏参考来自中文 2D 解谜游戏 <em>《死神来了》（Death Coming）</em>。不同于 <em>Bejeweled</em>，这款游戏更强调叙事与玩法之间的连结。玩家扮演实习死神，与每个关卡场景中的物件互动。使用越少步骤触发越多物件互动，并造成更多角色死亡，就能得到更高分数。这款游戏给我们的重要启发，是它有吸引人的前提与设定，并与玩法紧密整合，形成连贯且沉浸的体验。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          <div class="framer-media-grid framer-media-grid-three framer-media-grid-checkers">
-            ${caseImage("assets/serial-deminer/10-Rg6ZVaB8p.png", "Puzzle layout research diagram")}
-            ${caseImage("assets/serial-deminer/11-UU2kbPdbH.png", "Puzzle layout chain diagram")}
-            ${caseImage("assets/serial-deminer/12-VG2jA9Il6.png", "Puzzle layout map diagram")}
-          </div>
-          ${caseImage("assets/serial-deminer/13-zIT2xV17Q.png", "Level sketch", "framer-image-centered")}
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Design &amp; Iteration</h2>
-          <p>${bilingualRich(
-            `Based on our research, we initially considered a gameplay design focused on a maze that players could navigate by creating paths through explosions. Players would need to find a way to clear obstacles and continue exploring. This would involve making a key decision after careful thought to progress. The maze’s puzzles should strike a balance between being neither too easy nor too difficult—players should quickly understand what needs to be done (how to approach the puzzle) but spend time figuring out how to execute it (how to solve the puzzle).`,
-            `基于研究，我们一开始考虑以迷宫为核心的玩法设计，让玩家透过爆炸创造路径并在迷宫中前进。玩家需要找到清除障碍并继续探索的方法，而这需要在深思熟虑后做出关键决策才能推进。迷宫谜题需要在不过于简单与不过于困难之间取得平衡；玩家应能快速理解需要做什么，也就是如何接近谜题，但需要花时间思考如何执行，也就是如何解开谜题。`,
-          )}</p>
-          <p>${bilingualRich(
-            `We refined this idea further, considering what setting and actions would best fit our gameplay. We drew inspiration from the real-life concept of miners using explosives to carve out mine shafts, shaping our game’s premise. Players take on the role of a path designer working for miners, responsible for determining the placement of explosives.`,
-            `我们进一步细化这个想法，思考什么样的设定与行动最适合这套玩法。我们从现实中矿工使用爆裂物开凿矿道的概念汲取灵感，并以此形塑游戏前提。玩家扮演为矿工工作的路径设计者，负责决定爆裂物的放置位置。`,
-          )}</p>
-          <p>${bilingualRich(
-            `To align with the chain reaction theme, the entire explosion sequence can only be initiated once. Players cannot manually detonate each explosive but must strategically arrange them in specific positions and quantities to ensure the first explosive connects with the last, completing the chain and clearing the path to progress.`,
-            `为了符合连锁反应主题，整段爆炸序列只能被启动一次。玩家不能手动引爆每个爆裂物，而必须以特定位置与数量进行策略性排列，确保第一个爆裂物能连接到最后一个，完成连锁并清出前进路径。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          <div class="framer-media-grid framer-media-grid-two framer-level-top">
-            ${caseImage("assets/serial-deminer/14-ouluH8FSt.png", "Level design blockout")}
-            ${caseImage("assets/serial-deminer/15-bK7P1H_1k.png", "Level design editor view")}
-          </div>
-          ${caseImage("assets/serial-deminer/16-kp3Djjey5.png", "Serial Deminer level design overview", "framer-image-centered framer-level-wide")}
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Design &amp; Iteration (Level Design)</h2>
-          <p>${bilingualRich(
-            `Bedi and I were responsible for the in-game level design. We translated the initial 2D sketches into 3D levels based on narrative and gameplay requirements, followed by internal playtesting and adjustments. While designing the levels, I considered player flow and matched the progression to the narrative. The early levels were designed to be simple, then increased in complexity. Our target for the puzzle-solving pace was 3–5 minutes, but this page does not present a matched timing study for every level.`,
-            `Bedi 和我负责游戏内的关卡设计。我们根据叙事与玩法需求，将最初的 2D 草图转换成 3D 关卡，再进行内部测试与调整。在设计关卡时，我会考虑玩家流动，让进程与叙事相符。早期关卡先保持简单，再逐步增加复杂度。我们把解谜节奏设定在 3–5 分钟左右，但目前页面没有每个关卡的对照计时研究。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-footer">
-          <div>
-            <h2>Access</h2>
-            <p>Itch.io:</p>
-            <p><a href="https://drcharless-scp.itch.io/serial-deminer" target="_blank" rel="noreferrer">https://drcharless-scp.itch.io/serial-deminer</a></p>
-          </div>
-        </section>
-      </article>
-    </main>`
+// Whether the engine folds the book (foldWanted in print-mockup.js): the
+// stage's size as .case-print-lead gives it, on a phone held upright.
+function printLeadFolds() {
+  const width = window.innerWidth
+  if (width > 640) return false
+  const gutter = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--page-gutter")) || 0
+  const stage = width - gutter - 2 * Math.min(Math.max(20, width * 0.04), 78)
+  return Math.min(stage * 1.25, window.innerHeight - 160) >= stage * 0.9
 }
 
 // The site has one document. A project body is a drawer under its card on the
 // home grid, so there is no second thing to render: a project URL is an entry
 // point into this page, handled by claimEntryRouteAsDrawer().
 function render() {
+  // What hangs outside the app's markup (the blended rule, a lifted mockup)
+  // and the page flags have to go with the article they belong to.
+  if (activeProjectDetailDrawer()) closeProjectDetailDrawer({ immediate: true, refresh: false })
+  siteState.projectPreviewTransitionIntent = null
+  siteState.projectPreviewLead?.column?.disconnect()
+  siteState.projectPreviewLead = null
   app.innerHTML = homeMarkup()
   paintHalftonePlates(app)
   siteState.navMetricKey = ""
@@ -4590,7 +3412,6 @@ function render() {
   refreshDomCache()
   resetCatalogFilterState()
   setupMediaDominantBackgrounds(app)
-  syncDetailPageCaseAccent(app)
   setupHeader()
   setupNavHoverSpacing({ force: true })
   setupNavHoverInteraction()
@@ -4778,13 +3599,8 @@ function applyFigmaCaptureState() {
 
     // The capture URL is a static-state contract. Resolve the moving header to
     // the requested endpoint instead of depending on scroll timing or inertia.
+    // How far the bar is folded is a matter of the page's position alone.
     const applyRequestedDetailState = () => {
-      if (state === "detail-compressed" || state === "detail-minimized" || state === "detail-exited") {
-        card.setAttribute("data-project-detail-header-compressed", "true")
-      }
-      if (state === "detail-minimized" || state === "detail-exited") {
-        card.setAttribute("data-project-detail-header-minimized", "true")
-      }
       if (state === "detail-exited") {
         card.setAttribute("data-project-detail-header-exited", "true")
         card.closest(".project-row")?.setAttribute("data-project-detail-header-exited", "true")
@@ -4925,11 +3741,15 @@ function setElementStyleProperty(element, name, value) {
 }
 
 function setRuleRevealWeight(element, name, value) {
-  const next = Number.parseFloat(value)
-  if (!Number.isFinite(next)) return
+  const read = Number.parseFloat(value)
+  if (!Number.isFinite(read)) return
+  // Gone is gone and whole is whole: a change too small to be written used to
+  // leave a dash of a few pixels standing in the middle of the window.
+  const next = read < PROJECT_RULE_WEIGHT_UPDATE_EPSILON ? 0 : read > 1 - PROJECT_RULE_WEIGHT_UPDATE_EPSILON ? 1 : read
   const current = Number.parseFloat(element.style.getPropertyValue(name))
-  if (Number.isFinite(current) && Math.abs(current - next) < PROJECT_RULE_WEIGHT_UPDATE_EPSILON) return
-  element.style.setProperty(name, value)
+  if (current === next) return
+  if (next > 0 && next < 1 && Math.abs(current - next) < PROJECT_RULE_WEIGHT_UPDATE_EPSILON) return
+  element.style.setProperty(name, String(next))
 }
 
 function cachedRuleRect(record) {
@@ -5010,6 +3830,9 @@ function requestLayoutEffectsUpdate(options = {}) {
   }
   if (!siteState.layoutPendingRules && !siteState.layoutPendingFooter) return
   if (isHomeReturnTransitionActive()) return
+  // An article that scrolls the page as it comes out has the frame to itself;
+  // what is pending is done as it lands (followCardsWhileTheyMove).
+  if (siteState.projectDetailDrawer?.scrollsPage) return
   if (options.inFrame) {
     if (siteState.layoutFrame) cancelAnimationFrame(siteState.layoutFrame)
     flushLayoutEffects(performance.now())
@@ -5051,11 +3874,10 @@ function cancelLayoutEffectsUpdate(options = {}) {
  * so this only bites if the header is left compact at a scroll position that
  * cannot hide the reserved space.
  */
-function syncHeaderFlowGap(height = siteState.headerVisualBottom) {
+function syncHeaderFlowGap(height = siteState.headerVisualBottom, scrollTop = window.scrollY || window.pageYOffset || 0) {
   const metrics = readHeaderMetrics()
   const visualHeight = height > 0 ? height : metrics.fullHeight
-  const scrollTop = Math.max(0, window.scrollY || window.pageYOffset || 0)
-  const flowGap = clamp(metrics.fullHeight - visualHeight, 0, scrollTop)
+  const flowGap = clamp(metrics.fullHeight - visualHeight, 0, Math.max(0, scrollTop))
   setRootStyleProperty("--header-flow-gap", `${flowGap.toFixed(2)}px`)
 }
 
@@ -5070,13 +3892,11 @@ function syncHeaderFlowGap(height = siteState.headerVisualBottom) {
 // put it (a drawer's compact lock, the home-return cover, a direct jump)
 // draws the edge from --header-height, with the flow-gap backfill, as before.
 // Where both agree they draw the same edge and the same flow footprint.
-function syncHeaderEdgeMode(progress, coverProgress = 0) {
-  const scrollY = Math.max(0, window.scrollY || window.pageYOffset || 0)
+function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scrollY || window.pageYOffset || 0) {
   const fromScroll =
     coverProgress === 0 &&
     !isHomeReturnTransitionActive() &&
-    !isProjectDetailStickyHeaderLocked() &&
-    Math.abs(progress - clamp(scrollY / readHeaderMetrics().distance, 0, 1)) < 0.002
+    Math.abs(progress - clamp(Math.max(0, scrollTop) / readHeaderMetrics().distance, 0, 1)) < 0.002
   const root = document.documentElement
   if (fromScroll) {
     if (root.dataset.headerEdge !== "scroll") root.dataset.headerEdge = "scroll"
@@ -5085,34 +3905,47 @@ function syncHeaderEdgeMode(progress, coverProgress = 0) {
   }
 }
 
-// The masthead's interior: the logo, the nav's scale and the nav's layout. On
-// the scroll mapping it trails the edge a beat (easeHeaderInterior), so a
-// flick that collapses the edge between two frames still shows the lockup
-// being compressed into the bar; everywhere else it moves with the edge. It is
-// drawn inside the fixed-height header box only (styles.css scopes
-// --logo-size to it while the browser draws the edge), so nothing outside the
-// header moves after the scroll stops.
-function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
-  const height = quantizeHeaderHeight(
-    metrics.fullHeight + (metrics.compactHeight - metrics.fullHeight) * interior,
-  )
-  const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * interior
-  const navScale = 1 + (0.88 - 1) * interior
-  setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
-  setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
-  setRootStyleProperty("--nav-scale", navScale.toFixed(4))
+// The masthead's inside: the logo's size, and the menu between its column and
+// its row (header-nav-fold.js). It follows the edge on the site's one curve
+// (scroll-fold.js); everywhere but on the scroll it goes with the edge. What
+// has to fit under the edge, the logo and the middle everything stands about,
+// is held in by it: closing, it goes with the edge; opening, it follows. It is
+// drawn inside the fixed-height header box only (styles.css scopes --logo-size
+// to it while the browser draws the edge), so nothing outside the header moves
+// after the scroll stops.
+const headerFold = createScrollFold((fold) => {
+  applyHeaderInterior(fold)
+  if (!headerFold.moving) return
+  // The header reports "moving" until its inside has settled too.
+  siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
+  if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
+})
+const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
 
-  const wasCompact = document.body.dataset.headerCompact === "true"
-  const isCompact = interior > (wasCompact ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
+function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
+  const held = Math.max(interior, headerFold?.target || 0)
+  const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * held
+  const height = metrics.fullHeight + (metrics.compactHeight - metrics.fullHeight) * held
+  setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
+  setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
+  // Which of the menu's two layouts lies under its words. The change is not
+  // seen: they are painted on their way between the two all along.
+  const wasSmall = document.body.dataset.headerCompact === "true"
+  const small = interior > (wasSmall ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
+  setHeaderNavLayout(small, metrics)
+  headerNavFold.paint(interior, small, height, logo)
+}
+
+function setHeaderNavLayout(small, metrics = readHeaderMetrics()) {
   const density =
     metrics.width < 560
       ? "tiny"
       : metrics.width < 760
         ? "mobile"
-        : isCompact
+        : small
           ? "titles"
           : "full"
-  const headerCompact = isCompact ? "true" : "false"
+  const headerCompact = small ? "true" : "false"
   setBodyDatasetValue("navDensity", density)
   setBodyDatasetValue("headerCompact", headerCompact)
   const navMetricKey = `${density}:${headerCompact}`
@@ -5120,50 +3953,6 @@ function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
     siteState.navMetricKey = navMetricKey
     setupNavHoverSpacing()
   }
-}
-
-function settleHeaderInterior(progress) {
-  if (siteState.headerInteriorFrame) cancelAnimationFrame(siteState.headerInteriorFrame)
-  siteState.headerInteriorFrame = 0
-  siteState.headerInteriorTime = 0
-  siteState.headerInteriorProgress = progress
-}
-
-// Carry the interior toward the progress the edge has already reached, with
-// the drawer lead's settle (easeProjectDetailHeaderInterior): the same speed,
-// and never more than the same trail behind.
-function easeHeaderInterior(time) {
-  siteState.headerInteriorFrame = 0
-  const target = siteState.visualProgress
-  if (
-    !Number.isFinite(target) ||
-    !Number.isFinite(siteState.headerInteriorProgress) ||
-    isHomeReturnTransitionActive() ||
-    isProjectDetailStickyHeaderLocked()
-  ) {
-    settleHeaderInterior(target)
-    return
-  }
-
-  const elapsed = siteState.headerInteriorTime
-    ? Math.min(0.05, (time - siteState.headerInteriorTime) / 1000)
-    : 1 / 60
-  siteState.headerInteriorTime = time
-
-  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
-  let interior = siteState.headerInteriorProgress + (target - siteState.headerInteriorProgress) * amount
-  if (Math.abs(target - interior) < PROJECT_DETAIL_HEADER_EASE_EPSILON) interior = target
-  siteState.headerInteriorProgress = interior
-  applyHeaderInterior(interior)
-
-  // The header reports "moving" until its interior has settled too.
-  siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
-  if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
-  if (interior === target) {
-    siteState.headerInteriorTime = 0
-    return
-  }
-  siteState.headerInteriorFrame = requestAnimationFrame(easeHeaderInterior)
 }
 
 function applyHeaderProgress(progress, options = {}) {
@@ -5179,16 +3968,17 @@ function applyHeaderProgress(progress, options = {}) {
   const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * progress
   // `progress` is the edge: the painted bottom, the flow footprint and every
   // value read outside the header (--header-height and --logo-size feed the
-  // catalogue's layout through layout-surface-sync.js) follow it, as a
-  // function of the scroll. `interior` is the lockup inside that edge; only
-  // the scroll mapping lets it trail (trackHeaderProgress).
-  const interior = Number.isFinite(options.interior) ? clamp(options.interior, 0, 1) : progress
-  if (!Number.isFinite(options.interior)) settleHeaderInterior(progress)
+  // catalogue's layout, performance-prelude.js) follow it, as a function of the
+  // scroll. What is inside that edge follows it on the scroll only (`follow`,
+  // trackHeaderProgress).
   const detailOpacity = 1
   const glassAlpha = 0.76 + (1 - 0.76) * coverProgress
   const glassBlur = 18 + (26 - 18) * coverProgress
   const glassShadowAlpha = 0
   const ruleAlpha = 0.82
+  // Read before anything is written: after the writes the same question costs
+  // a layout of the whole page, in every frame of the fold.
+  const scrollTop = window.scrollY || window.pageYOffset || 0
 
   setRootStyleProperty("--header-height", `${height.toFixed(2)}px`)
   setRootStyleProperty("--logo-size", `${logo.toFixed(2)}px`)
@@ -5199,22 +3989,17 @@ function applyHeaderProgress(progress, options = {}) {
   setRootStyleProperty("--glass-blur", `${glassBlur.toFixed(2)}px`)
   setRootStyleProperty("--header-glass-shadow-alpha", glassShadowAlpha.toFixed(4))
   setRootStyleProperty("--header-rule-alpha", ruleAlpha.toFixed(4))
-  const pinnedStickyTop = projectDetailPinnedHeaderBottom()
-  setRootStyleProperty(
-    "--project-preview-sticky-top",
-    `${(pinnedStickyTop > 0 ? pinnedStickyTop : height).toFixed(2)}px`,
-  )
+  setRootStyleProperty("--project-preview-sticky-top", `${height.toFixed(2)}px`)
   siteState.headerVisualBottom = height
   // Header progress already knows the intended painted bottom. Reuse it for
   // the sticky detail seam; a native rect is only needed after a mount or a
   // breakpoint change where the browser may have introduced a new offset.
-  // While a detail drawer holds a frozen sticky seam, keep that cached bottom
-  // aligned with the pin rather than the live (possibly expanding) header.
-  siteState.detailHeaderLiveBottom = pinnedStickyTop > 0 ? pinnedStickyTop : height
+  siteState.detailHeaderLiveBottom = height
   siteState.detailHeaderLiveBottomDirty = false
-  syncHeaderFlowGap(height)
-  applyHeaderInterior(interior, metrics)
-  syncHeaderEdgeMode(progress, coverProgress)
+  syncHeaderFlowGap(height, scrollTop)
+  if (options.follow) headerFold.to(progress)
+  else headerFold.jump(progress)
+  syncHeaderEdgeMode(progress, coverProgress, scrollTop)
   requestProjectDetailHeaderUpdate()
   requestLayoutEffectsUpdate({
     rules: siteState.hasProjectRuleTargets,
@@ -5223,31 +4008,29 @@ function applyHeaderProgress(progress, options = {}) {
 }
 
 function requestProjectDetailHeaderUpdate() {
+  siteState.detailHeaderPass = (siteState.detailHeaderPass || 0) + 1
+  updateProjectPreviewLead()
   const drawerState = activeProjectDetailDrawer()
   const card = drawerState?.card
-  if (!card?.isConnected || !drawerState?.element || drawerState.element.dataset.drawerState === "closing") return
+  if (!card?.isConnected || !drawerState?.element) return
+  // While the article goes back, the bar only goes on folding with the scroll.
+  const closing = drawerState.element.dataset.drawerState === "closing"
+  if (closing && !drawerState.motion) return
   const scrollY = window.scrollY || window.pageYOffset || 0
-  // Prefer the height frozen when the drawer opened. Live header tracking
-  // during upward scroll expands the site chrome and moves the sticky pin,
-  // which reverses collapse progress and jumps the article under the lead.
-  const pinnedHeaderBottom = projectDetailPinnedHeaderBottom()
-  let liveHeaderBottom = pinnedHeaderBottom
-  if (!(liveHeaderBottom > 0)) {
-    // Keep the sticky hand-off tied to the header's painted edge. The compact
-    // state can be reached after the header animation has stopped writing its
-    // custom property, leaving the old expanded value in the cascade. Reading
-    // the live rect here corrects that stale frame without scrolling the page.
-    liveHeaderBottom = Number.isFinite(siteState.detailHeaderLiveBottom)
-      ? Math.max(0, siteState.detailHeaderLiveBottom)
-      : 0
-    if (siteState.detailHeaderLiveBottomDirty || liveHeaderBottom <= 0) {
-      const headerRect = siteState.dom.header?.getBoundingClientRect?.()
-      liveHeaderBottom = headerRect && Number.isFinite(headerRect.bottom)
-        ? Math.max(0, headerRect.bottom)
-        : liveHeaderBottom
-      siteState.detailHeaderLiveBottom = liveHeaderBottom
-      siteState.detailHeaderLiveBottomDirty = false
-    }
+  // Keep the sticky hand-off tied to the header's painted edge. The compact
+  // state can be reached after the header animation has stopped writing its
+  // custom property, leaving the old expanded value in the cascade. Reading
+  // the live rect here corrects that stale frame without scrolling the page.
+  let liveHeaderBottom = Number.isFinite(siteState.detailHeaderLiveBottom)
+    ? Math.max(0, siteState.detailHeaderLiveBottom)
+    : 0
+  if (siteState.detailHeaderLiveBottomDirty || liveHeaderBottom <= 0) {
+    const headerRect = siteState.dom.header?.getBoundingClientRect?.()
+    liveHeaderBottom = headerRect && Number.isFinite(headerRect.bottom)
+      ? Math.max(0, headerRect.bottom)
+      : liveHeaderBottom
+    siteState.detailHeaderLiveBottom = liveHeaderBottom
+    siteState.detailHeaderLiveBottomDirty = false
   }
   if (liveHeaderBottom > 0) {
     setRootStyleProperty("--project-preview-sticky-top", `${liveHeaderBottom.toFixed(2)}px`)
@@ -5267,6 +4050,23 @@ function requestProjectDetailHeaderUpdate() {
     card.__detailHeaderStart = rect.top + scrollY
     card.__detailHeaderOpenHeight = Math.max(1, rect.height)
   }
+  // A new width lays the lead out anew: its open height and copy insets are
+  // the preview's at that width, not the ones captured when it opened. So does
+  // a new width of the column (projectBarColumn).
+  const restColumn = projectBarColumn(card)
+  if (card.__detailHeaderRestWidth !== window.innerWidth || card.__detailHeaderRestTall !== window.innerHeight ||
+      card.__detailHeaderRestColumn !== restColumn) {
+    if (Number.isFinite(card.__detailHeaderRestWidth)) {
+      const rest = measureProjectPreviewLeadRest(card)
+      if (rest) {
+        card.__detailHeaderOpenHeight = rest.openHeight
+        writeProjectPreviewLeadCopyInsets(card, rest)
+      }
+    }
+    card.__detailHeaderRestWidth = window.innerWidth
+    card.__detailHeaderRestTall = window.innerHeight
+    card.__detailHeaderRestColumn = restColumn
+  }
   // Responsive content bounding keeps changing while the site header settles:
   // earlier catalogue rows can gain height even after scrolling has stopped.
   // The drawer's live flow edge is therefore the source of truth, not the
@@ -5274,7 +4074,18 @@ function requestProjectDetailHeaderUpdate() {
   // so reading this edge cannot feed our own collapse back into the layout.
   syncProjectDetailHeaderAnchor(card, drawerState.element, drawerRect)
   const openHeight = card.__detailHeaderOpenHeight
-  const compactHeight = Math.min(openHeight, window.innerWidth < 560 ? 76 : window.innerWidth < 980 ? 84 : 92)
+  const compactHeight = projectBarCompactHeight(openHeight)
+  const stickyStart = card.__detailHeaderStart - headerHeight
+  // The lead collapses like a surface with a physical edge: one pixel of
+  // scroll removes exactly one pixel of its height, so its painted bottom
+  // stays welded to the top of the article copy instead of sliding over it.
+  // The card holds its full flow footprint while it shrinks (styles.css
+  // backfills the shortfall as margin), which is what makes this 1:1 mapping
+  // land on the seam rather than pulling the article up twice as fast.
+  const headerTravel = Math.max(1, openHeight - compactHeight)
+  // Less than a pixel is the page resting on a whole one, not a fold.
+  const folded = scrollY - stickyStart - (drawerState.unfolded || 0)
+  const progress = folded < 0.99 ? 0 : clamp(folded / headerTravel, 0, 1)
   // A sticky element is constrained by the bottom edge of its containing row.
   // The drawer's in-flow tail plus the following compact sibling restore the
   // full open-header footprint. The sibling is visually lifted by the same
@@ -5313,58 +4124,36 @@ function requestProjectDetailHeaderUpdate() {
     // follows the tail extends the row; where it is taller than the give-back,
     // the JS push in syncProjectDetailHeaderPush covers the remainder. The
     // row's matching negative margin keeps the following catalogue in place.
-    const giveBack = Math.max(0, openHeight - card.offsetHeight)
+    // What the bar gives back at this place, not what it gave at the last one:
+    // after a jump the two are far apart.
+    const giveBack = headerTravel * progress
     const tailHeight = Math.max(0, giveBack - PROJECT_DETAIL_SEAM_RULE_PX - siblingHeight)
     detailRow.style.setProperty("--project-detail-sticky-tail", `${tailHeight.toFixed(2)}px`)
     if (sibling) sibling.style.setProperty("--project-detail-sibling-lift", `${tailHeight.toFixed(2)}px`)
     drawerState.stickySibling = sibling || null
   }
-  const stickyStart = card.__detailHeaderStart - headerHeight
-  // The lead collapses like a surface with a physical edge: one pixel of
-  // scroll removes exactly one pixel of its height, so its painted bottom
-  // stays welded to the top of the article copy instead of sliding over it.
-  // The card holds its full flow footprint while it shrinks (styles.css
-  // backfills the shortfall as margin), which is what makes this 1:1 mapping
-  // land on the seam rather than pulling the article up twice as fast.
-  const headerTravel = Math.max(1, openHeight - compactHeight)
-  const progress = clamp((scrollY - stickyStart) / headerTravel, 0, 1)
 
-  if (siteState.projectDetailHeaderCard && siteState.projectDetailHeaderCard !== card) {
-    clearProjectDetailHeaderMotion()
-  }
-
-  siteState.projectDetailHeaderCard = card
-  siteState.projectDetailHeaderOpenHeight = openHeight
-  siteState.projectDetailHeaderCompactHeight = compactHeight
-  siteState.projectDetailHeaderStickyStart = stickyStart
   // The scroll position is the animation for the edge itself: nothing is eased
   // between it and the painted height. Following the scroll through a spring
   // used to let a fast flick outrun the collapse, leaving the lead tall over
   // copy it should have already uncovered, and easing back on the way up would
   // open a paper gap above the article now that the flow footprint no longer
-  // tracks the animated height. The interior is a different matter: it settles
-  // toward the same state a beat behind the edge, so the bar reads as a
-  // surface being compressed rather than a layout snapping between two sizes.
-  siteState.projectDetailHeaderProgress = progress
-  if (prefersReducedMotion() || !Number.isFinite(siteState.projectDetailHeaderEase)) {
-    siteState.projectDetailHeaderEase = progress
-  } else {
-    siteState.projectDetailHeaderEase = clamp(
-      siteState.projectDetailHeaderEase,
-      progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-      progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-    )
+  // tracks the animated height. The bar's inside is a different matter: it
+  // follows the edge a beat behind (project-bar-fold.js).
+  writeProjectBarEdge(card, progress, openHeight, compactHeight)
+  foldProjectBar(card, { progress, openHeight, compactHeight })
+  if (!closing) {
+    const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
+    syncProjectDetailRule(drawerState, drawerRect, headerHeight, seam)
   }
-  applyProjectDetailHeaderProgress(card, progress, siteState.projectDetailHeaderEase, openHeight, compactHeight)
-  const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
-  syncProjectDetailRule(drawerState, drawerRect, headerHeight, seam)
-  if (
-    !siteState.projectDetailHeaderEaseFrame &&
-    Math.abs(progress - siteState.projectDetailHeaderEase) >= PROJECT_DETAIL_HEADER_EASE_EPSILON
-  ) {
-    siteState.projectDetailHeaderEaseTime = 0
-    siteState.projectDetailHeaderEaseFrame = requestAnimationFrame(easeProjectDetailHeaderInterior)
-  }
+}
+
+// How far the bar's edge has come: the card's height and what it gives back to
+// the page are worked out from these (styles.css).
+function writeProjectBarEdge(card, progress, openHeight, compactHeight) {
+  setElementStyleProperty(card, "--project-detail-header-progress", progress.toFixed(4))
+  setElementStyleProperty(card, "--project-detail-header-expanded-height", `${openHeight.toFixed(2)}px`)
+  setElementStyleProperty(card, "--project-detail-header-min-height", `${compactHeight.toFixed(2)}px`)
 }
 
 // The lead is an opaque slab, never a fading veil. While the article scrolls
@@ -5407,199 +4196,311 @@ function syncProjectDetailRule(state, drawerRect, headerBottom, seam) {
   // card background; this body-level line sees images and text too.
   // Once the article's closing rule reaches this edge it owns the seam, so
   // the blended line steps aside on the same pixel row instead of doubling it.
-  // While the opening drawer is thinner than its rule, the card's own ::after
-  // keeps the seam (the blend would cancel against the drawer's rule).
-  const visible = !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
-    drawerRect?.top <= edge + 1 && drawerRect.bottom > edge &&
+  // While the article is still coming out, and until it has been scrolled
+  // under the bar, the card's own ::after keeps the seam: the two lie a row of
+  // pixels apart, and the change must not be seen on a page at rest.
+  const visible = state.element.dataset.drawerState === "settled" && !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
+    drawerRect?.top <= edge - 1 && drawerRect.bottom > edge &&
     drawerRect.height > PROJECT_DETAIL_SEAM_RULE_PX
   rule.hidden = !visible
   card.toggleAttribute("data-project-detail-invert-rule", visible)
   if (visible) rule.style.transform = `translateY(${Math.round(edge)}px)`
 }
 
+// -------------------------------------------------------------------------
+// Preview lead: the first-click preview folds into the mini bar on scroll.
+//
+// Red's rule (restated 2026-12-19): a pinned preview must shrink into the
+// same mini bar as the drawer lead when the page scrolls, even though the
+// article has not been opened, at every width. The drawer lead at zero
+// progress is the preview itself (openProjectDetailDrawer captures the
+// preview's copy insets for exactly that hand-off), so the pinned card borrows
+// the lead's selectors (`data-project-detail-open` on the card only) and its
+// progress mapping. `data-project-preview-lead` marks that no article exists:
+// the preview keeps its own pin (its row in paired columns, the card itself
+// where cards stack), while the card's give-back margin keeps its footprint,
+// so the catalogue below rises 1:1 with the bar's lower edge.
+// -------------------------------------------------------------------------
+
+const PROJECT_PREVIEW_LEAD_ATTRIBUTE = "data-project-preview-lead"
+const PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES = [
+  "data-project-detail-open",
+  PROJECT_PREVIEW_LEAD_ATTRIBUTE,
+]
+const PROJECT_PREVIEW_LEAD_CARD_PROPERTIES = [
+  "--project-detail-header-progress",
+  "--project-detail-header-expanded-height",
+  "--project-detail-header-min-height",
+  "--project-detail-copy-top",
+  "--project-detail-copy-right",
+  "--project-detail-copy-bottom",
+  "--project-detail-copy-left",
+]
+
 /**
- * Carry the interior of the sticky lead toward the progress the edge has
- * already reached. Only the padding and the copy/media state changes ride this
- * value; the card's own height stays welded to the scroll, so the softer
- * settle never costs the article any of its first lines.
+ * The element that pins an open preview: its row in paired columns, the card
+ * itself where cards stack (stacked-project-bar.css). Null when none does.
  */
-function easeProjectDetailHeaderInterior(time) {
-  siteState.projectDetailHeaderEaseFrame = 0
-  const drawerState = activeProjectDetailDrawer()
-  const card = drawerState?.card
-  if (!card?.isConnected || !drawerState?.element || drawerState.element.dataset.drawerState === "closing") {
-    clearProjectDetailHeaderMotion()
-    return
-  }
-
-  const target = siteState.projectDetailHeaderProgress
-  if (!Number.isFinite(target)) return
-
-  const elapsed = siteState.projectDetailHeaderEaseTime
-    ? Math.min(0.05, (time - siteState.projectDetailHeaderEaseTime) / 1000)
-    : 1 / 60
-  siteState.projectDetailHeaderEaseTime = time
-
-  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
-  let ease = siteState.projectDetailHeaderEase + (target - siteState.projectDetailHeaderEase) * amount
-  if (Math.abs(target - ease) < PROJECT_DETAIL_HEADER_EASE_EPSILON) ease = target
-  siteState.projectDetailHeaderEase = ease
-
-  applyProjectDetailHeaderProgress(
-    card,
-    target,
-    ease,
-    siteState.projectDetailHeaderOpenHeight,
-    siteState.projectDetailHeaderCompactHeight,
-  )
-
-  if (ease === target) {
-    siteState.projectDetailHeaderEaseTime = 0
-    return
-  }
-  siteState.projectDetailHeaderEaseFrame = requestAnimationFrame(easeProjectDetailHeaderInterior)
+function projectPreviewPinElement(card) {
+  const row = card?.closest(".project-row")
+  if (!row) return null
+  const pin = isStackedProjectBar() ? card : row
+  return getComputedStyle(pin).position === "sticky" ? pin : null
 }
 
-function clearProjectDetailHeaderMotion() {
-  if (siteState.projectDetailHeaderEaseFrame) {
-    cancelAnimationFrame(siteState.projectDetailHeaderEaseFrame)
-    siteState.projectDetailHeaderEaseFrame = 0
-  }
-  siteState.projectDetailHeaderEaseTime = 0
-  siteState.projectDetailHeaderEase = Number.NaN
-  siteState.projectDetailHeaderProgress = Number.NaN
-  siteState.projectDetailHeaderCard = null
-  siteState.projectDetailHeaderOpenHeight = 0
-  siteState.projectDetailHeaderCompactHeight = 0
-  siteState.projectDetailHeaderStickyStart = 0
-}
-
-function applyProjectDetailHeaderProgress(card, progress, ease, openHeight, compactHeight) {
-  if (!card?.isConnected) return
-  // `progress` is the edge: it is the scroll, expressed as height. `ease`
-  // trails it by about a tenth of a second and carries everything that only
-  // affects paint inside that edge.
-  setElementStyleProperty(card, "--project-detail-header-progress", progress.toFixed(4))
-  setElementStyleProperty(card, "--project-detail-header-ease", ease.toFixed(4))
-  setElementStyleProperty(card, "--project-detail-header-expanded-height", `${openHeight.toFixed(2)}px`)
-  setElementStyleProperty(card, "--project-detail-header-min-height", `${compactHeight.toFixed(2)}px`)
-  setElementStyleProperty(card, "--project-detail-header-pad", `${(8 + (1 - ease) * 34).toFixed(2)}px`)
-  // Both state changes keep a small dead band around their threshold so a
-  // reader resting mid-collapse cannot make the copy flicker between its two
-  // arrangements.
-  const compressed = card.hasAttribute("data-project-detail-header-compressed")
-  if (ease > (compressed ? 0.18 : 0.24)) card.setAttribute("data-project-detail-header-compressed", "true")
-  else card.removeAttribute("data-project-detail-header-compressed")
-  // Keep the media paint until the header is genuinely at its minimum. This
-  // gives the sticky card a stable hand-off point instead of hiding the image
-  // as soon as the metadata starts collapsing.
-  const minimized = card.hasAttribute("data-project-detail-header-minimized")
-  if (ease > (minimized ? 0.64 : 0.7)) card.setAttribute("data-project-detail-header-minimized", "true")
-  else card.removeAttribute("data-project-detail-header-minimized")
-}
-
-function beginProjectDetailMotion() {
-  document.documentElement.dataset.projectDetailMotion = "moving"
-}
-
-function endProjectDetailMotion() {
-  delete document.documentElement.dataset.projectDetailMotion
-}
-
-function beginProjectDetailScrollMotion() {
-  document.documentElement.dataset.projectDetailScrollMotion = "moving"
-}
-
-function endProjectDetailScrollMotion() {
-  delete document.documentElement.dataset.projectDetailScrollMotion
-}
-
-function cancelProjectDetailScrollMotion() {
-  if (siteState.projectDetailScrollFrame) {
-    cancelAnimationFrame(siteState.projectDetailScrollFrame)
-    siteState.projectDetailScrollFrame = 0
-  }
-  siteState.projectDetailScrollToken += 1
-  endProjectDetailScrollMotion()
-}
-
-function projectDetailScrollDuration(distance) {
-  if (prefersReducedMotion()) return 1
-  return clamp(180 + Math.abs(distance) * 0.22, 180, 560)
-}
-
-function projectDetailHeaderStartY(card) {
-  if (!card?.isConnected) return null
-  if (!Number.isFinite(card.__detailHeaderStart)) {
-    const rect = card.getBoundingClientRect()
-    const scrollY = window.scrollY || window.pageYOffset || 0
-    card.__detailHeaderStart = rect.top + scrollY
-    card.__detailHeaderOpenHeight = Math.max(1, rect.height)
-  }
-  const drawerState = activeProjectDetailDrawer()
-  if (drawerState?.card === card) syncProjectDetailHeaderAnchor(card, drawerState.element)
-  if (!Number.isFinite(card.__detailHeaderStart)) return null
-  const pinnedHeaderBottom = projectDetailPinnedHeaderBottom()
-  const headerHeight = pinnedHeaderBottom > 0
-    ? pinnedHeaderBottom
-    : Math.max(siteState.headerVisualBottom || 0, readHeaderMetrics().compactHeight)
-  return Math.max(0, card.__detailHeaderStart - headerHeight)
-}
-
-function smoothScrollProjectDetailCardToTop(card, onComplete) {
-  const targetY = projectDetailHeaderStartY(card)
-  if (!Number.isFinite(targetY)) {
-    onComplete?.()
-    return
-  }
-
-  const startY = window.scrollY || window.pageYOffset || 0
-  const distance = targetY - startY
-  const duration = projectDetailScrollDuration(distance)
-  cancelProjectDetailScrollMotion()
-  beginProjectDetailScrollMotion()
-
-  if (Math.abs(distance) <= 1.5 || duration <= 1) {
-    window.scrollTo({ top: targetY, left: 0, behavior: "auto" })
-    syncScrollDrivenVisuals({ publishMoving: false })
-    requestProjectDetailHeaderUpdate()
-    endProjectDetailScrollMotion()
-    onComplete?.()
-    return
-  }
-
-  const token = siteState.projectDetailScrollToken + 1
-  siteState.projectDetailScrollToken = token
-  const startedAt = performance.now()
-
-  const finish = () => {
-    if (token !== siteState.projectDetailScrollToken) return
-    siteState.projectDetailScrollFrame = 0
-    syncScrollDrivenVisuals({ publishMoving: false })
-    requestProjectDetailHeaderUpdate()
-    endProjectDetailScrollMotion()
-    onComplete?.()
-  }
-
-  const frame = (time) => {
-    if (token !== siteState.projectDetailScrollToken) return
-    const raw = clamp((time - startedAt) / duration, 0, 1)
-    const eased = smoothstep(raw)
-    const liveDistance = (projectDetailHeaderStartY(card) ?? targetY) - startY
-    const nextY = clamp(startY + (liveDistance * eased), 0, pageMaxScrollY())
-    window.scrollTo({ top: nextY, left: 0, behavior: "auto" })
-    syncScrollDrivenVisuals({ publishMoving: true })
-    requestProjectDetailHeaderUpdate()
-
-    if (raw >= 1) {
-      finish()
-      return
+/**
+ * Viewport top of the preview's place in the flow. The bar is sticky, so its
+ * own rect reports where it is pinned; what stands before it (the card above
+ * it in its row where cards stack, else the row before) ends where its place
+ * begins, at any point in the fold.
+ */
+function projectPreviewLeadFlowTop(card) {
+  const row = card?.closest(".project-row")
+  const catalog = row?.parentElement
+  if (!catalog) return Number.NaN
+  const stacked = isStackedProjectBar()
+  // Stacked bars keep the row's top padding as their own margin.
+  const gap = stacked ? Number.parseFloat(getComputedStyle(card).marginTop) || 0 : 0
+  for (const first of [stacked ? card.previousElementSibling : null, row.previousElementSibling]) {
+    for (let previous = first; previous; previous = previous.previousElementSibling) {
+      const rect = previous.getClientRects()[0]
+      if (rect?.height > 0) return rect.bottom + gap
     }
+  }
+  const style = getComputedStyle(catalog)
+  return catalog.getClientRects()[0].top +
+    (Number.parseFloat(style.borderTopWidth) || 0) +
+    (Number.parseFloat(style.paddingTop) || 0) + gap
+}
 
-    siteState.projectDetailScrollFrame = requestAnimationFrame(frame)
+// How far the page holds the bar past its place in the flow. Zero until it
+// pins; constant again once the catalogue's end carries the pinned bar off.
+function projectPreviewLeadHeld(card) {
+  const pin = projectPreviewPinElement(card)
+  const top = pin?.getClientRects()[0]?.top
+  const flowTop = pin ? projectPreviewLeadFlowTop(card) : Number.NaN
+  return Number.isFinite(top) && Number.isFinite(flowTop) ? top - flowTop : Number.NaN
+}
+
+function projectPreviewLeadCanFold(card) {
+  if (!card?.isConnected) return false
+  // A bar on its way in is as good as landed: it stands in its place, and only
+  // its clip moves (project-bar-motion.js).
+  if (!card.hasAttribute("data-project-bar-push")) {
+    if (card.getAttribute("data-project-preview-ready") !== "true") return false
+    if (card.hasAttribute("data-project-preview-motion")) return false
+    if (card.classList.contains("is-project-preview-exit-source-card")) return false
+    if (document.documentElement.dataset.projectPreviewTransition) return false
+  }
+  if (isHomeReturnTransitionActive()) return false
+  return Boolean(projectPreviewPinElement(card))
+}
+
+/**
+ * The catalogue's end would carry a pinned bar off one whole fold too early
+ * (a sticky box is kept inside its container by its full footprint), and the
+ * last row could not pin at all. While a preview can fold, the catalogue ends
+ * one fold lower and hands that length straight back as a negative margin:
+ * nothing moves, and the bar stays pinned until the section after the
+ * catalogue reaches its painted edge and pushes it up.
+ */
+function syncProjectPreviewRunway(card, travel = 0) {
+  const catalog = card?.closest?.(".catalog") || document.querySelector(".catalog")
+  if (!catalog) return
+  if (travel > 1) setElementStyleProperty(catalog, "--project-preview-runway", `${travel.toFixed(2)}px`)
+  else catalog.style.removeProperty("--project-preview-runway")
+}
+
+/**
+ * Measure the preview as it rests, without the lead state a fold (or an open
+ * article) has put on the card. Inside a single task, so the unfolded layout
+ * is read but never painted.
+ */
+// A bar is taken out of its fold and put back within one task: to be measured,
+// or to change hands between the preview and the article. The layouts read on
+// the way would start every transition in it (its picture flashed up in the
+// mini bar and faded out again), so it holds still until the next frames.
+// `rules`: only its two rules, while its inside goes on settling.
+function holdProjectBarStill(card, what = "all") {
+  if (card.__barStillFrame) cancelAnimationFrame(card.__barStillFrame)
+  card.setAttribute("data-project-bar-still", what)
+  card.__barStillFrame = requestAnimationFrame(() => {
+    card.__barStillFrame = requestAnimationFrame(() => {
+      card.__barStillFrame = 0
+      card.removeAttribute("data-project-bar-still")
+    })
+  })
+}
+
+function measureProjectPreviewLeadRest(card) {
+  if (isStackedProjectBar()) {
+    const plan = projectBarPlan(card, { column: projectBarColumn(card) })
+    return plan && { openHeight: plan.height, copy: [], width: window.innerWidth, height: window.innerHeight, column: plan.column }
+  }
+  const lifted = card.hasAttribute("data-project-detail-open")
+  const saved = lifted
+    ? {
+        attributes: PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.filter((name) => card.hasAttribute(name)),
+        properties: PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.map((name) => [name, card.style.getPropertyValue(name)]),
+      }
+    : null
+  if (lifted) {
+    holdProjectBarStill(card)
+    PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
+    PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
+  }
+  const copy = card.querySelector(".project-preview-copy")
+  const copyStyle = copy ? getComputedStyle(copy) : null
+  const rest = {
+    openHeight: Math.max(1, card.getBoundingClientRect().height),
+    copy: ["top", "right", "bottom", "left"].map((side) => copyStyle?.getPropertyValue(`padding-${side}`) || ""),
+    width: window.innerWidth,
+    height: window.innerHeight,
+    column: projectBarColumn(card),
+  }
+  // A bar on its fold has to know where its parts now rest.
+  if (lifted) projectBarPlan(card, { measure: true })
+  if (saved) {
+    saved.attributes.forEach((name) => card.setAttribute(name, "true"))
+    saved.properties.forEach(([name, value]) => {
+      if (value) card.style.setProperty(name, value)
+    })
+  }
+  return rest
+}
+
+function writeProjectPreviewLeadCopyInsets(card, rest) {
+  ;["top", "right", "bottom", "left"].forEach((side, index) => {
+    if (rest.copy[index]) card.style.setProperty(`--project-detail-copy-${side}`, rest.copy[index])
+  })
+}
+
+// `settled`: the bar comes into being at the height this position asks for (it
+// is about to be pushed in, or an article was closed under it), so its inside
+// is there with it, or goes on from where the article's bar had it.
+function updateProjectPreviewLead(how) {
+  foldProjectPreviewLead(how)
+  // What has moved the bar's place has moved that of the row it pushes out.
+  activeProjectPreview()?.__projectBarMotion?.follow()
+}
+
+function foldProjectPreviewLead({ settled = false } = {}) {
+  const drawer = activeProjectDetailDrawer()
+  const card = drawer ? null : activeProjectPreview()
+  const row = card?.closest(".project-row")
+  const lead = siteState.projectPreviewLead
+  if (lead && lead.card !== card) releaseProjectPreviewLead()
+  if (!card || !row) return
+  // While the preview retracts (closing, a category change) the fold holds
+  // still: an exit snapshot carries the bar as it was painted.
+  if (!projectPreviewLeadCanFold(card)) {
+    if (!card.hasAttribute("data-project-preview-motion") &&
+        !card.classList.contains("is-project-preview-exit-source-card")) {
+      releaseProjectPreviewLead()
+    }
+    return
   }
 
-  siteState.projectDetailScrollFrame = requestAnimationFrame(frame)
+  const folded = card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
+  let state = siteState.projectPreviewLead
+  if (!state || state.card !== card) {
+    state = { card, row, rest: null, progress: 0, column: null }
+    siteState.projectPreviewLead = state
+    watchProjectPreviewColumn(state)
+  }
+  // At rest the card's own box is the open height. Folded, re-measure only
+  // when the viewport or the column changes the preview's geometry.
+  if (!folded || !state.rest || state.rest.width !== window.innerWidth || state.rest.height !== window.innerHeight ||
+      state.rest.column !== projectBarColumn(card)) {
+    state.rest = measureProjectPreviewLeadRest(card)
+    if (folded && state.rest) writeProjectPreviewLeadCopyInsets(card, state.rest)
+  }
+  const openHeight = state.rest?.openHeight || 0
+  const compactHeight = projectBarCompactHeight(openHeight)
+  const travel = openHeight - compactHeight
+  syncProjectPreviewRunway(card, travel)
+  const held = projectPreviewLeadHeld(card)
+  if (!(travel > 1) || !Number.isFinite(held)) {
+    releaseProjectPreviewLead()
+    return
+  }
+  // One pixel of scroll past the pin removes one pixel of height: the
+  // mapping the drawer lead uses, so both bars fold identically.
+  // Less than a pixel is the browser rounding the page position, not a fold.
+  const progress = held < 0.75 ? 0 : clamp(held / travel, 0, 1)
+  // Back at the pin the edge is home, but the inside still follows it. Keep
+  // the borrowed state until that has arrived too, or a quick return snaps the
+  // type and the picture to rest in one frame.
+  const arriving = (folded || settled) && projectBarInside(card) > PROJECT_BAR_REST_EPSILON
+  if (progress <= PROJECT_BAR_REST_EPSILON && !arriving) {
+    releaseProjectPreviewLead({ keepState: true })
+    return
+  }
+
+  if (!folded) {
+    // The lead's copy insets come from the preview, so its first folded
+    // frame lays the type out exactly where the preview had it.
+    if (!isStackedProjectBar()) projectBarPlan(card, { measure: true })
+    writeProjectPreviewLeadCopyInsets(card, state.rest)
+  }
+  state.progress = progress
+  writeProjectBarEdge(card, progress, openHeight, compactHeight)
+  if (!folded) {
+    card.setAttribute("data-project-detail-open", "true")
+    card.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
+    row.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
+  }
+  foldProjectBar(card, {
+    progress,
+    openHeight,
+    compactHeight,
+    from: settled ? progress : 0,
+    // Settled at the pin: only now does the card go back to the preview rules.
+    home: () => {
+      if (siteState.projectPreviewLead === state) releaseProjectPreviewLead({ keepState: true })
+    },
+  })
+}
+
+// The column keeps widening for a moment after the scroll that folded the
+// masthead has stopped. The open height of a bar folded by the same flick goes
+// with it, or the bar stays short of its row and paper shows under it.
+function watchProjectPreviewColumn(state) {
+  const catalog = state.card.closest(".catalog")
+  if (!catalog || typeof ResizeObserver !== "function") return
+  state.column = new ResizeObserver(() => {
+    // In this very frame: only its place on the screen is written.
+    state.card.__projectBarMotion?.follow()
+    if (siteState.projectPreviewLead !== state || !state.rest || state.columnFrame ||
+        state.rest.column === projectBarColumn(state.card)) return
+    state.columnFrame = requestAnimationFrame(() => {
+      state.columnFrame = 0
+      if (siteState.projectPreviewLead === state) updateProjectPreviewLead()
+    })
+  })
+  state.column.observe(catalog)
+}
+
+/**
+ * Hand the card back to the plain preview rules. Only ever undoes the
+ * borrowed state: a card with a real drawer is left alone.
+ */
+function releaseProjectPreviewLead({ keepState = false } = {}) {
+  const state = siteState.projectPreviewLead
+  if (!state) return
+  state.progress = 0
+  const { card, row } = state
+  if (card?.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) {
+    PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
+    PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
+    restProjectBar(card)
+  }
+  row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
+  if (keepState) return
+  if (state.columnFrame) cancelAnimationFrame(state.columnFrame)
+  state.column?.disconnect()
+  siteState.projectPreviewLead = null
+  syncProjectPreviewRunway(card, 0)
 }
 
 /**
@@ -7149,18 +6050,16 @@ function getHalftoneImageRect(img, cssWidth, cssHeight, styleOverride = null) {
     height = imageHeight
   }
 
+  // Placed at full size, then made smaller round the middle of its box, as the
+  // browser does it (and dither-engine.js).
   const displayScale = readImageDisplayScale(computed)
-  if (displayScale !== 1) {
-    width *= displayScale
-    height *= displayScale
-  }
-
   const position = parseObjectPositionRatio(computed.objectPosition)
+  const place = (room, size, ratio) => room / 2 + ((room - size) * ratio - room / 2) * displayScale
   return {
-    x: (cssWidth - width) * position.x,
-    y: (cssHeight - height) * position.y,
-    width,
-    height,
+    x: place(cssWidth, width, position.x),
+    y: place(cssHeight, height, position.y),
+    width: width * displayScale,
+    height: height * displayScale,
   }
 }
 
@@ -7466,7 +6365,7 @@ function scrollToPageSection(hash, options = {}) {
 
   if (options.immediate || prefersReducedMotion()) {
     cancelSectionScroll({ suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
-    window.scrollTo({ top, left: 0, behavior: "auto" })
+    setPageScrollTop(top)
     syncScrollDrivenVisuals({ publishMoving: false })
     publishHeaderMotionState(false)
     return true
@@ -7479,7 +6378,7 @@ function scrollToPageSection(hash, options = {}) {
     : sectionScrollDuration(distance)
   if (Math.abs(distance) <= 1.5 || duration <= 1) {
     cancelSectionScroll({ suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
-    window.scrollTo({ top, left: 0, behavior: "auto" })
+    setPageScrollTop(top)
     syncScrollDrivenVisuals({ publishMoving: false })
     publishHeaderMotionState(false)
     return true
@@ -7521,9 +6420,16 @@ function scrollToPageSection(hash, options = {}) {
     window.__RED_SCROLL_MAGNET__?.cancel?.({ suppress: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
   }
 
+  // It runs on painted frames: after a stall, or with the tab hidden for a
+  // while, it goes on from where it is. Jumping to its end it would measure the
+  // section on a page whose header has not folded yet, and stop short of it.
+  let clock = startedAt
+  let late = 0
   const frame = (time) => {
     if (token !== siteState.sectionScrollToken) return
-    const raw = clamp((time - startedAt) / duration, 0, 1)
+    late += Math.max(0, time - clock - 100)
+    clock = time
+    const raw = clamp((time - startedAt - late) / duration, 0, 1)
     const nextTarget = sectionScrollTop(hash)
     if (nextTarget !== null) {
       targetY += (nextTarget - targetY) * 0.36
@@ -7612,6 +6518,12 @@ function replaceCatalogFilterImmediately(category) {
 // nodes instead of replacing their images, canvases, and motion state.
 function reconcileCatalogRows(catalog, category = null) {
   if (!catalog) return
+  // Each card taken out of a row above the window makes that row shorter for a
+  // moment, and scroll anchoring answers by pulling the page up with it: where
+  // the page stands is asked before the first one goes.
+  const scrollTop = window.scrollY || window.pageYOffset || 0
+  const { overflowAnchor } = document.documentElement.style
+  document.documentElement.style.overflowAnchor = "none"
   const existingByIndex = new Map(
     [...catalog.querySelectorAll(":scope > .project-row [data-project-card]")]
       .map((card) => [card.dataset.index, card]),
@@ -7631,12 +6543,14 @@ function reconcileCatalogRows(catalog, category = null) {
     existing.toggleAttribute("data-filter-muted", card.hasAttribute("data-filter-muted"))
     existing.classList.toggle("is-filter-muted", card.classList.contains("is-filter-muted"))
     const desiredCanvas = card.querySelector(".project-halftone")
-    const liveCanvas = existing.querySelector(".project-halftone")
+    const liveCanvas = existing.querySelector(".project-halftone, .project-halftone-bypassed")
     if (desiredCanvas && !liveCanvas) existing.querySelector(".project-media")?.appendChild(document.createElement("canvas"))?.classList.add("project-halftone")
     if (!desiredCanvas) liveCanvas?.remove()
     card.replaceWith(existing)
   }
   catalog.replaceChildren(fragment)
+  if (Math.abs((window.scrollY || window.pageYOffset || 0) - scrollTop) > 0.5) setPageScrollTop(Math.min(scrollTop, pageMaxScrollY()))
+  document.documentElement.style.overflowAnchor = overflowAnchor
 }
 
 function commitCatalogFilterTransition(cycle) {
@@ -7734,10 +6648,11 @@ function requestMutedCategoryEnterReveal(catalog) {
 
 function startCatalogFilterTransition() {
   clearProjectPreviewExitGhosts()
-  // A detail drawer owns a ResizeObserver and an expanded document subtree.
-  // Close it before replacing catalog rows so filtering cannot leave a stale
-  // observer or detached drawer state behind.
-  if (activeProjectDetailDrawer()) closeProjectDetailDrawer({ immediate: true })
+  // A card the page was still gliding to is not opened any more: the category
+  // was chosen after it, and may not even hold it.
+  if (siteState.projectPreviewScrollCard) cancelProjectPreviewScrollMotion()
+  // An open article goes back under its bar first; then the bar, then the rows.
+  if (leaveProjectDetail(startCatalogFilterTransition)) return
   const catalog = document.querySelector(".catalog")
   if (!catalog) {
     siteState.catalogFilterCurrent = siteState.catalogFilterTarget
@@ -7812,11 +6727,10 @@ function retractProjectPreviewBeforeFilter(preview) {
   preview.setAttribute("data-project-preview-motion", "collapsing")
   const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(preview)
   clearProjectPreviewExpandMotion(preview)
-  clearProjectPreviewHeightLock(preview)
   preview.removeAttribute("data-project-preview-ready")
   if (!exitMotion) {
     commitProjectPreviewState(preview, false, { refresh: false, keepMuted: true })
-    clearProjectPreviewExpandGhostState(preview)
+    clearProjectPreviewMotion(preview)
     proceed()
     return
   }
@@ -7824,6 +6738,7 @@ function retractProjectPreviewBeforeFilter(preview) {
   // Commit the compact layout under the snapshot so the retract measures its
   // target in the real row, exactly as a direct close does.
   commitProjectPreviewState(preview, false, { refresh: false, keepMuted: true })
+  holdProjectPreviewFollowers(exitMotion, preview)
   // The exit samples a palette for every visible card, and the returning
   // card's compact palette is a cache miss. Build them one per idle slot
   // during the retract (returning card first) rather than all on the handoff
@@ -7844,8 +6759,7 @@ function retractProjectPreviewBeforeFilter(preview) {
     clearTransition: true,
     motionId,
     onCleaned: () => {
-      clearProjectPreviewExpandGhostState(preview)
-      clearProjectPreviewHeightLock(preview)
+      clearProjectPreviewMotion(preview)
       proceed()
     },
   })
@@ -8097,8 +7011,10 @@ function setupNavHoverInteraction() {
         }
 
         updateFilterHash("resume")
-        replaceCatalogFilterImmediately(null)
-        scheduleScrollToPageSection("resume", { attempts: 4, delay: 20 })
+        leaveOpenProject(() => {
+          replaceCatalogFilterImmediately(null)
+          scheduleScrollToPageSection("resume", { attempts: 4, delay: 20 })
+        })
         return
       }
 
@@ -8158,8 +7074,6 @@ function setHeaderTarget(nextProgress, immediate = false) {
     siteState.followFrame = 0
     siteState.lastFrameTime = 0
     siteState.visualProgress = siteState.targetProgress
-    // Keep anchoring off across the forced layout inside the apply (see
-    // trackHeaderProgress), then report settled.
     publishHeaderMotionState(true)
     applyHeaderProgress(siteState.visualProgress)
     publishHeaderMotionState(false)
@@ -8172,45 +7086,6 @@ function setHeaderTarget(nextProgress, immediate = false) {
   }
 }
 
-function isProjectDetailStickyHeaderLocked() {
-  // Locked for the whole drawer lifetime, including the close animation, until
-  // unlockProjectDetailStickyHeader clears the frozen seam in finish().
-  return siteState.detailStickyHeaderBottom > 0
-}
-
-function lockProjectDetailStickyHeader() {
-  // A drawer is an article, so it opens under the compact header: the full
-  // logo lockup belongs to the home grid, and leaving it expanded pushes the
-  // project's own lead down the screen. The header's footprint in flow does
-  // not change (--header-flow-gap backfills the shrink), so this collapses
-  // the header without moving the page under it.
-  // Snap it, rather than animate: the seam frozen below is where the lead
-  // pins, and an in-flight header would leave a gap or an overlap there.
-  setHeaderTarget(1, true)
-  const height = Math.max(
-    Number(siteState.headerVisualBottom) || 0,
-    readHeaderMetrics().compactHeight,
-  )
-  siteState.detailStickyHeaderBottom = height
-  setRootStyleProperty("--project-preview-sticky-top", `${height.toFixed(2)}px`)
-  // Locked, the edge is the snapped height, not the scroll: an upward scroll
-  // inside the drawer must not reopen the header over the pinned lead.
-  syncHeaderEdgeMode(1, 0)
-}
-
-function unlockProjectDetailStickyHeader() {
-  siteState.detailStickyHeaderBottom = 0
-  // The lock held the header compact. Hand it back to the position mapping
-  // now: wheel input no longer drives the header, so near the top nothing
-  // else would restore it (e.g. a drawer closed by a category click).
-  if (!isHomeReturnTransitionActive()) updateHeaderFromScroll()
-}
-
-function projectDetailPinnedHeaderBottom() {
-  if (siteState.detailStickyHeaderBottom > 0) return siteState.detailStickyHeaderBottom
-  return 0
-}
-
 // The header is a masthead: its progress is a pure function of the scroll
 // position (it collapses over the first `distance` pixels), so scrolling up
 // and down retraces exactly the same states, 1:1 and without lag. It used to
@@ -8220,9 +7095,6 @@ function projectDetailPinnedHeaderBottom() {
 // reader against the scroll for ~600ms after input stopped.
 function updateHeaderFromScroll() {
   if (isHomeReturnTransitionActive()) return
-  // Detail drawers pin the lead under a fixed sticky-top; the header stays
-  // compact for the drawer's lifetime.
-  if (isProjectDetailStickyHeaderLocked()) return
   const scrollY = Math.max(0, window.scrollY || window.pageYOffset || 0)
   trackHeaderProgress(clamp(scrollY / readHeaderMetrics().distance, 0, 1))
 }
@@ -8239,32 +7111,9 @@ function trackHeaderProgress(progress) {
     return
   }
   siteState.visualProgress = progress
-  // The interior trails the edge, never by more than the drawer lead's cap, so
-  // the lockup is never still laid out for a tall header inside a bar that has
-  // already collapsed around it.
-  const interior =
-    prefersReducedMotion() || !Number.isFinite(siteState.headerInteriorProgress)
-      ? progress
-      : clamp(
-          siteState.headerInteriorProgress,
-          progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-          progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-        )
-  // Publish "moving" before touching the header: it switches overflow-anchor
-  // off, and applyHeaderProgress forces a layout between writing the header
-  // height and its flow-gap backfill. With anchoring still on, that layout
-  // pulled scrollY back by the header's height change (Home stopped short,
-  // jumps landed a full header delta off). Settles once the scroll stops.
+  // Settles once the scroll stops.
   publishHeaderMotionState(true)
-  applyHeaderProgress(progress, { interior })
-  siteState.headerInteriorProgress = interior
-  if (
-    !siteState.headerInteriorFrame &&
-    Math.abs(progress - interior) >= PROJECT_DETAIL_HEADER_EASE_EPSILON
-  ) {
-    siteState.headerInteriorTime = 0
-    siteState.headerInteriorFrame = requestAnimationFrame(easeHeaderInterior)
-  }
+  applyHeaderProgress(progress, { follow: true })
   // One live deadline timer: further changes extend the deadline instead of
   // replacing the timer on every scroll frame.
   siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
@@ -8285,6 +7134,9 @@ function scheduleHeaderTrackSettle(delay) {
 
 function requestScrollEffectsUpdate(delta, { inFrame = false } = {}) {
   if (isHomeReturnTransitionActive()) return
+  // An article that scrolls the page as it comes out has done all this in the
+  // frame that scrolled (scrollBarToHeader).
+  if (siteState.projectDetailDrawer?.scrollsPage) return
   if (Math.abs(delta) > 0.35) {
     siteState.scrollDirection = delta > 0 ? 1 : -1
     document.documentElement.dataset.drawerDirection = delta > 0 ? "down" : "up"
@@ -8309,15 +7161,27 @@ function flushScrollEffects() {
   siteState.pendingScrollDelta = 0
   siteState.scrollFrame = 0
 
+  const scrollTop = window.scrollY || window.pageYOffset || 0
+  const pass = siteState.detailHeaderPass
   if (!isSectionScrollMotionActive()) updateHeaderFromScroll()
-  if (!isHeaderMotionActive()) syncHeaderFlowGap()
-  requestProjectDetailHeaderUpdate()
+  if (!isHeaderMotionActive()) syncHeaderFlowGap(undefined, scrollTop)
+  // A header that moved has already brought the bar along.
+  if (siteState.detailHeaderPass === pass) requestProjectDetailHeaderUpdate()
   nudgeFooterGallery()
   markCatalogRuleScrollActivity(pendingDelta)
   requestLayoutEffectsUpdate({ rules: siteState.hasProjectRuleTargets, inFrame: true })
   if (!siteState.halftoneObserver || !siteState.halftoneObserverReady) {
     requestVisibleCatalogHalftones()
   }
+}
+
+// An open bar is pinned to the masthead's edge as it is painted, not to where
+// that edge is going.
+function followPaintedHeader() {
+  if (!activeProjectPreview() && !activeProjectDetailDrawer()) return
+  siteState.detailHeaderLiveBottomDirty = true
+  setRootStyleProperty("--project-preview-sticky-top", `${paintedHeaderBottom().toFixed(2)}px`)
+  requestProjectDetailHeaderUpdate()
 }
 
 function startResponsiveLayoutTransition() {
@@ -8327,9 +7191,28 @@ function startResponsiveLayoutTransition() {
   if (document.body.dataset.layoutTransition === "true") return
   document.body.dataset.layoutTransition = "true"
   window.clearTimeout(siteState.layoutTransitionTimer)
+  // The masthead eases to the new width's height and carries every place in
+  // the flow with it, without a scroll. An open bar's fold is measured from
+  // those places, so it is measured again on each of these frames, or what
+  // follows the bar slides under its edge until the next scroll.
+  const follow = followPaintedHeader
+  const followFrame = () => {
+    if (document.body.dataset.layoutTransition !== "true") return
+    follow()
+    holdReadingPlace()
+    requestAnimationFrame(followFrame)
+  }
+  requestAnimationFrame(followFrame)
   siteState.layoutTransitionTimer = window.setTimeout(() => {
     delete document.body.dataset.layoutTransition
     siteState.layoutTransitionTimer = 0
+    follow()
+    holdReadingPlace()
+    noteReadingPlace()
+    // The menu's letters have their new size only now: what was measured of
+    // them on the way there is measured again.
+    setupNavHoverSpacing({ force: true })
+    headerNavFold.remeasure()
   }, 620)
 }
 
@@ -8376,6 +7259,7 @@ function setupHeader() {
     const current = snapshot?.scrollY ?? (window.scrollY || window.pageYOffset || 0)
     const delta = current - siteState.lastScrollY
     siteState.lastScrollY = current
+    noteReadingPlace()
     // Runtime snapshots arrive inside its requestAnimationFrame flush.
     requestScrollEffectsUpdate(delta, { inFrame: Boolean(snapshot) })
   }
@@ -8384,6 +7268,8 @@ function setupHeader() {
   } else {
     window.addEventListener("scroll", handleScrollFrame, { passive: true })
   }
+
+  for (const input of ["wheel", "touchmove", "keydown"]) window.addEventListener(input, dropReadingPlace, { passive: true })
 
   syncPageGutter()
 
@@ -8397,10 +7283,26 @@ function setupHeader() {
     siteState.headerMetricsWidth = -1
     siteState.headerMetrics = null
     siteState.detailHeaderLiveBottomDirty = true
+    // A sheet in motion was measured at the old width: it lands now.
+    const moving = activeProjectDetailDrawer()
+    if (moving?.motion && moving.motionWidth !== window.innerWidth) moving.motion.settle()
     // Set the transition state in the resize event itself, before the next
     // paint. Waiting for the coalesced RAF lets media-query layout changes
     // flash at their new breakpoint for one frame.
     startResponsiveLayoutTransition()
+    // How far the masthead is folded is a matter of the scroll and of its
+    // height at this width: the share it had at the old width would leave it
+    // too high or too low, and take the edge from the browser.
+    if (document.documentElement.dataset.headerEdge === "scroll") {
+      siteState.targetProgress = clamp(Math.max(0, window.scrollY || window.pageYOffset || 0) / readHeaderMetrics().distance, 0, 1)
+      siteState.visualProgress = siteState.targetProgress
+    }
+    // Here already: the frame that shows the new layout shows the same place.
+    if (readingPlace && readingPlace.width !== window.innerWidth) {
+      updateHeaderFromScroll()
+      requestProjectDetailHeaderUpdate()
+      holdReadingPlace()
+    }
     if (siteState.resizeFrame) return
     siteState.resizeFrame = requestAnimationFrame(() => {
       siteState.resizeFrame = 0
@@ -8413,16 +7315,9 @@ function setupHeader() {
         applyHomeReturnTransitionVisual()
       } else {
         applyHeaderProgress(siteState.visualProgress)
-        if (siteState.detailStickyHeaderBottom > 0 && isProjectDetailStickyHeaderLocked()) {
-          // Viewport changes rewrite header metrics; keep the frozen sticky
-          // seam aligned with the newly painted bottom without re-enabling
-          // scroll-driven expand/collapse.
-          siteState.detailStickyHeaderBottom = siteState.headerVisualBottom
-          setRootStyleProperty(
-            "--project-preview-sticky-top",
-            `${siteState.detailStickyHeaderBottom.toFixed(2)}px`,
-          )
-        }
+        // That has sent the edge to its new place; the bar goes there with it.
+        followPaintedHeader()
+        holdReadingPlace()
       }
       setupNavHoverSpacing({ force: true })
       requestLayoutEffectsUpdate({ rules: true, footer: true })
@@ -8473,7 +7368,7 @@ function activeProjectPreview() {
 
 function ensureProjectHalftoneCanvas(card) {
   const media = card?.querySelector?.(".project-media")
-  if (!media || media.querySelector(".project-halftone")) return
+  if (!media || media.querySelector(".project-halftone, .project-halftone-bypassed")) return
 
   const canvas = document.createElement("canvas")
   canvas.className = "project-halftone"
@@ -8636,30 +7531,21 @@ function prepareProjectPreviewExpandMotion(card) {
 
   card.style.setProperty("--project-preview-start-left", `${startLeft}px`)
   card.style.setProperty("--project-preview-start-right", `${startRight}px`)
-  if (rect.height > 0) card.style.setProperty("--project-preview-start-height", `${rect.height.toFixed(2)}px`)
   card.setAttribute("data-project-preview-expanding", "true")
 }
 
-function clearProjectPreviewExpandGhostState(card) {
+function clearProjectPreviewMotion(card) {
   if (!card) return
   const motion = card.__projectPreviewMotion
   card.__projectPreviewMotion = null
   motion?.animations.forEach((animation) => animation.cancel())
-  const ghost = card.__projectPreviewExpandGhost
-  if (ghost) {
-    window.clearTimeout(ghost.__projectPreviewExpandCleanupTimer)
-    ghost.__projectPreviewExpandCleanupTimer = 0
-    ghost.__projectPreviewExpandCleanup?.()
-    ghost.__projectPreviewExpandCleanup = null
-    siteState.projectPreviewExpandGhosts.delete(ghost)
-    ghost.remove()
-  }
-  card.__projectPreviewExpandGhost = null
-  card.removeAttribute("data-project-preview-expand-ghosting")
+  card.__projectBarMotion?.cancel()
+  card.__projectBarMotion = null
   hideLiveProjectPreviewLayers(card, false)
   motion?.nodes?.forEach((node) => node.remove())
   card.removeAttribute("data-project-preview-motion")
   clearProjectPreviewExpandMotion(card)
+  updateProjectPreviewLead()
 }
 
 function parseDurationMs(value) {
@@ -8681,20 +7567,16 @@ function projectPreviewSurfaceDurationMs() {
   return PROJECT_PREVIEW_SURFACE_DURATION_MS
 }
 
+function projectPreviewSurfaceEasing() {
+  return getComputedStyle(document.documentElement).getPropertyValue("--project-preview-surface-ease").trim() || "ease"
+}
+
 function projectPreviewSurfaceRetractDurationMs() {
   const cssValue = parseDurationMs(
     getComputedStyle(document.documentElement).getPropertyValue("--project-preview-surface-retract-duration"),
   )
   if (Number.isFinite(cssValue) && cssValue > 0) return cssValue
   return PROJECT_PREVIEW_SURFACE_RETRACT_DURATION_MS
-}
-
-function projectPreviewExitFadeDurationMs() {
-  const cssValue = parseDurationMs(
-    getComputedStyle(document.documentElement).getPropertyValue("--project-preview-exit-fade-duration"),
-  )
-  if (Number.isFinite(cssValue) && cssValue > 0) return cssValue
-  return PROJECT_PREVIEW_EXIT_FADE_MS
 }
 
 function projectCardForPath(path) {
@@ -8724,15 +7606,28 @@ function openProjectRouteAsDrawer(path, { scroll = true } = {}) {
 
   let attempts = 26
   let scrolled = !scroll
+  // A visitor who clicks anything, or sends the project back, has the last
+  // word: the address is not followed any further.
+  const entry = {}
+  siteState.projectRouteEntry = entry
+  const leave = (event) => {
+    if (event?.type === "keydown" && event.key !== "Escape") return
+    window.removeEventListener("click", leave, true)
+    window.removeEventListener("keydown", leave, true)
+    if (siteState.projectRouteEntry === entry) siteState.projectRouteEntry = null
+  }
+  window.addEventListener("click", leave, true)
+  window.addEventListener("keydown", leave, true)
   const advance = () => {
+    if (siteState.projectRouteEntry !== entry) { leave(); return }
     // A hidden tab paints no frames, so the preview transition the queue is
     // waiting on cannot finish there. Waiting costs nothing while nobody is
     // looking; spend the attempts only on time the page is actually visible.
     if (!document.hidden) attempts -= 1
     const card = projectCardForPath(path)
-    if (card) {
+    if (card && siteState.projectPreviewScrollCard !== card) {
       const drawer = activeProjectDetailDrawer()
-      if (drawer?.card === card && drawer.element.dataset.drawerState !== "closing") return
+      if (drawer?.card === card && drawer.element.dataset.drawerState !== "closing") { leave(); return }
       if (!scrolled) {
         scrolled = true
         // Route entry used to pin the card to the viewport's hard top edge
@@ -8746,12 +7641,15 @@ function openProjectRouteAsDrawer(path, { scroll = true } = {}) {
         const currentY = window.scrollY || window.pageYOffset || 0
         if (Number.isFinite(centerTarget) && Math.abs(centerTarget - currentY) > 1.5) {
           smoothScrollProjectPreviewCardToCenter(card, () => {
-            if (!card.isConnected) return
+            if (!card.isConnected || siteState.projectRouteEntry !== entry) return
             if (!siteState.projectPreviewTransitionIntent) {
               scheduleProjectPreviewTransitionIntent(card, true, target)
             }
             flushProjectPreviewTransitionIntent()
           })
+          // A reader who scrolls stops the centring, not the project: the next
+          // look finds it unopened and opens it where the page stands.
+          window.setTimeout(advance, 160)
           return
         }
       }
@@ -8761,6 +7659,7 @@ function openProjectRouteAsDrawer(path, { scroll = true } = {}) {
       flushProjectPreviewTransitionIntent()
     }
     if (attempts > 0) window.setTimeout(advance, document.hidden ? 400 : 160)
+    else leave()
   }
 
   clearProjectPreviewExitGhosts()
@@ -8784,6 +7683,7 @@ function scheduleProjectPreviewTransitionIntent(card, expanded, target = null) {
 }
 
 function flushProjectPreviewTransitionIntent() {
+  noteReadingPlace()
   const intent = siteState.projectPreviewTransitionIntent
   if (!intent || siteState.projectPreviewScrollCard || document.documentElement.dataset.projectPreviewTransition ||
       activeProjectDetailDrawer()?.element.dataset.drawerState === "closing") return
@@ -8802,8 +7702,91 @@ function flushProjectPreviewTransitionIntent() {
   }
 }
 
-function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
+// How type is set beyond its face and size. A project's own type system names
+// these for its bar alone: without them a snapshot sets the name a little
+// differently, and it broke into two lines.
+const PROJECT_PREVIEW_SNAPSHOT_TYPE_PROPERTIES = [
+  "text-transform", "font-style", "font-stretch", "font-kerning", "font-variant-caps", "font-variation-settings", "font-feature-settings", "word-spacing",
+]
+// A stacked bar lays its type out in rows and moves its parts by transforms;
+// its snapshots need these too once they leave the catalogue's rules.
+const PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES = [
+  "flex-direction", "flex-wrap", "justify-content", "justify-items", "white-space", "contain", "container-type", "aspect-ratio",
+]
+
+// The snapshot's widths are the bar's to the thousandth of a pixel and no
+// closer: a date that just fitted beside the subtitle fell to a line of its own
+// in the copy, and a name set as wide as its box broke off its last letter. The
+// name gets a hair more room, and what stands on one line is kept on one line.
+function keepProjectTypeOnItsLines(card, ghost, stacked) {
+  const title = card.querySelector(".project-preview-head h2:not(.has-project-logo)")
+  const width = title ? Number.parseFloat(getComputedStyle(title).width) : 0
+  if (width > 0) ghost.querySelector(".project-preview-head h2").style.setProperty("width", `${(width + 1).toFixed(2)}px`, "important")
+  if (!stacked) return
+  const find = (root) => ["subtitle", "date"].map((name) => root.querySelector(`.project-preview-meta-${name}`))
+  const [subtitle, date] = find(card)
+  // Where they are laid out: a folded bar paints them elsewhere.
+  if (!subtitle || !date || Math.abs(subtitle.offsetTop - date.offsetTop) > subtitle.offsetHeight / 2) return
+  const copies = find(ghost)
+  copies[0].parentElement.style.setProperty("flex-wrap", "nowrap", "important")
+  copies.forEach((copy) => copy.style.setProperty("flex", "none", "important"))
+}
+
+// What the bar's lower edge carries in the flow: the next card on the page, or
+// the section after the catalogue. Its picture, not its box, because the
+// paddings between stacked cards change sides when a preview opens.
+function projectPreviewFollower(card) {
+  const row = card?.closest(".project-row")
+  if (!row) return null
+  const stacked = isStackedProjectBar()
+  for (let next = stacked ? card.nextElementSibling : null; next; next = next.nextElementSibling) {
+    if (next.matches("[data-project-card]")) return next.querySelector(".project-media") || next
+  }
+  for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+    const media = next.classList.contains("project-row") ? next.querySelector("[data-project-card] .project-media") : null
+    if (media) return media
+  }
+  return row.closest(".catalog")?.nextElementSibling || null
+}
+
+// The bar and its compact card are not equally tall, so committing one layout
+// for the other moved everything below in one frame. The difference is owed
+// instead: the new layout starts with the old one's footprint and pays it back
+// on the push's own edge (`share`, 1 to 0), so the catalogue below glides.
+function holdProjectPreviewFootprint(owner, name, follower, followerTop) {
+  if (!owner?.isConnected || !follower?.isConnected || !Number.isFinite(followerTop)) return null
+  const rect = follower.getClientRects()[0]
+  const drift = rect ? rect.top - followerTop : 0
+  if (Math.abs(drift) < 0.5) return null
+  const pay = (share) => {
+    if (share > 0) owner.style.setProperty(name, `${(-drift * share).toFixed(2)}px`, name.startsWith("--") ? "" : "important")
+    else owner.style.removeProperty(name)
+  }
+  pay(1)
+  pay.drift = drift
+  return pay
+}
+
+// Called as soon as a close has committed the compact row under its snapshot.
+// What the bar was taller than its card (where cards stack) is taken up by the
+// page as far as that part of the card lies hidden under the site header, so
+// nothing on screen moves; the cards below come up by the rest, on the bar's
+// own lower edge.
+function holdProjectPreviewFollowers(exitMotion, card) {
+  if (!exitMotion) return
+  const { follower, followerTop, held } = exitMotion
+  const drift = (follower?.getClientRects()[0]?.top ?? Number.NaN) - followerTop
+  if (held > 0.5 && Number.isFinite(drift)) {
+    holdProjectPreviewScreenTop(follower, followerTop + Math.min(0, drift + held))
+  }
+  const owner = isStackedProjectBar() ? card : card?.closest(".project-row")
+  exitMotion.footprint = holdProjectPreviewFootprint(owner, "margin-bottom", follower, followerTop)
+}
+
+function createProjectPreviewExitGhost(card) {
   if (!card?.isConnected) return null
+  // A picture still in its opening motion is finished before it is copied.
+  pictureRelayReset(card)
   const side = card.dataset.cardSide === "right" ? "right" : "left"
 
   const rect = card.getBoundingClientRect()
@@ -8818,12 +7801,24 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
     height: rect.height,
   }
   const sourceRow = card.closest(".project-row")
+  const stacked = isStackedProjectBar()
+  // How much of the bar's place is hidden under the site header by now. A bar
+  // that is folded by just that much still ends where its row ends, and leaves
+  // with it. The mini bar has let go of its row: it leaves from where it is
+  // pinned, whatever the row does.
+  const lead = siteState.projectPreviewLead?.card === card ? siteState.projectPreviewLead : null
+  const held = Math.max(0, projectPreviewLeadHeld(card) || 0)
+  const rides = held <= 0.5 || Boolean(lead?.rest && lead.progress < 1 - PROJECT_BAR_REST_EPSILON)
+  const follower = projectPreviewFollower(card)
+  const followerTop = follower?.getClientRects()[0]?.top
   const ghost = card.cloneNode(true)
+  ghost.removeAttribute("data-project-bar-still")
   // A snapshot must carry resolved geometry out of the catalog. Otherwise
   // catalog-only grid and typography rules disappear when it moves to body.
   const originals = [card, ...card.querySelectorAll("*")]
   const clones = [ghost, ...ghost.querySelectorAll("*")]
-  const properties = ["display", "position", "box-sizing", "width", "height", "min-width", "min-height", "max-width", "max-height", "padding", "margin", "grid-template-columns", "grid-template-rows", "grid-column", "grid-row", "gap", "align-items", "align-content", "align-self", "justify-self", "font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-align", "color", "background-color", "object-fit", "object-position", "top", "right", "bottom", "left", "opacity", "visibility", "overflow", "clip-path"]
+  const properties = ["display", "position", "box-sizing", "width", "height", "min-width", "min-height", "max-width", "max-height", "padding", "margin", "grid-template-columns", "grid-template-rows", "grid-column", "grid-row", "gap", "align-items", "align-content", "align-self", "justify-self", "font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-align", "color", "background-color", "object-fit", "object-position", "top", "right", "bottom", "left", "opacity", "visibility", "overflow", "clip-path", ...PROJECT_PREVIEW_SNAPSHOT_TYPE_PROPERTIES]
+  if (stacked) properties.push(...PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES)
   originals.forEach((original, index) => {
     const clone = clones[index]
     const style = getComputedStyle(original)
@@ -8834,22 +7829,23 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
       try { clone.getContext("2d")?.drawImage(original, 0, 0) } catch {}
     }
   })
+  keepProjectTypeOnItsLines(card, ghost, stacked)
+  // Where the fold has painted the bar's parts is written on the parts, and has
+  // come along with them.
   // Image edge/size values depend on the live layout proxy (the header/logo
   // edge can continue settling during the wipe). Do not freeze those values
   // on a body-level snapshot; the normal preview selectors can resolve them
   // again as the live card changes.
   const snapshotImage = ghost.querySelector(".project-media > img")
-  if (snapshotImage && !viewportPinned) {
+  if (snapshotImage && held <= 0.5 && !stacked) {
     for (const name of ["width", "height", "min-width", "min-height", "max-width", "max-height", "left", "right", "top", "bottom", "inset", "aspect-ratio"]) {
       snapshotImage.style.removeProperty(name)
     }
   }
-  // The snapshot copy starts with the source card's resolved styles, but the
-  // reverse gesture is owned by the exit-ghost keyframes. Remove the copied
-  // root animation/clip declarations or their `!important` inline values win
-  // over the retract animation and the old card simply vanishes.
+  // The snapshot copy starts with the source card's resolved styles, but its
+  // place, its height and its clip belong to the way back.
   for (const name of [
-    "position", "left", "top", "right", "bottom", "width", "height", "margin",
+    "position", "left", "top", "right", "bottom", "width", "height", "min-height", "max-height", "margin",
     "opacity", "transition", "animation", "clip-path",
   ]) ghost.style.removeProperty(name)
   ghost.classList.add("project-preview-exit-ghost")
@@ -8859,7 +7855,9 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   // it thousands of pixels below the viewport when the outgoing card is
   // switched. Reassert the detached layer's containing mode after the class
   // is added so its top/left variables remain document coordinates.
-  ghost.style.setProperty("position", viewportPinned ? "fixed" : "absolute", "important")
+  ghost.style.setProperty("position", rides ? "absolute" : "fixed", "important")
+  // Under the site header, where the folded part of it lies.
+  ghost.style.setProperty("z-index", "18", "important")
   ghost.style.setProperty("left", "var(--project-preview-ghost-left, 0px)", "important")
   ghost.style.setProperty("top", "var(--project-preview-ghost-top, 0px)", "important")
   ghost.style.setProperty("width", "var(--project-preview-ghost-width, 100vw)", "important")
@@ -8898,8 +7896,8 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   ghost.__projectPreviewExitSourceRow = sourceRow
   ghost.__projectPreviewExitSourceCard = card
 
-  ghost.style.setProperty("--project-preview-ghost-left", `${sourceRect.left + (viewportPinned ? 0 : window.scrollX)}px`)
-  ghost.style.setProperty("--project-preview-ghost-top", `${sourceRect.top + (viewportPinned ? 0 : window.scrollY)}px`)
+  ghost.style.setProperty("--project-preview-ghost-left", `${sourceRect.left + (rides ? window.scrollX : 0)}px`)
+  ghost.style.setProperty("--project-preview-ghost-top", `${sourceRect.top + (rides ? window.scrollY : 0)}px`)
   ghost.style.setProperty("--project-preview-ghost-width", `${sourceRect.width}px`)
   ghost.style.setProperty("--project-preview-ghost-height", `${sourceRect.height}px`)
 
@@ -8910,18 +7908,62 @@ function createProjectPreviewExitGhost(card, { viewportPinned = false } = {}) {
   const siblingsStay = Boolean(sourceRow && [...sourceRow.children].some((child) =>
     child !== card && child.classList.contains("project-card") &&
     getComputedStyle(child).display !== "none" && child.getBoundingClientRect().height > 0))
-  // The rules the bar stood in for. The compact commit draws them again; the
-  // close carries them in with the returning card instead (see
-  // carryProjectPreviewRules).
-  const previousRow = sourceRow?.previousElementSibling?.classList?.contains("project-row")
-    ? sourceRow.previousElementSibling
-    : null
-  const hiddenRules = [[previousRow, "::after"], [sourceRow, "::after"]]
-    .filter(([element, pseudo]) => element && !projectPreviewRuleLine(element, pseudo))
-
   document.body.appendChild(ghost)
   siteState.projectPreviewExitGhosts.add(ghost)
-  return { ghost, viewportPinned, sourceRect, siblingsStay, hiddenRules }
+  return {
+    ghost, sourceRect, siblingsStay, stacked, follower, followerTop, footprint: null,
+    held, rides,
+    // Where the bar's place ends on the page, folded or not.
+    flowBottom: rides ? sourceRect.bottom : sourceRect.top - held + (lead?.rest?.openHeight || sourceRect.height),
+  }
+}
+
+/**
+ * From the commit on the leaving bar has the place its card has on the page,
+ * upper and lower edge alike, so the two stay on one line however the page
+ * moves until the bar is gone. What was folded away under the site header is
+ * plain ground, and comes out from there if the page is scrolled back; as long
+ * as it lies there it is paper, as it was while the project was open: the
+ * header is glass, and dark ground behind it turned it grey in one frame.
+ * Under a mini bar, which stays where it is pinned, the ground is a piece of
+ * its own.
+ * Returns the function that seats it, to be called in every frame.
+ */
+function seatProjectPreviewExit(exitMotion, card) {
+  const { ghost, sourceRect, stacked, rides, flowBottom } = exitMotion
+  const anchor = stacked ? card : card.closest(".project-row")
+  const start = anchor.getClientRects()[0]
+  // The card's place reaches from rule to rule, a little beyond the card.
+  const above = projectPreviewSlotTop(card) - start.top
+  const below = flowBottom - start.bottom
+  let slab = ghost
+  if (rides) {
+    const folded = Math.max(0, sourceRect.top - start.top - above)
+    if (folded > 0) ghost.style.setProperty("border-top", `${folded.toFixed(2)}px solid transparent`, "important")
+  } else {
+    slab = document.createElement("div")
+    slab.className = "project-preview-exit-slab"
+    slab.setAttribute("aria-hidden", "true")
+    slab.style.backgroundColor = getComputedStyle(ghost).backgroundColor
+    slab.style.setProperty("--project-preview-ghost-left", `${sourceRect.left + window.scrollX}px`)
+    slab.style.setProperty("--project-preview-ghost-width", `${sourceRect.width}px`)
+    ghost.before(slab)
+    exitMotion.slab = slab
+  }
+  const header = document.querySelector(".site-header")
+  let topWas = Infinity
+  let heightWas = Infinity
+  let coveredWas = 0
+  return () => {
+    const box = anchor.getClientRects()[0]
+    if (!box) return
+    const top = box.top + above + window.scrollY
+    const height = box.height - above + below
+    const covered = Math.max(0, (header?.getClientRects()[0]?.bottom || 0) - box.top - above - 1)
+    if (Math.abs(covered - coveredWas) > 0.02) slab.style.setProperty("--project-preview-ghost-covered", `${(coveredWas = covered).toFixed(2)}px`)
+    if (Math.abs(top - topWas) > 0.02) slab.style.setProperty("--project-preview-ghost-top", `${(topWas = top).toFixed(2)}px`)
+    if (Math.abs(height - heightWas) > 0.02) slab.style.setProperty("--project-preview-ghost-height", `${(heightWas = height).toFixed(2)}px`)
+  }
 }
 
 function projectPreviewRect(rect) {
@@ -8936,405 +7978,138 @@ function projectPreviewRect(rect) {
   }
 }
 
-// Keep the opening surface at one fixed geometry while the catalog row changes
-// to its expanded layout. Only the horizontal clip moves: the source card's
-// leading edge stays on the side it occupies and the reveal travels all the
-// way to the opposite viewport edge.
-// The open is a push. The expanded bar is one opaque slab that enters from
+// The open, in order. First the bar's ground: one opaque slab that enters from
 // the viewport edge on the clicked card's side and pushes the clicked row out
-// of the opposite side, edge against edge. Everything rides that one edge:
-// the bar's picture and title travel with it, the row copy travels ahead of
-// it, the rules are its top and bottom. Nothing scales; the picture sits at
-// the live card's own geometry from the first frame, offset by the distance
-// the edge still has to travel.
-function createProjectPreviewExpandGhost(card, targetRect, onSettled, sourceLayer = null) {
-  const motionToken = siteState.projectPreviewMotionId
-  if (!card?.isConnected || !targetRect) return null
-
+// of the opposite side, edge against edge, while the cards below take their new
+// places. Then what is printed on it comes up where it belongs. The bar itself
+// stands in its place all the while (project-bar-motion.js), so it folds with
+// the page as it always does.
+function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeams) {
+  const drift = footprint?.drift || 0
   const side = card.dataset.cardSide === "right" ? "right" : "left"
-  const duration = projectPreviewSurfaceDurationMs()
-  // The snapshot and the live expanded card must share one coordinate frame.
-  // A classic scrollbar makes `innerWidth` wider than the layout viewport,
-  // while the full-bleed card can itself begin a fractional amount left of
-  // the client area (`50% - 50vw`).  Using a synthetic `left: 0 / width: 100vw`
-  // root therefore leaves a small horizontal handoff at the final frame. Use
-  // the measured destination box as the fixed root instead; its leading edge
-  // is already the same physical edge the settled bar paints.
-  const viewportLeft = Number.isFinite(targetRect.left) ? targetRect.left : 0
-  const viewportWidth = Math.max(Number.isFinite(targetRect.width) ? targetRect.width : 0, 1)
-  // The bar starts as a zero-width strip, full height, on the viewport edge of
-  // the card's side, so the first frame is the clicked row exactly as it was
-  // (the source layer holds it; the live card is already committed).
-  const startTop = 0
-  const startBottom = 0
-  const startLeft = side === "right" ? viewportWidth : 0
-  const startRight = side === "right" ? 0 : viewportWidth
-
-  const ghost = card.cloneNode(true)
-  const cardStyle = getComputedStyle(card)
-  const sourceCopy = card.querySelector(".project-preview-copy")
-  const sourceCopyStyle = sourceCopy ? getComputedStyle(sourceCopy) : null
-  const sourceCopyPadding = sourceCopyStyle
-    ? Object.fromEntries(["top", "right", "bottom", "left"].map((sideName) => [sideName, sourceCopyStyle.getPropertyValue(`padding-${sideName}`)]))
-    : null
-  // The expand snapshot is moved to <body>, so catalogue-scoped selectors no
-  // longer participate in its destination layout. Capture the resolved card
-  // geometry while it is still in the catalogue (copy padding, grid tracks,
-  // media sizing, and typography onto the clone) before giving the snapshot
-  // its fixed viewport box below. Without this, the copy's padding and the
-  // media's aspect-ratio fall back to the generic rules for a body child and
-  // the final handoff has a second fit/relocate.
-  const originals = [card, ...card.querySelectorAll("*")]
-  const clones = [ghost, ...ghost.querySelectorAll("*")]
-  const snapshotProperties = [
-    "display", "position", "box-sizing", "width", "height", "min-width", "min-height", "max-width", "max-height",
-    "padding", "margin", "grid-template-columns", "grid-template-rows", "grid-auto-rows", "grid-column", "grid-row", "gap",
-    "align-items", "align-content", "align-self", "justify-items", "justify-content", "justify-self", "flex", "flex-direction",
-    "font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-align", "color", "background",
-    "background-color", "background-image", "object-fit", "object-position", "aspect-ratio", "transform-origin", "top", "right",
-    "bottom", "left", "opacity", "visibility", "overflow", "clip-path", "z-index",
-  ]
-  originals.forEach((original, index) => {
-    const clone = clones[index]
-    if (!clone) return
-    const style = getComputedStyle(original)
-    snapshotProperties.forEach((name) => clone.style.setProperty(name, style.getPropertyValue(name), "important"))
-    clone.style.setProperty("animation", "none", "important")
-    clone.style.setProperty("transition", "none", "important")
-    if (original instanceof HTMLCanvasElement) {
-      try { clone.getContext("2d")?.drawImage(original, 0, 0) } catch {}
-    }
-  })
-  const snapshotImage = ghost.querySelector(".project-media > img")
-  const clearSnapshotImageGeometry = () => {
-    if (!snapshotImage) return
-    for (const name of ["width", "height", "min-width", "min-height", "max-width", "max-height", "left", "right", "top", "bottom", "inset", "aspect-ratio"]) {
-      snapshotImage.style.removeProperty(name)
-    }
+  const row = card.closest(".project-row")
+  // The place both of them have in the page, as tall as the row that goes. It
+  // changes under them while the site header folds: the column widens, and
+  // everything in it grows with it.
+  const place = () => {
+    // A stacked bar's row has no box of its own; its neighbours have the same
+    // column. And there the bar's height is its own, not the row's.
+    const own = row.getClientRects()[0]
+    const column = own || [row.nextElementSibling, row.previousElementSibling]
+      .map((element) => element?.getClientRects()[0]).find((rect) => rect?.width > 0)
+    const open = own ? own.height : card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
+      ? siteState.projectPreviewLead?.rest?.openHeight
+      : card.getClientRects()[0]?.height
+    const top = projectPreviewLeadFlowTop(card)
+    return column && open - drift > 0 && Number.isFinite(top)
+      ? { left: column.left + window.scrollX, top: top + window.scrollY, width: column.width, height: open - drift }
+      : null
   }
-  clearSnapshotImageGeometry()
-  if (snapshotImage) {
-    // CSSOM may serialize the copied edge longhands back into an `inset`
-    // declaration. Reset the detached image block and retain only its fit
-    // settings; the live preview rules own its size and edge.
-    const imageStyle = getComputedStyle(card.querySelector(".project-media > img"))
-    snapshotImage.removeAttribute("style")
-    snapshotImage.style.setProperty("object-fit", imageStyle.objectFit, "important")
-    snapshotImage.style.setProperty("object-position", imageStyle.objectPosition, "important")
-  }
-  ghost.classList.add("project-preview-expand-ghost")
-  ghost.dataset.projectPreviewMotionSide = side
-  ghost.setAttribute("aria-hidden", "true")
-  ghost.setAttribute("tabindex", "-1")
-  ghost.removeAttribute("href")
-  ghost.removeAttribute("id")
-  ghost.removeAttribute("data-project-card")
-  ghost.removeAttribute("data-project-preview-ready")
-  ghost.removeAttribute("data-project-preview-expanding")
-  ghost.removeAttribute("data-project-preview-motion")
-  ghost.removeAttribute("data-project-preview-expand-ghosting")
-  ghost.removeAttribute(PROJECT_PREVIEW_ACTIVE_ATTRIBUTE)
-  ghost.removeAttribute(PROJECT_PREVIEW_FILTER_MUTED_ATTRIBUTE)
-  ghost.removeAttribute(DITHER_CATEGORY_ENTER_ATTRIBUTE)
-  ghost.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"))
-  ghost
-    .querySelectorAll(".dither-preview-canvas, .dither-reveal-canvas, .project-halftone, iframe")
-    .forEach((element) => element.remove())
-  ghost.querySelectorAll(".project-media img").forEach((image) => {
-    image.loading = "eager"
-    image.decoding = "async"
+  let home = null
+  // The new arrangement is laid out for the first time: nothing in it plays a
+  // transition of its own on that account.
+  holdProjectBarStill(card)
+  card.setAttribute("data-project-bar-push", "ground")
+  card.setAttribute("data-project-bar-seams", "drawn")
+  const ground = projectBarGround(card, side)
+  const print = projectBarPrint(card, side, {
+    picture: () => pictureRelayPlay(card),
+    type: () => typeProjectPreviewCopy(card),
   })
-
-  // Root geometry is owned by the fixed snapshot below. Keep the copied
-  // descendant geometry, especially the preview-copy padding and grid tracks.
-  for (const name of [
-    "position", "left", "top", "right", "bottom", "width", "height", "min-height", "max-height", "margin",
-    "opacity", "visibility", "transition", "animation", "clip-path",
-  ]) ghost.style.removeProperty(name)
-
-  const copy = ghost.querySelector(".project-preview-copy")
-  copy?.setAttribute("aria-hidden", "false")
-  if (copy) {
-    // Keep the measured vertical and inner insets so the detached clone has
-    // the same type block, but let the outside edge continue to follow the
-    // live content-edge proxy. Clearing the shorthand alone would fall back
-    // to the generic body-level preview padding and cause a vertical jump.
-    copy.style.removeProperty("padding")
-    if (sourceCopyPadding) {
-      for (const sideName of ["top", "right", "bottom", "left"]) {
-        const edgeName = side === "right" ? "left" : "right"
-        if (sideName === edgeName) continue
-        copy.style.setProperty(`padding-${sideName}`, sourceCopyPadding[sideName], "important")
+  const livePicture = card.querySelector(".project-media > img")
+  const kept = sourceLayer?.picture ? projectPictureLayer(livePicture, sourceLayer.picture) : null
+  if (kept) livePicture.style.setProperty("visibility", "hidden", "important")
+  const curve = projectBarCurve(projectPreviewSurfaceEasing())
+  const groundMs = projectPreviewSurfaceDurationMs()
+  const below = projectBarSeamRules(card).lower
+  const stacked = isStackedProjectBar()
+  const seams = createProjectBarSeams(card, side, listSeams, {
+    stays: stacked,
+    places() {
+      const now = place()
+      if (!now) return null
+      const top = now.top - window.scrollY
+      const next = stacked && (below[1] === "::before" ? below[0] : row.nextElementSibling)?.getClientRects()[0]
+      return {
+        left: now.left - window.scrollX,
+        width: now.width,
+        upper: top + (listSeams.upper?.offset || 0),
+        lower: next ? next.top - 1 + (listSeams.lower?.offset || 0) : top + now.height - 1,
       }
-      copy.style.setProperty(
-        `padding-${side === "right" ? "left" : "right"}`,
-        "var(--content-edge-pad)",
-        "important",
-      )
-    }
-    copy.style.setProperty("animation", "none", "important")
-    copy.style.setProperty("clip-path", "inset(0)", "important")
-    // The title is printed on the bar and arrives with it, carried in by the
-    // edge (a per-frame transform below): no fade, and no transition that
-    // would smooth the transform behind the edge.
-    copy.style.setProperty("opacity", "1", "important")
-    copy.style.setProperty("transform", "none", "important")
-    copy.style.setProperty("transition", "none", "important")
-  }
-
-  // The live card is hidden while the paint snapshot owns the transition.
-  // Its resolved `visibility:hidden` must not be copied into the visible
-  // snapshot descendants.
-  for (const node of [ghost.querySelector(".project-media"), ghost.querySelector(".project-media > img"), copy]) {
-    node?.style.removeProperty("visibility")
-  }
-  // The live card was already hidden when its styles were copied, so every
-  // descendant carries an inline `visibility: hidden`. The title travels with
-  // the surface. Meta and summary stay hidden here: they type in on the live
-  // card at the hand-off, as body text does elsewhere.
-  copy?.querySelectorAll(".project-preview-head, .project-preview-head > h2, .project-preview-head > h2 *")
-    .forEach((node) => node.style.removeProperty("visibility"))
-
-  ghost.style.left = `${viewportLeft}px`
-  ghost.style.top = `${targetRect.top}px`
-  ghost.style.width = `${viewportWidth}px`
-  ghost.style.height = `${targetRect.height}px`
-  ghost.style.setProperty("z-index", "80", "important")
-  // The snapshot is moved out of `.catalog`, so reapply the resolved surface
-  // instead of relying on custom properties that were inherited from that
-  // containing tree.
-  ghost.style.background = cardStyle.background
-  ghost.style.color = cardStyle.color
-  ghost.querySelector(".project-media")?.style.setProperty("background", cardStyle.backgroundColor)
-  ghost.style.setProperty("--project-preview-ghost-start-top", `${startTop}px`)
-  ghost.style.setProperty("--project-preview-ghost-start-right", `${startRight}px`)
-  ghost.style.setProperty("--project-preview-ghost-start-bottom", `${startBottom}px`)
-  ghost.style.setProperty("--project-preview-ghost-start-left", `${startLeft}px`)
-  ghost.style.setProperty("--project-preview-surface-duration", `${duration}ms`)
-  ghost.style.setProperty("--project-preview-copy-delay", `${Math.round(duration * 0.28)}ms`)
-  ghost.style.setProperty("--project-preview-copy-duration", `${Math.round(duration * 0.5)}ms`)
-  ghost.style.clipPath = `inset(${startTop}px ${startRight}px ${startBottom}px ${startLeft}px)`
-  ghost.style.willChange = "clip-path"
-  // The picture travels with the bar, so its own crop window (below, moving
-  // with it) is its only crop: the static media box must not cut it at the
-  // box's edge while it slides through. `contain: paint` (performance.css)
-  // clips regardless of overflow.
-  const ghostMedia = ghost.querySelector(".project-media")
-  ghostMedia?.style.setProperty("overflow", "visible", "important")
-  ghostMedia?.style.setProperty("contain", "none", "important")
-
-  // The clone's bitmap is painted onto the live card's own image geometry (one
-  // constant transform: in <body> the catalogue's preview inset does not
-  // apply, so the clone's box is larger) and slides by the edge's remaining
-  // travel. The target is measured after the clone enters the document,
-  // because its containing block is then the viewport-sized ghost.
-  const ghostImage = ghost.querySelector(".project-media > img")
-  let pictureTarget = null
-  let ghostScaleX = 1
-  let ghostScaleY = 1
-  let paintedImageTransform = { dx: 0, dy: 0, sx: 1, sy: 1 }
-  const paintImageTransform = ({ dx, dy, sx, sy }) => {
-    paintedImageTransform = {
-      dx: Number(dx.toFixed(3)), dy: Number(dy.toFixed(3)),
-      sx: Number(sx.toFixed(5)), sy: Number(sy.toFixed(5)),
-    }
-    const t = paintedImageTransform
-    ghostImage.style.transform = `translate(${t.dx}px, ${t.dy}px) scale(${t.sx}, ${t.sy})`
-  }
-  if (ghostImage) {
-    ghostImage.style.transformOrigin = "0 0"
-    ghostImage.style.transform = "none"
-  }
-
-  let settled = false
-  let settling = false
-  let syncFrame = 0
-  let surfaceStartedAt = 0
-  let ruleOverlay = null
-  let ghostOffsetX = 0
-  const sign = side === "right" ? 1 : -1
-  // The bar's clip as painted, read back from its CSS transition. Picture,
-  // title, rules and the pushed row all ride this one edge rather than a
-  // second clock: a clock started in JS trails the CSS transition by the
-  // frame's start offset, and the content would lag the edge.
-  const surfaceInset = () => (surfaceStartedAt && parseProjectPreviewInset(getComputedStyle(ghost).clipPath))
-    || { top: startTop, right: startRight, bottom: startBottom, left: startLeft }
-  // The constant transform that paints the clone's bitmap over the live card's
-  // painted bitmap, and the live image box as its crop window. Re-read every
-  // frame: header progress and font settling can still move the live card.
-  const measurePictureTarget = () => {
-    if (!ghostImage?.isConnected) return null
-    // Undo our known translation/scale mathematically. Removing the transform,
-    // forcing layout, reading twice, and restoring it on every animation frame
-    // made the measurement itself an additional rendering workload.
-    const painted = ghostImage.getBoundingClientRect()
-    const t = paintedImageTransform
-    const imageBox = {
-      left: painted.left - t.dx * ghostScaleX,
-      top: painted.top - t.dy * ghostScaleY,
-      width: painted.width / t.sx,
-      height: painted.height / t.sy,
-    }
-    if (imageBox.width <= 0 || imageBox.height <= 0) return null
-    const ownPainted = projectPreviewPaintedRect(ghostImage, imageBox)
-    const liveImage = card.querySelector(".project-media > img")
-    const liveBox = liveImage ? projectPreviewRect(liveImage.getBoundingClientRect()) : null
-    const livePainted = liveBox ? projectPreviewPaintedRect(liveImage, liveBox) : null
-    // A bitmap without a natural size yet keeps the clone's own box.
-    if (!ownPainted?.width || !livePainted?.width) return { to: { dx: 0, dy: 0, sx: 1, sy: 1 }, imageBox, cropTo: null }
-    const scale = livePainted.width / ownPainted.width
-    return {
-      to: {
-        dx: (livePainted.left - imageBox.left - (ownPainted.left - imageBox.left) * scale) / ghostScaleX,
-        dy: (livePainted.top - imageBox.top - (ownPainted.top - imageBox.top) * scale) / ghostScaleY,
-        sx: scale,
-        sy: scale,
-      },
-      imageBox,
-      cropTo: liveBox,
-    }
-  }
-  // The picture at the live geometry, `shift` screen px along the bar's
-  // travel. Its crop window travels with it.
-  const carryPicture = (shift) => {
-    if (!ghostImage) return
-    pictureTarget = measurePictureTarget() || pictureTarget
-    if (!pictureTarget) return
-    const { to, imageBox, cropTo } = pictureTarget
-    paintImageTransform({ dx: to.dx + shift / ghostScaleX, dy: to.dy, sx: to.sx, sy: to.sy })
-    if (cropTo) {
-      ghostImage.style.clipPath = projectPreviewCropInset(imageBox, paintedImageTransform, {
-        left: cropTo.left + shift,
-        top: cropTo.top,
-        width: cropTo.width,
-        height: cropTo.height,
-      }, { x: ghostScaleX, y: ghostScaleY })
-    } else ghostImage.style.removeProperty("clip-path")
-  }
-  // One frame of the push. `travel` is what the bar's leading edge still has
-  // to cover: the bar's content sits that far back toward the card's side, and
-  // the row copy sits the rest of the bar's width out on the far side, so the
-  // two meet at the edge on every frame.
-  const pushFrame = () => {
-    const inset = surfaceInset()
-    const travel = (side === "right" ? inset.left : inset.right) * ghostScaleX
-    const shift = sign * travel
-    carryPicture(shift)
-    copy?.style.setProperty("transform", `translate3d(${(shift / ghostScaleX).toFixed(2)}px, 0, 0)`, "important")
-    const originLeft = viewportLeft + ghostOffsetX
-    ruleOverlay?.update({
-      left: originLeft + inset.left * ghostScaleX,
-      right: originLeft + (viewportWidth - inset.right) * ghostScaleX,
-    })
-    sourceLayer?.push(-sign * (viewportWidth * ghostScaleX - travel))
-  }
-  const syncGhostToLiveCard = () => {
-    syncFrame = 0
-    if (settled || motionToken !== siteState.projectPreviewMotionId || !ghost.isConnected || !card.isConnected) return
-    // The snapshot loop above writes four edge longhands with !important;
-    // browsers serialize those as an `inset` shorthand on the clone. Clear
-    // them again on every sync pass so the live content-edge proxy can size
-    // the bitmap instead of leaving a stale first-frame width behind.
-    clearSnapshotImageGeometry()
-    // The real card remains the document/sticky anchor while the snapshot is
-    // painted. Header progress, font settling, and responsive row reflow can
-    // move that anchor by a few pixels after the first measurement. Follow
-    // that change as a transform on the snapshot instead of changing its
-    // layout box; this keeps the edge clip and the carried content
-    // uninterrupted and makes the final handoff land on the exact live rect.
-    const liveRect = card.getBoundingClientRect()
-    const baseTop = targetRect.top
-    const baseHeight = Math.max(1, targetRect.height)
-    const baseWidth = Math.max(1, targetRect.width)
-    const scaleX = liveRect.width > 0 ? liveRect.width / baseWidth : 1
-    const scaleY = liveRect.height > 0 ? liveRect.height / baseHeight : 1
-    ghostScaleX = Number.isFinite(scaleX) && scaleX > 0 ? scaleX : 1
-    ghostScaleY = Number.isFinite(scaleY) && scaleY > 0 ? scaleY : 1
-    const dx = Number.isFinite(liveRect.left) ? liveRect.left - targetRect.left : 0
-    const dy = Number.isFinite(liveRect.top) ? liveRect.top - baseTop : 0
-    // Anchor the correction at the same leading edge used by the clip. A
-    // centered origin would move both edges when the live width settles (and
-    // is especially visible when a scrollbar makes the target fractional).
-    ghost.style.transformOrigin = "0 0"
-    ghost.style.transform = `translate3d(${dx.toFixed(3)}px, ${dy.toFixed(3)}px, 0) scale(${scaleX.toFixed(5)}, ${scaleY.toFixed(5)})`
-    ghostOffsetX = dx
-    pushFrame()
-    syncFrame = window.requestAnimationFrame(syncGhostToLiveCard)
-  }
-  const detach = () => {
-    ghost.removeEventListener("transitionend", onTransitionEnd)
-    window.clearTimeout(ghost.__projectPreviewExpandCleanupTimer)
-    ghost.__projectPreviewExpandCleanupTimer = 0
-  }
-  const cleanup = () => {
-    if (settled) return
-    settled = true
-    detach()
-    if (syncFrame) {
-      window.cancelAnimationFrame(syncFrame)
-      syncFrame = 0
-    }
-    pictureTarget = null
-    ruleOverlay?.remove()
-    ruleOverlay = null
-    sourceLayer?.remove()
-    siteState.projectPreviewExpandGhosts.delete(ghost)
-    if (card.__projectPreviewExpandGhost === ghost) card.__projectPreviewExpandGhost = null
-    ghost.remove()
-  }
-  const settle = () => {
-    if (settled || settling) return
-    settling = true
-    // Detach first so a final style pass cannot race a second transitionend.
-    // The finalizer may keep the ghost for one paint while the real card is
-    // committed underneath it; this is the visual handoff that prevents the
-    // last-frame flash.
-    detach()
-    const deferCleanup = onSettled?.() === true
-    if (!deferCleanup) cleanup()
-  }
-  const onTransitionEnd = (event) => {
-    if (event.target !== ghost || !["clip-path", "-webkit-clip-path"].includes(event.propertyName)) return
-    settle()
-  }
-
-  ghost.__projectPreviewExpandCleanup = cleanup
-  ghost.__projectPreviewExpandCard = card
-  card.__projectPreviewExpandGhost = ghost
-  siteState.projectPreviewExpandGhosts.add(ghost)
-  document.body.appendChild(ghost)
-  ruleOverlay = createProjectPreviewRuleOverlay(card)
-  if (ghostImage) {
-    // Resolve the destination fit only after the snapshot is attached. The
-    // expanded selectors (including the desktop contain rule) are scoped to
-    // the document tree; a detached clone reports the compact source fit.
-    // Paint the clone's bitmap with the live card's own fit and position: in
-    // <body> the clone resolves the generic catalogue fit (cover), so it
-    // would land on a different crop than the card it hands over to.
-    const liveImageStyle = getComputedStyle(card.querySelector(".project-media > img") || ghostImage)
-    ghostImage.style.setProperty("object-fit", liveImageStyle.objectFit.trim().toLowerCase(), "important")
-    ghostImage.style.setProperty("object-position", liveImageStyle.objectPosition.trim() || "50% 50%", "important")
-    ghostImage.style.willChange = "transform, clip-path"
-    ghostImage.style.opacity = "1"
-  }
-  // Apply the first root correction and the first push frame synchronously
-  // after the clone enters the document, so the first painted frame already
-  // has every part in place: the bar a zero-width strip, its content one bar
-  // width back, the row copy where the row was.
-  syncGhostToLiveCard()
-  ghost.addEventListener("transitionend", onTransitionEnd)
-  ghost.__projectPreviewExpandCleanupTimer = window.setTimeout(settle, duration + 160)
-
-  // Force the start strip to paint before releasing it toward the full bar.
-  void ghost.offsetWidth
-  window.requestAnimationFrame(() => {
-    if (!ghost.isConnected || settled || motionToken !== siteState.projectPreviewMotionId) return
-    ghost.dataset.projectPreviewExpandState = "target"
-    ghost.style.clipPath = "inset(0px)"
-    surfaceStartedAt = performance.now()
+    },
   })
+  let still = 1
+  const drawSeams = () => {
+    const box = card.getClientRects()[0]
+    if (box) seams.paint(still, { left: box.left, right: box.right, top: box.top, bottom: box.bottom - drift * still })
+  }
+  let landed = false
+  const groundLanded = () => {
+    if (landed) return
+    landed = true
+    ground.clear()
+    seams.remove()
+    card.removeAttribute("data-project-bar-seams")
+    sourceLayer?.remove()
+    footprint?.(0)
+    if (!kept) return
+    kept.remove()
+    livePicture.style.removeProperty("visibility")
+    pictureRelayPlay(card)
+  }
+  const over = () => {
+    card.__projectBarMotion = null
+    groundLanded()
+    print.clear()
+    card.removeAttribute("data-project-bar-push")
+  }
+  const clock = runProjectBarClock({
+    paint(at) {
+      if (!landed) {
+        const share = 1 - curve(at / groundMs)
+        ground.paint(share, drift * share)
+        sourceLayer?.push(share)
+        footprint?.(share)
+        still = share
+        drawSeams()
+        if (kept) {
+          const to = paintedPicture(livePicture)
+          if (to) kept.paint(to, 1 - share)
+        }
+        if (at >= groundMs) groundLanded()
+      }
+      return print.come(at - print.from(groundMs)) && landed
+    },
+    land() {
+      over()
+      finalizeProjectPreviewExpand(card, motionId)
+    },
+  })
+  card.__projectBarMotion = {
+    settle: clock.settle,
+    cancel() { if (clock.cancel()) over() },
+    follow() {
+      const now = !landed && home && place()
+      if (!now) return
+      sourceLayer?.follow(home, now)
+      drawSeams()
+    },
+  }
+  // Before its first frame: folded as far as the page is scrolled past its
+  // place, and sharing its upper rule with the header if it touches it.
+  updateProjectPreviewLead({ settled: true })
+  syncProjectPreviewSeams(readViewportBoundaryContext())
+  home = place()
+  drawSeams()
+}
 
-  return ghost
+// The small type of a bar that has just come in is typed, as body text is
+// elsewhere on the site.
+function typeProjectPreviewCopy(card) {
+  // Measured with its type complete; from here on it types in.
+  if (isStackedProjectBar() || !card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) projectBarPlan(card, { measure: true })
+  card.querySelectorAll(".project-preview-copy .project-preview-meta, .project-preview-copy .project-preview-summary")
+    .forEach((block) => window.__redTypewriter?.retype(block))
 }
 
 // The bitmap's own painted rect: a contain fit's letterbox is not part of it.
@@ -9363,41 +8138,6 @@ function projectPreviewBitmapRect(image, rect, style = getComputedStyle(image)) 
   const position = style.objectPosition.split(" ")
   const offset = (value, space) => value.endsWith("%") ? space * parseFloat(value) / 100 : parseFloat(value) || 0
   return { left: rect.left + offset(position[0], rect.width - width), top: rect.top + offset(position[1] || "50%", rect.height - height), width, height }
-}
-
-// The whole painted bitmap for either fit the catalogue uses. A cover bitmap
-// is larger than its element and cropped by it; a contain bitmap sits inside.
-// Moving this rect with one uniform scale, and animating the crop window
-// separately, is what keeps a picture from stretching between a cropped
-// thumbnail and a whole-image preview.
-function projectPreviewPaintedRect(image, rect, style = getComputedStyle(image)) {
-  if (!rect?.width || !rect?.height || !image?.naturalWidth || !image?.naturalHeight) return null
-  const fit = style.objectFit.trim().toLowerCase()
-  if (fit !== "cover" && fit !== "contain") return null
-  const scale = (fit === "cover" ? Math.max : Math.min)(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
-  const width = image.naturalWidth * scale
-  const height = image.naturalHeight * scale
-  const position = style.objectPosition.split(" ")
-  const offset = (value, space) => (value?.endsWith("%") ? space * parseFloat(value) / 100 : parseFloat(value) || 0)
-  const left = rect.left + offset(position[0] || "50%", rect.width - width)
-  const top = rect.top + offset(position[1] || "50%", rect.height - height)
-  return { left, top, width, height, right: left + width, bottom: top + height }
-}
-
-// clip-path inset, in the image's own (pre-transform) coordinates, that shows
-// exactly the screen-space `window` while the image is painted with
-// translate(dx, dy) scale(s) about its top-left corner.
-function projectPreviewCropInset(box, descriptor, window, rootScale = { x: 1, y: 1 }) {
-  const s = descriptor.sx || 1
-  const toLocalX = (x) => ((x - box.left) / rootScale.x - descriptor.dx) / s
-  const toLocalY = (y) => ((y - box.top) / rootScale.y - descriptor.dy) / s
-  const width = box.width / rootScale.x
-  const height = box.height / rootScale.y
-  const left = Math.max(0, toLocalX(window.left))
-  const top = Math.max(0, toLocalY(window.top))
-  const right = Math.max(0, width - toLocalX(window.left + window.width))
-  const bottom = Math.max(0, height - toLocalY(window.top + window.height))
-  return `inset(${top.toFixed(2)}px ${right.toFixed(2)}px ${bottom.toFixed(2)}px ${left.toFixed(2)}px)`
 }
 
 // Computed styles a body-level copy of catalogue markup needs to keep its
@@ -9463,34 +8203,112 @@ function projectPreviewRuleElement(line, offset = { left: 0, top: 0 }) {
   return element
 }
 
-// The close's half of the rule hand-over. The open pushes the rules the bar
-// stands in for out with the row (createProjectPreviewSourceLayer); the close
-// brings them back the same way: each one the compact commit draws again
-// (`[element, pseudo]`, an ::after) is copied onto a body-level layer that
-// rides in with the returning card, and the live rule stays hidden until the
-// card has landed on it. Page coordinates, so a scroll moves them with the row.
-function carryProjectPreviewRules(rules) {
-  const lines = []
-  for (const [element, pseudo] of rules || []) {
-    if (pseudo !== "::after") continue
-    const line = projectPreviewRuleLine(element, pseudo)
-    if (!line) continue
-    element.setAttribute("data-project-preview-rule-carried", "true")
-    lines.push({ element, line })
-  }
-  if (!lines.length) return null
-  const layer = document.createElement("div")
-  layer.className = "project-preview-carried-rules"
-  layer.setAttribute("aria-hidden", "true")
-  layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;margin:0;padding:0;overflow:visible;pointer-events:none;z-index:19"
-  for (const { line } of lines) layer.append(projectPreviewRuleElement(line))
-  document.body.append(layer)
+// One seam, one line (Red, 2026-12-22). A bar lies between two rules of the
+// list. Wherever it takes one over or gives it back, both are drawn together:
+// on one height, one line thick, the bar's part from the edge of the window to
+// the bar's own edge, the list's part beyond it. At rest the two may lie a row
+// of pixels apart (a divider can be the last row of the slot above, the bar's
+// rule is always the bar's own first or last row), so on the way the line goes
+// from the one to the other and neither end has a jump in it.
+function projectBarSeamRules(card) {
+  const row = card.closest(".project-row")
+  const stacked = isStackedProjectBar()
+  const beside = (element) => stacked && element?.matches(".project-card") ? element : null
+  const above = row.previousElementSibling?.matches(".project-row") ? row.previousElementSibling : null
+  const next = beside(card.nextElementSibling)
   return {
-    shift(transform) { layer.style.transform = transform },
-    remove() {
-      layer.remove()
-      for (const { element } of lines) element.removeAttribute("data-project-preview-rule-carried")
+    upper: beside(card.previousElementSibling) ? [card, "::before"] : above && [above, "::after"],
+    lower: next ? [next, "::before"] : [row, "::after"],
+  }
+}
+
+// The list's two rules as they are painted round a closed card, for the way in
+// before the commit hides them, for the way out after it has drawn them again.
+// `offset`: how far off the bar's own rule they lie.
+function readProjectBarSeams(card, slot) {
+  const rules = projectBarSeamRules(card)
+  const read = (rule, barY) => {
+    const line = rule && projectPreviewRuleLine(...rule)
+    if (!line) return null
+    const offset = Math.round(line.rect.top - window.scrollY - barY)
+    return Math.abs(offset) <= 2 ? { rule, offset, color: line.color, opacity: line.opacity, thickness: line.rect.height, weight: projectBarRuleWeight(line.transform) } : null
+  }
+  return { upper: read(rules.upper, slot.top), lower: read(rules.lower, slot.bottom - 1) }
+}
+
+// Near the window's ends a divider is drawn shorter, from its middle.
+function projectBarRuleWeight(transform) {
+  const weight = Number.parseFloat(/matrix\(([^,]+)/.exec(transform || "")?.[1])
+  return Number.isFinite(weight) ? weight : 1
+}
+
+/**
+ * Draws the seams of a bar on its way. `places()` gives, on screen and as of
+ * now, the column and where the list has its own two rules. Where cards stack
+ * (`stays`) the lower one belongs to the card below, which stays on screen: it
+ * is covered and uncovered in its place instead of going with the row.
+ * `live`: the list's rules exist (hidden) and say themselves how long they are.
+ */
+function createProjectBarSeams(bar, side, seams, { places, stays = false, live = false }) {
+  const layer = document.createElement("div")
+  layer.className = "project-bar-seams"
+  layer.setAttribute("aria-hidden", "true")
+  const color = getComputedStyle(bar).getPropertyValue("--preview-rule").trim() || "var(--rule)"
+  const line = (name, background, opacity = 1, height = 1) => {
+    const element = document.createElement("span")
+    element.dataset.seam = name
+    element.style.background = background
+    element.style.opacity = opacity
+    element.style.height = `${height}px`
+    layer.append(element)
+    return element
+  }
+  const list = (name) => seams[name] && line(`list-${name}`, seams[name].color, seams[name].opacity, seams[name].thickness)
+  const elements = { barUpper: line("bar-upper", color), barLower: line("bar-lower", color), listUpper: list("upper"), listLower: list("lower") }
+  document.body.append(layer)
+  // On whole rows of pixels, all of them the same way.
+  const set = (element, left, right, y) => {
+    if (!element) return
+    const row = Math.round(y * window.devicePixelRatio) / window.devicePixelRatio
+    element.style.left = `${(left + window.scrollX).toFixed(2)}px`
+    element.style.top = `${(row + window.scrollY).toFixed(2)}px`
+    element.style.width = `${Math.max(0, right - left).toFixed(2)}px`
+  }
+  return {
+    // `share`: the part of the way the bar's edge still has to go; `box`: the
+    // bar as it is painted, on screen, were it full bleed.
+    paint(share, box) {
+      const width = box.right - box.left
+      const edge = side === "right" ? box.right - width * (1 - share) : box.left + width * (1 - share)
+      const ends = side === "right" ? [edge, box.right] : [box.left, edge]
+      elements.barUpper.hidden = bar.hasAttribute(PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE)
+      elements.barLower.hidden = bar.hasAttribute(PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE)
+      const own = {
+        upper: box.top + (seams.upper?.offset || 0) * share,
+        lower: box.bottom - 1 + (seams.lower?.offset || 0) * share,
+      }
+      set(elements.barUpper, ...ends, own.upper)
+      set(elements.barLower, ...ends, own.lower)
+      const now = places()
+      if (!now) return
+      const ride = (side === "right" ? -1 : 1) * width * (1 - share)
+      for (const name of ["upper", "lower"]) {
+        const seam = seams[name]
+        if (!seam) continue
+        const weight = live ? projectBarRuleWeight(getComputedStyle(seam.rule[0], seam.rule[1]).transform) : seam.weight
+        const left = now.left + now.width * (1 - weight) / 2
+        const right = left + now.width * weight
+        // Measured on two things, a hair apart: one height for both. A mini
+        // bar, or one under the header, is somewhere else than its row.
+        const its = now[name] - seam.offset * (1 - share)
+        const y = Math.abs(its - own[name]) < 1 ? own[name] : its
+        const element = name === "upper" ? elements.listUpper : elements.listLower
+        if (name === "upper" || !stays) set(element, left + ride, right + ride, y)
+        else if (side === "right") set(element, left, Math.min(right, edge), y)
+        else set(element, Math.max(left, edge), right, y)
+      }
     },
+    remove() { layer.remove() },
   }
 }
 
@@ -9504,6 +8322,7 @@ function createProjectPreviewSourceLayer(card) {
   const row = card?.closest(".project-row")
   const rowRect = row?.getBoundingClientRect()
   if (!row || !rowRect || rowRect.width <= 0 || rowRect.height <= 0) return null
+  const away = card.dataset.cardSide === "right" ? -100 : 100
   const page = { left: rowRect.left + window.scrollX, top: rowRect.top + window.scrollY, width: rowRect.width, height: rowRect.height }
   const body = row.cloneNode(true)
   // Pair children now: the commit may add or move children of the live row.
@@ -9511,6 +8330,7 @@ function createProjectPreviewSourceLayer(card) {
   const originals = [row, ...row.querySelectorAll("*")]
   const clones = [body, ...body.querySelectorAll("*")]
   const lines = []
+  const seamRules = Object.values(projectBarSeamRules(card)).filter(Boolean)
   originals.forEach((original, index) => {
     const clone = clones[index]
     if (!clone) return
@@ -9524,17 +8344,11 @@ function createProjectPreviewSourceLayer(card) {
     // Rules are pseudo-elements, and catalogue selectors do not reach <body>:
     // carry each 1-2px line over as an element at its painted position.
     for (const pseudo of ["::before", "::after"]) {
+      if (seamRules.some(([element, name]) => element === original && name === pseudo)) continue
       const line = projectPreviewRuleLine(original, pseudo)
       if (line) lines.push({ ...line, owner: clone, original, pseudo })
     }
   })
-  // The rule above the row belongs to the row before it, and the commit hides
-  // it (the bar's own top rule takes over that seam). It is the rule the
-  // clicked card sat under, so it leaves with the pushed row, edge against the
-  // bar, instead of vanishing on the click frame.
-  const previousRow = row.previousElementSibling?.classList?.contains("project-row") ? row.previousElementSibling : null
-  const ruleAbove = previousRow ? projectPreviewRuleLine(previousRow, "::after") : null
-  if (ruleAbove) lines.push({ ...ruleAbove, owner: null, original: previousRow, pseudo: "::after" })
   for (const node of clones) {
     node.removeAttribute("id")
     node.removeAttribute("data-project-card")
@@ -9546,6 +8360,14 @@ function createProjectPreviewSourceLayer(card) {
     image.decoding = "sync"
   })
   body.className = "project-preview-source-layer"
+  // The picture that stays is not pushed out with its row.
+  const keptImage = projectBarWay() === "stay" ? card.querySelector(".project-media > img") : null
+  const picture = keptImage ? paintedPicture(keptImage) : null
+  if (picture) {
+    const left = clones[originals.indexOf(keptImage)]
+    left.style.setProperty("visibility", "hidden", "important")
+    for (const name of ["background-color", "background-image"]) left.parentElement.style.setProperty(name, name === "background-color" ? "transparent" : "none", "important")
+  }
   const place = (element) => {
     element.setAttribute("aria-hidden", "true")
     element.inert = true
@@ -9569,8 +8391,18 @@ function createProjectPreviewSourceLayer(card) {
     lineLayer.append(line.element)
   }
   document.body.append(body, lineLayer)
+  let gone = 0
+  let fit = null
+  const paint = () => {
+    const value = `translate3d(calc(${gone.toFixed(4)}vw + ${(fit?.dx || 0).toFixed(2)}px), ${(fit?.dy || 0).toFixed(2)}px, 0)${fit?.scale || ""}`
+    for (const layer of [body, lineLayer]) {
+      layer.style.setProperty("transform-origin", fit?.origin || "0 0", "important")
+      layer.style.setProperty("transform", value, "important")
+    }
+  }
 
   return {
+    picture,
     // After the commit: keep only what the commit hid. A sibling that is still
     // displayed (one column) stays live and keeps its own muting motion.
     prune() {
@@ -9579,7 +8411,7 @@ function createProjectPreviewSourceLayer(card) {
         const rect = child.getBoundingClientRect()
         if (rect.width <= 0 || rect.height <= 0 || getComputedStyle(child).visibility === "hidden") return
         for (const line of lines) {
-          if (line.owner && (line.owner === clone || clone.contains(line.owner))) line.element.remove()
+          if (line.owner === clone || clone.contains(line.owner)) line.element.remove()
         }
         // Every node carries an inline `visibility: visible` from the copy,
         // so hiding the card alone would leave its children painting.
@@ -9594,69 +8426,26 @@ function createProjectPreviewSourceLayer(card) {
         if (projectPreviewRuleLine(line.original, line.pseudo)) line.element.remove()
       }
     },
-    // Pushed by the opening bar: the copied row and its rules slide together.
-    push(shift) {
-      const value = `translate3d(${shift.toFixed(2)}px, 0, 0)`
-      for (const layer of [body, lineLayer]) layer.style.setProperty("transform", value, "important")
+    // Pushed by the opening bar: the copied row and its rules slide together,
+    // `share` being the part of the way the bar's edge still has to go.
+    push(share) {
+      gone = away * (1 - share)
+      paint()
+    },
+    // The place it was copied from is another one now (`from`, `to`).
+    follow(from, to) {
+      const sx = to.width / from.width
+      const sy = to.height / from.height
+      const dx = to.left - from.left
+      const dy = to.top - from.top
+      if (Math.abs(to.width - from.width) + Math.abs(to.height - from.height) + Math.abs(dx) + Math.abs(dy) < 0.5) fit = null
+      else fit = { dx, dy, scale: ` scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`, origin: `${(from.left - page.left).toFixed(2)}px ${(from.top - page.top).toFixed(2)}px` }
+      paint()
     },
     remove() {
       body.remove()
       lineLayer.remove()
     },
-  }
-}
-
-// Computed `inset()` clip as four px edges (the shorthand may hold 1-4 values).
-function parseProjectPreviewInset(value) {
-  const match = /inset\(([^)]*)\)/.exec(value || "")
-  if (!match) return null
-  const parts = match[1].split(/\s+round\s+/)[0].trim().split(/\s+/).map(parseFloat)
-  if (!parts.length || parts.some((part) => !Number.isFinite(part))) return null
-  const [top, right = top, bottom = top, left = right] = parts
-  return { top, right, bottom, left }
-}
-
-// The expanded card's top and bottom rules are the moving bar's own edges:
-// 1px lines spanning exactly the bar's painted width (`span`, screen x of its
-// current left and right edge), so they arrive and leave with the slab. The
-// clone cannot carry them: its pseudo-element rules resolve to catalogue-only
-// geometry on its clipped edge, so the live rules used to appear in one frame
-// at the hand-off. Each frame reads the live card's ::before/::after, so the
-// lines land exactly where the real rules are (and stay off where the header
-// owns the seam).
-function createProjectPreviewRuleOverlay(card) {
-  const layer = document.createElement("div")
-  layer.className = "project-preview-motion-rules"
-  layer.setAttribute("aria-hidden", "true")
-  const lines = ["::before", "::after"].map((pseudo) => {
-    const line = document.createElement("div")
-    line.style.cssText = "position:fixed;left:0;top:0;width:0;height:1px;margin:0;padding:0;pointer-events:none;z-index:81"
-    layer.append(line)
-    return { pseudo, line }
-  })
-  document.body.appendChild(layer)
-  return {
-    update(span) {
-      if (!card.isConnected || !span) return
-      const rect = card.getBoundingClientRect()
-      for (const { pseudo, line } of lines) {
-        const style = getComputedStyle(card, pseudo)
-        const thickness = parseFloat(style.height) || 0
-        const visible = style.content !== "none" && style.display !== "none" && Number(style.opacity) > 0 && thickness > 0 && thickness <= 2
-        line.style.display = visible ? "block" : "none"
-        if (!visible) continue
-        const left = rect.left + (parseFloat(style.left) || 0)
-        const right = left + (parseFloat(style.width) || rect.width)
-        const from = Math.max(left, span.left)
-        line.style.left = `${from}px`
-        line.style.top = `${rect.top + (parseFloat(style.top) || 0)}px`
-        line.style.width = `${Math.max(0, Math.min(right, span.right) - from)}px`
-        line.style.height = `${parseFloat(style.height) || 1}px`
-        line.style.background = style.backgroundColor
-        line.style.opacity = style.opacity
-      }
-    },
-    remove() { layer.remove() },
   }
 }
 
@@ -9755,7 +8544,7 @@ function runProjectPreviewMotion(card, from, to, { expanding, imageFrom, imageTo
     // Commit final layout while the last frame still covers it. Removing all
     // effects in this same task makes the handoff invisible to the renderer.
     onSettled()
-    if (card.__projectPreviewMotion === motion) clearProjectPreviewExpandGhostState(card)
+    if (card.__projectPreviewMotion === motion) clearProjectPreviewMotion(card)
   }).catch(() => {}) // Cancellation belongs to the next interaction.
 }
 
@@ -9771,31 +8560,9 @@ function measureCollapsedProjectPreview(card) {
   return { rect, image }
 }
 
-// The close is the open's push played backwards: the bar slides back out to
-// the viewport edge on the card's side, ending as a full-height zero-width
-// strip there, on one retract over the surface curve (styles.css,
-// `project-preview-stage-retract`). A drawer's pinned lead has no row to pull
-// back in and simply leaves the same way.
-function applyProjectPreviewExitTarget(exitMotion) {
-  if (!exitMotion?.ghost?.isConnected) return
-  const { ghost, sourceRect } = exitMotion
-  const right = ghost.dataset.projectPreviewMotionSide === "right"
-  ghost.style.setProperty("--project-preview-exit-left", `${right ? sourceRect.width : 0}px`)
-  ghost.style.setProperty("--project-preview-exit-right", `${right ? 0 : sourceRect.width}px`)
-  ghost.style.setProperty("--project-preview-exit-top", "0px")
-  ghost.style.setProperty("--project-preview-exit-bottom", "0px")
-  ghost.setAttribute("data-project-preview-exiting", "true")
-}
-
 function clearProjectPreviewExitGhosts() {
   siteState.projectPreviewTransitionIntent = null
-  document.querySelectorAll("[data-project-preview-motion]").forEach(clearProjectPreviewExpandGhostState)
-  for (const ghost of [...siteState.projectPreviewExpandGhosts]) {
-    ghost.__projectPreviewExpandCleanup?.()
-    ghost.__projectPreviewExpandCard?.removeAttribute("data-project-preview-expand-ghosting")
-    ghost.remove()
-  }
-  siteState.projectPreviewExpandGhosts.clear()
+  document.querySelectorAll("[data-project-preview-motion]").forEach(clearProjectPreviewMotion)
   delete document.documentElement.dataset.projectPreviewTransition
   for (const ghost of [...siteState.projectPreviewExitGhosts]) {
     ghost.__projectPreviewExitCleanup?.()
@@ -9806,21 +8573,20 @@ function clearProjectPreviewExitGhosts() {
 }
 
 function releaseProjectPreviewExitSource(ghost) {
-  window.clearTimeout(ghost?.__projectPreviewExitSourceRevealTimer)
-  if (ghost) ghost.__projectPreviewExitSourceRevealTimer = 0
-  revealProjectPreviewExitSourceRow(ghost)
+  ghost?.__projectPreviewExitSourceRow?.classList.remove("is-project-preview-exit-source")
   ghost?.__projectPreviewExitSourceCard?.classList.remove("is-project-preview-exit-source-card")
   hideLiveProjectPreviewLayers(ghost?.__projectPreviewExitSourceCard, false)
 }
 
-function revealProjectPreviewExitSourceRow(ghost) {
-  ghost?.__projectPreviewExitSourceRow?.classList.remove("is-project-preview-exit-source")
-}
-
+// The close is the open played backwards: what is printed on the bar goes
+// first, then the ground slides back out to the viewport edge on the card's
+// side, and the compact row, committed underneath, is pulled back in from the
+// far side, edge against edge. A frame that lands is the last one: nothing is
+// held for a settle, or a strip of the bar hangs in place after it has arrived.
 function runProjectPreviewExitGhost(
   exitMotion,
   targetCard,
-  { clearTransition = false, motionId = 0, fade = false, onCleaned = null } = {},
+  { clearTransition = false, motionId = 0, onCleaned = null } = {},
 ) {
   if (!exitMotion?.ghost?.isConnected) {
     releaseProjectPreviewExitSource(exitMotion?.ghost)
@@ -9831,91 +8597,111 @@ function runProjectPreviewExitGhost(
     return
   }
 
-  const { ghost } = exitMotion
-  if (fade) ghost.setAttribute("data-project-preview-exit-mode", "switching")
-  else applyProjectPreviewExitTarget(exitMotion)
-
-  // The open's push played backwards. The bar's picture and title ride its
-  // retreating edge out to the card's side, and the compact row, committed
-  // underneath, is pulled back in from the far side, edge against edge. Both
-  // read the retract's painted clip on every frame, so nothing trails it.
+  const { ghost, sourceRect } = exitMotion
   const side = ghost.dataset.projectPreviewMotionSide === "right" ? "right" : "left"
   const sign = side === "right" ? 1 : -1
-  const exitWidth = exitMotion.sourceRect.width
-  const exitClip = () => parseProjectPreviewInset(getComputedStyle(ghost).clipPath) || { top: 0, right: 0, bottom: 0, left: 0 }
-  if (!fade) {
-    const carried = [ghost.querySelector(".project-media > img"), ghost.querySelector(".project-preview-copy")].filter(Boolean)
-    // A drawer's pinned lead has no compact row nearby to pull back in.
-    const row = exitMotion.viewportPinned ? null : targetCard?.closest?.(".project-row") || null
-    // What the open pushed out is what comes back: the whole row, or, where a
-    // sibling stayed on screen beside the bar (one column), the card alone.
-    const pulled = row && exitMotion.siblingsStay && targetCard ? targetCard : row
-    const inline = []
-    const holdInline = (element, name, value) => {
-      inline.push([element, name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)])
-      if (value !== undefined) element.style.setProperty(name, value, "important")
-    }
-    if (pulled) holdInline(pulled, "transform")
-    if (pulled && pulled !== row) {
-      // The card travels outside its row's box, which paint containment would
-      // cut; and the card's own transform transition would trail every frame.
-      holdInline(row, "contain", "layout")
-      holdInline(pulled, "transition", "none")
-    }
-    // The rules the bar stood in for come back with the returning card, edge
-    // against the retreating bar, rather than being drawn at once. A row
-    // pulled whole already carries its own bottom rule.
-    const rules = pulled
-      ? carryProjectPreviewRules((exitMotion.hiddenRules || []).filter(([element]) => !(pulled === row && element === row)))
-      : null
-    let pushFrame = 0
-    // The live row is on screen under the retract from its first frame, set
-    // out on the far side below before that frame paints.
-    if (pulled) releaseProjectPreviewExitSource(ghost)
-    const push = () => {
-      pushFrame = 0
-      if (!ghost.isConnected) return
-      const clip = exitClip()
-      const travelled = side === "right" ? clip.left : clip.right
-      const shift = `translate3d(${(sign * travelled).toFixed(2)}px, 0, 0)`
-      for (const node of carried) node.style.setProperty("transform", shift, "important")
-      const back = `translate3d(${(-sign * (exitWidth - travelled)).toFixed(2)}px, 0, 0)`
-      pulled?.style.setProperty("transform", back, "important")
-      rules?.shift(back)
-      pushFrame = window.requestAnimationFrame(push)
-    }
-    push()
-    ghost.__projectPreviewExitImageCleanup = () => {
-      if (pushFrame) window.cancelAnimationFrame(pushFrame)
-      pushFrame = 0
-      // In the order held: the transform lands while `transition: none` still
-      // stands, so the card's own transform transition has nothing to play.
-      for (const [element, name, value, priority] of inline) {
-        if (value || priority) element.style.setProperty(name, value, priority)
-        else element.style.removeProperty(name)
+  // How much taller than its card the bar was: its lower edge brings the cards
+  // below up with it (or down, if it was the lower one of the two).
+  const taller = -(exitMotion.footprint?.drift || 0)
+  let gone = 0
+  let shift = 0
+  const seat = seatProjectPreviewExit(exitMotion, targetCard)
+  ghost.setAttribute("data-project-preview-exiting", "true")
+
+  // What the open pushed out is what comes back: the whole row, or, where a
+  // sibling stayed on screen beside the bar (one column), the card alone.
+  const row = targetCard?.closest?.(".project-row") || null
+  const pulled = row && exitMotion.siblingsStay ? targetCard : row
+  const inline = []
+  const holdInline = (element, name, value) => {
+    inline.push([element, name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)])
+    if (value !== undefined) element.style.setProperty(name, value, "important")
+  }
+  if (pulled) holdInline(pulled, "transform")
+  if (pulled && pulled !== row) {
+    // The card travels outside its row's box, which paint containment would
+    // cut; and the card's own transform transition would trail every frame.
+    holdInline(row, "contain", "layout")
+    holdInline(pulled, "transition", "none")
+  }
+  // The list's rules round the card come back by the seams' hand; their own stay
+  // hidden until the card has landed between them.
+  const slot = projectPreviewSlot(targetCard)
+  const listSeams = readProjectBarSeams(targetCard, slot)
+  const seams = createProjectBarSeams(ghost, side, listSeams, {
+    stays: exitMotion.stacked,
+    live: true,
+    places() {
+      const now = projectPreviewSlot(targetCard)
+      const column = (exitMotion.stacked ? targetCard : row).getClientRects()[0]
+      // The returning row is off to the side by its own transform.
+      return {
+        left: column.left - shift,
+        width: column.width,
+        upper: now.top + (listSeams.upper?.offset || 0),
+        lower: now.bottom - 1 + (listSeams.lower?.offset || 0),
       }
-      inline.length = 0
-      rules?.remove()
-    }
+    },
+  })
+  const hidden = Object.values(listSeams).filter(Boolean).map(({ rule }) => rule[0])
+  hidden.forEach((element) => element.setAttribute("data-project-bar-seam", "drawn"))
+  // The live row is on screen under the retract from its first frame, set out
+  // on the far side below before that frame paints.
+  if (pulled) releaseProjectPreviewExitSource(ghost)
+  const ghostPicture = ghost.querySelector(".project-media > img")
+  const homePicture = targetCard?.querySelector(".project-media > img")
+  const stays = projectBarWay() === "stay" && exitMotion.held <= 0.5 && pulled && homePicture
+  const keptTo = stays ? paintedPicture(homePicture) : null
+  const keptPage = window.scrollY
+  const kept = keptTo ? projectPictureLayer(ghostPicture, paintedPicture(ghostPicture)) : null
+  if (kept) {
+    holdInline(homePicture, "visibility", "hidden")
+    holdInline(homePicture.parentElement, "background-color", "transparent")
+    ghostPicture.style.setProperty("visibility", "hidden", "important")
   }
 
-  let exitRules = null
-  let exitRulesFrame = 0
+  const ground = projectBarGround(ghost, side)
+  const slabGround = exitMotion.slab ? projectBarGround(exitMotion.slab, side) : null
+  const print = projectBarPrint(ghost, side)
+  ghost.setAttribute("data-project-bar-seams", "drawn")
+  const curve = projectBarCurve(projectPreviewSurfaceEasing())
+  const groundMs = projectPreviewSurfaceRetractDurationMs()
+  const groundFrom = print.away
+  const seatBar = () => {
+    seat()
+    const box = ghost.getBoundingClientRect()
+    const slab = exitMotion.slab?.getBoundingClientRect()
+    seams.paint(gone, {
+      left: box.left,
+      right: box.right,
+      top: box.top,
+      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone,
+    })
+  }
+  // While the site header unfolds, the column and the row in it change after
+  // the frame's own work: seat the bar again before they are painted.
+  const column = new ResizeObserver(seatBar)
+  if (row) column.observe(row)
+
   let cleaned = false
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
-    if (exitRulesFrame) window.cancelAnimationFrame(exitRulesFrame)
-    exitRulesFrame = 0
-    exitRules?.remove()
-    exitRules = null
-    window.clearTimeout(ghost.__projectPreviewExitCleanupTimer)
-    ghost.removeEventListener("animationend", handleAnimationEnd)
-    ghost.removeEventListener("transitionend", handleTransitionEnd)
-    ghost.__projectPreviewExitImageCleanup?.()
-    ghost.__projectPreviewExitImageCleanup = null
+    clock.cancel()
+    column.disconnect()
+    kept?.remove()
+    // In the order held: the transform lands while `transition: none` still
+    // stands, so the card's own transform transition has nothing to play.
+    for (const [element, name, value, priority] of inline) {
+      if (value || priority) element.style.setProperty(name, value, priority)
+      else element.style.removeProperty(name)
+    }
+    seams.remove()
+    hidden.forEach((element) => element.removeAttribute("data-project-bar-seam"))
+    exitMotion.footprint?.(0)
     releaseProjectPreviewExitSource(ghost)
     siteState.projectPreviewExitGhosts.delete(ghost)
+    exitMotion.slab?.remove()
     ghost.remove()
     if (clearTransition && motionId === siteState.projectPreviewMotionId) {
       delete document.documentElement.dataset.projectPreviewTransition
@@ -9923,65 +8709,30 @@ function runProjectPreviewExitGhost(
     }
     onCleaned?.()
   }
-  const handleAnimationEnd = (event) => {
-    if (event.target !== ghost) return
-    cleanup()
-  }
-  const handleTransitionEnd = (event) => {
-    if (event.target !== ghost || event.propertyName !== "opacity") return
-    cleanup()
-  }
-
-  ghost.addEventListener("animationend", handleAnimationEnd)
-  ghost.addEventListener("transitionend", handleTransitionEnd)
-  ghost.__projectPreviewExitCleanup = cleanup
-  if (!fade) {
-    // The bar's rules are its edges and leave with it: each frame they span
-    // the retract's painted clip. Left to the clip itself, the bottom rule was
-    // cut away on the close's first frame.
-    exitRules = createProjectPreviewRuleOverlay(ghost)
-    ghost.setAttribute("data-project-preview-rules-overlaid", "true")
-    const tickRules = () => {
-      exitRulesFrame = 0
-      if (cleaned || !ghost.isConnected || !exitRules) {
-        exitRules?.remove()
-        exitRules = null
-        return
+  const clock = runProjectBarClock({
+    paint(at) {
+      print.leave(at)
+      gone = curve((at - groundFrom) / groundMs)
+      ground.paint(gone, taller * gone)
+      slabGround?.paint(gone, taller * gone)
+      exitMotion.footprint?.(1 - gone)
+      shift = -sign * sourceRect.width * (1 - gone)
+      pulled?.style.setProperty("transform", `translate3d(${shift.toFixed(2)}px, 0, 0)`, "important")
+      if (kept) {
+        const down = keptPage - window.scrollY
+        const at = (box) => ({ ...box, y: box.y + down })
+        kept.paint({ window: at(keptTo.window), bitmap: at(keptTo.bitmap) }, gone)
       }
-      const clip = exitClip()
-      const left = ghost.getBoundingClientRect().left
-      exitRules.update({ left: left + clip.left, right: left + exitWidth - clip.right })
-      exitRulesFrame = window.requestAnimationFrame(tickRules)
-    }
-    tickRules()
-  }
-  if (fade) {
-    ghost.__projectPreviewExitSourceRevealTimer = window.setTimeout(() => {
-      ghost.__projectPreviewExitSourceRevealTimer = 0
-      if (!ghost.isConnected || motionId !== siteState.projectPreviewMotionId) return
-      revealProjectPreviewExitSourceRow(ghost)
-    }, catalogFilterDuration(PROJECT_PREVIEW_EXIT_SOURCE_REVEAL_MS))
-    // Let the outgoing snapshot paint once before fading it out.
-    window.requestAnimationFrame(() => {
-      if (!ghost.isConnected || motionId !== siteState.projectPreviewMotionId) return
-      ghost.style.opacity = "0"
-    })
-  }
-  const exitTransitionMs = fade
-    ? projectPreviewExitFadeDurationMs()
-    : projectPreviewSurfaceRetractDurationMs()
-  if (fade) {
-    // Keep a faded snapshot mounted for a short settle buffer so late
-    // geometry updates never pop through before the reveal completes.
-    ghost.__projectPreviewExitCleanupTimer = window.setTimeout(cleanup, catalogFilterDuration(exitTransitionMs + 80))
-    return
-  }
-  // A retract hands the card back on the frame its surface lands. Holding
-  // the snapshot for a settle buffer left it hanging in place after it had
-  // visibly arrived, before the live card and its row took over.
-  ghost.__projectPreviewExitCleanupTimer = window.setTimeout(() => {
-    window.requestAnimationFrame(cleanup)
-  }, catalogFilterDuration(exitTransitionMs))
+      seatBar()
+      // The cards that come back with it are seen through the same edges as at
+      // rest from their first frame on.
+      window.__RED_REVEAL_MOTION__?.refreshViewport?.()
+      return gone >= 1
+    },
+    land: cleanup,
+  })
+  ghost.__projectPreviewExitCleanup = cleanup
+  ghost.__projectBarMotion = clock
 }
 
 function clearProjectPreviewExpandMotion(card) {
@@ -9993,50 +8744,27 @@ function clearProjectPreviewExpandMotion(card) {
   card.style.removeProperty("--project-preview-start-right")
 }
 
-function clearProjectPreviewHeightLock(card) {
-  card?.style.removeProperty("--project-preview-start-height")
-}
-
 function finalizeProjectPreviewExpand(card, motionId) {
   if (!card?.isConnected || motionId !== siteState.projectPreviewMotionId) return
 
-  const ghost = card.__projectPreviewExpandGhost
   card.setAttribute("data-project-preview-ready", "true")
-  card.removeAttribute("data-project-preview-expand-ghosting")
-  // The live card takes over under the still-complete clone.
-  hideLiveProjectPreviewLayers(card, false)
-  // Meta and summary arrive by the site's typewriter rather than in one
-  // frame: reset to the first character here, typing on after the clone lifts.
-  card.querySelectorAll(".project-preview-copy .project-preview-meta, .project-preview-copy .project-preview-summary")
-    .forEach((block) => window.__redTypewriter?.retype(block))
   delete document.documentElement.dataset.projectPreviewTransition
+  clearProjectPreviewMotion(card)
   refreshAfterProjectPreviewChange()
   flushProjectPreviewTransitionIntent()
-  if (ghost?.isConnected) {
-    // Let the committed card and the coalesced rule/footer layout pass paint
-    // under the still-complete snapshot. The layout pass itself schedules one
-    // more frame, so a single RAF cleanup still exposed its repaint; the
-    // second RAF keeps the handoff covered through that frame.
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (card.isConnected && motionId === siteState.projectPreviewMotionId) {
-          clearProjectPreviewExpandGhostState(card)
-        } else {
-          ghost.__projectPreviewExpandCleanup?.()
-        }
-      })
-    })
-    return true
-  }
-  clearProjectPreviewExpandGhostState(card)
+  if (!activeProjectDetailDrawer()) draftProjectDetailDrawer(card)
 }
 
 function cancelProjectPreviewAnchor() {
   siteState.projectPreviewAnchorToken += 1
+  if (siteState.projectDetailDrawer) siteState.projectDetailDrawer.scrollsPage = false
   if (siteState.projectPreviewAnchorFrame) {
     cancelAnimationFrame(siteState.projectPreviewAnchorFrame)
   }
   siteState.projectPreviewAnchorFrame = 0
+  if (!document.documentElement.dataset.projectPreviewAnchor) return
+  delete document.documentElement.dataset.projectPreviewAnchor
+  publishHeaderMotionState()
 }
 
 function cancelProjectPreviewScrollMotion() {
@@ -10047,15 +8775,36 @@ function cancelProjectPreviewScrollMotion() {
   }
   siteState.projectPreviewScrollToken += 1
   siteState.projectPreviewScrollCard = null
+  siteState.projectPreviewScrollFinish = null
   if (wasCentering) siteState.projectPreviewTransitionIntent = null
   restoreProjectPreviewScrollBehavior()
   delete document.documentElement.dataset.projectPreviewScrollMotion
+  // The loop said "moving" in every frame; stopped halfway, it has to say it
+  // is over, or everything that waits for that goes on waiting (and looping).
+  if (wasCentering) publishHeaderMotionState()
 }
 
 function restoreProjectPreviewScrollBehavior() {
   if (siteState.projectPreviewScrollPreviousBehavior === null) return
   document.documentElement.style.scrollBehavior = siteState.projectPreviewScrollPreviousBehavior
   siteState.projectPreviewScrollPreviousBehavior = null
+}
+
+// Viewport top of the place a closed card keeps for its bar: the rule above it,
+// which is the row's upper edge, or the card's own where it stands under
+// another one in its row.
+function projectPreviewSlotTop(card) {
+  const under = isStackedProjectBar() && card.previousElementSibling?.matches(".project-card")
+  return (under ? null : card.closest(".project-row")?.getClientRects()[0]?.top) ??
+    card.getClientRects()[0].top - (Number.parseFloat(getComputedStyle(card).marginTop) || 0)
+}
+
+// Both ends of that place. Below, it reaches to the next card where cards
+// stack; in paired columns it is the row.
+function projectPreviewSlot(card) {
+  const row = card.closest(".project-row")
+  const next = isStackedProjectBar() && card.nextElementSibling?.matches(".project-card") ? card.nextElementSibling : null
+  return { top: projectPreviewSlotTop(card), bottom: next ? next.getClientRects()[0].top : row.getClientRects()[0].bottom }
 }
 
 function projectPreviewCardCenterTargetY(card) {
@@ -10073,7 +8822,7 @@ function projectPreviewCardCenterTargetY(card) {
   // frame instead of locking the card to a stale top offset.
   const headerBottom = clamp(
     Math.max(
-      projectDetailPinnedHeaderBottom() || 0,
+      siteState.headerVisualBottom || 0,
       siteState.headerVisualBottom || 0,
       readHeaderMetrics().compactHeight || 0,
     ),
@@ -10082,8 +8831,11 @@ function projectPreviewCardCenterTargetY(card) {
   )
   const readableCenter = headerBottom + (viewportHeight - headerBottom) * 0.5
   const scrollY = window.scrollY || window.pageYOffset || 0
+  const barTop = projectPreviewSlotTop(card)
+  // A card taller than the band (a phone held sideways) stops at the header:
+  // any further and its bar would open already folded.
   return clamp(
-    scrollY + rect.top + rect.height * 0.5 - readableCenter,
+    scrollY + Math.min(rect.top + rect.height * 0.5 - readableCenter, barTop - headerBottom),
     0,
     pageMaxScrollY(),
   )
@@ -10098,7 +8850,6 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
 
   cancelProjectPreviewScrollMotion()
   cancelProjectPreviewAnchor()
-  cancelProjectDetailScrollMotion()
   // A section-scroll or the scroll magnet must not compete with the
   // intentional centring pass. Both can otherwise rewrite scrollY between
   // frames and make the card appear to hesitate before preview starts.
@@ -10118,14 +8869,19 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
     ? 1
     : clamp(220 + Math.abs(distance) * 0.18, 220, 620)
 
-  const finish = () => {
+  // `stay`: the reader has taken the page over. The card that was chosen still
+  // opens, where the page stands.
+  const finish = ({ stay = false } = {}) => {
     if (token !== siteState.projectPreviewScrollToken) return
-    const finalTarget = projectPreviewCardCenterTargetY(card)
+    const finalTarget = stay ? Number.NaN : projectPreviewCardCenterTargetY(card)
     if (Number.isFinite(finalTarget)) {
       window.scrollTo({ top: finalTarget, left: 0, behavior: "auto" })
     }
+    if (siteState.projectPreviewScrollFrame) cancelAnimationFrame(siteState.projectPreviewScrollFrame)
     siteState.projectPreviewScrollFrame = 0
+    siteState.projectPreviewScrollToken += 1
     siteState.projectPreviewScrollCard = null
+    siteState.projectPreviewScrollFinish = null
     restoreProjectPreviewScrollBehavior()
     delete document.documentElement.dataset.projectPreviewScrollMotion
     syncScrollDrivenVisuals({ publishMoving: false })
@@ -10137,6 +8893,8 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
     return
   }
 
+  siteState.projectPreviewScrollFinish = finish
+  siteState.projectScrollWheel = 0
   document.documentElement.dataset.projectPreviewScrollMotion = "moving"
   const startedAt = performance.now()
   const frame = (time) => {
@@ -10198,17 +8956,12 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   current.setAttribute("data-project-preview-motion", "collapsing")
   const exitMotion = prefersReducedMotion() ? null : createProjectPreviewExitGhost(current)
   clearProjectPreviewExpandMotion(current)
-  clearProjectPreviewHeightLock(current)
   current.removeAttribute("data-project-preview-ready")
   if (exitMotion) document.documentElement.dataset.projectPreviewTransition = "exiting"
   // Commit the compact row under the snapshot, as a direct close does.
   commitProjectPreviewState(current, false, { refresh: false, keepMuted: true })
-  const moved = holdProjectPreviewScreenTop(held, heldTop)
-  if (exitMotion && moved && !exitMotion.viewportPinned) {
-    // The snapshot sits in page coordinates: keep it where it was painted.
-    const ghostTop = parseFloat(exitMotion.ghost.style.getPropertyValue("--project-preview-ghost-top")) || 0
-    exitMotion.ghost.style.setProperty("--project-preview-ghost-top", `${ghostTop + moved}px`)
-  }
+  holdProjectPreviewFollowers(exitMotion, current)
+  holdProjectPreviewScreenTop(held, heldTop)
   // The open waits on the queue: it runs once the retract has landed and the
   // centring has stopped, and a later click replaces it.
   scheduleProjectPreviewTransitionIntent(card, true)
@@ -10217,22 +8970,54 @@ function retractProjectPreviewBeforeSwitch(current, card) {
       clearTransition: true,
       motionId,
       onCleaned: () => {
-        clearProjectPreviewExpandGhostState(current)
-        clearProjectPreviewHeightLock(current)
+        clearProjectPreviewMotion(current)
         flushProjectPreviewTransitionIntent()
       },
     })
   } else {
-    clearProjectPreviewExpandGhostState(current)
+    clearProjectPreviewMotion(current)
     refreshAfterProjectPreviewChange()
   }
   smoothScrollProjectPreviewCardToCenter(card, flushProjectPreviewTransitionIntent)
 }
 
+// A project's own typefaces load on the way to its card (pointer, focus, or
+// the click itself), about a second before the bar's type arrives, so the type
+// comes in set in them instead of changing faces once it stands there. The
+// files are named where the faces are: `--type-system-files`,
+// project-type-systems.css.
+const warmedTypeSystems = new Set()
+function warmProjectTypeSystem(card) {
+  const system = card?.dataset?.typeSystem
+  if (!system || warmedTypeSystems.has(system) || !document.fonts?.load) return
+  warmedTypeSystems.add(system)
+  getComputedStyle(card).getPropertyValue("--type-system-files").split(",")
+    .map((font) => font.trim())
+    .filter(Boolean)
+    .forEach((font) => document.fonts.load(font).catch(() => {}))
+}
+
+function handleProjectTypeSystemIntent(event) {
+  warmProjectTypeSystem(event.target?.closest?.("[data-project-card][data-type-system]"))
+}
+
+// Faces that arrived after the bar was measured change its lines, and a picture
+// or a title logo that did changes the place kept for it: measure it again
+// before its next frame.
+function handleProjectFontsLoaded() {
+  const card = activeProjectPreview()
+  if (!card || !staleProjectBarPlan(card)) return
+  if (siteState.projectPreviewLead) siteState.projectPreviewLead.rest = null
+  if (Number.isFinite(card.__detailHeaderRestWidth)) card.__detailHeaderRestColumn = Number.NaN
+  requestProjectDetailHeaderUpdate()
+}
+
 function requestProjectPreviewExpansion(card) {
+  warmProjectTypeSystem(card)
+  if (activeProjectDetailDrawer() && activeProjectDetailDrawer().card !== card &&
+      leaveProjectDetail(() => requestProjectPreviewExpansion(card))) return
   const current = activeProjectPreview()
-  if (current && current !== card && !activeProjectDetailDrawer() &&
-      !document.documentElement.dataset.projectPreviewTransition) {
+  if (current && current !== card && !document.documentElement.dataset.projectPreviewTransition) {
     retractProjectPreviewBeforeSwitch(current, card)
     return
   }
@@ -10248,40 +9033,65 @@ function requestProjectPreviewExpansion(card) {
   })
 }
 
-function startProjectPreviewAnchor(card, sourceTop, headerHeight) {
-  if (!card?.isConnected || prefersReducedMotion()) return
-  if (!Number.isFinite(sourceTop) || !Number.isFinite(headerHeight)) return
+// The page's scroll positions as of now are the arrangement, not a gesture:
+// the header, the rules and the dither must not read a move into them.
+function rebaseScrollOwners() {
+  siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
+  siteState.pendingScrollDelta = 0
+  window.__RED_SCROLL_FRAME__?.rebase?.()
+}
 
-  const startY = window.scrollY || window.pageYOffset || 0
-  const targetY = clamp(startY + sourceTop - headerHeight, 0, pageMaxScrollY())
-  if (Math.abs(targetY - startY) <= 1.5) return
+// The page position at which an article's bar stands right under the folded
+// site header, unfolded; `past` is how far the page goes on from there (the
+// part of the bar that is folded away).
+function projectDetailBarStartY(card, drawer, past = 0) {
+  const flowTop = syncProjectDetailHeaderAnchor(card, drawer)
+  if (!Number.isFinite(flowTop)) return null
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  // Up to a whole pixel: Safari scrolls to nothing finer, and stopping short
+  // leaves a hairline of paper between the header and the bar.
+  return clamp(Math.ceil(scrollY + flowTop - readHeaderMetrics().compactHeight + past - 0.02), 0, pageMaxScrollY())
+}
 
+// While the site header is still unfolded the bar cannot simply be carried to
+// its place: the masthead and the catalogue's column change with every pixel
+// of the scroll. So the page itself is scrolled there, off the drawer's clock.
+function scrollBarToHeader(state) {
   cancelProjectPreviewAnchor()
   const token = siteState.projectPreviewAnchorToken
-  const startedAt = performance.now()
-  const frame = (time) => {
-    if (token !== siteState.projectPreviewAnchorToken || !card.isConnected) return
-    const progress = clamp((time - startedAt) / PROJECT_PREVIEW_ANCHOR_MS, 0, 1)
-    const eased = smoothstep(progress)
-    const liveTarget = activeProjectDetailDrawer()?.card === card
-      ? projectDetailHeaderStartY(card) ?? targetY
-      : targetY
-    window.scrollTo({
-      top: clamp(startY + (liveTarget - startY) * eased, 0, pageMaxScrollY()),
-      left: 0,
-      behavior: "auto",
-    })
-    if (progress >= 1) {
-      siteState.projectPreviewAnchorFrame = 0
-      return
-    }
-    siteState.projectPreviewAnchorFrame = requestAnimationFrame(frame)
-  }
-  siteState.projectPreviewAnchorFrame = requestAnimationFrame(frame)
+  const startY = window.scrollY || window.pageYOffset || 0
+  document.documentElement.dataset.projectPreviewAnchor = "moving"
+  siteState.projectScrollWheel = 0
+  state.scrollsPage = true
+  driveDrawerMotion(state.motion, (progress) => {
+    if (siteState.projectDetailDrawer !== state) return
+    // A reader who scrolls takes the page over, and with it the header and the
+    // bar; the sheet still lands.
+    if (token !== siteState.projectPreviewAnchorToken) return
+    // The place moves with the column until the header has folded.
+    const target = projectDetailBarStartY(state.card, state.element) ?? startY
+    state.sheetScrollY = target
+    // It only ever goes on: a place worked out half a pixel shorter than the
+    // last one is not a step back.
+    const way = Math.sign(target - startY) * (state.motion?.reversed ? -1 : 1)
+    const next = startY + (target - startY) * progress
+    const now = window.scrollY || window.pageYOffset || 0
+    setPageScrollTop(way > 0 ? Math.max(now, next) : way < 0 ? Math.min(now, next) : next)
+    syncScrollDrivenVisuals({ publishMoving: true, syncFooter: false, syncRules: false })
+  })
 }
 
 function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted = false } = {}) {
+  // An exit snapshot has already copied a folded bar as painted; the live
+  // card leaves the preview state unfolded.
+  releaseProjectPreviewLead()
   const current = activeProjectPreview()
+  if (!expanded) {
+    pictureRelayReset(card)
+    dropProjectBar(card)
+    dropProjectDetailDraft(card)
+  }
+  if (current && current !== card) pictureRelayReset(current)
   const catalog = card.closest(".catalog")
   const retainsHoverMotion =
     expanded &&
@@ -10302,14 +9112,21 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   syncProjectPreviewRows(card, false)
   if (current && current !== card) {
     current.classList.remove("is-project-preview")
+    current.removeAttribute("data-project-preview-ready")
+    dropProjectBar(current)
+    dropProjectDetailDraft(current)
     current.setAttribute("aria-expanded", "false")
     current.querySelector(".project-preview-copy")?.setAttribute("aria-hidden", "true")
-    clearProjectPreviewExpandGhostState(current)
-    clearProjectPreviewHeightLock(current)
+    clearProjectPreviewMotion(current)
   }
 
   bindDominantMediaBackground(card)
   if (expanded) applyDominantMediaBackground(card)
+  if (expanded) {
+    for (const image of card.querySelectorAll(".project-preview-logo, .project-media > img")) {
+      if (!image.naturalWidth) image.addEventListener("load", handleProjectFontsLoaded, { once: true })
+    }
+  }
 
   card.classList.toggle("is-project-preview", expanded)
   card.setAttribute("aria-expanded", expanded ? "true" : "false")
@@ -10347,26 +9164,18 @@ function setProjectPreview(card, expanded) {
   )
   const switchAnchor = expanded && current && current !== card && (drawer || closesContentAbove)
     ? { element: card, top: card.getClientRects()[0]?.top } : null
-  // A switch has one visual owner: the incoming card. Keeping an outgoing
-  // snapshot alive at the same time produced two copies of the previous
-  // cover during the handoff. The old live card is hidden by reconciliation;
-  // the incoming push carries the visible transition.
-  const outgoing = null
-
   // Disable legacy geometry transitions before either measurement. The live
   // surface owns every frame, including the first and final one.
   card.setAttribute("data-project-preview-motion", expanded ? "expanding" : "collapsing")
   const from = projectPreviewRect(card.getBoundingClientRect())
   if (drawer && (!expanded || drawer.card !== card)) {
-    beginProjectDetailMotion()
     cancelSectionScroll()
     closeProjectDetailDrawer({ immediate: true, refresh: false })
   }
   if (!expanded) {
     const target = measureCollapsedProjectPreview(card)
     const finish = () => {
-      clearProjectPreviewExpandGhostState(card)
-      clearProjectPreviewHeightLock(card)
+      clearProjectPreviewMotion(card)
       card.removeAttribute("data-project-preview-ready")
       commitProjectPreviewState(card, false, { refresh: false })
       delete document.documentElement.dataset.projectPreviewTransition
@@ -10389,12 +9198,12 @@ function setProjectPreview(card, expanded) {
     // exit-ghost ownership classes until the retract has painted its final
     // frame.
     commitProjectPreviewState(card, false, { refresh: false })
+    holdProjectPreviewFollowers(exitMotion, card)
     runProjectPreviewExitGhost(exitMotion, card, {
       clearTransition: true,
       motionId,
       onCleaned: () => {
-        clearProjectPreviewExpandGhostState(card)
-        clearProjectPreviewHeightLock(card)
+        clearProjectPreviewMotion(card)
         card.removeAttribute("data-project-preview-ready")
         flushProjectPreviewTransitionIntent()
       },
@@ -10402,53 +9211,46 @@ function setProjectPreview(card, expanded) {
     return
   }
 
-  clearProjectPreviewHeightLock(card)
   card.removeAttribute("data-project-preview-ready")
   // Copy the row before the commit changes it; see the helper for why.
   const sourceLayer = !prefersReducedMotion() && from ? createProjectPreviewSourceLayer(card) : null
-  card.setAttribute("data-project-preview-expand-ghosting", "true")
+  const listSeams = sourceLayer && readProjectBarSeams(card, projectPreviewSlot(card))
+  // A picture with its own opening motion (picture-relay.js) shows its first
+  // frame from here on: the row copied above keeps the finished picture, the
+  // bar about to be pushed in carries the start.
+  pictureRelayPrepare(card)
+  const follower = sourceLayer && !switchAnchor ? projectPreviewFollower(card) : null
+  const followerTop = follower?.getClientRects()[0]?.top
   commitProjectPreviewState(card, true, { refresh: false })
+  const footprint = follower
+    ? holdProjectPreviewFootprint(
+      isStackedProjectBar() ? card : card.closest(".project-row"),
+      "--project-preview-footprint",
+      follower,
+      followerTop,
+    )
+    : null
   sourceLayer?.prune()
   if (switchAnchor) restoreProjectDetailSwitchAnchor(switchAnchor, { flow: true })
-  if (drawer) requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (motionId === siteState.projectPreviewMotionId) endProjectDetailMotion()
-  }))
-  const to = projectPreviewRect(card.getBoundingClientRect())
-  // Keep the outgoing preview mounted as a physical snapshot and retract it
-  // toward the card's original edge. Fading it out here made a second click
-  // read as an abrupt disappearance instead of the reverse of the opening
-  // gesture.
-  if (outgoing) runProjectPreviewExitGhost(outgoing, current, { fade: false, motionId })
-  if (prefersReducedMotion() || !from || !to) {
+  if (prefersReducedMotion() || !from) {
     sourceLayer?.remove()
+    footprint?.(0)
     finalizeProjectPreviewExpand(card, motionId)
     return
   }
+  // In the same task as the layout it stands in: a frame later, the finished
+  // bar would have been seen.
   document.documentElement.dataset.projectPreviewTransition = "expanding"
-  // Mount the paint owner in the same task as the expanded layout commit.
-  // Deferring this to the next RAF exposed one frame of the reflowed card,
-  // which made a previous-column card visibly jump before becoming sticky.
-  const liveTarget = projectPreviewRect(card.getBoundingClientRect()) || to
-  const ghost = createProjectPreviewExpandGhost(
-    card,
-    liveTarget,
-    () => finalizeProjectPreviewExpand(card, motionId),
-    sourceLayer,
-  )
-  if (!ghost) {
-    sourceLayer?.remove()
-    finalizeProjectPreviewExpand(card, motionId)
-  } else hideLiveProjectPreviewLayers(card, true)
+  playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeams)
 }
 
-function projectDetailBodyMarkup(project) {
-  const fullMarkup = detailMarkup(project)
-  const mainStart = fullMarkup.indexOf("<main")
-  if (mainStart < 0) return fullMarkup
-  const bodyStart = fullMarkup.indexOf(">", mainStart)
-  const bodyEnd = fullMarkup.lastIndexOf("</main>")
-  if (bodyStart < 0 || bodyEnd <= bodyStart) return fullMarkup
-  return fullMarkup.slice(bodyStart + 1, bodyEnd)
+const projectArticleTools = {
+  escapeHtml,
+  chinese: formatChineseText,
+  imageSourceAttrs,
+  asset,
+  prototypeMarkup: (project) => prototypeHeroMarkup(project, { escapeHtml }),
+  printLeadMarkup: printMockupLeadMarkup,
 }
 
 function activeProjectDetailDrawer() {
@@ -10457,41 +9259,319 @@ function activeProjectDetailDrawer() {
     : null
 }
 
-// One cancellable height animation owns the drawer. The inner article keeps
-// its natural layout; clipping is supplied by overflow, not a second wipe.
-function animateProjectDetailDrawer(state, opening, finish) {
-  const { element } = state
-  const startHeight = element.getBoundingClientRect().height
-  state.heightAnimation?.cancel()
-  state.heightAnimation = null
-  element.dataset.drawerState = opening ? "open" : "closing"
-  if (prefersReducedMotion()) { finish(); return }
-  const height = opening ? element.firstElementChild.scrollHeight : 0
-  const property = opening ? "--project-detail-open-duration" : "--project-detail-close-duration"
-  const css = getComputedStyle(element)
-  const duration = parseDurationMs(css.getPropertyValue(property)) || (opening ? 640 : 520)
-  const easing = css.getPropertyValue("--project-preview-surface-ease").trim() || "ease"
-  const animation = element.animate([{ height: `${startHeight}px` }, { height: `${height}px` }], { duration, easing, fill: "both" })
-  state.heightAnimation = animation
-  state.openStartHeight = startHeight
-  state.openTargetHeight = height
-  animation.finished.then(() => {
-    if (siteState.projectDetailDrawer !== state || state.heightAnimation !== animation) return
-    // finish establishes auto/removed layout before the held effect is released.
-    finish()
-    animation.cancel()
-    if (state.heightAnimation === animation) state.heightAnimation = null
-  }).catch(() => {})
+function projectDetailMotionTiming(drawer, opening) {
+  const css = getComputedStyle(drawer)
+  return {
+    duration: parseDurationMs(css.getPropertyValue(opening ? "--project-detail-open-duration" : "--project-detail-close-duration")) || (opening ? 640 : 520),
+    easing: css.getPropertyValue("--project-preview-surface-ease").trim() || "ease",
+  }
 }
 
-function closeProjectDetailDrawer({ immediate = false, afterClose = null, refresh = true } = {}) {
+// The dithered edge of the cards below is drawn for where they are on the
+// screen and redrawn when the page scrolls. Carried by transforms they move
+// without a scroll, so it is asked for while they do, and once they have landed
+// everything that follows the scroll is told the new places.
+function followCardsWhileTheyMove(state) {
+  let seenAt = window.scrollY || window.pageYOffset || 0
+  const frame = () => {
+    letOutMovingSheet(state)
+    const scrollY = window.scrollY || window.pageYOffset || 0
+    // Going back, the sheet takes in what was let out, and more rows come up.
+    if (scrollY !== seenAt || state.motion?.reversed) {
+      seenAt = scrollY
+      state.motion?.follow?.()
+    }
+    window.__RED_REVEAL_MOTION__?.refreshViewport?.()
+    if (state.motion && siteState.projectDetailDrawer === state) requestAnimationFrame(frame)
+    else window.__RED_SCROLL_FRAME__?.request?.()
+  }
+  requestAnimationFrame(frame)
+}
+
+// A reader who scrolls while the article comes out is already going down it: as
+// much more of the sheet is let out as the page has moved on. Otherwise the rows
+// below come back up after the sheet's edge, and vanish as it lands.
+function letOutMovingSheet(state) {
+  const { motion, element: drawer } = state
+  if (!motion || !(state.sheet > 0) || state.scrollsPage) return
+  const past = Math.max(0, (window.scrollY || window.pageYOffset || 0) - state.sheetScrollY)
+  // Called back, it takes the same length in again on its way.
+  const share = motion.reversed ? clamp(motion.progress() / state.reversedAt, 0, 1) : 1
+  // The bar goes back down the screen to a place where the page has not been
+  // scrolled as far past it: it gives back the fold that goes with that, upward,
+  // so its lower edge keeps its way with the rows.
+  if (motion.reversed && state.scrolledFirst) {
+    const rise = Math.max(0, state.sheetScrollY - state.scene.scrollY)
+    const unfolded = Math.min(past, rise) * (1 - share)
+    if (Math.abs(unfolded - (state.unfolded || 0)) > 0.25) {
+      state.unfolded = unfolded
+      state.card.style.setProperty("translate", `0 ${(-unfolded).toFixed(2)}px`)
+      requestProjectDetailHeaderUpdate()
+    }
+  }
+  // Scrolled further than the sections that are in: the next ones come now.
+  const { article, held } = state.sections
+  while (held.length && !motion.reversed && drawer.firstElementChild.offsetHeight < state.sheet + past + 200) article.append(held.shift())
+  const sheet = Math.min(drawer.firstElementChild.offsetHeight, state.sheet + past * share)
+  if (Math.abs(sheet - state.sheetOut) < 0.5) return
+  state.sheetOut = sheet
+  resizeDrawer(drawer, sheet)
+}
+
+// The sheet comes out from under the bar (project-drawer-motion.js). `scene`
+// is where everything on screen was painted before the article was inserted.
+function openProjectDetailSheet(state, scene) {
+  const { element: drawer, card } = state
+  const inner = drawer.firstElementChild
+  const compactHeight = readHeaderMetrics().compactHeight
+  const unfolding = (siteState.headerVisualBottom || 0) > compactHeight + 0.5
+  const land = () => {
+    if (siteState.projectDetailDrawer !== state) return
+    state.motion?.clear()
+    state.motion = null
+    state.sheet = 0
+    cancelProjectPreviewAnchor()
+    unboundDrawer(drawer)
+    drawer.dataset.drawerState = "settled"
+    window.__redTypewriter?.release?.()
+    syncProjectDetailHeaderAnchor(card, drawer)
+    requestProjectDetailHeaderUpdate()
+    releaseProjectDetailRest(state)
+  }
+  // The lead takes the preview's height before anything is measured from it.
+  const openHeight = card.__detailHeaderOpenHeight
+  writeProjectBarEdge(card, 0, openHeight, projectBarCompactHeight(openHeight))
+  // The bar keeps the fold the page has given it: an article opened from the
+  // mini bar comes out from under the mini bar.
+  const held = Math.max(0, scene.held || 0)
+  if (!unfolding || prefersReducedMotion()) {
+    // Two passes: the column, and with it what stands above the bar, can
+    // follow the header once more.
+    for (let pass = 0; pass < 3; pass += 1) {
+      const target = projectDetailBarStartY(card, drawer, held)
+      if (target === null) break
+      const before = window.scrollY || window.pageYOffset || 0
+      setPageScrollTop(target)
+      updateHeaderFromScroll()
+      if (Math.abs(target - before) < 0.5) break
+    }
+    rebaseScrollOwners()
+  }
+  syncProjectDetailHeaderAnchor(card, drawer)
+  // A bar that was still following the scroll goes on from there.
+  if (scene.inside) resumeProjectBar(card, scene.inside)
+  requestProjectDetailHeaderUpdate()
+  if (prefersReducedMotion()) { land(); return }
+  const barRect = card.getClientRects()[0]
+  const barBottom = unfolding ? compactHeight + barRect.height : barRect.bottom
+  // Enough of the article to fill any screen.
+  const { article, held: later } = state.sections
+  while (later.length && inner.offsetHeight < scene.screen - barBottom + 200) article.append(later.shift())
+  const sheet = drawerSheetLength(inner, barBottom, scene.screen)
+  boundDrawer(drawer, sheet)
+  requestProjectDetailHeaderUpdate()
+  state.scene = scene
+  state.sheet = state.sheetOut = sheet
+  state.sheetScrollY = window.scrollY || window.pageYOffset || 0
+  state.scrolledFirst = !unfolding
+  state.motionWidth = window.innerWidth
+  state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, ...projectDetailMotionTiming(drawer, true) })
+  if (unfolding) scrollBarToHeader(state)
+  followCardsWhileTheyMove(state)
+  const { motion } = state
+  motion.finished.then((done) => {
+    if (!done || state.motion !== motion) return
+    if (motion.reversed) state.calledBack?.()
+    else land()
+  })
+}
+
+// An article called back while it is still coming out goes back the way it
+// came, to exactly the page it left.
+function reverseProjectDetailSheet(state, finish) {
+  const { motion, scene, element: drawer } = state
+  drawer.dataset.drawerState = "closing"
+  state.reversedAt = motion.progress() || 1
+  state.calledBack = () => {
+    const now = window.scrollY || window.pageYOffset || 0
+    motion.clear()
+    state.motion = null
+    state.unfolded = 0
+    state.card.style.removeProperty("translate")
+    // Where the page was, and as much further as the reader has scrolled since.
+    if (state.scrolledFirst) finish({ scrollTop: scene.scrollY + now - state.sheetScrollY })
+    else finish({ scrollTop: state.scrollsPage ? scene.scrollY : now })
+  }
+  motion.reverse()
+}
+
+// What the reader is looking at below an article that is scrolled out of sight.
+function captureReadingPlace(card) {
+  const row = card.closest(".project-row")
+  for (const from of [card, row, row?.closest(".catalog")]) {
+    for (let node = from?.nextElementSibling; node; node = node.nextElementSibling) {
+      if (node.matches(".project-detail-drawer, .project-detail-sticky-tail")) continue
+      const rect = node.getClientRects()[0]
+      if (rect?.height > 0 && rect.bottom > 0) return { element: node, top: rect.top }
+    }
+  }
+  return null
+}
+
+// The page keeps its place when the window takes another width. Cards go from
+// two in a row to one below the other and back, pictures and lines take other
+// heights: the page position stays the same number and shows another place, and
+// a bar that was open stood thousands of pixels away. So what the reader has
+// before them is noted while the page lies still, and held from the resize on
+// until everything has its new size: an open or folding bar with as much of it
+// folded as before, else the card or the line under the header or the mini bar.
+const READING_LINES = "h1, h2, h3, h4, p, li, figure, img, video, iframe, table"
+const READING_PLACE_REST_MS = 160
+let readingPlace = null
+let readingPlaceTimer = 0
+
+function noteReadingPlace() {
+  window.clearTimeout(readingPlaceTimer)
+  readingPlaceTimer = window.setTimeout(() => {
+    readingPlaceTimer = 0
+    const root = document.documentElement.dataset
+    if (document.body.dataset.layoutTransition || root.projectPreviewTransition || root.projectPreviewAnchor ||
+        activeProjectDetailDrawer()?.motion || isHomeReturnTransitionActive() || isSectionScrollMotionActive()) {
+      noteReadingPlace()
+      return
+    }
+    readingPlace = findReadingPlace()
+  }, READING_PLACE_REST_MS)
+}
+
+function findReadingPlace() {
+  // The top of the page stays the top of the page.
+  if ((window.scrollY || window.pageYOffset || 0) < readHeaderMetrics().distance) return null
+  const width = window.innerWidth
+  const header = siteState.headerVisualBottom || 0
+  const card = activeProjectPreview()
+  const bar = card?.getClientRects()[0]
+  const seen = bar?.bottom > header + 1 && bar.top < window.innerHeight
+  const folded = Number.parseFloat(card?.style.getPropertyValue("--project-detail-header-progress")) || 0
+  if (seen && folded < 0.999) return { width, card, folded, below: folded > 0 ? 0 : Math.max(0, bar.top - header) }
+  const edge = seen ? bar.bottom : header
+  const drawer = activeProjectDetailDrawer()?.element
+  const article = drawer?.getClientRects()[0]
+  const candidates = article?.bottom > edge + 2 && article.top < window.innerHeight
+    ? drawer.querySelectorAll(READING_LINES)
+    : document.querySelectorAll(`[data-project-card], .about-section :is(${READING_LINES})`)
+  for (const element of candidates) {
+    if (element === card) continue
+    const rect = element.getClientRects()[0]
+    if (!(rect?.height > 4) || rect.bottom <= edge + 2) continue
+    const passed = edge - rect.top
+    return { width, element, underBar: seen, passed: Math.max(0, passed / rect.height), below: Math.max(0, -passed) }
+  }
+  return null
+}
+
+// The masthead's lower edge as it is painted: on its way to a new width's
+// height it is not yet where it is going.
+function paintedHeaderBottom() {
+  const painted = document.body.dataset.layoutTransition === "true"
+    ? siteState.dom.header?.getClientRects()[0]?.bottom
+    : 0
+  return painted > 0 ? painted : siteState.headerVisualBottom || 0
+}
+
+function holdReadingPlace() {
+  const place = readingPlace
+  if (!place || place.width === window.innerWidth || isHomeReturnTransitionActive()) return
+  const header = paintedHeaderBottom()
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  const card = activeProjectPreview()
+  let off = Number.NaN
+  if (place.card) {
+    if (place.card !== card) return
+    const article = Boolean(activeProjectDetailDrawer())
+    const open = article ? card.__detailHeaderOpenHeight : siteState.projectPreviewLead?.rest?.openHeight
+    const top = article ? card.__detailHeaderStart - scrollY : projectPreviewLeadFlowTop(card)
+    const fold = place.folded > 0 ? place.folded * (open - projectBarCompactHeight(open)) : 0
+    off = top - header - Math.min(place.below, window.innerHeight / 2) + fold
+  } else if (place.element?.isConnected) {
+    const rect = place.element.getClientRects()[0]
+    const bar = place.underBar ? card?.getClientRects()[0] : null
+    const edge = bar ? header + projectBarCompactHeight(bar.height) : header
+    if (rect) off = rect.top + rect.height * place.passed - place.below - edge
+  }
+  if (!(Math.abs(off) > 0.75)) return
+  setPageScrollTop(clamp(scrollY + off, 0, pageMaxScrollY()))
+  updateHeaderFromScroll()
+  requestProjectDetailHeaderUpdate()
+  rebaseScrollOwners()
+}
+
+// Whoever scrolls now has the page.
+function dropReadingPlace() {
+  if (document.body.dataset.layoutTransition === "true") readingPlace = null
+}
+
+function restoreReadingPlace(place) {
+  const top = place?.element.isConnected ? place.element.getClientRects()[0]?.top : Number.NaN
+  if (!Number.isFinite(top)) return
+  setPageScrollTop(clamp((window.scrollY || window.pageYOffset || 0) + top - place.top, 0, pageMaxScrollY()))
+  updateHeaderFromScroll()
+  rebaseScrollOwners()
+}
+
+// The sheet goes back under the bar from wherever the reader is in it: the
+// bar stays as it is, what is seen of the article goes up under it, and the
+// rows below follow. Nothing is scrolled past on the way.
+function closeProjectDetailSheet(state, finish) {
+  const { element: drawer, card } = state
+  const inner = drawer.firstElementChild
+  const screen = window.innerHeight
+  const bar = card.getClientRects()[0]
+  const box = drawer.getClientRects()[0]
+  const from = Math.max(0, bar.bottom - box.top)
+  const sheet = Math.min(screen + 4, box.bottom) - Math.max(bar.bottom, box.top)
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  if (!(sheet > 2)) {
+    // Nothing of the article is on the screen. If it has been passed, what is
+    // on the screen stands on it and has to stay where it is; if it is still
+    // to come, its going moves nothing that is seen.
+    finish(box.top < screen - 2 ? { keep: captureReadingPlace(card) } : {})
+    return
+  }
+  drawer.dataset.drawerState = "closing"
+  state.sheet = 0
+  // The bar takes its seam back before the sheet moves: the blended line would
+  // turn the sheet's own edge into paper as that arrives under it.
+  if (state.rule) state.rule.hidden = true
+  holdProjectBarStill(card, "rules")
+  card.removeAttribute("data-project-detail-invert-rule")
+  boundDrawer(drawer, sheet, from)
+  // The sheet's box now starts at the bar's edge, where the reader was.
+  setPageScrollTop(scrollY - from)
+  updateHeaderFromScroll()
+  rebaseScrollOwners()
+  if (prefersReducedMotion()) { finish(); return }
+  const motion = playDrawerClosing({ card, drawer, inner, from, sheet, screen, ...projectDetailMotionTiming(drawer, false) })
+  state.motion = motion
+  state.motionWidth = window.innerWidth
+  followCardsWhileTheyMove(state)
+  motion.finished.then((done) => {
+    if (!done || siteState.projectDetailDrawer !== state) return
+    // The transforms held the final places; the layout takes them over.
+    motion.clear()
+    state.motion = null
+    finish()
+  })
+}
+
+function closeProjectDetailDrawer({ immediate = false, afterClose = null, refresh = true, keep = null } = {}) {
   const state = activeProjectDetailDrawer()
   if (!state) return
   const { element, card } = state
+  // What follows is the last thing asked for, also if it was asked meanwhile.
+  if (afterClose || immediate) state.afterClose = afterClose
   if (element.dataset.drawerState === "closing" && !immediate) return
-  cancelProjectPreviewAnchor()
-  cancelProjectDetailScrollMotion()
-  clearProjectDetailHeaderMotion()
+  const paintedTop = card?.getClientRects()[0]?.top
   // Scroll updates stop once the drawer closes; drop any JS push now so the
   // lead rides native sticky for the whole close instead of freezing raised
   // (and rule-less) for the close animation and then snapping.
@@ -10499,9 +9579,15 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
   card.removeAttribute("data-project-detail-header-pushed")
   state.resizeObserver?.disconnect()
   if (state.resizeFrame) cancelAnimationFrame(state.resizeFrame)
-  const finish = () => {
+  // Where the article's going does not keep the page by itself: the position
+  // to leave it at, or the thing on screen that must not move.
+  const finish = ({ scrollTop = null, keep = null } = {}) => {
     if (siteState.projectDetailDrawer !== state) return
-    state.heightAnimation?.cancel()
+    cancelProjectPreviewAnchor()
+    state.motion?.clear()
+    state.motion = null
+    state.rest?.cancel()
+    state.frames?.stop()
     state.rule?.remove()
     if (drawerSectionRailState.drawer === element) destroyDrawerSectionPreviewRail()
     destroyPrintMockups(element)
@@ -10518,36 +9604,106 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     }
     state.row?.style.removeProperty("--project-detail-sticky-tail")
     if (card?.isConnected) {
-      for (const attribute of ["data-project-detail-open", "data-project-detail-header-compressed", "data-project-detail-header-minimized", "data-project-detail-header-closing", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
+      holdProjectBarStill(card)
+      for (const attribute of ["data-project-detail-open", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
-      for (const name of ["progress", "ease", "expanded-height", "min-height", "pad", "push"]) {
+      delete card.__detailHeaderRestWidth
+      delete card.__detailHeaderRestTall
+      delete card.__detailHeaderRestColumn
+      // The bar is handed back as it is painted: its inside goes on from there.
+      restProjectBar(card, { keepInside: !immediate })
+      for (const name of ["progress", "expanded-height", "min-height", "push"]) {
         card.style.removeProperty(`--project-detail-header-${name}`)
       }
       card.setAttribute("aria-expanded", "true")
     }
     siteState.projectDetailDrawer = null
-    unlockProjectDetailStickyHeader()
+    if (Number.isFinite(scrollTop)) {
+      const place = clamp(scrollTop, 0, pageMaxScrollY())
+      setPageScrollTop(place)
+      updateHeaderFromScroll()
+      rebaseScrollOwners()
+      carryPageHome(card, place - scrollTop)
+    }
+    if (keep) restoreReadingPlace(keep)
+    if (!immediate) {
+      updateProjectPreviewLead({ settled: true })
+      if (card?.isConnected && !card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) restProjectBar(card)
+    }
+    if (keep && !immediate) carryBarHome(card, paintedTop)
     if (refresh) refreshAfterProjectPreviewChange()
-    afterClose?.(card)
+    state.afterClose?.(card)
     if (!immediate) flushProjectPreviewTransitionIntent()
   }
-  if (immediate) { finish(); return }
-  // Keep the sticky lead's current footprint until the article is gone. The
-  // caller scrolls the lead to its expanded position before closing, so no
-  // competing grid/height restoration needs to run over the drawer motion.
-  animateProjectDetailDrawer(state, false, finish)
+  if (immediate) { finish({ keep }); return }
+  if (state.motion) reverseProjectDetailSheet(state, finish)
+  else closeProjectDetailSheet(state, finish)
+}
+
+// Called back at a place the page does not have (the reader had scrolled up to
+// its top meanwhile): everything stands that much off, and goes home from there.
+function carryPageHome(card, distance) {
+  if (!(Math.abs(distance) > 1) || !card?.isConnected || prefersReducedMotion()) return
+  const { easing } = projectDetailMotionTiming(card, false)
+  for (let part = card.closest(".catalog"); part; part = part.nextElementSibling) {
+    part.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], { duration: 260, easing })
+  }
+}
+
+// The end of an article pushes the mini bar out from under the header. With
+// the article gone the bar is pinned again: it goes back there from where it is
+// painted, instead of standing there in the next frame.
+function carryBarHome(card, from) {
+  const rect = card?.isConnected ? card.getClientRects()[0] : null
+  const distance = from - rect?.top
+  if (!(Math.abs(distance) > 1) || prefersReducedMotion() || rect.top > window.innerHeight) return
+  const { easing } = projectDetailMotionTiming(card, false)
+  card.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], { duration: 260, easing })
 }
 
 function closeProjectDetailWithPreview() {
   const state = activeProjectDetailDrawer()
-  if (!state || state.element.dataset.drawerState === "closing") return
-  smoothScrollProjectDetailCardToTop(state.card, () => {
-    if (activeProjectDetailDrawer() !== state) return
-    closeProjectDetailDrawer({ afterClose: (card) => {
-      if (!siteState.projectPreviewTransitionIntent) setProjectPreview(card, false)
-    } })
-  })
+  if (!state) return
+  const { card } = state
+  // Already on its way back, the article only learns what is to follow.
+  if (state.element.dataset.drawerState !== "closing" && dropPassedProjectDetail(state)) return
+  closeProjectDetailDrawer({ afterClose: () => {
+    if (!siteState.projectPreviewTransitionIntent) setProjectPreview(card, false)
+  } })
+}
+
+// An article scrolled out of sight with its bar: both go at once, and what is
+// on the screen does not move.
+function dropPassedProjectDetail(state) {
+  const { card } = state
+  if (!card.hasAttribute("data-project-detail-header-exited") || state.motion) return false
+  const place = captureReadingPlace(card)
+  closeProjectDetailDrawer({ immediate: true, refresh: false })
+  commitProjectPreviewState(card, false)
+  card.removeAttribute("data-project-preview-ready")
+  restoreReadingPlace(place)
+  return true
+}
+
+// The open article goes back under its bar, then `next` runs. False when there
+// is no article, so the caller just goes on.
+function leaveProjectDetail(next) {
+  const state = activeProjectDetailDrawer()
+  if (!state) return false
+  if (dropPassedProjectDetail(state)) next()
+  else closeProjectDetailDrawer({ afterClose: next })
+  return true
+}
+
+// Whatever is open leaves by its own motions, article first, then `next` runs.
+function leaveOpenProject(next) {
+  if (siteState.projectPreviewScrollCard) cancelProjectPreviewScrollMotion()
+  if (leaveProjectDetail(() => leaveOpenProject(next))) return
+  const preview = activeProjectPreview()
+  if (!preview) { next(); return }
+  setProjectPreview(preview, false)
+  afterProjectPreviewTransition(next)
 }
 
 function captureProjectDetailSwitchAnchor(drawerState) {
@@ -10567,7 +9723,7 @@ function captureProjectDetailSwitchAnchor(drawerState) {
 
 function restoreProjectDetailSwitchAnchor(anchor, { flow = false } = {}) {
   if (!anchor?.element?.isConnected) return
-  const row = flow ? anchor.element.closest(".project-row") : null
+  const row = flow ? projectPreviewPinElement(anchor.element) || anchor.element.closest(".project-row") : null
   const position = row?.style.getPropertyValue("position")
   const priority = row?.style.getPropertyPriority("position")
   const top = row?.style.getPropertyValue("top")
@@ -10626,8 +9782,246 @@ function syncProjectDetailHeaderAnchor(card, drawer, measuredDrawerRect = null) 
   const flowTop = Number.isFinite(parentRect?.top)
     ? parentRect.top + (parent.clientTop || 0) + drawer.offsetTop
     : rect.top
-  card.__detailHeaderStart = flowTop - openHeight + (window.scrollY || window.pageYOffset || 0)
+  const start = flowTop - openHeight + (window.scrollY || window.pageYOffset || 0)
+  // Layout rounds to 1/64 px. A start that followed every such step would
+  // change the bar's height, which rounds the start again: at some resting
+  // places on a phone that never ended.
+  if (!(Math.abs(start - card.__detailHeaderStart) < 0.05)) card.__detailHeaderStart = start
   return flowTop - openHeight
+}
+
+// A picture takes its room before it has loaded (media-sizes.js), so nothing
+// under it moves when it comes.
+function reserveMediaRoom(drawer) {
+  drawer.querySelectorAll("img, video").forEach((item) => {
+    const address = item.getAttribute("src") || item.querySelector("source")?.getAttribute("src") || ""
+    const size = mediaSizes.get(address.startsWith(base) ? address.slice(base.length) : address)
+    if (!size) return
+    if (!item.style.aspectRatio) item.style.aspectRatio = `auto ${size[0]} / ${size[1]}`
+  })
+}
+
+// The article as an element, complete but not on the page. Nothing in it needs
+// a layout yet, so it is made while the preview is open and idle, and the
+// click that opens it only has to put it in.
+function buildProjectDetailDrawer(card, project) {
+  const drawer = document.createElement("section")
+  drawer.className = "project-detail-drawer"
+  drawer.id = `project-detail-drawer-${String(card.dataset.index || project.path.slice(1)).replace(/[^a-z0-9_-]+/gi, "-")}`
+  drawer.dataset.drawerState = "closed"
+  drawer.setAttribute("aria-label", `${project.pageTitle} project details`)
+  // A project may give its drawer a surface of its own (OFF SCREEN: the
+  // poster's grey) in place of the paper tinted with the lead's colour.
+  if (project.drawerSurface) drawer.style.setProperty("--project-detail-surface", project.drawerSurface)
+  // A project with its own type system sets its article in it too.
+  if (project.typeSystem) drawer.dataset.typeSystem = project.typeSystem
+  drawer.innerHTML = `<div class="project-detail-drawer-inner">${projectArticleMarkup(project, projectPages[project.path], projectArticleTools)}</div>`
+  // Games, videos and prototypes wait until the reader is at them
+  // (wakeProjectDetailFrames); a browser's own lazy loading starts them two
+  // screens ahead, which is the moment the article opens.
+  drawer.querySelectorAll("iframe[src]").forEach((frame) => {
+    frame.dataset.src = frame.getAttribute("src")
+    frame.removeAttribute("src")
+  })
+  // A tap opens a picture through a listener on the document
+  // (project-lightbox.js). Safari on a phone or tablet makes a click of a tap
+  // only where something below the body listens for one.
+  drawer.querySelectorAll("img:not([data-lightbox-disabled])").forEach((picture) => picture.addEventListener("click", () => {}))
+  reserveMediaRoom(drawer)
+  paintHalftonePlates(drawer)
+  return drawer
+}
+
+// A playable build is 70 to 110 MB and holds the page for a second or two while
+// it starts, so it starts when its frame is on the screen and the reader has
+// come to rest there, one at a time, never under a moving page. A video or a
+// prototype from another site runs in a process of its own: one that is on the
+// screen as the article lands starts right away.
+const PROJECT_DETAIL_FRAME_REST_MS = 320
+function wakeProjectDetailFrames(state, { landed = false } = {}) {
+  state.frames?.stop()
+  const frames = [...state.element.querySelectorAll("iframe[data-src]")]
+  if (!frames.length) return
+  const inView = new Set()
+  let timer = 0
+  let restingAt = landed ? window.scrollY || window.pageYOffset || 0 : Number.NaN
+  const guest = (frame) => new URL(frame.dataset.src, document.baseURI).origin !== window.location.origin
+  const look = () => {
+    timer = 0
+    if (siteState.projectDetailDrawer !== state || state.element.dataset.drawerState !== "settled") return
+    const scrollY = window.scrollY || window.pageYOffset || 0
+    if (Math.abs(scrollY - restingAt) < 1) {
+      const frame = inView.values().next().value
+      if (frame) {
+        inView.delete(frame)
+        observer.unobserve(frame)
+        startProjectDetailFrame(frame, guest(frame))
+      }
+    }
+    restingAt = scrollY
+    if (inView.size) timer = window.setTimeout(look, PROJECT_DETAIL_FRAME_REST_MS)
+  }
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(({ target, isIntersecting }) => {
+      if (isIntersecting) inView.add(target)
+      else inView.delete(target)
+    })
+    if (!inView.size || timer) return
+    const first = inView.values().next().value
+    timer = window.setTimeout(look, Number.isFinite(restingAt) && guest(first) ? 0 : PROJECT_DETAIL_FRAME_REST_MS)
+  }, { threshold: 0.15 })
+  frames.forEach((frame) => observer.observe(frame))
+  state.frames = { stop: () => { observer.disconnect(); window.clearTimeout(timer) } }
+}
+
+// Another site's player paints itself black, then white, then its picture, and
+// Figma's loads twice before it draws. It stays behind its stage's own ground,
+// or the video's own picture, until it has been quiet for a while after its
+// last load, and comes out once.
+// After each load, how long to wait for another one.
+const PROJECT_DETAIL_GUEST_QUIET_MS = { figma: [3200, 1500], other: [600] }
+function startProjectDetailFrame(frame, guest) {
+  if (guest) {
+    const quiet = [...PROJECT_DETAIL_GUEST_QUIET_MS[/(^|\.)figma\.com$/.test(new URL(frame.dataset.src).hostname) ? "figma" : "other"]]
+    let timer = 0
+    const show = () => {
+      frame.removeEventListener("load", wait)
+      // Not on a sheet that is on its way back.
+      if (!frame.closest("[data-drawer-motion]")) frame.style.removeProperty("visibility")
+    }
+    const wait = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(show, quiet.length > 1 ? quiet.shift() : quiet[0])
+    }
+    frame.style.visibility = "hidden"
+    frame.addEventListener("load", wait)
+    timer = window.setTimeout(show, 12000)
+  }
+  frame.src = frame.dataset.src
+  delete frame.dataset.src
+}
+
+// The article is a continuation of the activated lead card. It is a sibling in
+// the DOM (so it cannot inherit the card's inline theme vars), therefore carry
+// the resolved media colour across for the drawer surface blend instead of
+// falling back to the plain homepage paper.
+function themeProjectDetailDrawer(drawer, card) {
+  const cardStyle = getComputedStyle(card)
+  const detailTheme =
+    cardStyle.getPropertyValue("--preview-media-bg").trim() ||
+    cardStyle.getPropertyValue("--media-bg").trim() ||
+    cardStyle.getPropertyValue("--media-surface").trim()
+  if (!detailTheme) return
+  drawer.style.setProperty("--project-detail-theme", detailTheme)
+  drawer.style.setProperty("--selection-bg", detailTheme)
+  drawer.style.setProperty("--selection-ink", cardStyle.getPropertyValue("--preview-ink").trim() || "var(--ink)")
+  // Lead header colour owns case accents for this drawer only.
+  applyCaseAccentToScope(drawer, detailTheme)
+}
+
+function whenIdle(run, timeout) {
+  if (typeof window.requestIdleCallback === "function") {
+    const handle = window.requestIdleCallback(run, { timeout })
+    return () => window.cancelIdleCallback(handle)
+  }
+  const handle = window.setTimeout(run, 60)
+  return () => window.clearTimeout(handle)
+}
+
+// Called once a preview has landed: most of them are followed by the article.
+function draftProjectDetailDrawer(card) {
+  card.__projectDetailDraft?.cancel?.()
+  const target = routeTargetFromUrl(new URL(card.getAttribute("href"), window.location.href))
+  const project = target && routeMap.get(target.path)
+  if (!project) return
+  const draft = { project, drawer: null, cancel: null }
+  card.__projectDetailDraft = draft
+  draft.cancel = whenIdle(() => {
+    draft.cancel = null
+    if (card.__projectDetailDraft !== draft || activeProjectPreview() !== card || activeProjectDetailDrawer()) return
+    draft.drawer = buildProjectDetailDrawer(card, project)
+    preloadPrintMockup(draft.drawer)
+  }, 1200)
+}
+
+function dropProjectDetailDraft(card) {
+  card.__projectDetailDraft?.cancel?.()
+  card.__projectDetailDraft = null
+}
+
+// An article goes on the page with its first sections only, whatever its
+// length, so that a long one costs the click no more than a short one. The rest
+// follows below the screen once it has landed.
+const PROJECT_DETAIL_FIRST_SECTIONS = 3
+
+function holdProjectDetailSections(drawer) {
+  const article = drawer.querySelector(".project-detail-drawer-inner > *")
+  const held = [...(article?.children || [])].slice(PROJECT_DETAIL_FIRST_SECTIONS)
+  held.forEach((section) => section.remove())
+  return { article, held }
+}
+
+// What an article does not need while it comes out, one piece per idle moment
+// once it has landed: first what the reader is looking at (a print project
+// opens on its mockup), then the sections beyond the first screen, then the
+// contents rail.
+function releaseProjectDetailRest(state) {
+  const { element: drawer, resizeObserver, card } = state
+  resizeObserver?.observe(drawer.firstElementChild)
+  const catalog = card.closest(".catalog")
+  if (catalog) resizeObserver?.observe(catalog)
+  const { article, held } = state.sections
+  const last = () => {
+    enhancePrintMockups(drawer)
+    wakeProjectDetailFrames(state)
+    ensureDrawerSectionPreviewRail(drawer)
+  }
+  let cancelStep = null
+  let started = false
+  // A fast reader finds the article there: a screen and a half of it is always
+  // laid out ahead, and a key that goes to the end brings all of it.
+  // Never into a sheet that is going back: it is cut to what is seen of it, so
+  // its edge would not move however much came in.
+  const lies = () => siteState.projectDetailDrawer === state && drawer.dataset.drawerState === "settled"
+  const keepAhead = () => {
+    while (held.length && drawer.getClientRects()[0].bottom < window.innerHeight * 2.5) article.append(held.shift())
+  }
+  const onScroll = () => {
+    if (held.length && lies() && drawer.getClientRects()[0].bottom < window.innerHeight * 1.5) keepAhead()
+  }
+  const next = () => {
+    cancelStep = null
+    if (!lies()) return
+    if (!started) {
+      started = true
+      enhancePrintMockups(drawer)
+      wakeProjectDetailFrames(state, { landed: true })
+    } else if (held.length) {
+      article.append(held.shift())
+      keepAhead()
+    } else {
+      state.rest.cancel()
+      state.rest = null
+      last()
+      return
+    }
+    cancelStep = whenIdle(next, 120)
+  }
+  const onKey = (event) => {
+    if ((event.key === "End" || event.key === "PageDown") && lies()) article.append(...held.splice(0))
+  }
+  window.addEventListener("keydown", onKey, { capture: true })
+  window.addEventListener("scroll", onScroll, { passive: true })
+  state.rest = {
+    cancel: () => {
+      cancelStep?.()
+      window.removeEventListener("keydown", onKey, { capture: true })
+      window.removeEventListener("scroll", onScroll)
+    },
+  }
+  // A reader who went on while it came out may be at its end already.
+  onScroll()
+  cancelStep = whenIdle(next, 120)
 }
 
 function openProjectDetailDrawer(card, target) {
@@ -10639,78 +10033,53 @@ function openProjectDetailDrawer(card, target) {
   if (existing?.card === card && existing.element.dataset.drawerState !== "closing") return
   const switchingDrawer = existing && existing.card !== card
   const switchAnchor = switchingDrawer ? captureProjectDetailSwitchAnchor(existing) : null
-  if (switchingDrawer) beginProjectDetailMotion()
   if (existing) closeProjectDetailDrawer({ immediate: true })
 
   const row = card.closest(".project-row")
-  if (!row) {
-    if (switchingDrawer) endProjectDetailMotion()
-    return
-  }
-  const drawer = document.createElement("section")
-  drawer.className = `project-detail-drawer${project.path === "/serialdeminer" ? " framer-case-page" : framerProjectDetails[project.path] ? " framer-derived-page" : ""}`
-  drawer.id = `project-detail-drawer-${String(card.dataset.index || target.path.slice(1)).replace(/[^a-z0-9_-]+/gi, "-")}`
-  drawer.dataset.drawerState = "closed"
-  drawer.dataset.drawerDirection = siteState.scrollDirection >= 0 ? "down" : "up"
-  drawer.setAttribute("aria-label", `${project.pageTitle} project details`)
-  // The article is a continuation of the activated lead card.  It is a
-  // sibling in the DOM (so it cannot inherit the card's inline theme vars),
-  // therefore carry the resolved media colour across for the drawer surface
-  // blend instead of falling back to the plain homepage paper.
-  const cardStyle = window.getComputedStyle(card)
+  if (!row) return
+  // Where everything on screen is painted now, the bar's fold included: the
+  // motion starts from here.
+  const scene = captureDrawerScene(card)
+  const heldPast = projectPreviewLeadHeld(card)
+  scene.inside = projectBarMoment(card)
+  // A preview folded by the scroll hands the drawer its unfolded geometry:
+  // the lead's open height and copy insets are measured from it below.
+  holdProjectBarStill(card)
+  releaseProjectPreviewLead()
+  // The article's bar is this preview, moved: plan it while it rests.
+  projectBarPlan(card, { measure: !isStackedProjectBar() })
   const previewCopyStyle = getComputedStyle(card.querySelector(".project-preview-copy"))
   for (const side of ["top", "right", "bottom", "left"]) {
     card.style.setProperty(`--project-detail-copy-${side}`, previewCopyStyle.getPropertyValue(`padding-${side}`))
   }
-  const detailTheme =
-    cardStyle.getPropertyValue("--preview-media-bg").trim() ||
-    cardStyle.getPropertyValue("--media-bg").trim() ||
-    cardStyle.getPropertyValue("--media-surface").trim()
-  if (detailTheme) {
-    drawer.style.setProperty("--project-detail-theme", detailTheme)
-    drawer.style.setProperty("--selection-bg", detailTheme)
-    drawer.style.setProperty("--selection-ink", cardStyle.getPropertyValue("--preview-ink").trim() || "var(--ink)")
-    // Lead header colour owns case accents for this drawer only.
-    applyCaseAccentToScope(drawer, detailTheme)
-  }
-  // A project may give its drawer a surface of its own (OFF SCREEN: the
-  // poster's grey) in place of the paper tinted with the lead's colour.
-  if (project.drawerSurface) drawer.style.setProperty("--project-detail-surface", project.drawerSurface)
-  drawer.innerHTML = `<div class="project-detail-drawer-inner">${projectDetailBodyMarkup(project)}</div>`
-  drawer.querySelectorAll(".framer-case-footer, .case-study-footer, .framer-derived-footer").forEach((footer) => footer.remove())
-  enhanceProjectTables(drawer)
-  paintHalftonePlates(drawer)
+  const openHeight = Math.max(1, card.getClientRects()[0].height)
+  const travel = openHeight - projectBarCompactHeight(openHeight)
+  scene.held = Number.isFinite(heldPast) ? clamp(heldPast, 0, travel) : 0
+
+  const draft = card.__projectDetailDraft
+  const drawer = draft?.project === project && draft.drawer ? draft.drawer : buildProjectDetailDrawer(card, project)
+  dropProjectDetailDraft(card)
+  themeProjectDetailDrawer(drawer, card)
+  drawer.dataset.drawerDirection = siteState.scrollDirection >= 0 ? "down" : "up"
+  drawer.dataset.drawerState = "open"
+  const sections = holdProjectDetailSections(drawer)
   // Keep the drawer immediately after the activated card. On compact layouts
   // the neighboring card remains in the same row, so inserting after the row
   // would place Pitchfork before Serial's full article instead of below it.
-  card.after(drawer)
-  enhancePrintMockups(drawer)
-  ensureDrawerSectionPreviewRail(drawer)
   const stickyTail = document.createElement("div")
   stickyTail.className = "project-detail-sticky-tail"
   stickyTail.setAttribute("aria-hidden", "true")
   stickyTail.setAttribute("role", "presentation")
-  drawer.after(stickyTail)
+  card.after(drawer, stickyTail)
+  stagePrintMockups(drawer)
 
-  // Capture the natural expanded surface before the sticky inner-header
-  // selector applies its compressed height interpolation.
-  const detailHeaderRect = card.getBoundingClientRect()
-  card.__detailHeaderStart = detailHeaderRect.top + (window.scrollY || window.pageYOffset || 0)
-  card.__detailHeaderOpenHeight = Math.max(1, detailHeaderRect.height)
-
-  const inner = drawer.firstElementChild
-  inner?.querySelectorAll(".project-lead").forEach((lead) => lead.remove())
+  // The lead's open height, before the fold's interpolation applies to it.
+  const barRect = card.getClientRects()[0]
+  card.__detailHeaderStart = barRect.top + (window.scrollY || window.pageYOffset || 0)
+  card.__detailHeaderOpenHeight = openHeight
   row.setAttribute("data-project-detail-open", "true")
-  const updateHeight = () => {
-    const state = siteState.projectDetailDrawer
-    if (!inner || state?.element !== drawer || drawer.dataset.drawerState !== "open" || !state.heightAnimation) return
-    const height = inner.scrollHeight
-    if (Math.abs(height - state.openTargetHeight) < 1) return
-    state.openTargetHeight = height
-    state.heightAnimation.effect.setKeyframes([{ height: `${state.openStartHeight}px` }, { height: `${height}px` }])
-  }
 
-  const resizeObserver = typeof ResizeObserver === "function" && inner
+  const resizeObserver = typeof ResizeObserver === "function"
     ? new ResizeObserver(() => {
       const state = activeProjectDetailDrawer()
       if (state?.element !== drawer || state.resizeFrame) return
@@ -10719,64 +10088,29 @@ function openProjectDetailDrawer(card, target) {
       // Coalesce notifications; regular scroll still updates synchronously.
       state.resizeFrame = requestAnimationFrame(() => {
         state.resizeFrame = 0
-        if (activeProjectDetailDrawer() !== state) return
-        updateHeight()
-        requestProjectDetailHeaderUpdate()
+        if (activeProjectDetailDrawer() === state) requestProjectDetailHeaderUpdate()
       })
     })
     : null
-  resizeObserver?.observe(inner)
-  const catalog = card.closest(".catalog")
-  if (catalog) resizeObserver?.observe(catalog)
 
   const rule = document.createElement("div")
   rule.className = "project-detail-invert-rule"
   rule.setAttribute("aria-hidden", "true")
   rule.hidden = true
   document.body.appendChild(rule)
-  const drawerState = { element: drawer, card, row, stickyTail, resizeObserver, rule }
+  const drawerState = { element: drawer, card, row, stickyTail, resizeObserver, rule, sections, motion: null, rest: null }
   siteState.projectDetailDrawer = drawerState
   card.setAttribute("data-project-detail-open", "true")
   card.setAttribute("aria-controls", drawer.id)
   card.setAttribute("aria-expanded", "true")
-  // Freeze the sticky seam before the first collapse frame so upward scroll
-  // cannot expand the site header and yank the lead's 1:1 progress.
-  lockProjectDetailStickyHeader()
-  // The rect above was taken while the row was still its own sticky element,
-  // which sits the lead ~24px away from where it lands once the article opens.
-  // Re-anchor against the settled open layout before the first collapse frame,
-  // otherwise the whole travel is offset by that much and the lead floats
-  // above the article instead of sitting on it.
-  const anchoredTop = syncProjectDetailHeaderAnchor(card, drawer)
-  requestProjectDetailHeaderUpdate()
+
+  // The old drawer was removed synchronously above. Rebase the preserved
+  // catalogue anchor before the new drawer's first paint so its insertion
+  // cannot expose one frame at the old scroll position (the visible "jump"
+  // when switching cards).
+  if (switchAnchor) restoreProjectDetailSwitchAnchor(switchAnchor)
+  openProjectDetailSheet(drawerState, scene)
   refreshAfterProjectPreviewChange()
-
-  startProjectPreviewAnchor(
-    card,
-    Number.isFinite(anchoredTop) ? anchoredTop : detailHeaderRect.top,
-    projectDetailPinnedHeaderBottom() || siteState.headerVisualBottom || currentHeaderHeight(),
-  )
-
-  if (switchingDrawer) {
-    // The old drawer was removed synchronously above. Rebase the preserved
-    // catalogue anchor before the new drawer's first paint so its insertion
-    // cannot expose one frame at the old scroll position (the visible
-    // "jump" when switching cards). The RAF below only releases the motion
-    // lock after that corrected layout has painted.
-    if (switchAnchor) restoreProjectDetailSwitchAnchor(switchAnchor)
-    window.requestAnimationFrame(() => {
-      endProjectDetailMotion()
-    })
-  }
-
-  // Establish the closed height before starting. A rapid close can now take
-  // over from the exact current height, including the very first frame.
-  animateProjectDetailDrawer(drawerState, true, () => {
-    if (drawer.dataset.drawerState !== "open") return
-    drawer.dataset.drawerState = "settled"
-    syncProjectDetailHeaderAnchor(card, drawer)
-    requestProjectDetailHeaderUpdate()
-  })
 }
 
 function dismissProjectPreview(event) {
@@ -10800,9 +10134,28 @@ function dismissProjectPreview(event) {
   setProjectPreview(current, false)
 }
 
+// Runs once no bar is coming or going.
+function afterProjectPreviewTransition(run) {
+  const waitingSince = performance.now()
+  const look = () => {
+    if (document.documentElement.dataset.projectPreviewTransition && performance.now() - waitingSince < 1500) {
+      window.setTimeout(look, 30)
+    } else run()
+  }
+  look()
+}
+
 function handleProjectPreviewKeydown(event) {
   if (event.key !== "Escape") return
+  const waiting = siteState.projectPreviewScrollCard
   cancelProjectPreviewScrollMotion()
+  // The next project was called off on the way to it: the catalogue, kept
+  // muted for it, gets its colour back once the last bar has left.
+  if (waiting) {
+    afterProjectPreviewTransition(() => {
+      if (!activeProjectPreview() && !siteState.projectPreviewScrollCard) clearProjectPreviewFilterState(document.querySelector(".catalog"))
+    })
+  }
   if (activeProjectDetailDrawer()) {
     event.preventDefault()
     const drawerState = activeProjectDetailDrawer()
@@ -10846,8 +10199,19 @@ function handleRouteLinkClick(event) {
     scheduleProjectPreviewTransitionIntent(projectCard, true, target)
     return
   }
-  if (projectCard && (document.documentElement.hasAttribute("data-project-preview-transition") ||
-      activeProjectDetailDrawer()?.element.dataset.drawerState === "closing")) {
+  const leaving = activeProjectDetailDrawer()
+  if (projectCard && leaving?.element.dataset.drawerState === "closing") {
+    event.preventDefault()
+    event.stopPropagation()
+    // The last choice counts: this one replaces what was to follow.
+    closeProjectDetailDrawer({
+      afterClose: () => leaving.card === projectCard
+        ? openProjectDetailDrawer(projectCard, target)
+        : requestProjectPreviewExpansion(projectCard),
+    })
+    return
+  }
+  if (projectCard && document.documentElement.hasAttribute("data-project-preview-transition")) {
     event.preventDefault()
     event.stopPropagation()
     const sameIntent = siteState.projectPreviewTransitionIntent?.card === projectCard
@@ -10871,10 +10235,7 @@ function handleRouteLinkClick(event) {
     event.preventDefault()
     event.stopPropagation()
     if (activeProjectDetailDrawer()?.card === projectCard) {
-      smoothScrollProjectDetailCardToTop(projectCard, () => {
-        if (activeProjectDetailDrawer()?.card !== projectCard) return
-        closeProjectDetailDrawer()
-      })
+      closeProjectDetailDrawer()
       return
     }
     clearProjectPreviewExitGhosts()
@@ -10891,10 +10252,7 @@ function handleRouteLinkClick(event) {
   ) {
     event.preventDefault()
     event.stopPropagation()
-    smoothScrollProjectDetailCardToTop(projectCard, () => {
-      if (activeProjectDetailDrawer()?.card !== projectCard) return
-      closeProjectDetailDrawer()
-    })
+    closeProjectDetailDrawer()
     return
   }
 
@@ -11080,6 +10438,10 @@ function installParagraphHoverCaret() {
   document.documentElement.addEventListener("mouseleave", leave, { passive: true })
 }
 
+for (const type of ["pointerover", "pointerdown", "focusin"]) {
+  document.addEventListener(type, handleProjectTypeSystemIntent, { passive: true })
+}
+document.fonts?.addEventListener?.("loadingdone", handleProjectFontsLoaded)
 document.addEventListener("click", handleRouteLinkClick, { capture: true })
 document.addEventListener("click", dismissProjectPreview)
 document.addEventListener("keydown", handleProjectPreviewKeydown)
@@ -11087,11 +10449,51 @@ function interruptProjectProgrammaticScroll() {
   // Trackpad momentum may arrive after a click. It transfers scrolling to
   // the user, while the mounted preview still owns its reveal/retract.
   cancelProjectPreviewAnchor()
-  cancelProjectPreviewScrollMotion()
-  cancelProjectDetailScrollMotion()
+  siteState.projectPreviewScrollFinish?.({ stay: true })
 }
-window.addEventListener("wheel", interruptProjectProgrammaticScroll, { passive: true })
-window.addEventListener("touchstart", interruptProjectProgrammaticScroll, { passive: true })
+// A finger that clicks on a trackpad sends a pixel or two of wheel with it.
+// That is no scroll: it dropped the glide the click had just started, and the
+// bar opened wherever the page happened to be (Red, 2026-12-22). A wheel takes
+// the page over once it has gone this far since the page began to move.
+const WHEEL_TAKEOVER_PX = 24
+function interruptProjectScrollByWheel(event) {
+  if (!siteState.projectPreviewScrollFinish && !document.documentElement.dataset.projectPreviewAnchor) return
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
+  siteState.projectScrollWheel += Math.abs(event.deltaY) * unit
+  if (siteState.projectScrollWheel >= WHEEL_TAKEOVER_PX) interruptProjectProgrammaticScroll()
+}
+// Back in view after the tab was hidden, what was on its way there is there.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return
+  document.querySelectorAll("[data-project-bar-still]").forEach((card) => card.removeAttribute("data-project-bar-still"))
+  siteState.projectPreviewScrollFinish?.()
+  activeProjectPreview()?.__projectBarMotion?.settle()
+  siteState.projectPreviewExitGhosts.forEach((ghost) => ghost.__projectBarMotion?.settle())
+  const state = activeProjectDetailDrawer()
+  if (!state) return
+  if (state.resizeFrame) { cancelAnimationFrame(state.resizeFrame); state.resizeFrame = 0 }
+  // One that scrolls the page on its way is moved by our own frames, and goes on.
+  if (!state.motion?.driven) state.motion?.settle()
+  requestProjectDetailHeaderUpdate()
+})
+const SCROLL_KEYS = new Set(["PageDown", "PageUp", "Home", "End", "ArrowDown", "ArrowUp", " "])
+window.addEventListener("keydown", (event) => {
+  if (SCROLL_KEYS.has(event.key)) interruptProjectProgrammaticScroll()
+}, { passive: true })
+window.addEventListener("wheel", interruptProjectScrollByWheel, { passive: true })
+// Not on touchstart: a tap is a choice, not a scroll, and what it chooses is
+// only known with its click.
+window.addEventListener("touchmove", interruptProjectProgrammaticScroll, { passive: true })
+// Focus is shown for the keyboard (styles.css, data-pointer-focus): a card that
+// was clicked has none to show until the keyboard moves on.
+document.addEventListener("pointerdown", (event) => {
+  const card = event.target?.closest?.("[data-project-card]")
+  document.querySelectorAll("[data-pointer-focus]").forEach((other) => { if (other !== card) other.removeAttribute("data-pointer-focus") })
+  card?.setAttribute("data-pointer-focus", "")
+}, { passive: true, capture: true })
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Tab") document.querySelectorAll("[data-pointer-focus]").forEach((card) => card.removeAttribute("data-pointer-focus"))
+}, { passive: true, capture: true })
 window.addEventListener("red:public-dither-ready", (event) => {
   if (event?.detail?.generated) stopLegacyCatalogHalftoneWork()
 })
@@ -11105,6 +10507,7 @@ window.addEventListener("red:layout-geometry-invalidated", () => {
 }, { passive: true })
 const entryDrawerRoute = claimEntryRouteAsDrawer()
 render()
+preloadPictureRelays()
 installParagraphHoverCaret()
 applyFigmaCaptureState()
 if (entryDrawerRoute) openProjectRouteAsDrawer(entryDrawerRoute)

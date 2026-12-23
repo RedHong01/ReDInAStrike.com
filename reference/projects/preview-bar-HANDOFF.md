@@ -1,6 +1,6 @@
 # 交接：项目条、迷你 header、文章抽屉、标题 logo、项目字体、滚动缩放、点阵
 
-> 最后更新：2026-12-22（Claude）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
+> 最后更新：2026-12-23（Claude）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
 > 精确的本地路径（字体和 logo 源文件、测试脚本、工作流日志）不进公开仓库，写在仓库外：`~/Downloads/preview-bar-handoff/README.md`。
 > 规则依据：`MOTION_SYSTEM_SPEC.md` 第 7、9 节。
 
@@ -8,13 +8,13 @@
 
 **12-22 22 点后，新账号已接手**，做完了「还没做」第 0 项里的窗口宽度问题；其余都等 Red 决定。
 
-**12-23 内页重做了**（版式和文字）。和条、抽屉动作无关，单独写在 `inner-pages-HANDOFF.md`。同一批没有提交的改动里又多了它的文件：`src/project-article.js`、`src/project-article.css`、`src/project-pages.js`、`scripts/audit-inner-pages.mjs`、`reference/inner-pages-long-2026-12/`、`reference/portfolio-inner-pages.md`、`public/assets/case-study/super99-hiring.jpg`、`scripts/subset-chinese-font.py`、重做的 `public/fonts/NotoSerifSC-*-Subset.woff2`、几张新裁的图（清单在 `inner-pages-HANDOFF.md`），以及 `main.js`、`styles.css` 等里删掉的旧版式。
+**12-23 内页重做了**（版式和文字）。和条、抽屉动作无关，单独写在 `inner-pages-HANDOFF.md`。它的文件也在 `101a015` 里：`src/project-article.js`、`src/project-article.css`、`src/project-pages.js`、`scripts/audit-inner-pages.mjs`、`reference/inner-pages-long-2026-12/`、`reference/portfolio-inner-pages.md`、`public/assets/case-study/super99-hiring.jpg`、`scripts/subset-chinese-font.py`、重做的 `public/fonts/NotoSerifSC-*-Subset.woff2`、几张新裁的图（清单在 `inner-pages-HANDOFF.md`），以及 `main.js`、`styles.css` 等里删掉的旧版式。
 
 **12-22 21:10 换账号交接（Red：「开始让所有对话准备交接下一个账号」）。** Red 的两个最新要求都已做完、网站能正常运行；剩下的是「还没做」里的收尾。从那里接。
 
-- 最后一次提交是 `4ba3113`（Red，12-22 19:44，信息是 "1"），已含 Pitchfork 封面、Untitled Sans 换页、滚动缩放和点阵的第一版。
-- **之后的修正都在工作区里，没有提交**（独立复查出来的问题，逐条修过）：`src/` 的 `dither-engine.js`、`header-nav-fold.js`、`nav-spacing-guard.js`、`main.js`、`styles.css`、`scroll-fold.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`project-bar-fold.js`、`project-bar-parts.js`、`project-bar-print.js`；删掉的 `src/layout-surface-sync.js`（没有人再引用，它的工作由 `performance-prelude.js` 做）；`scripts/audit-scroll-fold.mjs`、`scripts/audit-dither-legibility.mjs`、`scripts/audit-preview-handoff.mjs`（窄屏条那一组等里面到位再量，否则机器忙时会误报）；`MOTION_SYSTEM_SPEC.md` 和本文件。它们互相依赖，要么一起提交，要么一起不提交。同一批未提交的还有 SushiGo 的新标志和新封面（见第 5 节），它们可以单独提交。
-- `docs/` 没有重新生成（最后一次 12-13），线上还是旧版。提交、推送、发布都等 Red 说。
+- 最后一次提交是 `101a015`（Red，12-23 13:06，信息是 "1"，已推送）。再前一次是 `4ba3113`（12-22 19:44），含 Pitchfork 封面、Untitled Sans 换页、滚动缩放和点阵的第一版。
+- **`4ba3113` 之后的修正也都在 `101a015` 里**（独立复查出来的问题，逐条修过）：`src/` 的 `dither-engine.js`、`header-nav-fold.js`、`nav-spacing-guard.js`、`main.js`、`styles.css`、`scroll-fold.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`project-bar-fold.js`、`project-bar-parts.js`、`project-bar-print.js`；删掉的 `src/layout-surface-sync.js`（没有人再引用，它的工作由 `performance-prelude.js` 做）；`scripts/audit-scroll-fold.mjs`、`scripts/audit-dither-legibility.mjs`、`scripts/audit-preview-handoff.mjs`（窄屏条那一组等里面到位再量，否则机器忙时会误报）；`MOTION_SYSTEM_SPEC.md` 和本文件。同一次提交里还有 SushiGo 的新标志和新封面（见第 5 节）。
+- `docs/` 12-23 重新生成了（Red：「生成 docs」，源码就是 `101a015`），还没有提交，所以线上还是 12-13 的旧版。提交和推送由 Red 来，或者等 Red 说。
 - 另一个对话（Curtain 项目的「重建并发布 WebGL，去掉网站上的 Hiragino」）也在为这个网站准备新的 Curtain 游戏包。它的进度写在 Curtain 项目文件夹的 `HANDOFF-WebGL.md`。提交前先看 `git status`，分清哪些是它的、哪些是这里的。
 
 ### 0. 展开和收起的过渡重做（12-22）
@@ -145,12 +145,13 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
    - `audit:responsive` 的 `--motion-only` 在 430 和 1280 宽报「continuous boundary/grid ownership」。`4ba3113` 就有，不是新问题：选着分类滚动时，个别点阵卡的边界层（`.dither-reveal-canvas`）有一刻是隐藏的，但下面的 `.dither-preview-canvas` 一直画着，截图上看不出缺损。要么放宽检查，要么查边界层为什么晚接上，还没做。
    - 两个老的小问题，先问 Red 要不要：在页面深处点 logo 没有任何反应（`main.js` 里点当前地址的链接会被取消）；直接打开带 About 的地址停在页面顶部。
 1. Red 选定内容的出现方式后收尾（见第 0 节）。
-2. 提交（等 Red 说）。提交前 `git status --porcelain`，多个会话共用这个仓库。`docs/` 只在 Red 要求时用 `node scripts/build.mjs` 生成。
+2. ~~提交~~：Red 12-23 已提交并推送（`101a015`）。以后的改动照旧等 Red 说，提交前 `git status --porcelain`，多个会话共用这个仓库。`docs/` 只在 Red 要求时用 `node scripts/build.mjs` 生成。
 3. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；收缩途中图里的名字和标题 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
 4. MyFridge 的 Figma 原型链接 404：文件还在，需要 Red 把分享设成知道链接的人可看。
 
 ## Red 待决定
 
+- **页头透出后面的点阵，只有开了「减弱动态效果」的访客看得到**（12-23 发现，12 月以前就有：9-08 的 `db42ed8`）。`styles.css` 在这种设置下关掉了页头的毛玻璃，底色却还是 84% 不透明，后面卡片的点阵就清楚地透出来。改法：同一段规则里给 `.site-header::before` 加 `background: var(--paper)`。还没改，等 Red 说。
 - `public/assets/case-study/sushigo-gesture.png` 没有页面在用，但会跟着发布，里面是带旧标志和旧草稿的 Figma 工作板截图。删不删由 Red 定。
 - 内容怎么出现（第 0 节，建议「原位擦出」）。
 - 条的底色是从图片里取的，Safari 和 Chrome 缩图的算法不同，取出来的颜色也不同：Build and Shoot 和它的 GDD 在 Chrome 是 `rgb(204 213 182)`（偏绿），在 Safari 是 `rgb(218 216 181)`（偏黄）；Super99 是 `rgb(194 205 214)` / `rgb(181 189 195)`；其余相差很小。要统一就给项目写死 `mediaBackground`，颜色由 Red 定。

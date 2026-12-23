@@ -60,14 +60,12 @@ export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl =
 
 // How much of the grip's rotation is carried by the bend rather than the
 // hinge. Soft paper peels from where it is held while the rest still lies on
-// the stack; card swings from the spine as a plate with a shallow bow. A
-// sheet that drapes (rice paper) rolls over in its bend until well past
-// upright before the rest of it leaves the cover; over the last stretch of
-// the turn it lands as any sheet does.
+// the stack; card swings from the spine as a plate with a shallow bow.
+// (Holding a draping sheet in its bend for longer than this was tried: it
+// then leaves the cover all at once, and its shadow hands over in a jump.)
 export function restingBend(theta, mech) {
   const q = theta / PI
-  const roll = 1 + 0.5 * (mech.drape || 0) * smoothstep(1, 0.6, q)
-  return Math.min(theta, 1.55 * mech.softness * roll * theta * (1 - q * q))
+  return Math.min(theta, 1.55 * mech.softness * theta * (1 - q * q))
 }
 
 // Fold-line angle. The fold runs across the sheet perpendicular to where the
@@ -104,7 +102,7 @@ export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect,
   // A sheet that drapes (rice paper) does not rise from the spine as a board
   // when the hand pulls it over: it rolls over in a loose loop where it is
   // held, so its bend takes a longer stretch of the sheet.
-  const want = clamp(0.62 * mech.bendLength + 0.07 + 0.3 * (mech.drape || 0), 0.14, 1.1)
+  const want = clamp(0.62 * mech.bendLength + 0.07 + 0.5 * (mech.drape || 0), 0.14, 1.1)
   const available = Math.max(0, gripN - guard)
   const arc = Math.min(want, available)
   // A grip close to the spine has no lever to bend the sheet with, so the

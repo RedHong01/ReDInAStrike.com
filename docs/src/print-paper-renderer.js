@@ -38,7 +38,7 @@ const PAGE_GRID = [64, 26]
 // width, chosen so each keeps about 5 texels per millimetre on a 216 mm page:
 // the kozo tile is larger so its long strands and clouds do not repeat.
 // Each tile is generated once per page load and uploaded on first use.
-const FIBRES = {
+export const FIBRES = {
   pulp: { size: 256, scale: 4.2, make: (size) => makePaperFibre(size) },
   kozo: { size: 512, scale: 2.1, make: (size) => makeKozoFibre(size) },
   // Rough newsprint; it also makes the sheet's marks (specks and pits).
@@ -46,33 +46,79 @@ const FIBRES = {
   // Rice paper: cloudy kozo with long wandering strands.
   rice: { size: 512, scale: 2.1, make: (size) => makeRiceFibre(size) },
 }
-const fibreCache = new Map()
+// Programs whose pipelines this page has built before: the next book need not
+// wait for them.
+const builtBefore = new Set()
+const fibreCache = new Map(), fibreJobs = new Map()
+let fibreWorker, fibreWorkerFailed = false
+// The bytes of a fibre tile, made once per page load and away from the main
+// thread (pulp takes 16 to 70 ms there, groundwood 130 to 340). Resolves when
+// they are in the cache; without workers they are made here.
+export function primeFibre(id) {
+  const key = Object.hasOwn(FIBRES, id) ? id : "pulp"
+  if (fibreCache.has(key)) return Promise.resolve()
+  if (!fibreJobs.has(key)) fibreJobs.set(key, new Promise((resolve) => {
+    const here = () => { if (!fibreCache.has(key)) fibreCache.set(key, FIBRES[key].make(FIBRES[key].size)); resolve() }
+    // A worker that could not start says so once, to whoever waits then; one
+    // that never answers says nothing.
+    if (fibreWorkerFailed) { here(); return }
+    setTimeout(() => { if (!fibreCache.has(key)) { fibreWorkerFailed = true; here() } }, 2500)
+    try {
+      fibreWorker ||= new Worker(new URL("./print-fibre-worker.js", import.meta.url), { type: "module" })
+      fibreWorker.addEventListener("message", function done({ data }) {
+        if (data.key !== key) return
+        fibreWorker.removeEventListener("message", done)
+        fibreCache.set(key, data.made)
+        resolve()
+      })
+      fibreWorker.addEventListener("error", () => { fibreWorkerFailed = true; here() }, { once: true })
+      fibreWorker.postMessage(key)
+    } catch { fibreWorkerFailed = true; here() }
+  }))
+  return fibreJobs.get(key)
+}
+const fibreReady = (id) => fibreCache.has(Object.hasOwn(FIBRES, id) ? id : "pulp")
+
+// Uploading an <img> decodes it again on the main thread in Chromium (10 to
+// 50 ms a page); an ImageBitmap is decoded once, elsewhere, and goes up in 1.5.
+// In WebKit it is the other way round (6 ms against 17, and the bitmap is made
+// on the main thread), so Safari keeps the <img>. Same pixels either way.
+const APPLE = /^Apple/.test(globalThis.navigator?.vendor || "")
+const IMG_UPLOADS = APPLE || typeof createImageBitmap !== "function"
+function loadPicture(url, priority = "auto") {
+  if (IMG_UPLOADS || /^(data|blob):/.test(url)) {
+    const image = new Image()
+    if (!/^(data|blob):/.test(url)) image.crossOrigin = "anonymous"
+    image.decoding = "async"
+    image.src = url
+    return { ready: image.decode().then(() => image), cancel() { image.src = "" } }
+  }
+  const stop = new AbortController()
+  return {
+    ready: fetch(url, { signal: stop.signal, priority }).then((r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r.blob() }).then((blob) => createImageBitmap(blob, { premultiplyAlpha: "none" })),
+    cancel() { stop.abort() },
+  }
+}
 const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 
-function compile(gl, type, source) {
-  const shader = gl.createShader(type)
-  gl.shaderSource(shader, source)
-  gl.compileShader(shader)
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const reason = gl.getShaderInfoLog(shader)
-    gl.deleteShader(shader)
-    throw new Error(reason || "Paper shader could not compile")
-  }
-  return shader
-}
-
-function program(gl, vertexSource, fragmentSource, uniforms) {
-  const vertex = compile(gl, gl.VERTEX_SHADER, vertexSource)
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentSource)
-  const handle = gl.createProgram()
+// Asking for a shader's status waits for the compiler: 580 ms (Chromium) to
+// 750 ms (WebKit) for the four programs on a machine that has not met them.
+// So they are all started first, and finished once the driver reports them
+// done (KHR_parallel_shader_compile; without it, finishing waits as before).
+function startProgram(gl, vertexSource, fragmentSource, uniforms) {
+  const shader = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s); return s }
+  const vertex = shader(gl.VERTEX_SHADER, vertexSource), fragment = shader(gl.FRAGMENT_SHADER, fragmentSource), handle = gl.createProgram()
   gl.attachShader(handle, vertex); gl.attachShader(handle, fragment)
   gl.linkProgram(handle)
-  gl.deleteShader(vertex); gl.deleteShader(fragment)
+  return { handle, vertex, fragment, uniforms }
+}
+function finishProgram(gl, { handle, vertex, fragment, uniforms }) {
   if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
-    const reason = gl.getProgramInfoLog(handle)
-    gl.deleteProgram(handle)
-    throw new Error(reason || "Paper shader could not link")
+    const reason = gl.getShaderInfoLog(vertex) || gl.getShaderInfoLog(fragment) || gl.getProgramInfoLog(handle)
+    gl.deleteShader(vertex); gl.deleteShader(fragment); gl.deleteProgram(handle)
+    throw new Error(reason || "Paper shader could not compile")
   }
+  gl.deleteShader(vertex); gl.deleteShader(fragment)
   return {
     handle,
     u: Object.fromEntries(uniforms.map((name) => [name, gl.getUniformLocation(handle, `u${name}`)])),
@@ -362,11 +408,13 @@ export class PaperRenderer {
     this.maxTextureSize = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE))
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
+    this.compiler = gl.getExtension("KHR_parallel_shader_compile")
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskTexel", "MaskZ", "Penumbra", "ShadowStrength"]
-    this.paper = program(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle"])
-    this.edge = program(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
-    this.floor = program(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect", "Curl"])
-    this.mask = program(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
+    this.starting = {}
+    this.starting.paper = startProgram(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle"])
+    this.starting.edge = startProgram(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
+    this.starting.floor = startProgram(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect", "Curl"])
+    this.starting.mask = startProgram(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
     this.vao = gl.createVertexArray()
     gl.bindVertexArray(this.vao)
     gl.enable(gl.DEPTH_TEST)
@@ -374,7 +422,6 @@ export class PaperRenderer {
     this.blank = this.makeTexture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]))
     this.fibres = new Map()
-    this.fibreTexture("pulp")
     this.createMask()
     this.leafGrid = createGrid(...PAGE_GRID)
     this.leafBuffer = this.createBuffer(this.leafGrid, gl.DYNAMIC_DRAW)
@@ -383,6 +430,50 @@ export class PaperRenderer {
     this.foldBuffer = this.createBuffer(this.foldGrid, gl.DYNAMIC_DRAW)
     const floor = { vertices: new Float32Array([-9, -9, 0, 0, 0, 1, 0, 0, 9, -9, 0, 0, 0, 1, 1, 0, -9, 9, 0, 0, 0, 1, 0, 1, 9, 9, 0, 0, 0, 1, 1, 1]), indices: new Uint16Array([0, 1, 2, 1, 3, 2]) }
     this.floorBuffer = this.createBuffer(floor, gl.STATIC_DRAW)
+  }
+
+  // Whether the programs can be used without waiting for the compiler.
+  compiled() {
+    if (!this.starting) return true
+    const gl = this.gl, ext = this.compiler, all = Object.values(this.starting)
+    if (ext && !all.every((p) => gl.getProgramParameter(p.handle, ext.COMPLETION_STATUS_KHR))) return false
+    for (const [name, started] of Object.entries(this.starting)) this[name] = finishProgram(gl, started)
+    this.starting = null
+    this.toPrime = ["floor", "edge", "paper", "mask"]
+    return true
+  }
+  // Metal builds a program's pipeline on its first draw (the first time a
+  // machine meets it: 150 ms for the paper, 27 to 47 for the others), whatever
+  // is drawn. So each is built on its own, with a triangle of no area, and the
+  // next one only once the GPU is done with it (the fence): asked for
+  // together they hold the page's own frames up for a quarter of a second.
+  primed() {
+    const gl = this.gl
+    if (this.primeUntil) {
+      if (performance.now() < this.primeUntil) return false
+      this.primeUntil = 0
+    }
+    if (this.fence) {
+      if (gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false
+      gl.deleteSync(this.fence); this.fence = null
+    }
+    if (!this.toPrime?.length) return true
+    const name = this.toPrime.shift(), mask = name === "mask"
+    if ((mask && !this.maskAvailable) || (APPLE && builtBefore.has(name))) return this.primed()
+    builtBefore.add(name)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, mask ? this.maskFramebuffer : null)
+    gl.viewport(0, 0, 1, 1)
+    gl.enable(gl.BLEND); gl.blendEquation(mask ? gl.MAX : gl.FUNC_ADD); gl.blendFunc(gl.ONE, mask ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
+    if (mask || name === "floor") gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST)
+    this.bind(this[name], this.floorBuffer)
+    gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0)
+    this.stats.drawCalls = 1
+    gl.blendEquation(gl.FUNC_ADD); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    // In WebKit the fence itself waits for the GPU process: give the build
+    // its time instead, with no call that would wait for it.
+    if (APPLE) this.primeUntil = performance.now() + (name === "paper" ? 190 : 70)
+    else { this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush() }
+    return false
   }
 
   makeTexture(mipmapped = false) {
@@ -512,13 +603,11 @@ export class PaperRenderer {
   }
   loadDetail(url, item) {
     item.state = "loading"
-    const image = item.image = new Image()
-    if (!/^(data|blob):/.test(url)) image.crossOrigin = "anonymous"
-    image.decoding = "async"
-    image.src = url
-    image.decode().then(() => {
-      if (this.destroyed || this.detail.get(url) !== item) return
-      item.width = image.naturalWidth; item.height = image.naturalHeight; item.state = "decoded"
+    const picture = item.picture = loadPicture(url, "low")
+    picture.ready.then((image) => {
+      if (this.destroyed || this.detail.get(url) !== item) { image.close?.(); return }
+      item.image = image
+      item.width = image.naturalWidth || image.width; item.height = image.naturalHeight || image.height; item.state = "decoded"
       this.invalidate()
     }, () => {
       // A detail image that cannot load just leaves the base texture.
@@ -541,21 +630,22 @@ export class PaperRenderer {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
       gl.generateMipmap(gl.TEXTURE_2D)
-      if (gl.getError() !== gl.NO_ERROR) throw new Error("Detail texture upload failed")
       item.width = w; item.height = h; item.bytes = Math.ceil(w * h * 4 * 4 / 3); item.state = "ready"
     } catch {
       if (item.texture) gl.deleteTexture(item.texture)
       item.texture = null; item.state = "failed"
-    } finally { item.image = null }
+    } finally { item.image?.close?.(); item.image = null }
     this.invalidate()
   }
   removeDetail(url, item) {
-    if (item.image) { item.image.src = "" }
+    if (item.state === "loading") item.picture?.cancel()
+    item.image?.close?.()
     if (item.texture) this.gl.deleteTexture(item.texture)
     this.detail.delete(url)
   }
   removeTexture(url, item) {
-    if (item.image) { item.image.onload = null; item.image.onerror = null; item.image.src = "" }
+    if (item.state === "loading") item.picture?.cancel()
+    item.image?.close?.()
     if (item.texture) this.gl.deleteTexture(item.texture)
     this.textures.delete(url)
   }
@@ -581,13 +671,11 @@ export class PaperRenderer {
       if (!item || item.state !== "queued") continue
       inFlight++
       item.state = "loading"
-      const image = item.image = new Image()
-      if (!/^(data|blob):/.test(url)) image.crossOrigin = "anonymous"
-      image.decoding = "async"
-      image.src = url
-      image.decode().then(() => {
-        if (this.destroyed || this.textures.get(url) !== item) return
-        item.width = image.naturalWidth; item.height = image.naturalHeight
+      const picture = item.picture = loadPicture(url)
+      picture.ready.then((image) => {
+        if (this.destroyed || this.textures.get(url) !== item) { image.close?.(); return }
+        item.image = image
+        item.width = image.naturalWidth || image.width; item.height = image.naturalHeight || image.height
         item.state = "decoded"
         this.invalidate()
       }, () => {
@@ -616,12 +704,11 @@ export class PaperRenderer {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
       gl.generateMipmap(gl.TEXTURE_2D)
-      if (gl.getError() !== gl.NO_ERROR) throw new Error("Page texture upload failed")
       item.bytes = Math.ceil(w * h * 4 * 4 / 3); item.state = "ready"; this.totalUploads++
     } catch {
       if (item.texture) gl.deleteTexture(item.texture)
       item.texture = null; item.state = "failed"; this.onError(item.page)
-    } finally { item.image = null }
+    } finally { item.image?.close?.(); item.image = null }
     this.pump()
     if ([...this.textures.values()].some((i) => i.state === "decoded" || i.state === "loading")) this.invalidate()
   }
@@ -680,6 +767,13 @@ export class PaperRenderer {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h }
     const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
     this.prepareTextures(required, frame.preload || [])
+    this.stats.drawCalls = 0; this.stats.triangles = 0
+    // Before the first complete frame nothing is drawn: no blank page is ever
+    // seen, and each frame does one thing (a tile, a program or one upload).
+    const papers = [stock.fibre, ...required.map((page) => page.paper?.fibre).filter(Boolean)]
+    const missing = papers.filter((id) => !fibreReady(id))
+    if (missing.length) { missing.forEach((id) => primeFibre(id).then(() => this.invalidate())); if (!this.drawn) return false }
+    if (!this.compiled() || (!this.drawn && !this.primed())) { this.invalidate(); return false }
     const uploads = this.totalUploads
     this.uploadOne(required)
     // frame.detail: device px across one page as drawn, and whether zoomed.
@@ -693,6 +787,12 @@ export class PaperRenderer {
       })
       // Still one upload per frame: a detail waits for a frame without a base one.
       this.prepareDetail(want, this.totalUploads === uploads)
+    }
+    if (!this.drawn) {
+      if (!required.every((page) => !this.url(page) || this.entry(page)?.state === "ready")) return false
+      // The last upload and the first drawing are two frames' work.
+      if (this.totalUploads !== uploads) { this.invalidate(); return false }
+      this.drawn = true
     }
     this.stats.drawCalls = 0; this.stats.triangles = 0
     const camera = frame.camera
@@ -940,7 +1040,8 @@ export class PaperRenderer {
     for (const texture of [this.blank, ...[...this.fibres.values()].flatMap((entry) => [entry.texture, entry.marks].filter(Boolean)), this.maskTexture]) gl.deleteTexture(texture)
     gl.deleteFramebuffer(this.maskFramebuffer)
     gl.deleteVertexArray(this.vao)
-    for (const p of [this.paper, this.edge, this.floor, this.mask]) gl.deleteProgram(p.handle)
+    if (this.fence) gl.deleteSync(this.fence)
+    for (const p of Object.values(this.starting || { paper: this.paper, edge: this.edge, floor: this.floor, mask: this.mask })) { if (p.vertex) { gl.deleteShader(p.vertex); gl.deleteShader(p.fragment) } gl.deleteProgram(p.handle) }
     if (!gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext()
   }
 }

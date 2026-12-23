@@ -4,6 +4,11 @@ import {
   logicalGridForMedia,
   logicalGridFromCanvas,
 } from "./binary-surface-core.js?v=20260905-perf1"
+import {
+  pixelsFromBinaryBits,
+  sampleCurrentBinarySurface,
+} from "./binary-visible-surface.js?v=20260905-perf1"
+import { boundaryRevealMotionConfig } from "./motion-default.js?v=20260905-perf1"
 
 const STYLE_ID = "red-binary-pixel-handoff-style"
 const STYLE_VERSION = "2"
@@ -137,18 +142,17 @@ function buildGrid(card, finalCanvas) {
   const media = card?.querySelector(".project-media")
   if (!media || !finalCanvas || finalCanvas.width < 2 || finalCanvas.height < 2) return null
   const { cols, rows } = gridSize(media, finalCanvas)
-  const sample = document.createElement("canvas")
-  sample.width = cols
-  sample.height = rows
-  const ctx = sample.getContext("2d", { willReadFrequently: true })
-  if (!ctx) return null
-  ctx.imageSmoothingEnabled = false
-  try {
-    ctx.drawImage(finalCanvas, 0, 0, cols, rows)
-  } catch {
-    return null
-  }
-  const pixels = new Uint8ClampedArray(ctx.getImageData(0, 0, cols, rows).data)
+  // The dots as they are on screen, thinned out towards the window's edges: a
+  // plate of all of them had to lose those in one frame when it was taken off.
+  const surface = sampleCurrentBinarySurface(card, {
+    baseCanvas: finalCanvas,
+    cols,
+    rows,
+    ditherConfig: PUBLISHED_DITHER_CONFIG,
+    motionConfig: boundaryRevealMotionConfig(),
+  })
+  const pixels = surface && pixelsFromBinaryBits(surface.bits, cols, rows, surface.paper, surface.ink)
+  if (!pixels) return null
   const count = cols * rows
   const order = new Float32Array(count)
   const phase = new Float32Array(count)

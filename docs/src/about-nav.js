@@ -66,13 +66,16 @@
 
     if (aboutLocked) {
       nav.querySelectorAll(".nav-item").forEach((navItem) => {
-        navItem.classList.remove("is-nav-active")
+        // Only what is there: taking away a class that is not counts as a
+        // change, which called this function again in every frame.
+        const drop = (name) => { if (navItem.classList.contains(name)) navItem.classList.remove(name) }
+        drop("is-nav-active")
         if (navItem === item) {
-          navItem.classList.add("is-nav-locked")
-          navItem.classList.remove("is-nav-lock-suppressed")
-          navItem.dataset.aboutNavLocked = "true"
+          if (!navItem.classList.contains("is-nav-locked")) navItem.classList.add("is-nav-locked")
+          drop("is-nav-lock-suppressed")
+          if (navItem.dataset.aboutNavLocked !== "true") navItem.dataset.aboutNavLocked = "true"
         } else {
-          navItem.classList.remove("is-nav-locked")
+          drop("is-nav-locked")
           navItem.removeAttribute("data-about-nav-locked")
         }
       })

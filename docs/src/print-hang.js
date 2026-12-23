@@ -36,6 +36,7 @@ import { hangCamera, hangPixelScale, clamp } from "./print-hang-model.js"
 import { hangScenes } from "./print-hang-data.js"
 
 export { hangScenes }
+export { prepareHang } from "./print-hang-renderer.js"
 
 const ZOOM_MAX = 3
 // Zoomed, the canvas covers the window and this much of its height more
@@ -391,7 +392,9 @@ export function mountHangMockup(host, config, options = {}) {
     if (want && !over.on) raiseOver(immediate)
     else if (want && over.wipe?.sink) wipeOver(false, OVER_RISE_MS)
     else if (!want && over.on && !over.wipe?.sink) {
-      if (destroyed || suspended || immediate) lowerOver()
+      // Clear of the chrome, it has nothing to sink: it goes back into its
+      // sheet at once, and rides under the bar with it.
+      if (destroyed || suspended || immediate || chromeCover(closingBars()) <= -restRect.top) lowerOver()
       else wipeOver(true, OVER_SINK_MS)
     }
   }
@@ -419,6 +422,12 @@ export function mountHangMockup(host, config, options = {}) {
       if (bar) bars.add(bar)
     }
     return [...bars]
+  }
+  // While its drawer closes, the scene also meets the bar the sheet goes back
+  // under, wherever that stands now.
+  function closingBars() {
+    const bar = drawer?.previousElementSibling
+    return [...new Set([...chromeBars(), ...(bar ? [bar] : [])])]
   }
   // How far down from the canvas's top edge that chrome covers it now (CSS
   // px), read live: the page may scroll while the scene rises or sinks.
@@ -463,7 +472,10 @@ export function mountHangMockup(host, config, options = {}) {
     invalidate()
   }
   function wipeOver(sink, duration) {
-    over.wipe = { from: over.inset, bars: chromeBars(), start: performance.now(), duration, sink }
+    const bars = sink ? closingBars() : chromeBars()
+    // over: how much of the scene stands over the chrome now (above the stage
+    // the canvas is only room for what turns).
+    over.wipe = { from: over.inset, bars, over: Math.max(0, chromeCover(bars) - Math.max(over.inset, -restRect.top)), start: performance.now(), duration, sink }
     if (!over.frame) over.frame = requestAnimationFrame(stepOver)
   }
   function stepOver(time) {
@@ -473,7 +485,9 @@ export function mountHangMockup(host, config, options = {}) {
     const w = over.wipe
     if (w) {
       const t = clamp((time - w.start) / w.duration), k = t * t * (3 - 2 * t), covered = chromeCover(w.bars)
-      over.inset = w.sink ? w.from + (covered - w.from) * k : (w.from === null ? covered : w.from) * (1 - k)
+      // Sinking, only what stood over the chrome at the start goes under it
+      // slowly; the rest is hidden as the sheet carries it under the bar.
+      over.inset = w.sink ? Math.max(0, covered - w.over * (1 - k)) : (w.from === null ? covered : w.from) * (1 - k)
       if (t >= 1) { over.wipe = null; if (w.sink) { lowerOver(); return } }
     }
     clipOver()
@@ -483,7 +497,12 @@ export function mountHangMockup(host, config, options = {}) {
   // drawer closes, everything below its retreating bottom edge.
   function clipOver() {
     const top = over.inset > 0.01 ? over.inset : 0
-    const bottom = drawer?.dataset.drawerState === "closing" ? Math.max(0, canvas.getBoundingClientRect().bottom - drawer.getBoundingClientRect().bottom) : 0
+    // The sheet's painted edge: the drawer's box keeps its height while the
+    // sheet goes back (project-drawer-motion.js).
+    const closing = drawer?.dataset.drawerState === "closing"
+    const edge = closing ? drawer.querySelector(":scope > .project-detail-drawer-edge") : null
+    const end = edge ? edge.getBoundingClientRect().top : closing ? drawer.getBoundingClientRect().bottom : Infinity
+    const bottom = closing ? Math.max(0, canvas.getBoundingClientRect().bottom - end) : 0
     canvas.style.clipPath = top || bottom ? `inset(${top.toFixed(2)}px 0px ${bottom.toFixed(2)}px 0px)` : ""
   }
   // Put the canvas exactly where it sits in the stage: the layer's containing

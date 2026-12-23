@@ -15,6 +15,8 @@
 // Every pass writes display colour: exposure, then the Khronos PBR Neutral
 // curve the stills were rendered with, then sRGB. Reflections are added in
 // display space, which on this near-black ground is close to adding light.
+import { prepareShaders } from "./print-gl-prepare.js"
+
 const VERSION = "#version 300 es\nprecision highp float;\nprecision highp int;\n"
 
 const TONE = `
@@ -589,6 +591,9 @@ function quadBuffer(corners, n) {
 }
 
 // ---------------------------------------------------------------- the renderer
+let prepared
+export const prepareScene = () => (prepared ||= prepareShaders([[LIT_VS, LIT_FS], [PRINT_VS, PRINT_FS], [GLASS_VS, GLASS_FS], [BLUR_VS, BLUR_FS]]))
+
 export class SceneRenderer {
   constructor(canvas) {
     const gl = canvas.getContext("webgl2", { antialias: true, alpha: false, depth: true, stencil: false, premultipliedAlpha: false, powerPreference: "high-performance", preserveDrawingBuffer: false })
@@ -686,7 +691,15 @@ export class SceneRenderer {
     const [lm0, lm1, lm2, mask] = await Promise.all([
       image(scene.lightmaps.ground_near.file), image(scene.lightmaps.ground_far.file), image(scene.lightmaps.wall_face.file), image(scene.print.mask),
     ])
-    this.tex = { lm0: tex(lm0), lm1: tex(lm1), lm2: tex(lm2), mask: tex(mask) }
+    // One picture a frame: together they take a tenth of a second, under the
+    // scroll that brings the scene in.
+    const pictures = {}
+    for (const [name, img] of Object.entries({ lm0, lm1, lm2, mask })) {
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      if (gl.isContextLost()) return
+      pictures[name] = tex(img)
+    }
+    this.tex = pictures
     this.lightsFrom(scene)
   }
 

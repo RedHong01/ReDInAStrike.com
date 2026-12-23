@@ -32,6 +32,7 @@
   let maskFrame = 0
   let maskTrackUntil = 0
   let recheckFrame = 0
+  let recheckTimer = 0
   // Modal dialogs and fullscreen elements live in the browser's top layer,
   // above any z-index. The cursor is a manual popover so it can live there
   // too; without popover support it stays a fixed layer and the native
@@ -156,9 +157,7 @@
 
       @media ${POINTER_MEDIA} {
         html.${ACTIVE_CLASS},
-        html.${ACTIVE_CLASS} *,
-        html.${ACTIVE_CLASS} *::before,
-        html.${ACTIVE_CLASS} *::after {
+        html.${ACTIVE_CLASS} * {
           cursor: none !important;
         }
 
@@ -201,16 +200,18 @@
     // The same expanding chip used by catalog previews also describes the
     // existing project lightbox. Keep its eligibility rules aligned.
     const image = node.closest('img:not([data-lightbox-disabled="true"])')
-    if (image?.closest(".detail-page, .project-detail-drawer") &&
+    if (image?.closest(".project-detail-drawer") &&
         !image.closest('a[href], button, [role="button"], .project-lightbox')) {
       return "Click to view detail"
     }
     const card = node.closest(".project-card.is-project-preview")
     if (!card) return false
     if (card.classList.contains("project-preview-exit-ghost")) return false
-    if (card.classList.contains("project-preview-expand-ghost")) return false
+    if (card.hasAttribute("data-project-bar-push")) return false
     // Once the article drawer is open, the second click has already happened.
-    if (card.hasAttribute("data-project-detail-open")) return false
+    // A preview folded by the scroll borrows the drawer's attribute
+    // (data-project-preview-lead marks it); its click still opens the article.
+    if (card.hasAttribute("data-project-detail-open") && !card.hasAttribute("data-project-preview-lead")) return false
     return LABEL_TEXT
   }
 
@@ -347,6 +348,15 @@
   // label follow the page. Before, the square stayed hidden over copy that
   // had scrolled away until the mouse moved.
   function recheckUnderPointer() {
+    if (!pointerVisible) return
+    // And once more when the scroll has stopped: an open bar takes its height
+    // for the last step in the same frame, after this look.
+    window.clearTimeout(recheckTimer)
+    recheckTimer = window.setTimeout(lookUnderPointer, 140)
+    lookUnderPointer()
+  }
+
+  function lookUnderPointer() {
     if (!pointerVisible || recheckFrame) return
     recheckFrame = requestAnimationFrame(() => {
       recheckFrame = 0

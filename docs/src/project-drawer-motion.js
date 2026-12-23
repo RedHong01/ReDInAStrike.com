@@ -1,0 +1,285 @@
+// How an article comes out from under its project's bar, and goes back (Red,
+// 2026-12-20: every drawer, long or short, opens at one speed, smoothly, and
+// nothing flies up and down).
+//
+// The article is one sheet in a slot under the bar. Pulled out, it slides down
+// with its own content on it, and its leading edge pushes what stands there
+// off the bottom of the screen; if the bar is not at the site header yet, it
+// rises there on the same clock. Going back is the same motion played
+// backwards. The travel is measured on the screen, never on the article, so
+// the length of an article cannot change its speed.
+//
+// Nothing is laid out or scrolled while it moves. The page takes its final
+// arrangement first, in one task; then every part that is on screen is carried
+// from where it was painted to where it now stands by a transform. The
+// compositor plays those on its own thread, on one shared clock, so a busy
+// page cannot make them stutter or drift apart.
+
+// Room kept under the screen's edge, so what was pushed off is truly gone
+// (rules, shadows, fractional pixels).
+const OFF_SCREEN = 4
+
+const rectOf = (element) => element?.getClientRects()[0] || null
+const move = (y) => `translate3d(0, ${y.toFixed(2)}px, 0)`
+
+const inFlow = (element) => {
+  const position = getComputedStyle(element).position
+  return position !== "fixed" && position !== "absolute"
+}
+
+/**
+ * The parts of the page that stand after the bar, in order: the cards after it
+ * in its own row where cards stack, the rows after it, and what follows the
+ * catalogue. Ends with the first one that starts below `limit`.
+ */
+function partsAfter(card, limit) {
+  const row = card.closest(".project-row")
+  const parts = []
+  for (const from of [card, row, row?.closest(".catalog")]) {
+    for (let node = from?.nextElementSibling; node; node = node.nextElementSibling) {
+      if (node.matches(".project-detail-drawer, .project-detail-sticky-tail, script, style")) continue
+      const rect = rectOf(node)
+      if (!rect || !(rect.height > 0) || !inFlow(node)) continue
+      if (rect.top >= limit) return parts
+      parts.push({ element: node, top: rect.top, bottom: rect.bottom })
+    }
+  }
+  return parts
+}
+
+/**
+ * Where everything on screen is painted, before anything changes, and what
+ * stands a screen further: a reader may scroll there while the sheet moves.
+ */
+export function captureDrawerScene(card) {
+  const bar = rectOf(card)
+  const screen = window.innerHeight
+  const above = []
+  for (const from of [card, card.closest(".project-row")]) {
+    for (let node = from?.previousElementSibling; node; node = node.previousElementSibling) {
+      const rect = rectOf(node)
+      if (!rect || !(rect.height > 0)) continue
+      if (rect.bottom <= -screen) break
+      above.push({ element: node, top: rect.top })
+    }
+  }
+  return {
+    scrollY: window.scrollY || window.pageYOffset || 0,
+    screen,
+    bar: { top: bar.top, bottom: bar.bottom },
+    above,
+    below: partsAfter(card, screen * 2).filter(({ bottom }) => bottom > bar.bottom),
+  }
+}
+
+// The sheet's leading edge: one rule across the screen, carried with it.
+function drawEdge(drawer, sheet) {
+  const edge = document.createElement("div")
+  edge.className = "project-detail-drawer-edge"
+  edge.setAttribute("aria-hidden", "true")
+  edge.style.top = `${(sheet - 1).toFixed(2)}px`
+  drawer.append(edge)
+  return edge
+}
+
+/**
+ * Give the drawer the sheet's box: as tall as what will be seen of the
+ * article, holding the article's `from`.. `from + sheet` px. The rest of it is
+ * cut off on the sheet itself, so it travels with the sheet and is not drawn
+ * over what lies beyond the edge.
+ */
+export function boundDrawer(drawer, sheet, from = 0) {
+  drawer.style.setProperty("--drawer-sheet", `${sheet.toFixed(2)}px`)
+  drawer.style.setProperty("--drawer-from", `${from.toFixed(2)}px`)
+  drawer.setAttribute("data-drawer-motion", "true")
+}
+
+/** Let out more of the sheet, or take some in, while it is under way. */
+export function resizeDrawer(drawer, sheet) {
+  drawer.style.setProperty("--drawer-sheet", `${sheet.toFixed(2)}px`)
+  const edge = drawer.querySelector(":scope > .project-detail-drawer-edge")
+  if (edge) edge.style.top = `${(sheet - 1).toFixed(2)}px`
+}
+
+export function unboundDrawer(drawer) {
+  drawer.removeAttribute("data-drawer-motion")
+  drawer.style.removeProperty("--drawer-sheet")
+  drawer.style.removeProperty("--drawer-from")
+  drawer.querySelector(":scope > .project-detail-drawer-edge")?.remove()
+}
+
+// One set of transforms on one clock, held at their ends until the caller has
+// put the layout in order and calls clear(). The start is also written as the
+// plain style, so a browser that takes a frame to start its animations
+// (Safari) still paints the first frame where the last one was.
+function play(movers, { duration, easing }) {
+  const set = ({ element, from, to }) => {
+    // Not !important: that would outrank the animation itself.
+    element.style.setProperty("transform", move(from))
+    element.style.setProperty("will-change", "transform")
+    element.style.setProperty("transition", "none", "important")
+    const animation = element.animate([{ transform: move(from) }, { transform: move(to) }], { duration, easing, fill: "both" })
+    animation.pause()
+    return animation
+  }
+  const animations = movers.map(set)
+  let landed
+  const finished = new Promise((resolve) => { landed = resolve })
+  const clear = () => {
+    movers.forEach(({ element }) => {
+      element.style.removeProperty("transform")
+      element.style.removeProperty("will-change")
+    })
+    animations.forEach((animation) => animation.cancel())
+    // A card has a transition of its own on transform. It is held off until
+    // the browser has seen the part without one, or it plays the way back.
+    movers.forEach(({ element }) => void getComputedStyle(element).transitionDuration)
+    movers.forEach(({ element }) => element.style.removeProperty("transition"))
+    landed(false)
+  }
+  Promise.all(animations.map((animation) => animation.finished)).then(() => landed(true), () => {})
+  // The new arrangement is laid out and painted first, at the old places; the
+  // clock starts after that frame, the same for every part. Started right
+  // away, Safari counts that work as time passed and skips the beginning.
+  const start = () => {
+    if (motion.driven || animations[0].playState !== "paused") return
+    // Called back before it set off: it is where it came from.
+    if (motion.reversed) { landed(true); return }
+    const now = document.timeline.currentTime
+    animations.forEach((animation) => {
+      animation.play()
+      animation.startTime = now
+    })
+  }
+  requestAnimationFrame(() => requestAnimationFrame(start))
+  /** Send every part back the way it came, from where it is. */
+  const reverse = () => {
+    motion.reversed = !motion.reversed
+    // The rate is turned round by hand. reverse() starts from the far end when
+    // it is called in the first frame, and Safari, which keeps the old start
+    // time, was at the end of the way back at once.
+    if (animations[0].playState === "running") animations.forEach((animation) => { animation.playbackRate = -animation.playbackRate })
+  }
+  /** One more part on the same clock: a row the reader has scrolled to. */
+  const join = (mover) => {
+    const [first] = animations
+    const animation = set(mover)
+    movers.push(mover)
+    animations.push(animation)
+    if (first.playState === "paused") { animation.currentTime = first.currentTime; return }
+    animation.playbackRate = first.playbackRate
+    animation.play()
+    animation.startTime = first.startTime
+  }
+  /** End at once, where the motion was going (a hidden tab lost its frames). */
+  const settle = () => landed(true)
+  /** How far the parts are, 0 to 1, as they are painted. */
+  const progress = () => animations[0].effect.getComputedTiming().progress ?? 0
+  // `finished` settles once: true when the parts have arrived (back at their
+  // start, if they were sent back), false when the motion was dropped.
+  const motion = { animations, clear, finished, join, landed, progress, reverse, settle, reversed: false, driven: false }
+  return motion
+}
+
+/**
+ * Take the motion over from the compositor: for the one case in which the page
+ * has to be scrolled at the same time, every part is moved in the frame that
+ * scrolls, or the two would shake against each other on a busy page. `step`
+ * gets the share of the travel covered, in each frame, and 1 in the last.
+ */
+export function driveDrawerMotion(motion, step) {
+  const { animations } = motion
+  motion.driven = true
+  const { duration } = animations[0].effect.getTiming()
+  let at = 0
+  let last = null
+  const frame = (time) => {
+    if (animations[0].playState !== "paused") return
+    // The clock runs on painted frames; a stalled one does not skip the rest.
+    at += last === null ? 0 : Math.min(time - last, 50) * (motion.reversed ? -1 : 1)
+    last = time
+    const done = motion.reversed ? at <= 0 : at >= duration
+    if (done) {
+      step(motion.reversed ? 0 : 1)
+      motion.landed(true)
+      return
+    }
+    animations.forEach((animation) => { animation.currentTime = at })
+    step(motion.progress())
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(() => requestAnimationFrame(frame))
+}
+
+/**
+ * Pull the sheet out. The page already stands in its final arrangement, with
+ * the drawer bounded to `sheet` px; everything on screen starts where `scene`
+ * saw it.
+ */
+export function playDrawerOpening({ card, drawer, inner, scene, sheet, duration, easing }) {
+  const movers = []
+  // Every final place is read before the first transform is written.
+  const slot = rectOf(drawer).top
+  // Less than a pixel is rounding, not a way to go: carried, the bar's rule
+  // would stand between two rows of pixels until it lands.
+  const rise = Math.abs(scene.bar.bottom - slot) < 1 ? 0 : scene.bar.bottom - slot
+  if (rise) {
+    for (const { element, top } of scene.above) {
+      const from = top - (rectOf(element)?.top ?? top)
+      if (Math.abs(from) >= 1) movers.push({ element, from, to: 0 })
+    }
+    movers.push({ element: card, from: rise, to: 0 })
+    movers.push({ element: drawer, from: rise, to: 0 })
+  }
+  const below = scene.below.map(({ element, top }) => ({ element, from: top - (rectOf(element)?.top ?? top), to: 0 }))
+  // What stands under the bar moves as one with the sheet's edge. Where a part
+  // of it had been scrolled up under the mini bar, that comes out again first
+  // and the sheet right behind it.
+  const travel = slot + sheet - scene.bar.bottom
+  const behind = below.length ? Math.max(0, -below[0].from - travel) : 0
+  const edge = drawEdge(drawer, sheet)
+  // First, so the clock others read belongs to a part that always moves.
+  movers.unshift({ element: inner, from: -sheet - behind, to: 0 }, { element: edge, from: -sheet - behind, to: 0 })
+  const motion = play([...movers, ...below], { duration, easing })
+  const carried = new Set(below.map(({ element }) => element))
+  /** The reader has scrolled on: the rows that come up go with the others. */
+  motion.follow = () => {
+    const from = below.at(-1)?.from ?? -travel
+    partsAfter(card, scene.screen * 2).forEach(({ element }) => {
+      if (carried.has(element)) return
+      carried.add(element)
+      motion.join({ element, from, to: 0 })
+    })
+  }
+  return motion
+}
+
+/**
+ * Put the sheet back. The page stands as after the closing, the drawer bounded
+ * to what is seen of it (`from`.. `from + sheet`); the sheet goes up under the
+ * bar and what is below follows its edge. The final places are held until the
+ * caller has taken the drawer out.
+ */
+export function playDrawerClosing({ card, drawer, inner, from, sheet, screen, duration, easing }) {
+  const carried = new Set()
+  // A screen more than can be seen on the way.
+  const reached = () => partsAfter(card, screen * 2 + sheet)
+    .filter(({ element }) => !carried.has(element) && carried.add(element))
+    .map(({ element }) => ({ element, from: 0, to: -sheet }))
+  const below = reached()
+  const edge = drawEdge(drawer, sheet)
+  const motion = play([
+    { element: inner, from: -from, to: -from - sheet },
+    { element: edge, from: 0, to: -sheet },
+    ...below,
+  ], { duration, easing })
+  /** The reader has scrolled on: the rows that come up go with the others. */
+  motion.follow = () => reached().forEach(motion.join)
+  return motion
+}
+
+/** How much of the article will be seen under a bar that ends at `barBottom`. */
+export function drawerSheetLength(inner, barBottom, screen) {
+  const natural = inner.offsetHeight
+  return Math.max(0, Math.min(natural, screen - barBottom + OFF_SCREEN))
+}

@@ -39,13 +39,24 @@ export function paintedBox(image, box) {
 }
 
 // The width of the text as set: a name that had to break is as wide as its
-// longest line, not as its box.
+// longest line, not as its box. Asked of the letters alone: while a bar's type
+// comes up, every line lies in a box of its own, as wide as the column
+// (project-bar-print.js).
 export function textWidth(element) {
   if (!element) return 0
   const range = document.createRange()
-  range.selectNodeContents(element)
-  const lines = [...range.getClientRects()].filter((line) => line.width > 0)
-  return lines.length ? Math.max(...lines.map((line) => line.right)) - Math.min(...lines.map((line) => line.left)) : 0
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  let left = Infinity
+  let right = -Infinity
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    range.selectNodeContents(node)
+    for (const line of range.getClientRects()) {
+      if (!(line.width > 0)) continue
+      left = Math.min(left, line.left)
+      right = Math.max(right, line.right)
+    }
+  }
+  return right > left ? right - left : 0
 }
 
 // "x y w h": where the picture itself draws the project's logo, as shares of
@@ -112,21 +123,23 @@ export function placePart(element, from, x, y, scale) {
   )
 }
 
-/** The title logo at its size in the mini bar, `shown` of it from below. */
-export function placeLogo(logo, copy, name, x, y, shown) {
+/**
+ * The title logo, `scale` times its size in the mini bar (`name`). It grows on
+ * its line and is whole at every size: half of one, cut by an edge that cannot
+ * be seen, looked like a mistake wherever the scroll stopped.
+ */
+export function placeLogo(logo, copy, name, x, y, scale) {
   if (!logo) return
-  if (!(shown > 0)) {
+  if (!(scale > 0)) {
     logo.style.removeProperty("display")
     return
   }
   logo.style.setProperty("display", "block")
-  logo.style.setProperty("transform-origin", "0 0")
   logo.style.setProperty("width", `${name.w.toFixed(2)}px`)
   logo.style.setProperty("height", `${name.h.toFixed(2)}px`)
-  logo.style.setProperty("clip-path", `inset(${((1 - shown) * 100).toFixed(2)}% 0 0 0)`)
-  // Placed from the copy's corner, which holds whether or not the copy is
-  // itself being carried off by a closing edge.
-  logo.style.setProperty("transform", `translate(${(x - copy.x).toFixed(2)}px, ${(y - copy.y).toFixed(2)}px)`)
+  // It lies in the copy's corner, which holds whether or not the copy is itself
+  // being carried off by a closing edge.
+  placePart(logo, copy, x, y, scale)
 }
 
 /** Show only a band of the picture's box: the ground closes in on the rest. */
@@ -146,6 +159,6 @@ export function clearProjectBarParts(card) {
   part.media?.style.removeProperty("clip-path")
   part.summary?.style.removeProperty("clip-path")
   if (part.logo) {
-    for (const name of ["display", "width", "height", "clip-path"]) part.logo.style.removeProperty(name)
+    for (const name of ["display", "width", "height"]) part.logo.style.removeProperty(name)
   }
 }

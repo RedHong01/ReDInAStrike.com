@@ -44,23 +44,31 @@ function paint(card, bar, inside) {
 const isTyping = (card) => Boolean(card.querySelector('.project-preview-copy [data-typewriter-body="typing"]'))
 
 /**
- * The bar's parts at rest and in the mini bar, measured once per width of the
- * window and of the column it stands in (`column`, where the caller has read
- * it). While its type is still typing in, the last full measure of the lines
- * stands. `measure`: the bar stands at rest, or can be read as if it did.
+ * The bar's parts at rest and in the mini bar, measured once per size of the
+ * window (a stacked bar's picture is limited by its height) and width of the
+ * column it stands in (`column`, where the caller has read it). While its type
+ * is still typing in, the last full measure of the lines stands. `measure`: the
+ * bar stands at rest, or can be read as if it did.
  */
 export function projectBarPlan(card, { measure = false, column } = {}) {
   const bar = barOf(card)
   const stacked = isStackedProjectBar()
   const cached = bar.plan?.stacked === stacked ? bar.plan : null
-  if (cached && !measure && cached.width === window.innerWidth && (column === undefined || cached.column === column)) return cached
+  // The window has crossed over to the other layout: that one cuts and shows
+  // other parts, and would leave what this one has cut and shown.
+  if (bar.plan && !cached) {
+    bar.plan = null
+    clearProjectBarParts(card)
+  }
+  if (cached && !measure && cached.width === window.innerWidth && cached.tall === window.innerHeight &&
+      (column === undefined || cached.column === column)) return cached
   // A paired bar is only ever measured by whoever has put it at rest.
   if (cached && !measure && !stacked) return cached
   const typing = cached && isTyping(card)
   let plan
   if (stacked) plan = typing && !measure ? (cached.width === window.innerWidth ? refitStackedProjectBar(card, cached) : cached) : planStackedProjectBar(card, projectBarCompactHeight)
   else plan = planPairedProjectBar(card, projectBarCompactHeight, typing ? cached : null)
-  if (plan) bar.plan = { ...plan, stacked }
+  if (plan) bar.plan = { ...plan, stacked, tall: window.innerHeight }
   return bar.plan?.stacked === stacked ? bar.plan : null
 }
 
@@ -76,6 +84,12 @@ export function projectBarInside(card) {
   return bars.get(card)?.fold.value ?? Number.NaN
 }
 
+/** The same with its pace, for `resumeProjectBar()`; null while it rests. */
+export function projectBarMoment(card) {
+  const fold = bars.get(card)?.fold
+  return fold && Number.isFinite(fold.value) ? { value: fold.value, speed: fold.speed } : null
+}
+
 /**
  * The scroll has the bar's edge at `progress` of its way from `openHeight` to
  * `compactHeight`. `from`: where the inside begins if it was at rest.
@@ -88,9 +102,9 @@ export function foldProjectBar(card, { progress, openHeight, compactHeight, from
   bar.fold.to(progress)
 }
 
-/** Its inside goes on from `inside`: the bar has changed hands. */
-export function resumeProjectBar(card, inside) {
-  barOf(card).fold.from(inside)
+/** Its inside goes on from that moment: the bar has changed hands. */
+export function resumeProjectBar(card, { value, speed }) {
+  barOf(card).fold.from(value, speed)
 }
 
 /** The bar at rest: nothing is left on its parts, and its inside is home. */

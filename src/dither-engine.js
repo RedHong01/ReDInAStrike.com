@@ -76,9 +76,12 @@ const MODE_IDS = new Set(DITHER_MODES.map(([id]) => id))
 const INK_LEAST = 0.15
 const INK_MOST = 0.57
 // And what is small keeps its edge against what lies round it: so many cells
-// far, so strongly.
+// far, so strongly. A cell that is like its neighbours belongs to a plain
+// ground, and that keeps its tone however dark the thing beside it is.
 const DETAIL_RADIUS = 7
 const DETAIL_AMOUNT = 0.7
+const NEIGHBOUR_RADIUS = 2
+const PLAIN_BELOW = 0.05
 const TONE_STEPS = 512
 const SAMPLE_CACHE_LIMIT = 96
 const BINARY_MAP_CACHE_LIMIT = 128
@@ -276,6 +279,11 @@ function sampleImage(img, media, config) {
   canvas.height = rows
   const ctx = canvas.getContext("2d", { willReadFrequently: true })
   if (!ctx) return null
+  // One dot stands for up to twenty pixels of the picture each way, all of them
+  // together. Safari otherwise takes a few of them, and small type and thin
+  // lines are there or not as it happens to hit them.
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = "high"
   const { paper } = readColors()
   ctx.fillStyle = paper
   ctx.fillRect(0, 0, cols, rows)
@@ -310,7 +318,7 @@ function isSheet(ctx, img, rect, picture, cols, rows) {
   const { left, top, right, bottom } = picture
   const width = right - left
   const height = bottom - top
-  const free = (left >= 4 && cols - right >= 4) || (top >= 4 && rows - bottom >= 4)
+  const free = (left > cols * 0.05 && cols - right > cols * 0.05) || (top > rows * 0.05 && rows - bottom > rows * 0.05)
   if (!free || width < 8 || height < 8) return false
   ctx.clearRect(0, 0, cols, rows)
   ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height)
@@ -397,7 +405,7 @@ function inkOf(darkness, tone, config) {
 }
 
 // The mean of what lies round every cell, inside the picture: a box, twice.
-function surroundings(values, cols, picture) {
+function surroundings(values, cols, picture, radius) {
   const width = picture.right - picture.left
   const height = picture.bottom - picture.top
   const corner = picture.top * cols + picture.left
@@ -409,10 +417,10 @@ function surroundings(values, cols, picture) {
       const start = corner + line * next
       let sum = 0
       let seen = 0
-      for (let i = 0; i < Math.min(DETAIL_RADIUS, length); i += 1) { sum += source[start + i * step]; seen += 1 }
+      for (let i = 0; i < Math.min(radius, length); i += 1) { sum += source[start + i * step]; seen += 1 }
       for (let i = 0; i < length; i += 1) {
-        if (i + DETAIL_RADIUS < length) { sum += source[start + (i + DETAIL_RADIUS) * step]; seen += 1 }
-        if (i > DETAIL_RADIUS) { sum -= source[start + (i - DETAIL_RADIUS - 1) * step]; seen -= 1 }
+        if (i + radius < length) { sum += source[start + (i + radius) * step]; seen += 1 }
+        if (i > radius) { sum -= source[start + (i - radius - 1) * step]; seen -= 1 }
         result[start + i * step] = sum / seen
       }
     }
@@ -431,22 +439,28 @@ function buildInk(sample, config) {
   const ink = new Float32Array(luminance.length)
   const tone = toneOf(sample, config)
   const darkness = luminance.map((light) => 1 - light)
-  const round = surroundings(darkness, cols, picture)
+  const round = surroundings(darkness, cols, picture, DETAIL_RADIUS)
+  const near = surroundings(darkness, cols, picture, NEIGHBOUR_RADIUS)
   for (let y = picture.top; y < picture.bottom; y += 1) {
     for (let x = picture.left; x < picture.right; x += 1) {
       const i = y * cols + x
-      ink[i] = inkOf(clamp(darkness[i] + (darkness[i] - round[i]) * DETAIL_AMOUNT), tone, config)
+      const own = clamp(Math.abs(darkness[i] - near[i]) / PLAIN_BELOW)
+      ink[i] = inkOf(clamp(darkness[i] + (darkness[i] - round[i]) * DETAIL_AMOUNT * own), tone, config)
     }
   }
   if (sample.sheet) {
-    // A white sheet on the card's paper ends where nothing is drawn: every
-    // other cell of its edge is, where there is no dark to show it.
-    const mark = (x, y) => {
-      const i = y * cols + x
-      if (ink[i] < 0.3 && darkness[i] < 0.12) ink[i] = (x + y) % 2
+    // A pale sheet on the card's paper ends where nothing is drawn. Every other
+    // cell of its edge is, wherever its own tone would leave it out: counted
+    // from the corners, so that all four are closed.
+    const line = (length, at) => {
+      for (let i = 0; i < length; i += 1) {
+        const cell = at(i)
+        if (ink[cell] < 0.3) ink[cell] = Math.min(i, length - 1 - i) % 2 ? 0 : 1
+      }
     }
-    for (let x = picture.left; x < picture.right; x += 1) { mark(x, picture.top); mark(x, picture.bottom - 1) }
-    for (let y = picture.top + 1; y < picture.bottom - 1; y += 1) { mark(picture.left, y); mark(picture.right - 1, y) }
+    const { left, top, right, bottom } = picture
+    for (const y of [top, bottom - 1]) line(right - left, (i) => y * cols + left + i)
+    for (const x of [left, right - 1]) line(bottom - top, (i) => (top + i) * cols + x)
   }
   return ink
 }

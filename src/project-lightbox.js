@@ -1,9 +1,7 @@
 import { holdPlateField, releasePlateField } from "./plate-field-halftone.js?v=20260910-platefield1"
 
-// A project body is the same markup in two containers: the drawer that opens
-// under its card on the home grid, and the route that renders it on its own.
-// The drawer is the real one, and it is the one without a <main> wrapper.
-const PROJECT_BODY_SCOPES = [".detail-page", ".project-detail-drawer"]
+// A project's inside page is the drawer under its card on the home grid.
+const PROJECT_BODY_SCOPES = [".project-detail-drawer"]
 const PROJECT_BODY_SELECTOR = PROJECT_BODY_SCOPES.join(", ")
 // A booklet field is already a page of pixels. Opening one plate out of it hands
 // every other plate to the colour halftone the catalog uses for a card the

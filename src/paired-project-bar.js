@@ -25,8 +25,8 @@
 // leaves. A picture that is nothing but the logo is that logo itself: it leaves
 // the margin and lands on the line.
 import {
-  clamp, clearProjectBarParts, glide, lerp, logoNameShare, paintedBox, pictureRegion, placePart, projectBarColumn,
-  projectBarParts, readAtRest, span, textWidth,
+  clamp, clearProjectBarParts, glide, lerp, logoNameShare, paintedBox, pictureRegion, placeLogo, placePart,
+  projectBarColumn, projectBarParts, readAtRest, span, textWidth,
 } from "./project-bar-parts.js"
 
 // Shares of the fold.
@@ -36,9 +36,10 @@ const SUMMARY_COVERED_BY = 0.52
 const TRAVEL_FROM = 0.42
 const PICTURE_LEAVES = [0.5, 0.97]
 const LOGO_GROWS = [0.48, 0.96]
-// A drawn logo has its line cleared before it gets there.
-const LINE_CLEARS = [0.36, 0.64]
-const LOGO_LANDS = [0.42, 0.9]
+// A drawn logo stays level with the type until it sets off. Then its line is
+// cleared, quickly, before it gets there.
+const LINE_CLEARS = [0.47, 0.68]
+const LOGO_LANDS = [0.46, 0.92]
 const LINES_CENTRE = [0.74, 1]
 // Out past the end of the subtitle, then up beside it: they never cross.
 const DATE_OUT = [0.68, 0.92]
@@ -66,14 +67,18 @@ export function planPairedProjectBar(card, compactHeightFor, lines = null) {
     summary: local(part.summary),
     titleSize: size(part.title),
     metaSize: size(part.subtitle),
+    // In here: a folded bar's type is painted smaller than it is set.
+    titleWidth: textWidth(part.title),
+    subtitleWidth: textWidth(part.subtitle),
+    dateWidth: textWidth(part.date),
   }))
   if (!rest || !(rest.image?.h > 1) || !rest.subtitle) return null
   const compact = compactHeightFor(rest.height)
   if (!(rest.height - compact > 1)) return null
 
-  const title = lines ? lines.title && { ...lines.title, x: rest.title.x, y: rest.title.y } : rest.title && { ...rest.title, w: textWidth(part.title) || rest.title.w }
-  const subtitle = lines ? { ...lines.subtitle, x: rest.subtitle.x, y: rest.subtitle.y } : { ...rest.subtitle, w: textWidth(part.subtitle) || rest.subtitle.w }
-  const dateWidth = lines ? lines.date?.w || 0 : textWidth(part.date)
+  const title = lines ? lines.title && { ...lines.title, x: rest.title.x, y: rest.title.y } : rest.title && { ...rest.title, w: rest.titleWidth || rest.title.w }
+  const subtitle = lines ? { ...lines.subtitle, x: rest.subtitle.x, y: rest.subtitle.y } : { ...rest.subtitle, w: rest.subtitleWidth || rest.subtitle.w }
+  const dateWidth = lines ? lines.date?.w || 0 : rest.dateWidth
   const date = rest.date && dateWidth > 0 ? { ...rest.date, w: dateWidth, h: lines ? lines.date.h : rest.date.h } : null
   const picture = paintedBox(part.image, rest.image)
 
@@ -217,7 +222,7 @@ export function paintPairedProjectBar(card, plan, height, inside) {
     const gone = span(fold, ...PICTURE_LEAVES) ** 2
     placePicture(part.media, plan, plan.image, pictureX(plan.image.x), above - (above + room + 2) * gone, scale)
     if (plan.title) placePart(part.title, plan.title, nameX, top, nameScale)
-    else growLogo(part.logo, plan, nameX, top, nameScale)
+    else placeLogo(part.logo, plan.copy, plan.name, nameX, top, nameScale)
   }
 
   const subtitleX = left + plan.rowInset * centred
@@ -237,20 +242,6 @@ export function paintPairedProjectBar(card, plan, height, inside) {
     const covered = clamp((y + plan.summary.h - bar) / plan.summary.h, 0, 1)
     part.summary.style.setProperty("clip-path", `inset(0 -1em ${(covered * 100).toFixed(2)}% -1em)`)
   }
-}
-
-// The title logo at its size in the mini bar, `scale` times.
-function growLogo(logo, plan, x, y, scale) {
-  if (!logo) return
-  if (!(scale > 0)) {
-    logo.style.removeProperty("display")
-    return
-  }
-  logo.style.setProperty("display", "block")
-  logo.style.setProperty("width", `${plan.name.w.toFixed(2)}px`)
-  logo.style.setProperty("height", `${plan.name.h.toFixed(2)}px`)
-  // It lies in the copy's corner, wherever that is.
-  placePart(logo, plan.copy, x, y, scale)
 }
 
 // The whole media box moves, so whatever else is drawn on the picture (its own

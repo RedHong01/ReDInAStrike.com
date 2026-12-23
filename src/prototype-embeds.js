@@ -5,7 +5,9 @@ export const projectPrototypes = {
   "/service-game-ui": { file: "x2UXQnAzOO3RTxN8K6UFI7", page: "29:2", start: "1832:1605" },
   "/service-game-ui-2": { file: "x2UXQnAzOO3RTxN8K6UFI7", page: "841:964", start: "1443:2754" },
   "/assethub": { file: "HEpE6DzXmVK9AkYB8LDVuP", page: "57:142", start: "704:1008" },
-  "/myfridge": { file: "WyaclaRqcYxl3dr3DbnhJ3", page: "327:902", start: "372:969", portrait: true },
+  // Held back: the file is not shared, so a visitor would get Figma's log-in
+  // page here. Once anyone with the link can view it, delete `closed`.
+  "/myfridge": { file: "WyaclaRqcYxl3dr3DbnhJ3", page: "327:902", start: "372:969", portrait: true, closed: true },
 }
 
 // Drawn arrows: no served face has the characters, and looking for them in the
@@ -14,7 +16,7 @@ const fullscreenLabel = (expanded) => `${expanded ? "Exit full screen" : "Full s
 
 export function prototypeHeroMarkup(project, { escapeHtml }) {
   const prototype = projectPrototypes[project.path]
-  if (!prototype) return ""
+  if (!prototype || prototype.closed) return ""
   const url = new URL(`https://www.figma.com/proto/${prototype.file}`)
   url.search = new URLSearchParams({
     "page-id": prototype.page,

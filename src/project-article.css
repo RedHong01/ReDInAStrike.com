@@ -1,0 +1,274 @@
+/* The inside page of a project (project-article.js).
+
+   Three sizes, two inks, one grid. The opening is the large size. Headings and
+   text are one size, told apart by ink. Captions and facts are the small size.
+   English starts on the page's left edge and Chinese on its middle line, where
+   the two halves of the catalogue and of the project's bar meet. Nothing is
+   boxed, ruled, tagged or set in capitals: space does that work.
+
+   Measured on professional portfolios in December 2026 (reference/
+   portfolio-inner-pages.md): 25 to 370 words a page, one to three sizes, one or
+   two left edges; two languages stand side by side in one ink, with one line
+   step, never one under the other in grey. */
+
+.project-article {
+  /* The left edge of the bar's own words at the same width: the header's two
+     margins and its small logo between them. */
+  --pa-pad: calc(var(--header-pad) * 2 + 37.3px);
+  --pa-gap: clamp(12px, 1.4vw, 22px);
+  --pa-space: clamp(76px, 8.6vw, 140px);
+  --pa-near: clamp(26px, 2.6vw, 42px);
+  --pa-large: clamp(22px, 1.95vw, 34px);
+  --pa-text: clamp(16px, 1.25vw, 21px);
+  --pa-small: clamp(13px, 0.95vw, 16px);
+  --pa-large-step: calc(var(--pa-large) * 1.34);
+  --pa-text-step: calc(var(--pa-text) * 1.5);
+  --pa-small-step: calc(var(--pa-small) * 1.5);
+  --pa-soft: rgb(0 17 34 / 0.72);
+  /* Read by the print mockups, the scenes and the prototype's toolbar. */
+  --case-ink: var(--rich-black);
+  --case-copy: var(--pa-soft);
+  --case-muted: rgb(0 17 34 / 0.62);
+  --body-latin-font: var(--serif);
+  --type-subtitle-font: var(--body-latin-font);
+
+  padding: clamp(56px, 6.4vw, 104px) 0 clamp(96px, 10vw, 160px);
+  color: var(--case-ink);
+  font-family: var(--body-latin-font);
+  font-size: var(--pa-text);
+  line-height: var(--pa-text-step);
+}
+
+.project-detail-drawer[data-type-system] .project-article { --body-latin-font: var(--type-system-text); }
+
+.project-article :is(p, h2, ul, dl, dd, figure) { margin: 0; padding: 0; }
+.project-article :is(p, h2, dt, dd, span, strong) { overflow-wrap: break-word; }
+
+.pa-section + .pa-section,
+.case-print-lead + .pa-section { margin-top: var(--pa-space); }
+
+/* The twelve columns, shared by words, facts and pictures. */
+.pa-intro,
+.pa-text,
+.pa-media {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--pa-gap);
+  padding-inline: var(--pa-pad);
+}
+
+/* ---------- Words ---------- */
+
+.pa-intro > .pa-lead[lang="en"],
+.pa-column[lang="en"] { grid-column: 1 / span 6; }
+.pa-intro > .pa-lead[lang|="zh"],
+.pa-column[lang|="zh"] { grid-column: 7 / span 6; }
+
+/* An opening quote or bracket at the start of a line takes half its square, so
+   that the line begins on the edge. */
+.project-article [lang|="zh"] { font-family: var(--zh-serif); letter-spacing: 0; text-spacing-trim: trim-start; }
+
+.pa-lead {
+  max-width: 21em;
+  font-size: var(--pa-large);
+  line-height: var(--pa-large-step);
+  text-wrap: pretty;
+}
+.pa-lead[lang|="zh"],
+[lang|="zh"] > .pa-lead { max-width: 23em; font-size: calc(var(--pa-large) * 0.84); }
+
+.pa-column { max-width: 31em; }
+.pa-column h2 {
+  font-size: 1em;
+  font-weight: 600;
+  line-height: inherit;
+  color: var(--case-ink);
+}
+.project-detail-drawer .pa-column h2 { line-height: inherit; }
+.pa-column p { color: var(--pa-soft); text-wrap: pretty; }
+.pa-column .pa-lead { color: var(--case-ink); }
+/* A size smaller in the same line step, so the lines of both halves run level. */
+.pa-column[lang|="zh"] { max-width: 32em; font-size: calc(var(--pa-text) * 0.9); }
+/* The project's display face sets the English headings (project-type-systems.css).
+   It has no Chinese: that takes the weight nearest to it, and moves up by what
+   the face beside it stands higher in its line, so that both halves share one
+   baseline. */
+.project-detail-drawer .pa-column[lang|="zh"] h2 { font-family: var(--zh-serif); font-weight: var(--zh-heading-weight, 600); letter-spacing: 0; text-transform: none; }
+@media (min-width: 701px) {
+  .pa-intro > .pa-lead[lang|="zh"],
+  .pa-column[lang|="zh"] > * { position: relative; top: var(--zh-rise, 0); }
+  .pa-column[lang|="zh"] > h2 { top: var(--zh-heading-rise, var(--zh-rise, 0)); }
+}
+.pa-tail { white-space: nowrap; }
+
+.pa-facts {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: 14px;
+  font-size: var(--pa-small);
+  line-height: var(--pa-small-step);
+}
+.project-article .pa-facts { margin-top: clamp(34px, 3.2vw, 54px); }
+.pa-facts > div { grid-column: span 3; padding-right: 1.4em; }
+.pa-facts dt { color: var(--case-muted); }
+
+.pa-caption,
+.pa-label {
+  font-size: var(--pa-small);
+  line-height: var(--pa-small-step);
+  color: var(--case-muted);
+}
+.pa-caption { display: flex; flex-wrap: wrap; gap: 0 1.1em; }
+.project-article .pa-caption { margin-top: 10px; }
+.pa-caption [lang|="zh"],
+[lang|="zh"] > .pa-label { font-size: calc(var(--pa-small) * 0.94); }
+.pa-caption > a { margin-left: auto; color: var(--case-ink); white-space: nowrap; }
+.pa-caption > strong { flex-basis: 100%; font-weight: inherit; color: var(--case-ink); }
+.pa-column .pa-label { color: var(--case-muted); }
+.pa-line-row + .pa-line-row { margin-top: clamp(20px, 2vw, 32px); }
+
+.project-article a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+
+/* ---------- Pictures ---------- */
+
+.project-article .pa-text + :is(.pa-media, .pa-text, .pa-symbols, .pa-scene, .gdd-plates, .case-hang-row) { margin-top: var(--pa-near); }
+.pa-media + .pa-media { margin-top: var(--pa-near); }
+
+.pa-media { row-gap: clamp(18px, 1.8vw, 28px); align-items: start; }
+.pa-figure { grid-column: span var(--span, 12); min-width: 0; }
+.pa-figure > :is(img, video, svg) { display: block; width: 100%; height: auto; }
+.pa-figure > img { object-fit: cover; }
+.pa-figure > video { background: #000; }
+/* A phone's screen without the phone: its corners, and a hairline where a white
+   screen would run into the page. */
+.pa-figure--screen > img { border-radius: clamp(9px, 1.15vw, 18px); box-shadow: 0 0 0 1px rgb(0 17 34 / 0.1); }
+.pa-frame { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.pa-frame > :is(iframe, img) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: cover; }
+
+/* The game and the prototype: as wide as the page, never taller than what is
+   left of the window under the header and the project's bar. */
+.project-article .detail-playable,
+.project-article .case-study-prototype-stage {
+  width: 100%;
+  aspect-ratio: auto;
+  height: min(calc((100vw - var(--page-gutter, 0px) - 2 * var(--pa-pad)) * 0.5625), calc(100svh - 230px));
+  min-height: 220px;
+}
+.project-article .case-study-prototype { grid-column: 1 / -1; color: var(--case-muted); }
+.project-article .case-study-prototype--portrait .case-study-prototype-stage { height: min(calc(100svh - 230px), 860px); max-height: none; }
+.project-article .case-study-prototype-toolbar { padding: 10px 0 0; border: 0; font: inherit; font-size: var(--pa-small); line-height: var(--pa-small-step); }
+.project-article .case-study-prototype-actions { color: var(--case-ink); }
+
+/* Drawings take the project's own colour. */
+.pa-board rect { fill: none; stroke: var(--case-ink); stroke-width: 0.8; }
+.pa-board .is-mine { fill: color-mix(in srgb, var(--case-accent, var(--case-ink)) 42%, transparent); }
+.pa-board .is-block { fill: color-mix(in srgb, var(--case-accent, var(--case-ink)) 88%, transparent); }
+.pa-ink { fill: var(--case-ink); }
+.pa-line { fill: none; stroke: var(--case-ink); stroke-width: 2; }
+.pa-count { font-size: 17px; text-anchor: middle; fill: var(--case-ink); }
+
+.pa-symbols {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 26px var(--pa-gap);
+  padding-inline: var(--pa-pad);
+  list-style: none;
+}
+.project-article .pa-symbols { padding-inline: var(--pa-pad); }
+.pa-symbols li { font-size: var(--pa-small); line-height: var(--pa-small-step); }
+.pa-symbols svg { display: block; width: min(100%, 72px); margin: 0 0 12px -8px; }
+.pa-symbols svg * { fill: none; stroke: var(--case-ink); stroke-width: 0.9; stroke-linejoin: round; }
+.pa-symbols svg text { font-size: 11px; fill: var(--case-ink); stroke: none; }
+.pa-symbols svg .is-soft { fill: color-mix(in srgb, var(--case-accent, var(--case-ink)) 42%, transparent); }
+.pa-symbols svg .is-ink { fill: var(--case-ink); stroke: none; }
+.pa-symbols span { display: block; }
+.pa-symbols [lang|="zh"] { font-size: calc(var(--pa-small) * 0.94); color: var(--case-muted); }
+
+/* Booklet pages: a field of plates over the whole width. A tablet keeps the
+   field; a phone sets it in plain rows, two pages or one spread to a row. */
+.project-article .gdd-plates { --plate-gap: var(--pa-gap); grid-template-columns: repeat(12, minmax(0, 1fr)); width: 100%; margin-left: 0; padding: 0 var(--pa-pad); border-top: 0; }
+.project-article .gdd-plate { grid-column: span var(--plate-span, 4); margin-top: var(--plate-offset, 0px); }
+@media (max-width: 900px) {
+  .project-article .gdd-plate { margin-top: calc(var(--plate-offset, 0px) * 0.55); }
+}
+@media (max-width: 700px) {
+  .project-article .gdd-plate { grid-column: span var(--plate-phone, 6); order: var(--plate-order, 0); margin-top: 0; }
+}
+.case-hang-row + .gdd-plates { margin-top: var(--pa-space); }
+
+/* The print stages take the page's edge, and their captions its small size. */
+.project-article .pm-caption { font: inherit; font-size: var(--pa-small); line-height: var(--pa-small-step); letter-spacing: 0; }
+.project-article .pm-caption :is(.pm-meta, button[aria-pressed="false"]) { color: var(--case-muted); }
+.project-article .pm-caption :is(.pm-meta, .pm-counter, button) { font: inherit; letter-spacing: 0; }
+.project-article .case-print-lead { --pm-lead-pad: var(--pa-pad); }
+/* A book with two versions has one switch more than a phone's line holds: two
+   whole lines, each from edge to edge. */
+@media (max-width: 640px) {
+  .project-article .pm-caption:has(.pm-versions) { display: grid; grid-template-columns: 1fr auto auto 1fr; gap: 0; }
+  .project-article .pm-caption:has(.pm-versions) .pm-caption-actions { display: contents; }
+  .project-article .pm-caption:has(.pm-versions) .pm-counter { grid-area: 1 / 1; }
+  .project-article .pm-caption:has(.pm-versions) [data-step="-1"] { grid-area: 1 / 2; }
+  .project-article .pm-caption:has(.pm-versions) [data-step="1"] { grid-area: 1 / 3; }
+  .project-article .pm-caption:has(.pm-versions) [data-studio] { grid-area: 1 / 4; justify-self: end; margin-right: -9px; }
+  .project-article .pm-caption:has(.pm-versions) .pm-views { grid-area: 2 / 1 / 3 / 3; justify-self: start; margin: 0 0 0 -9px; }
+  .project-article .pm-caption:has(.pm-versions) .pm-versions { grid-area: 2 / 3 / 3 / 5; justify-self: end; margin: 0 -9px 0 0; }
+  .project-article .pm-caption:has(.pm-versions) .pm-meta { grid-area: 3 / 1 / 4 / -1; }
+}
+.project-article .case-hang-row { --hang-pad: var(--pa-pad); }
+.pa-scene-stage {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  width: 100%;
+  max-height: calc(100vh - 180px);
+  min-height: 240px;
+  overflow: hidden;
+  background: #000;
+}
+.pa-scene-stage > .ps-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pa-scene > .pa-caption { padding-inline: var(--pa-pad); }
+
+/* ---------- Narrower ---------- */
+
+@media (max-width: 980px), (orientation: portrait) {
+  /* The stacked bar and the list keep to a column of 760px. */
+  .project-article { --pa-pad: max(24px, calc((100vw - var(--page-gutter, 0px) - 760px) / 2)); }
+}
+@media (min-width: 981px) and (orientation: portrait) {
+  .project-article { --pa-pad: calc(var(--header-pad) * 2 + 37.3px); }
+}
+@media (max-width: 900px) {
+  .pa-symbols { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .project-article { --pa-pad: 18px; }
+  .pa-intro > .pa-lead[lang],
+  .pa-column[lang] { grid-column: 1 / -1; }
+  .project-article .pa-lead[lang|="zh"],
+  .project-article .pa-column[lang|="zh"] { margin-top: 14px; }
+  .pa-facts > div { grid-column: span 6; }
+  .pa-figure { grid-column: 1 / -1; }
+  /* Small multiples keep three to a row: the words speak of their rows. */
+  .pa-media--rows > .pa-figure { grid-column: span 4; }
+  .pa-cast > .pa-figure { grid-column: span 6; }
+  /* A very wide picture shows its telling part, large enough to read; it opens
+     whole. */
+  .pa-figure > img.is-cut-on-phones { aspect-ratio: var(--phone-ratio) !important; object-position: var(--phone-at); }
+}
+
+/* The cast of To Be Chosen: borrowed faces in the site's own dots. The field
+   carries the catalogue's class names for the dots' sake, not its layout. */
+.project-article .pa-cast {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-flow: row;
+  gap: clamp(22px, 2vw, 32px) var(--pa-gap);
+  position: static;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 0 var(--pa-pad);
+}
+.pa-cast .gdd-halftone-plate .project-media { aspect-ratio: 4 / 5; }
+.pa-cast .gdd-halftone-plate .project-media img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.project-article .pa-note { grid-column: 1 / -1; margin-top: 0; }

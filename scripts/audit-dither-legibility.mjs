@@ -3,6 +3,10 @@
 // dots show has to be what the picture shows.
 //
 //   node scripts/audit-dither-legibility.mjs [origin] [--sizes=1440x900,390x844]
+//     [--engines=chromium,webkit]
+//
+// In Safari's engine as well: it makes pictures small in its own way, and what
+// could be recognised in Chrome was gone there.
 //
 // For every card in the state in which another category is chosen: the share of
 // the picture that is ink, the contrast that is left between its parts, and how
@@ -21,6 +25,7 @@ try { playwright = require("playwright") } catch {
 const args = process.argv.slice(2)
 const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5173"
 const sizes = (args.find((arg) => arg.startsWith("--sizes="))?.slice(8) || "1440x900,834x1194,390x844").split(",")
+const engines = (args.find((arg) => arg.startsWith("--engines="))?.slice(10) || "chromium,webkit").split(",")
 // Between them these two leave no card in colour in both.
 const CATEGORIES = ["ongoing", "graphic"]
 const LEAST_INK = 0.05
@@ -28,9 +33,8 @@ const MOST_INK = 0.69
 const LEAST_CONTRAST = 0.3
 const LEAST_LIKENESS = 0.7
 
-const browser = await playwright.chromium.launch({ headless: true })
 const failures = []
-const check = async (size, category) => {
+const check = async (browser, size, category) => {
   const [width, height] = size.split("x").map(Number)
   const page = await browser.newPage({ viewport: { width, height } })
   await page.goto(`${origin}/#${category}`, { waitUntil: "domcontentloaded" })
@@ -59,6 +63,7 @@ const check = async (size, category) => {
       draw.width = cols
       draw.height = rows
       const context = draw.getContext("2d", { willReadFrequently: true })
+      context.imageSmoothingQuality = "high"
       context.fillStyle = "#f8f7f5"
       context.fillRect(0, 0, cols, rows)
       context.drawImage(image, (cols - w) / 2, (rows - h) / 2, w, h)
@@ -103,19 +108,24 @@ const check = async (size, category) => {
   await page.close()
   return found
 }
-await Promise.all(sizes.map(async (size) => {
+for (const engine of engines) {
+  const browser = await playwright[engine].launch({ headless: true })
+  await Promise.all(sizes.map((size) => judge(browser, engine, size)))
+  await browser.close()
+}
+assert.deepEqual(failures, [], failures.join("\n"))
+
+async function judge(browser, engine, size) {
   const found = new Map()
-  for (const part of await Promise.all(CATEGORIES.map((category) => check(size, category)))) for (const [name, result] of part) found.set(name, result)
+  for (const part of await Promise.all(CATEGORIES.map((category) => check(browser, size, category)))) for (const [name, result] of part) found.set(name, result)
   for (const { name, ink, contrast, likeness } of found.values()) {
     const faults = [
       ink < LEAST_INK && "it has all but vanished", ink > MOST_INK && "it is one dark field",
       contrast < LEAST_CONTRAST && "its parts cannot be told apart", likeness < LEAST_LIKENESS && "the dots do not show the picture",
     ].filter(Boolean)
-    const line = `${size} ${name}: ink ${(ink * 100).toFixed(0)}%, contrast ${contrast.toFixed(2)}, likeness ${likeness.toFixed(2)}`
+    const line = `${engine} ${size} ${name}: ink ${(ink * 100).toFixed(0)}%, contrast ${contrast.toFixed(2)}, likeness ${likeness.toFixed(2)}`
     if (faults.length) failures.push(`${line}: ${faults.join(", ")}`)
     console.log(`${faults.length ? "FAIL" : "PASS"} ${line}`)
   }
-  console.log(`---- ${size}: ${found.size} projects`)
-}))
-await browser.close()
-assert.deepEqual(failures, [], failures.join("\n"))
+  console.log(`---- ${engine} ${size}: ${found.size} projects`)
+}

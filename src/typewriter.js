@@ -32,12 +32,6 @@ const BODY_SELECTOR = [
   "#app .resume-education-program",
   "#app .resume-project-head p",
   "#app .resume-project-head time",
-  "#app .detail-heading p",
-  "#app .detail-heading span",
-  "#app .framer-derived-year",
-  "#app .framer-derived-category",
-  "#app .framer-case-year",
-  "#app .framer-case-category",
   "#app .body-copy-en",
   "#app .body-copy-zh",
 ].join(",")

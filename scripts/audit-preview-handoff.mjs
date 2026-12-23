@@ -861,9 +861,20 @@ async function checkStackedFold(width, height, slug) {
     const frames = async (count) => {
       for (let i = 0; i < count; i += 1) await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
     }
+    // The inside of the bar follows a beat behind (scroll-fold.js). How far a
+    // step takes it is read once it is there: on a busy machine a late frame
+    // otherwise makes up for the one before.
     const go = async (top) => {
       window.scrollTo({ top, behavior: "instant" })
       await frames(3)
+      const where = () => [...element.querySelectorAll(".project-media > img, .project-preview-meta-subtitle")]
+        .map((node) => node.getClientRects()[0]?.top.toFixed(1)).join()
+      for (let i = 0, last = ""; i < 60; i += 1) {
+        const now = where()
+        if (now === last) break
+        last = now
+        await frames(1)
+      }
     }
     // Painted boxes: getBoundingClientRect answers from the site's own cache.
     const box = (node) => {

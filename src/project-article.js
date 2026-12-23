@@ -1,0 +1,88 @@
+// The inside page of a project: the article in its drawer.
+//
+// Every project is set the same way, and shortly: an opening in two languages,
+// one row of facts, the work itself, then a few sections of a heading, two or
+// three plain sentences and pictures. English stands on the left half of the
+// page and Chinese on the right half, line for line. What a page says is in
+// project-pages.js; how it is set is in project-article.css.
+
+export function projectArticleMarkup(project, page, tools) {
+  const { escapeHtml, chinese, imageSourceAttrs, asset, prototypeMarkup, printLeadMarkup } = tools
+  const name = escapeHtml(project.pageTitle)
+
+  // No paragraph ends on a line of one word: the last two English words stay
+  // together, and the last six Chinese characters (never cut inside a word in
+  // Latin letters).
+  const latin = /[\w ’'.-]/
+  const enWords = (text) => escapeHtml(text).replace(/ (\S+)$/, "&nbsp;$1")
+  const zhWords = (text) => {
+    let at = text.length - 6
+    while (at > 0 && latin.test(text[at]) && latin.test(text[at - 1])) at--
+    return at < 8 ? chinese(text) : `${chinese(text.slice(0, at))}<span class="pa-tail">${chinese(text.slice(at))}</span>`
+  }
+
+  // [English, 中文], as two elements of one kind.
+  const both = ([en, zh], tag, className = "") => {
+    const cls = className ? ` class="${className}"` : "", text = tag === "p"
+    return `<${tag}${cls} lang="en">${text ? enWords(en) : escapeHtml(en)}</${tag}><${tag}${cls} lang="zh-Hans">${text ? zhWords(zh) : chinese(zh)}</${tag}>`
+  }
+  const caption = (pair, link = "") => (pair || link ? `<figcaption class="pa-caption">${pair ? both(pair, "span") : ""}${link}</figcaption>` : "")
+  // `phone`: the part of a very wide picture that a phone shows.
+  const image = (item) => {
+    const style = [item.ratio && `aspect-ratio:${item.ratio}`, item.phone && `--phone-ratio:${item.phone.ratio};--phone-at:${item.phone.at}`].filter(Boolean).join(";")
+    return `<img${item.phone ? ' class="is-cut-on-phones"' : ""} ${imageSourceAttrs(item.image)} alt="${escapeHtml(item.alt)}" loading="lazy" decoding="async"${style ? ` style="${style}"` : ""} />`
+  }
+  const film = (item) => `<video controls preload="metadata" playsinline poster="${asset(item.poster)}"><source src="${asset(item.video)}" type="video/mp4" /></video>`
+  const figure = (span, body, words, className = "") => `<figure class="pa-figure${className}" style="--span:${span}">${body}${words || ""}</figure>`
+  const note = (pair) => (pair ? `<p class="pa-caption pa-note">${both(pair, "span")}</p>` : "")
+  const row = (figures, className = "") => `<div class="pa-media${className ? ` ${className}` : ""}">${figures}</div>`
+
+  const media = {
+    pictures: ({ items, ratio, video, rows, note: words }) =>
+      row(items.map((item) => figure(item.span || 4, image({ ratio, ...item }), caption(item.caption), item.screen ? " pa-figure--screen" : "")).join("") + (video ? figure(video.span, film(video)) : "") + note(words), rows ? "pa-media--rows" : ""),
+    video: (block) => row(figure(12, film(block), caption(block.caption))),
+    youtube: (block) =>
+      row(figure(12, `<div class="pa-frame">${block.still ? `<img src="${asset(`assets/video-stills/${block.id}.webp`)}" width="1280" height="720" alt="" decoding="async" data-lightbox-disabled="true" />` : ""}<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(block.id)}" title="${escapeHtml(block.title)}" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>`)),
+    drawings: ({ items }) => row(items.map((item) => figure(4, item.svg, caption(item.caption))).join("")),
+    symbols: ({ items }) => `<ul class="pa-symbols">${items.map((item) => `<li>${item.mark}${both(item.name, "span")}</li>`).join("")}</ul>`,
+    // Two versions of one line, set as large as the opening.
+    lines: ({ items }) => items.map((item) => `<div class="pa-text pa-line-row">${["en", "zh-Hans"].map((lang, i) => {
+      return `<div class="pa-column" lang="${lang}"><p class="pa-label">${(i ? chinese : escapeHtml)(item.label[i])}</p><p class="pa-lead">${(i ? zhWords : enWords)(item.line[i])}</p></div>`
+    }).join("")}</div>`).join(""),
+    // Borrowed faces are shown through the site's own dots (paintHalftonePlates
+    // in main.js): the markup is that of a card outside the chosen category.
+    cast: ({ people, note: words }) => `<div class="pa-media pa-cast catalog gdd-halftone-field" data-active-filter="halftone">${people.map((person) => `<div class="pa-figure" style="--span:2"><figure class="project-card is-filter-muted gdd-halftone-plate"><div class="project-media"><img ${imageSourceAttrs(person.image)} alt="${escapeHtml(person.name)}" loading="lazy" decoding="async" data-lightbox-disabled="true" /></div></figure><div class="pa-caption"><strong>${escapeHtml(person.name)}</strong>${both(person.line, "span")}</div></div>`).join("")}</div>${words ? row(note(words)) : ""}`,
+    plates: ({ plates }) => `<div class="gdd-plates">${plates.map((plate) => `<figure class="gdd-plate" style="--plate-span:${plate.span};--plate-offset:${plate.offset};--plate-rotate:${plate.rotate}deg${plate.phone ? `;--plate-phone:${plate.phone}` : ""}${plate.order ? `;--plate-order:${plate.order}` : ""}"><div class="project-media"><img ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt)}" loading="lazy" decoding="async" /></div></figure>`).join("")}</div>`,
+    // Live scenes (print-scene.js, print-hang.js): the stage keeps its place
+    // here, the runtime moves in when the reader comes near.
+    scene: (block) => `<figure class="pa-scene"><div class="pa-scene-stage" data-print-scene="${escapeHtml(block.id)}"><img class="ps-still" ${imageSourceAttrs(block.still)} alt="${escapeHtml(block.alt)}" decoding="async" /></div>${caption(block.caption)}</figure>`,
+    hang: ({ scene, scenes }) => `<div class="case-hang-row case-hang-row--${scene}">${scenes.map((item) => `<figure class="case-hang"><div class="case-hang-stage" data-print-hang="${escapeHtml(item.id)}"></div>${caption(item.caption)}</figure>`).join("")}</div>`,
+  }
+  const blocks = (list = []) => list.map((block) => media[block.kind](block)).join("")
+
+  const words = ({ title, text }) => `<div class="pa-text">${["en", "zh-Hans"].map((lang, i) => {
+    return `<div class="pa-column" lang="${lang}"><h2>${(i ? chinese : escapeHtml)(title[i])}</h2>${text ? `<p>${(i ? zhWords : enWords)(text[i])}</p>` : ""}</div>`
+  }).join("")}</div>`
+
+  const newTab = (href, label) => `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(label)} ↗</a>`
+  const facts = page.facts.map(([label, value, href]) => `<div><dt>${escapeHtml(label)}</dt><dd>${href ? newTab(href, value) : escapeHtml(value)}</dd></div>`).join("")
+
+  const game = project.webglEmbed ? asset(project.webglEmbed) : ""
+  const play = game
+    ? `<section class="pa-section pa-play" aria-label="Play ${name}">${row(figure(12, `<div class="detail-playable"><iframe src="${escapeHtml(game)}" title="Play ${name}" allow="autoplay; fullscreen; gamepad" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`, caption(page.play || ["Click to play", "点一下就能玩"], newTab(game, "New tab"))))}</section>`
+    : ""
+  const prototype = prototypeMarkup(project)
+
+  return `
+    <article class="project-article" aria-label="${name}">
+      ${page.book ? printLeadMarkup(page.book) : ""}
+      <header class="pa-section pa-intro">
+        ${both(page.intro, "p", "pa-lead")}
+        <dl class="pa-facts">${facts}</dl>
+      </header>
+      ${play}
+      ${prototype ? `<section class="pa-section pa-prototype" aria-label="Interactive prototype">${row(prototype)}</section>` : ""}
+      ${page.lead ? `<section class="pa-section" aria-label="${name}, video">${blocks([page.lead])}</section>` : ""}
+      ${page.sections.map((section) => `<section class="pa-section">${words(section)}${blocks(section.media)}</section>`).join("")}
+    </article>`
+}

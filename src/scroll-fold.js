@@ -14,13 +14,14 @@
 // (main.js, project-bar-fold.js, stacked-project-bar.js).
 
 // The follower is a spring without a swing. It starts softly after a wheel
-// notch, keeps the pace of an even scroll and is home, to the eye, 0.2s after
-// the scroll has stopped.
-const STIFFNESS = 22
+// notch, keeps the pace of an even scroll and is home, to the eye, 0.15s after
+// the scroll has stopped: long enough to be soft, too short to be seen as
+// something that goes on moving by itself.
+const STIFFNESS = 30
 // No further behind than this share of the way: a flick moves the edge faster
 // than the inside can follow, and what is laid out for a tall bar has no room
 // in one that has already closed.
-const LONGEST_TRAIL = 0.22
+const LONGEST_TRAIL = 0.16
 const HOME = 0.0008
 const LONGEST_STEP_S = 0.05
 
@@ -77,6 +78,8 @@ export function createScrollFold(paint) {
         value = held
         speed = STIFFNESS * (target - value)
       }
+      // Sent the other way, it turns round here and now.
+      if (speed * (target - value) < 0) speed = 0
       if (!frame && value !== target) frame = requestAnimationFrame(step)
       paint(value)
     },
@@ -93,12 +96,14 @@ export function createScrollFold(paint) {
       value = Number.NaN
       target = Number.NaN
     },
-    /** Take up another fold's place, for a bar that changes hands. */
-    from(progress) {
+    /** Take up another fold's place and pace, for a bar that changes hands. */
+    from(progress, pace = 0) {
       stop()
       value = progress
+      speed = pace
     },
     get value() { return value },
+    get speed() { return speed },
     get target() { return target },
     get moving() { return Boolean(frame) },
   }

@@ -18,6 +18,11 @@
    show where the reader's own device has them. Commercial faces wait for a
    licence (reference/projects/preview-bar-HANDOFF.md lists them).
 
+   Two more say how Chinese stands beside the faces in an article
+   (project-article.css): --zh-heading-weight, the weight nearest to the
+   English headings, and --zh-rise / --zh-heading-rise, how far Chinese moves up
+   to share their baseline.
+
    size-adjust brings the faces to one apparent size: EB Garamond's x-height is
    0.40 em, most of these are above 0.5. */
 
@@ -72,19 +77,14 @@
   font-synthesis-weight: none;
 }
 
-/* The heading roles: every h1 and h2 of an article, the two headings that are
-   not heading elements, and the bar's title where there is no logo. */
-.project-detail-drawer[data-type-system] :is(h1, h2, .case-audience-heading, .case-point-label),
+/* The heading roles: every heading of an article, and the bar's title where
+   there is no logo. */
+.project-detail-drawer[data-type-system] h2,
 .catalog .project-card.is-project-preview[data-type-system] .project-preview-head > h2 {
   font-family: var(--type-system-display, var(--type-system-text));
   font-weight: var(--type-system-display-weight, 600);
   letter-spacing: var(--type-system-display-tracking, 0);
   text-transform: var(--type-system-display-case, none);
-}
-
-/* The article shells point the text role back at --serif for themselves. */
-.project-detail-drawer[data-type-system] :is(.framer-case-page, .framer-derived-page, .framer-case-shell, .framer-derived-shell, .detail-shell, .case-study-shell) {
-  --body-latin-font: var(--type-system-text);
 }
 
 /* Chinese sits at its own size next to a face that is scaled down. */
@@ -106,10 +106,6 @@
   --type-system-display-case: uppercase;
   --type-system-display-tracking: 0.03em;
   font-variation-settings: "opsz" 20;
-}
-
-.project-detail-drawer[data-type-system="frontroomsss"] :is(h1, h2, .case-audience-heading, .case-point-label) {
-  line-height: 1;
 }
 
 .project-detail-drawer[data-type-system="frontroomsss"] .case-study-prototype-toolbar {
@@ -156,6 +152,8 @@
   --type-system-display-weight: 400;
   --type-system-display-case: uppercase;
   --type-system-display-tracking: 0.02em;
+  --zh-heading-weight: 400;
+  --zh-heading-rise: -0.18em;
 }
 
 /* The Mystery of Instrument: Abel carries the game's buttons and labels. */
@@ -163,6 +161,7 @@
   --zh-serif: var(--zh-sans);
   --type-system-text: "Red Abel", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 400;
+  --zh-heading-weight: 400;
 }
 
 /* Space Bounty Hunter: Mohave for names, titles and labels, Hubot Sans for the
@@ -187,6 +186,7 @@
   --type-system-figure: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
   --type-system-label: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
   --type-system-display-weight: 400;
+  --zh-heading-rise: -0.12em;
 }
 
 /* Butter Beatdown 2: the final presentation's Old Standard. The logo's Hansel
@@ -194,6 +194,7 @@
 [data-type-system="butter-beatdown"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --type-system-text: "Red Old Standard", "Old Standard TT", Georgia, var(--zh-serif);
   --type-system-display-weight: 700;
+  --zh-rise: -0.125em;
 }
 
 /* Build and Shoot: the game's own rulebook is set in Avenir Next, its Chinese

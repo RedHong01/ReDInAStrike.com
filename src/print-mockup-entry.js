@@ -60,67 +60,6 @@ function loadSceneRuntime() {
   return Promise.all([scenePromise, sceneCssPromise]).then(([runtime]) => runtime)
 }
 
-// A drawer section of hanging scenes: stages under the drawer's ink rule,
-// each a [data-print-hang] host the runtime mounts into, then the flat
-// artwork as plates (the same markup as main.js gddPlates, so the plates
-// lift, open in the lightbox and take the dither like every other plate).
-export const printSectionRenderers = {
-  // A baked scene, full bleed across the window (Red, 13 Dec: 「这个横向两边应该是full bleed」):
-  // the stage takes back the plate field's side padding (the same clamp as
-  // .gdd-plates in styles.css); its caption keeps the inset. The camera keeps
-  // its vertical angle, so a wider stage shows more of the scene's sides.
-  // The width is definite: with width auto, aspect-ratio turns max-height
-  // into a max-width and the stage would stop short of the right edge.
-  // The rendered still holds its place (and stays, if WebGL2 is missing); the
-  // stage's box is set here so nothing moves when the runtime and its sheet
-  // arrive.
-  scene(section, { escapeHtml, gddPair, imageSourceAttrs }) {
-    const stages = section.scenes.map((scene) => `
-        <figure class="case-scene" style="grid-column:1 / -1;margin:0">
-          <div class="case-scene-stage" data-print-scene="${escapeHtml(scene.id)}" style="position:relative;width:calc(100% + 2 * clamp(20px, 4vw, 78px));margin:0 calc(-1 * clamp(20px, 4vw, 78px));aspect-ratio:3 / 2;max-height:calc(100vh - 180px);min-height:240px;background:#000;overflow:hidden">
-            <img class="ps-still" ${imageSourceAttrs(scene.still)} alt="${escapeHtml(scene.alt || section.title)}" decoding="async" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block" />
-          </div>
-          ${scene.help ? `<figcaption class="gdd-note" style="margin-top:10px">${gddPair(scene.help)}</figcaption>` : ""}
-        </figure>`).join("")
-    return `
-    <section class="framer-case-section gdd-section gdd-plates-section case-scene-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-plates">${stages}</div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
-  },
-  hang(section, { escapeHtml, gddPair, imageSourceAttrs }) {
-    const stages = section.scenes.map((scene) => `
-        <figure class="case-hang">
-          <div class="case-hang-stage" data-print-hang="${escapeHtml(scene.id)}"></div>
-          <figcaption class="case-hang-caption"><span class="case-hang-title">${escapeHtml(scene.title)}</span>${scene.help ? `<span class="case-hang-help">${escapeHtml(scene.help)}</span>` : ""}</figcaption>
-        </figure>`).join("")
-    const plates = (section.plates || []).map((plate) => {
-      const style = [
-        plate.span ? `--plate-span:${plate.span}` : "",
-        plate.offset ? `--plate-offset:${plate.offset}` : "",
-        plate.rotate ? `--plate-rotate:${plate.rotate}deg` : "",
-      ].filter(Boolean).join(";")
-      return `
-        <figure class="gdd-plate" style="${style}">
-          <div class="project-media">
-            <img ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt || section.title)}" loading="lazy" decoding="async" />
-          </div>
-          ${plate.label ? `<figcaption>${escapeHtml(plate.label)}</figcaption>` : ""}
-        </figure>`
-    }).join("")
-    return `
-    <section class="framer-case-section gdd-section gdd-plates-section case-hang-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="case-hang-row case-hang-row--${escapeHtml(section.scene)}">${stages}</div>
-      ${plates ? `<div class="gdd-plates">${plates}</div>` : ""}
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
-  },
-}
-
 function mountBook(host, { mountPrintMockup, printPublications }, hold = false) {
   // In a case study the object is embedded, frameless; its paper and
   // light controls live in the studio, opened on the same page. Its
@@ -218,7 +157,7 @@ export function enhancePrintMockups(root = document) {
         record.engine = mountBook(host, runtime)
       } catch {
         // The picture stays, with a word under it.
-        if (!record.cancelled) host.insertAdjacentHTML("beforeend", '<p class="gdd-note">The interactive preview could not load. The full print sheets are below.</p>')
+        if (!record.cancelled) host.insertAdjacentHTML("beforeend", '<p class="pa-caption">The book could not load. Its pages are below.</p>')
       }
     }
     if (typeof IntersectionObserver === "function") {

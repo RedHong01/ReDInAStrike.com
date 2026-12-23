@@ -21,8 +21,10 @@
 // goes to its place in the mini bar, and the rising type covers the rest of
 // the picture from below. Any other project with a title logo: the picture is
 // squeezed only until it is as wide as that logo. From there on it is pushed up
-// under the site header as it is, and the logo comes out from under its lower
-// edge.
+// under the site header as it is, and the logo grows on its line below it.
+//
+// The type keeps to the picture's left edge, which moves in as the picture gives
+// way, until each line stands in the middle of the bar.
 
 import {
   clamp, clearProjectBarParts, coverPicture, glide, lerp, logoNameShare, paintedBox, pictureRegion, placeLogo,
@@ -40,11 +42,14 @@ export function isStackedProjectBar() {
 // From here on (share of the second stretch) a squeezed picture yields its
 // place to the title logo.
 const LOGO_REVEAL_FROM = 0.7
+// How far a name keeps from the picture above it.
+const CLEAR_OF_PICTURE = 6
 // From here on the ground over a name drawn in the picture closes in on it.
 const NAME_CLEAR_FROM = 0.55
-// A date that sits on its own line at rest first slides past the end of the
-// subtitle, then up beside it, so the two lines never cross.
-const DATE_SLIDE_UNTIL = 0.6
+// A date that sits on its own line at rest stays under the subtitle as long as
+// it can, then slides out past its end and up beside it: they never cross.
+const DATE_OUT = [0.64, 0.92]
+const DATE_UP = [0.89, 1]
 
 // Logos carry the same visual weight, not the same height: a two-line mark
 // set to the height of a one-line wordmark reads half its size. `share` is how
@@ -204,29 +209,13 @@ export function paintStackedProjectBar(card, plan, height, inside) {
     return
   }
 
-  // A date that has to climb up beside the subtitle does so once both have
-  // their last size and place across: before that there is no room for it.
-  const across = plan.dateWrapped ? glide(at, 0, DATE_SLIDE_UNTIL) : at
   const metaY = lerp(plan.subtitle.y, plan.subtitleTo.y, t)
-  const metaScale = lerp(1, plan.subtitleTo.scale, across)
-  placePart(part.subtitle, plan.subtitle, lerp(plan.subtitle.x, plan.subtitleTo.x, across), metaY, metaScale)
-  if (plan.date) {
-    const up = plan.dateWrapped ? glide(at, DATE_SLIDE_UNTIL, 1) : at
-    const right = plan.dateTo.x + plan.date.w * plan.dateTo.scale
-    placePart(
-      part.date,
-      plan.date,
-      Math.min(lerp(plan.date.x, plan.dateTo.x, across), Math.max(plan.date.x, right - plan.date.w * metaScale)),
-      metaY + lerp(plan.date.y - plan.subtitle.y, 0, up) * metaScale,
-      metaScale,
-    )
-  }
-
   const pictureBottom = plan.picture.y + plan.picture.h
-  const squeezeTo = Math.max(0, plan.nameTop - (plan.region ? 0 : 6))
+  const squeezeTo = Math.max(0, plan.nameTop - (plan.region ? 0 : CLEAR_OF_PICTURE))
   let picture
   let cover = null
-  let logoShown = 0
+  let logoScale = 0
+  let titleY = 0
   if (plan.region) {
     // The picture is the logo: its drawn logo lands on the mini bar's.
     const to = plan.name.w / (plan.picture.w * plan.region.w)
@@ -249,18 +238,18 @@ export function paintStackedProjectBar(card, plan, height, inside) {
     let lower
     let least = 0
     if (plan.title && plan.name) {
-      const titleY = lerp(plan.title.y, plan.nameTop, t)
-      placePart(part.title, plan.title, lerp(plan.title.x, plan.centre - plan.name.w / 2, at), titleY, lerp(1, plan.name.scale, at))
-      lower = titleY - lerp(plan.title.y - pictureBottom, 6, t)
+      titleY = lerp(plan.title.y, plan.nameTop, t)
+      lower = titleY - lerp(plan.title.y - pictureBottom, CLEAR_OF_PICTURE, t)
     } else {
       const gap = lerp(plan.subtitle.y - pictureBottom, plan.nameGap, span(t, 0, LOGO_REVEAL_FROM))
-      // The logo lies under the picture and shows below its lower edge, which
-      // goes on until it is past the bar's upper edge: well past, or the last
-      // row of a scaled picture is still painted there as a hairline.
-      const uncovered = plan.name ? span(t, LOGO_REVEAL_FROM, 1) * (plan.name.h + plan.nameTop + 2) : 0
-      logoShown = plan.name ? clamp(uncovered / plan.name.h, 0, 1) : 0
-      lower = metaY - gap - uncovered
-      // Never narrower than the logo it uncovers.
+      // The logo's line opens under the picture, whose lower edge goes on until
+      // it is past the bar's upper one: well past, or the last row of a scaled
+      // picture is still painted there as a hairline.
+      const line = plan.name ? span(t, LOGO_REVEAL_FROM, 1) * (plan.name.h + plan.nameTop + 2) : 0
+      const clear = Math.min(CLEAR_OF_PICTURE, plan.nameTop + 2)
+      logoScale = plan.name ? clamp((line - clear) / plan.name.h, 0, 1) : 0
+      lower = metaY - gap - line
+      // Never narrower than the logo that takes its place.
       if (plan.name) least = Math.min(1, (plan.name.w * 1.08) / plan.picture.w)
     }
     const upper = lerp(plan.picture.y, squeezeTo, t)
@@ -272,7 +261,38 @@ export function paintStackedProjectBar(card, plan, height, inside) {
   const mediaY = picture.y - (plan.picture.y - plan.media.y) * picture.scale
   placePart(part.media, plan.media, picture.x - (plan.picture.x - plan.media.x) * picture.scale, mediaY, picture.scale)
   if (cover) coverPicture(part.media, plan.media, mediaY, picture.scale, cover.top, cover.bottom)
+
+  // Sideways: with the picture's left edge (where it draws the logo, with that),
+  // as far as the line's own place in the middle.
+  const drawnAt = plan.region ? plan.picture.w * plan.region.x : 0
+  const moved = Math.max(0, picture.x + drawnAt * picture.scale - plan.picture.x - drawnAt)
+  const across = (from, to) => to > from ? Math.min(to, Math.max(from + moved, lerp(from, to, at))) : lerp(from, to, at)
+  if (plan.title && plan.name) {
+    const scale = lerp(1, plan.name.scale, at)
+    placePart(part.title, plan.title, across(plan.title.x, plan.centre - (plan.name.w / plan.name.scale) * scale / 2), titleY, scale)
+  }
+  const metaScale = lerp(1, plan.subtitleTo.scale, at)
+  const rowAt = plan.centre - plan.subtitleTo.x
+  const subtitleX = across(plan.subtitle.x, plan.centre - rowAt * (metaScale / plan.subtitleTo.scale))
+  placePart(part.subtitle, plan.subtitle, subtitleX, metaY, metaScale)
+  if (plan.date) {
+    // From the subtitle's place to its own: beside it, or on the line under it.
+    const rest = plan.date.x - plan.subtitle.x
+    const beside = plan.subtitle.w * metaScale + plan.dateTo.x - plan.subtitleTo.x - plan.subtitle.w * plan.subtitleTo.scale
+    const out = plan.dateWrapped ? glide(at, ...DATE_OUT) : at
+    const up = plan.dateWrapped ? glide(at, ...DATE_UP) : at
+    placePart(
+      part.date,
+      plan.date,
+      subtitleX + lerp(rest, beside, out),
+      metaY + (plan.date.y - plan.subtitle.y) * (1 - up) * metaScale,
+      metaScale,
+    )
+  }
   if (plan.name && !plan.region) {
-    placeLogo(part.logo, plan.copy, plan.name, plan.centre - plan.name.w / 2, metaY - plan.nameGap - plan.name.h, logoShown)
+    placeLogo(
+      part.logo, plan.copy, plan.name, plan.centre - (plan.name.w * logoScale) / 2,
+      metaY - plan.nameGap - plan.name.h * logoScale, logoScale,
+    )
   }
 }

@@ -2,6 +2,8 @@
 
 > Written 12 December 2026, about 21:15 PST, by Claude (the print-mockup recording session), at Red's word: 「放到网站上」.
 > Next agent: read **Status**, then **How to rebuild**. Update this file when you hand off.
+>
+> **Since 23 December 2026** the three drawers are set by the shared template: their words and plates are in `src/project-pages.js`, `src/type3-cases.js` holds only the cards. See `inner-pages-HANDOFF.md`.
 
 ## Status
 

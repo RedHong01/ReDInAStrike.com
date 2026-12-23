@@ -1,5 +1,7 @@
 # 交接：Assets Hub 与 Build and Shoot 抽屉页
 
+> **2026-12-23 起已过时。** 所有内页换成了一套新版式和短文案，看 `inner-pages-HANDOFF.md`。下面只作历史和事实出处。
+
 > 最后核对：2026-09-11 05:00 PDT（Claude，会话"Assets Hub 和 Build and Shoot 项目整理"）。
 > 依据：Claude fork 会话记录、Codex 会话记录、`main` 当前代码（40f5cd0）。
 > 下一个接手的 AI：先读「当前状态」和「怎么继续」，再动手。每次交接后更新本文件。

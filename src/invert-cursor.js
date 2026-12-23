@@ -200,7 +200,7 @@
     // The same expanding chip used by catalog previews also describes the
     // existing project lightbox. Keep its eligibility rules aligned.
     const image = node.closest('img:not([data-lightbox-disabled="true"])')
-    if (image?.closest(".detail-page, .project-detail-drawer") &&
+    if (image?.closest(".project-detail-drawer") &&
         !image.closest('a[href], button, [role="button"], .project-lightbox')) {
       return "Click to view detail"
     }

@@ -6,7 +6,16 @@
 
 ## 当前状态
 
-截至 `ba86f98`（12-20 12:31）的内容都已提交。12-22 的工作（见第 0 节）中途被 Red 提交过两次（`e3ca555`，15:10；`ecc5120`，16:25，已含鼠标悬停的修正），之后的改动（Pitchfork 封面、Untitled Sans 换页、滚动缩放、点阵）未提交。`docs/` 没有重新生成（最后一次 12-13），线上还是旧版。
+**12-22 22 点后，新账号已接手**，做完了「还没做」第 0 项里的窗口宽度问题；其余都等 Red 决定。
+
+**12-23 内页重做了**（版式和文字）。和条、抽屉动作无关，单独写在 `inner-pages-HANDOFF.md`。同一批没有提交的改动里又多了它的文件：`src/project-article.js`、`src/project-article.css`、`src/project-pages.js`、`scripts/audit-inner-pages.mjs`、`reference/inner-pages-long-2026-12/`、`reference/portfolio-inner-pages.md`、`public/assets/case-study/super99-hiring.jpg`、`scripts/subset-chinese-font.py`、重做的 `public/fonts/NotoSerifSC-*-Subset.woff2`、几张新裁的图（清单在 `inner-pages-HANDOFF.md`），以及 `main.js`、`styles.css` 等里删掉的旧版式。
+
+**12-22 21:10 换账号交接（Red：「开始让所有对话准备交接下一个账号」）。** Red 的两个最新要求都已做完、网站能正常运行；剩下的是「还没做」里的收尾。从那里接。
+
+- 最后一次提交是 `4ba3113`（Red，12-22 19:44，信息是 "1"），已含 Pitchfork 封面、Untitled Sans 换页、滚动缩放和点阵的第一版。
+- **之后的修正都在工作区里，没有提交**（独立复查出来的问题，逐条修过）：`src/` 的 `dither-engine.js`、`header-nav-fold.js`、`nav-spacing-guard.js`、`main.js`、`styles.css`、`scroll-fold.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`project-bar-fold.js`、`project-bar-parts.js`、`project-bar-print.js`；删掉的 `src/layout-surface-sync.js`（没有人再引用，它的工作由 `performance-prelude.js` 做）；`scripts/audit-scroll-fold.mjs`、`scripts/audit-dither-legibility.mjs`、`scripts/audit-preview-handoff.mjs`（窄屏条那一组等里面到位再量，否则机器忙时会误报）；`MOTION_SYSTEM_SPEC.md` 和本文件。它们互相依赖，要么一起提交，要么一起不提交。同一批未提交的还有 SushiGo 的新标志和新封面（见第 5 节），它们可以单独提交。
+- `docs/` 没有重新生成（最后一次 12-13），线上还是旧版。提交、推送、发布都等 Red 说。
+- 另一个对话（Curtain 项目的「重建并发布 WebGL，去掉网站上的 Hiragino」）也在为这个网站准备新的 Curtain 游戏包。它的进度写在 Curtain 项目文件夹的 `HANDOFF-WebGL.md`。提交前先看 `git status`，分清哪些是它的、哪些是这里的。
 
 ### 0. 展开和收起的过渡重做（12-22）
 
@@ -37,15 +46,16 @@ Red 的要求，按时间顺序：
 - **收起时条从 header 下面走**（z-index 18）。原来收到一半时，条被折进去的那一截盖在 header 上，logo 消失 0.3 秒，所有宽度都有。那一截现在画成纸色：header 是半透明的，深色条会让它一帧变灰。
 - **手机横着拿时**，条比卡片矮，条和下面的卡片之间露出过最多 147px 的空隙；现在底色一直垫到下面的卡片。
 
-- **所有跟着滚动放大、缩小的东西，全站同一套逻辑**（`src/scroll-fold.js`，规格第 6 节）。分两层：*边*（header 和条的高度、列表的栏宽）就是滚动本身，一像素对一像素；*里面*（logo、菜单、图片、标题、小字）走同一条路，晚一拍跟上（弹簧、不回弹，停下约 0.2 秒到位）。没有阈值，没有计时，没有淡出，往回滚就是同一条路倒着走。
-  - 顶部 header：菜单从竖列变横排，原来一帧跳最多 340px（选着分类时 411px），现在每个字有自己的路线（`header-nav-fold.js`）。旧脚本 `header-nav-containment.js` 已删。
+- **所有跟着滚动放大、缩小的东西，全站同一套逻辑**（`src/scroll-fold.js`，规格第 6 节）。分两层：*边*（header 和条的高度、列表的栏宽）就是滚动本身，一像素对一像素；*里面*（logo、菜单、图片、标题、小字）走同一条路，晚一拍跟上（弹簧、不回弹，停下约 0.15 秒到位）。没有阈值，没有计时，没有淡出，往回滚就是同一条路倒着走。
+  - 顶部 header：菜单从竖列变横排，原来一帧跳最多 340px（选着分类时 411px），现在每个字和它下面那行说明都有自己的路线（`header-nav-fold.js`）。旧脚本 `header-nav-containment.js` 已删。路线在途中变了（打字、指到某个词、选了分类、换了窗口宽度），字词从画着的地方滑到新路线上，不跳。横排按「小 header 的 logo」留位置，途中 logo 还大时，挨着它的字词跟着往右让。手机上选着 Game 时，那行说明在横排里压在后面几个词下面：缩小途中一个字母一个字母收回，到了词的下面再打出来，不从别的词上穿过去。
   - 桌面条：原来有两个阈值，标题一帧跳 136–361px，图片 260ms 淡出。现在只排版一次（`paired-project-bar.js`）：先是边压过简介、图片往页边缩小、标题和图片中线对齐；然后文字走到条的中间，图片从 header 下面出去。字行一直左对齐，最后四分之一才居中。22 个项目同一种走法。
   - 窄屏条：同一套分层，里面也晚一拍（原来一格滚轮整个瞬间到位）。
-  - 列表的栏宽原来有自己的计时，从页面顶部甩下来，停住之后各行还会继续滑（第二行 45px、第三行 90px）。现在在滚动的那一帧就到位（`performance-prelude.js` 的 `setLayoutLogo()`），`layout-surface-sync.js` 不再使用。
+  - 列表的栏宽原来有自己的计时，从页面顶部甩下来，停住之后各行还会继续滑（第二行 45px、第三行 90px）。现在在滚动的那一帧就到位（`performance-prelude.js` 的 `setLayoutLogo()`），`layout-surface-sync.js` 已删。
   - 竖着的大屏（iPad 13 寸竖放）：栏宽不再跟着 logo 变，第一条不会先长高 89px 再缩小。
   - 菜单：鼠标移上去、移开，字词滑开、滑回，不再一帧跳 40–66px；大 header 里竖列不再上下跳 7.5px。
   - About、简历、文章里打出来的字先占好最终的位置，下面的内容不再被顶上顶下（原来最多 48px）。
-- **变成点之后每个项目都认得出来**（`dither-engine.js`，规格第 2 节）。原来太浅的图几乎没有点（Enlargements、Assets Hub），太暗的图糊成一片（Shroom Pot）。现在每张图按自己的明暗定曲线，小字和脸的边缘会加强，白色的封面有一圈点边。格子大小、点的画法都没变。
+- **改窗口宽度、手机横过来时，页面留在原处**（`main.js` 的 `noteReadingPlace()` / `holdReadingPlace()`）。以前跨过 980px 时，打开的条会跑到几千像素外。
+- **变成点之后每个项目都认得出来**（`dither-engine.js`，规格第 2 节）。原来太浅的图几乎没有点（Enlargements、Assets Hub），太暗的图糊成一片（Shroom Pot）。现在每张图按自己的明暗定曲线，小字和脸的边缘会加强，白色的封面有一圈点边。格子大小、点的画法都没变。Safari 缩小图片时只挑几个像素、不取平均，Hohhot 和 Enlargements 在它那里仍认不出；现在要求它取平均，两个浏览器一致。
 
 **测过的屏幕（12-22，滚动缩放改动之前）。** 每种尺寸走完整一遍：合上、展开、边滚边缩、迷你条、收到一半时关闭、切换到另一个项目；逐帧量条和行的上下边、接缝的线、header、有没有横向溢出。Safari 内核走了三个项目（Build and Shoot、Curtain、页面第一个 Serial Deminer），Chrome 内核走了 Curtain 和 Serial Deminer，全部通过：
 iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad mini 744×1133 / 1133×744，11 寸 834×1194 / 1194×834，13 寸 1032×1376 / 1376×1032，分屏 678×1032；MacBook 1470×835、1512×860、1728×990；1920×970；2560×1300。
@@ -57,7 +67,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 - 收缩归条自己管（`src/project-bar-fold.js`，预览和文章共用一个），`main.js` 只算边在哪里。桌面（>980px 横屏）的走法在 `src/paired-project-bar.js`，窄屏（≤980px 或竖屏）在 `src/stacked-project-bar.js/.css`，共用的量法和画法在 `src/project-bar-parts.js`。高度：92 / 84 / 76px。
 - 条只排版一次，收缩时每个部分按"收缩量"画在静止位置和迷你条位置之间，没有阈值、没有计时。
-- 窄屏上图片怎么让位，分三种：图片本身就是 logo（`pictureLogo`）→ 图片缩成迷你条的 logo；图里的名字画在和条同色的底上（`pictureName`：Pitchfork、The Mystery of Instrument、To Be Chosen）→ 图里的名字自己走到迷你条，升上来的文字像一块板从下面把图盖住；其他 → 图缩到和标题 logo 一样宽后不再缩，被推到 header 下面，logo 从它的下边缘露出来。
+- 窄屏上图片怎么让位，分三种：图片本身就是 logo（`pictureLogo`）→ 图片缩成迷你条的 logo；图里的名字画在和条同色的底上（`pictureName`：Pitchfork、The Mystery of Instrument、To Be Chosen）→ 图里的名字自己走到迷你条，升上来的文字像一块板从下面把图盖住；其他 → 图缩到和标题 logo 一样宽后不再缩，被推到 header 下面，标题 logo 在自己那一行上从无到有长大，始终离图片 6px（原来紧贴着图片的下边）。小字一直对齐图片的左边，最后才居中。
 - 从页面顶部快速甩下来后，桌面条会比它的行矮 44px（栏宽还在变宽，条高没有重测）。已修：`watchProjectPreviewColumn()`。
 
 ### 2. 第一个项目贴住 header（「任何断点下，第一个项目和上方的header不应该有任何gap」）
@@ -95,7 +105,9 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 ### 5. 标题 logo（14 个）
 
-文件在 `public/assets/case-study/title-logos/`，项目数据 `titleLogo`。规则（Red）：矢量从 Figma 或项目自己的字体导出，不从图里抠；没有矢量才用原图（Super99、SushiGo 的游戏原 logo）。logo 要完整，小字、线条、条码都算在内；名字占整个 logo 高度的比例写在 `titleLogoName`。
+文件在 `public/assets/case-study/title-logos/`，项目数据 `titleLogo`。规则（Red）：矢量从 Figma 或项目自己的字体导出，不从图里抠；没有矢量才用原图（Super99）。logo 要完整，小字、线条、条码都算在内；名字占整个 logo 高度的比例写在 `titleLogoName`。
+
+**SushiGo 换了新标志（12-22 晚，Red：「只是让 ReDInAStrike 作品集网站用这个logo……替换掉当前的的logo」「一起换」）。** 标题 logo 现在是矢量 `title-logos/sushigo.svg`：横排，SushiGō 在前、「寿司」在后，深底、小尺寸版（Red 看过对比图后选了横排；上下叠在迷你条里太小）。旧的 `sushigo.png` 已删；封面图 `alt-controller-2025-b.png/.webp` 的暖帘换成了上下叠的新标志，尺寸不变。`scripts/download-live-assets.mjs` 不再下载这张封面，否则旧图会从旧站盖回来。不要给标志加描边，不要把 Go 单独标红：旧标志就是这样才像别家的注册商标，才被换掉。各种画法见仓库外的 README。
 
 ### 6. 项目自己的字体
 
@@ -125,13 +137,21 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 ## 还没做
 
+0. **换账号后先做这几件**（顺序就是建议的顺序）：
+   - 检查都在最终代码上跑过并通过（12-22 21:20）：`audit:scroll-fold` 全部、`audit:preview-handoff` 十二组、`audit:dither-legibility`（Chrome 手机尺寸，Safari 手机和桌面尺寸）、菜单选着每个词的来回缩放（Chrome 七种宽度，Safari 手机宽度，减少动态效果）。结果文件的位置在 `~/Downloads/preview-bar-handoff/README.md` 开头。没有测的：真 iPhone / iPad 的 Safari、真触控板。
+   - ~~改窗口宽度时 header 的下边会跳、停在缩小途中时高度算错、字词间距偏大~~：12-22 22 点后由新账号修好（`main.js` 的 resize、`followPaintedHeader()`、`paintedHeaderBottom()`；`styles.css` 的 `body[data-layout-transition]`；`header-nav-fold.js` 的 `remeasure()`）。原来最多跳 60px、停下后差 21px，条和 header 之间最多有 36px 的缝或重叠；现在 header 平滑走到新高度，和直接在新宽度打开时一样，收起的条逐帧贴着它（两个内核都量过，展开的条在 Safari 内核最多差 1.7px）。`audit:scroll-fold --only=resize` 加了这两项检查。
+   - 12-22 晚在最终代码上重跑：`audit:scroll-fold` 四组、`audit:preview-handoff` 十二组通过（`seams` 在机器很忙时误报过一次，单独重跑通过）；`audit:responsive` 除下面一项都通过。
+   - 打印审计 12-23 凌晨重跑：`audit:print-mockup`、`print-assets`、`print-physics`、`print-render-budget` 通过。`print-hang` 没有一次从头到尾跑完：一次等场景就绪超过 30 秒，一次停在最后一段（没有 WebGL 时的提示）；第二次停住前的 17 项都通过，最后一段单独跑也通过。当时机器负载 750 以上，多半是太忙；机器闲下来可以再完整跑一次。
+   - `audit:responsive` 的 `--motion-only` 在 430 和 1280 宽报「continuous boundary/grid ownership」。`4ba3113` 就有，不是新问题：选着分类滚动时，个别点阵卡的边界层（`.dither-reveal-canvas`）有一刻是隐藏的，但下面的 `.dither-preview-canvas` 一直画着，截图上看不出缺损。要么放宽检查，要么查边界层为什么晚接上，还没做。
+   - 两个老的小问题，先问 Red 要不要：在页面深处点 logo 没有任何反应（`main.js` 里点当前地址的链接会被取消）；直接打开带 About 的地址停在页面顶部。
 1. Red 选定内容的出现方式后收尾（见第 0 节）。
 2. 提交（等 Red 说）。提交前 `git status --porcelain`，多个会话共用这个仓库。`docs/` 只在 Red 要求时用 `node scripts/build.mjs` 生成。
-3. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；收缩途中图里的名字和标题 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下；手机上选着 Game 分类时，说明那一行会压到 logo 右边 26px。
+3. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；收缩途中图里的名字和标题 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
 4. MyFridge 的 Figma 原型链接 404：文件还在，需要 Red 把分享设成知道链接的人可看。
 
 ## Red 待决定
 
+- `public/assets/case-study/sushigo-gesture.png` 没有页面在用，但会跟着发布，里面是带旧标志和旧草稿的 Figma 工作板截图。删不删由 Red 定。
 - 内容怎么出现（第 0 节，建议「原位擦出」）。
 - 条的底色是从图片里取的，Safari 和 Chrome 缩图的算法不同，取出来的颜色也不同：Build and Shoot 和它的 GDD 在 Chrome 是 `rgb(204 213 182)`（偏绿），在 Safari 是 `rgb(218 216 181)`（偏黄）；Super99 是 `rgb(194 205 214)` / `rgb(181 189 195)`；其余相差很小。要统一就给项目写死 `mediaBackground`，颜色由 Red 定。
 - 桌面条变高后，图片留在卡片的位置（上 24px、下 73px），还是在条里居中？
@@ -148,8 +168,9 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 ## 怎么验证
 
 - 开发服务器端口 5173（`.claude/launch.json`）。
-- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page`、`--sizes=`、`--projects=`）：每个项目的条每 2px 画一次，找碰在一起的、出界的、一步跳太远的；header 来回滚一遍；页面跳一大步之后还有没有东西在动。
-- `audit:dither-legibility`（点阵：`--sizes=`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。
+- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize`、`--sizes=`、`--projects=`）：每个项目的条每 2px 画一次，找碰在一起的、出界的、一步跳太远的；header 来回滚一遍；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。
+- `audit:dither-legibility`（点阵：`--sizes=`、`--engines=chromium,webkit`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。两个浏览器内核都要跑：Safari 缩小图片的办法不同。
+- 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。
 - 其他审计脚本：`audit:preview-handoff`（十二组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
 - 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。

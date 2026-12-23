@@ -228,8 +228,14 @@
     // logo's cost: on a phone the longest one, and the words left of a chosen
     // one, ran into it.
     const locked = locksActiveDetailToTitle(nav)
+    // Where that logo ends in the small header, whatever size it still has on
+    // the way there: the menu is set for that size (styles.css).
+    const logo = nav.closest(".site-header")?.querySelector(".brand-logo")?.getClientRects()[0]
+    const logoSize = parseFloat(getComputedStyle(nav).getPropertyValue("--logo-size"))
+    const logoRight = logo?.height ? logo.left + logo.width * (logoSize / logo.height) : 0
+    const clearOfLogoShift = logoRight + MIN_GAP_PX + leftSpan + (leftCount ? gap : 0) - detailNative.left
     const detailShiftRendered = locked
-      ? Math.max(titleAnchorShift, minDetailShift)
+      ? Math.max(titleAnchorShift, clearOfLogoShift)
       : minDetailShift <= maxDetailShift
         ? nearestZero(minDetailShift, maxDetailShift)
         : (minDetailShift + maxDetailShift) * 0.5
@@ -339,17 +345,15 @@
   }
 
   // For the menu's fold (header-nav-fold.js): the room a detail line takes in
-  // the row, settled at once for the layout in effect, how far each word has
-  // been moved for it, and the way back.
+  // the row, settled at once for the layout in effect, and how far each word
+  // and line has been moved for it.
   window.__RED_NAV_SPACING__ = {
     settle() {
       if (frame) cancelAnimationFrame(frame)
       measure()
     },
     shift: getCorrection,
-    clear() {
-      clearConstraints([...document.querySelectorAll(".nav-list .nav-item")])
-    },
+    lineShift: getDetailOffset,
   }
 
   if (document.readyState === "loading") {

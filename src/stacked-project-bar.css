@@ -242,9 +242,4 @@
     transition: none;
   }
 
-  /* The bar shows its picture at the column's full width right above, so an
-     article does not open on that same picture again. */
-  .project-detail-drawer .case-study-hero-image[data-repeats-lead] {
-    display: none;
-  }
 }

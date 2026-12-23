@@ -9,8 +9,12 @@
 //           of the menu touch, nothing leaves the header, nothing jumps.
 //   page    after one step of the page nothing outside the header moves any
 //           more, and an open bar's inside is home soon.
+//   resize  a bar that is open, or folded, stays where it is when the window
+//           takes another width or a phone is turned; and so does it against the
+//           header, on every frame. The header itself glides to its height at
+//           the new width, and ends as a page opened at that width shows it.
 //
-//   node scripts/audit-scroll-fold.mjs [origin] [--only=bars,header,page]
+//   node scripts/audit-scroll-fold.mjs [origin] [--only=bars,header,page,resize]
 //     [--sizes=1440x900,390x844] [--projects=0,1,2]
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
@@ -25,7 +29,7 @@ try { playwright = require("playwright") } catch {
 const args = process.argv.slice(2)
 const option = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3).split(",") || fallback
 const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5173"
-const only = option("only", ["bars", "header", "page"])
+const only = option("only", ["bars", "header", "page", "resize"])
 const sizes = option("sizes", ["1440x900", "1180x820", "834x1194", "390x844"])
 const projects = option("projects", null)
 // Per 2px of scroll. Sideways a line has further to go than the scroll is long.
@@ -161,6 +165,11 @@ const checkBar = () => (async () => {
         const over = Math.min(Math.min(a.r, b.r) - Math.max(a.l, b.l), Math.min(a.b, b.b) - Math.max(a.t, b.t))
         if (over > room) note(faults, `${keys[i]} and ${keys[j]} touch`, over, height)
       }
+      // A name that grows under the picture keeps clear of it.
+      const { logo, picture } = parts
+      if (!behind && logo && picture && Math.min(logo.r, picture.r) > Math.max(logo.l, picture.l) && logo.t - picture.b < 3) {
+        note(faults, "logo stands on the picture's edge", 3 - logo.t + picture.b, height)
+      }
       for (const key of keys) {
         const part = parts[key]
         if (key !== "summary" && part.b > height + room) note(faults, `${key} reaches under the bar`, part.b - height, height)
@@ -270,7 +279,93 @@ async function still(size) {
   await page.close()
 }
 
+// The sizes to change to are part of the check, not of `--sizes`.
+const TURNS = [["1440x900", "900x820"], ["900x820", "1440x900"], ["1440x900", "1180x820"], ["390x844", "844x390"], ["1194x834", "834x1194"]]
+async function resize([from, to]) {
+  for (const folded of [false, true]) {
+    const page = await open(from)
+    await openPreview(page, 4)
+    const read = () => page.evaluate(() => {
+      const bar = document.querySelector(".is-project-preview").getClientRects()[0]
+      return { gap: bar.top - document.querySelector(".site-header").getClientRects()[0].bottom, height: bar.height }
+    })
+    await page.evaluate(async (fold) => {
+      const card = document.querySelector(".is-project-preview")
+      const gap = () => card.getClientRects()[0].top - document.querySelector(".site-header").getClientRects()[0].bottom
+      window.scrollBy({ top: gap() - 60, behavior: "instant" })
+      await window.__frames(4)
+      for (let i = 0; fold && i < 90 && card.getClientRects()[0].height > 93; i += 1) { window.scrollBy({ top: 30, behavior: "instant" }); await window.__frames() }
+    }, folded)
+    await page.waitForTimeout(700)
+    const before = await read()
+    const [width, height] = to.split("x").map(Number)
+    await film(page)
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(1100)
+    const gaps = (await page.evaluate(() => window.__film)).map((frame) => frame.gap)
+    const after = await read()
+    const good = folded ? Math.abs(after.gap) < 1.5 && after.height < 110 : Math.abs(after.gap - before.gap) < 3
+    if (folded) {
+      const apart = Math.max(...gaps.map(Math.abs))
+      say(apart < 3, `${from} to ${to}, folded: ${apart < 3 ? "never away from the header's edge" : `${apart.toFixed(1)}px away from the header's edge on the way`}`)
+    }
+    say(good, `${from} to ${to}, ${folded ? "folded" : "open"}: the bar ${good ? "stays" : `goes from ${before.gap.toFixed(0)}px under the header, ${before.height.toFixed(0)}px high, to ${after.gap.toFixed(0)}px, ${after.height.toFixed(0)}px high`}`)
+    await page.close()
+  }
+}
+
+// Every painted frame: the header's edge, its logo and the bar's distance.
+const film = (page) => page.evaluate(() => {
+  window.__film = []
+  const next = () => {
+    const observer = new ResizeObserver(() => {
+      observer.disconnect()
+      const edge = document.querySelector(".site-header").getClientRects()[0].bottom
+      const bar = document.querySelector(".is-project-preview")?.getClientRects()[0]
+      window.__film.push({ edge, logo: document.querySelector(".brand-logo").getClientRects()[0].bottom, gap: bar ? bar.top - edge : 0 })
+    })
+    observer.observe(document.body)
+    requestAnimationFrame(next)
+  }
+  requestAnimationFrame(next)
+})
+
+// At the top, half way through the fold, and past it.
+const WIDTHS = [[1440, 1100], [1100, 740], [740, 1100], [1100, 390], [390, 1440]]
+async function headerResize([from, to]) {
+  const read = (page) => page.evaluate(() => {
+    const range = document.createRange()
+    const boxes = [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); return range.getBoundingClientRect() })
+    return [document.querySelector(".site-header").getClientRects()[0].bottom, document.querySelector(".brand-logo").getClientRects()[0].bottom,
+      ...boxes.flatMap((box) => [box.left, box.right, box.top])]
+  })
+  for (const top of [0, 60, 900]) {
+    const page = await open(`${from}x850`)
+    await page.evaluate((y) => window.__go(y), top)
+    await page.waitForTimeout(900)
+    await film(page)
+    await page.waitForTimeout(100)
+    await page.setViewportSize({ width: to, height: 850 })
+    await page.waitForTimeout(1700)
+    const { frames, y } = await page.evaluate(() => ({ frames: window.__film, y: scrollY }))
+    const fresh = await open(`${to}x850`)
+    await fresh.evaluate((at) => window.__go(at), y)
+    await fresh.waitForTimeout(900)
+    const want = await read(fresh)
+    const off = Math.max(...(await read(page)).map((value, k) => Math.abs(value - want[k])))
+    const jump = Math.max(...frames.slice(1).map((frame, k) => Math.max(Math.abs(frame.edge - frames[k].edge), Math.abs(frame.logo - frames[k].logo))))
+    // The whole change is 24px at most; a busy machine leaves out frames.
+    const good = off < 1.5 && jump < 24
+    say(good, `${from} to ${to} at ${top}: the header ${good ? "glides to its place" : `ends ${off.toFixed(1)}px off, jumps ${jump.toFixed(1)}px`}`)
+    await page.close()
+    await fresh.close()
+  }
+}
+
 const checks = { bars, header, page: still }
-for (const name of only) await Promise.all(sizes.map((size) => checks[name](size)))
+for (const name of only) {
+  if (name === "resize") await Promise.all([...TURNS.map(resize), ...WIDTHS.map(headerResize)])
+  else await Promise.all(sizes.map((size) => checks[name](size)))
+}
 await browser.close()
 assert.deepEqual(failures, [], failures.join("\n"))

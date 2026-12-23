@@ -38,10 +38,9 @@ const assets = [
     "service-game-ui-2026-b.png",
     "https://framerusercontent.com/images/GJxufx1lG2IMaLKpRhdgDKIk.png?scale-down-to=1024&width=1920&height=1080",
   ],
-  [
-    "alt-controller-2025-b.png",
-    "https://framerusercontent.com/images/gYKy6uoJ4ySEBRNdhJJ7YPVCA0.png?scale-down-to=1024&width=1920&height=1080",
-  ],
+  // alt-controller-2025-b.png (SushiGo) is not fetched any more: the curtains in
+  // it carry the game's new logo since 22 December 2026, and the old site still
+  // has the picture with the old one.
   [
     "game-prototype-2026.png",
     "https://framerusercontent.com/images/33Y5ecvzJlK6hGP3rqhF1dR4.png?scale-down-to=1024&width=2585&height=1467",

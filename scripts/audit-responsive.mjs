@@ -339,32 +339,38 @@ async function auditDetails() {
       const detail = await page.evaluate(() => {
         const drawer = document.querySelector(".project-detail-drawer")
         const lead = document.querySelector(".project-card.is-project-preview")
-        const shell = drawer.querySelector(".detail-shell, .framer-derived-shell, .framer-case-shell")
-        const intro = shell.querySelector(".framer-derived-intro")
+        const shell = drawer.querySelector(".project-article")
         const leadRect = window.__auditRect.call(lead)
         const spills = (e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && !e.closest(".has-project-logo")
         return {
           url: location.pathname,
           width: window.__auditRect.call(shell).width,
-          left: window.__auditRect.call(shell).left,
-          right: innerWidth - window.__auditRect.call(shell).right,
+          // The article is as wide as the window; its words, facts and pictures
+          // stand between two margins.
+          left: window.__auditRect.call(shell.querySelector(".pa-facts")).left,
+          right: innerWidth - window.__auditRect.call(shell.querySelector(".pa-facts")).right,
+          barWords: window.__auditRect.call(lead.querySelector(".project-preview-summary")).left,
           drawerGap: window.__auditRect.call(drawer).top - leadRect.bottom,
           leadLeft: leadRect.left, leadRight: leadRect.right,
           leadHeight: leadRect.height, leadSide: lead.dataset.cardSide,
           leadPath: new URL(lead.href).pathname,
           leadOverflow: [...lead.querySelectorAll("h2,p,span")].filter(spills).map((e) => e.textContent),
-          introColumns: intro ? getComputedStyle(intro).gridTemplateColumns.split(" ").length : null,
+          columns: [...shell.querySelectorAll(".pa-intro > .pa-lead")].map((e) => window.__auditRect.call(e).left),
           overflow: [...shell.querySelectorAll("h1,h2,p,li")].filter(spills).map((e) => e.textContent),
         }
       })
       assert.equal(detail.url, "/", `${width} ${path}: the address is traded for home`)
       assert.equal(detail.leadPath, path, `${width} ${path}: the project's own card leads`)
-      assert(detail.left >= 15.5 && Math.abs(detail.left - detail.right) < 1, `${width} ${path}: the article stands centred, clear of both edges`)
+      assert(Math.abs(detail.width - width) < 1 && detail.left >= 15.5 && Math.abs(detail.left - detail.right) < 1, `${width} ${path}: the article stands centred, clear of both edges`)
       assert(Math.abs(detail.leadLeft) < 1 && Math.abs(detail.leadRight - width) < 1, `${width} ${path}: shared lead full bleed`)
       assert(detail.leadHeight > 0 && ["left", "right"].includes(detail.leadSide), `${width} ${path}: shared lead geometry`)
       assert(Math.abs(detail.drawerGap) <= 1.5, `${width} ${path}: the article starts at the bar's edge`)
       assert(!detail.leadOverflow.length && !detail.overflow.length, `${width} ${path}: text overflow ${[...detail.leadOverflow, ...detail.overflow]}`)
-      if (detail.introColumns && detail.width <= 760) assert.equal(detail.introColumns, 1, `${width}: container layout`)
+      const [english, chinese] = detail.columns
+      assert(Math.abs(english - detail.left) < 1, `${width} ${path}: words and facts share one left edge`)
+      if (width <= 980 || detail.leadSide === "right") assert(Math.abs(english - detail.barWords) < 1, `${width} ${path}: the article starts on the edge of the bar's words (${english}, ${detail.barWords})`)
+      if (width <= 700) assert(Math.abs(english - chinese) < 1, `${width} ${path}: the two languages stand under each other`)
+      else assert(chinese > width / 2 && chinese < width / 2 + 16, `${width} ${path}: Chinese starts on the middle line`)
       results.push({ label: `${width}-${path}`, ...detail })
       await page.close()
     }

@@ -113,7 +113,6 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
   const image = bar.querySelector(".project-media > img")
   // The mini bar's logo (a bar may come in folded, and leave folded).
   const logo = bar.querySelector(".project-preview-logo")
-  const logoClip = /inset\(([\d.]+)%/.exec(logo ? getComputedStyle(logo).clipPath : "")?.[1] || 0
   let set = null
   let begun = false
   let shownPicture = false
@@ -121,13 +120,13 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
   // Uncovered by a hard edge that comes `from` one side: `share` still covered.
   // `edge` and `width`: what is drawn begins there and is so wide, as shares of
   // the element, seen from that side.
-  const wipe = (element, share, { from = "left", edge = 0, width = 1, top = "-20%" } = {}) => {
+  const wipe = (element, share, { from = "left", edge = 0, width = 1 } = {}) => {
     if (share >= 1) {
       setClip(element, ALL)
       return
     }
     const covered = `${(100 * (1 - edge - width * (1 - share))).toFixed(3)}%`
-    setClip(element, from === "right" ? `inset(${top} -2% -20% ${covered})` : `inset(${top} ${covered} -20% -2%)`)
+    setClip(element, from === "right" ? `inset(-20% -2% -20% ${covered})` : `inset(-20% ${covered} -20% -2%)`)
   }
   const drawPicture = (share) => {
     if (!image) return
@@ -198,7 +197,7 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
       }
       const share = time.leave ? inOut(at / time.leave) : Number(at > 0)
       if (way !== "stay") drawPicture(share)
-      if (logo) wipe(logo, share, { top: `${logoClip}%` })
+      if (logo) wipe(logo, share)
       set.lines.forEach((line) => drawLine(line, share))
     },
     clear,

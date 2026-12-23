@@ -7,29 +7,14 @@ import {
 } from "./binary-surface-core.js?v=20260905-perf1"
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
 import { renderCard as renderDitherCard } from "./dither-engine.js?v=20261222-tone1"
-import { supportingReadableSections } from "./readable-source-sections.js"
-import { editorialReadableSections } from "./editorial-readable-sections.js"
-import { bnsGddSections } from "./bns-gdd-sections.js"
-import { dadSections } from "./dad-sections.js"
-import { slowSections } from "./slow-sections.js"
-import { butterSections } from "./butter-sections.js"
-import { pitchforkPlates, specimenPlates } from "./booklet-plates.js"
-import { type3Projects, type3CaseStudies } from "./type3-cases.js"
-import { enhancePrintMockups, destroyPrintMockups, preloadPrintMockup, printSectionRenderers, stagePrintMockups } from "./print-mockup-entry.js"
+import { type3Projects } from "./type3-cases.js"
+import { enhancePrintMockups, destroyPrintMockups, preloadPrintMockup, stagePrintMockups } from "./print-mockup-entry.js"
 import { printStills } from "./print-stills.js"
 import { mediaSizes } from "./media-sizes.js"
-import { tbcSections } from "./tbc-sections.js"
-import { myfridgeSections } from "./myfridge-sections.js"
-import { shroomSections } from "./shroom-sections.js"
-import { extraSectionRenderers } from "./extra-section-renderers.js"
-import { rebuiltCaseStudies } from "./rebuilt-case-studies.js"
-import { sbhCaseStudies, sbhCopyTranslations } from "./sbh-sections.js"
-import { sbhSectionRenderers } from "./sbh-renderers.js"
-import { extendInstrumentCase, instrumentCopyTranslations } from "./instrument-sections.js"
-import { instrumentSectionRenderers } from "./instrument-renderers.js"
 import { prototypeHeroMarkup, projectPrototypes } from "./prototype-embeds.js"
-import { enhanceProjectTables } from "./table-row-focus.js"
 import { losslessImagePairs } from "./lossless-image-pairs.js"
+import { projectArticleMarkup } from "./project-article.js"
+import { projectPages } from "./project-pages.js"
 import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
 import { createScrollFold } from "./scroll-fold.js"
@@ -42,6 +27,7 @@ import {
   projectBarColumn,
   projectBarCompactHeight,
   projectBarInside,
+  projectBarMoment,
   projectBarPlan,
   restProjectBar,
   resumeProjectBar,
@@ -260,7 +246,10 @@ const projects = [
     typeSystem: "apple-system",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-b.png",
-    titleLogo: "assets/case-study/title-logos/sushigo.png",
+    // The game's logo since 22 December 2026, in one line (Red chose it for the
+    // mini bar; the cover shows the stacked one) and in the version for small
+    // sizes, where the fish is not cut.
+    titleLogo: "assets/case-study/title-logos/sushigo.svg",
   },
   {
     pageTitle: "Slow'em Down",
@@ -513,7 +502,7 @@ const DRAWER_SECTION_RAIL_ENABLED = false
 
 function drawerSectionRailSections(drawer) {
   if (!drawer) return []
-  const selector = "section.framer-case-section, section.gdd-section, section.case-section, section.case-study-flow-section"
+  const selector = ".pa-section"
   const all = [...drawer.querySelectorAll(selector)]
   return all.filter((section) => !section.parentElement?.closest(selector))
 }
@@ -546,7 +535,7 @@ function showDrawerSectionPreview(button) {
   if (!button || !section || !state.popover) return
   state.activeButton?.removeAttribute("data-active")
   state.activeButton = button; button.setAttribute("data-active", "true")
-  const title = section.querySelector("h2, h3, .gdd-h2, .sbh-sub")?.textContent?.replace(/\s+/g, " ").trim() || section.getAttribute("aria-label") || `Section ${index + 1}`
+  const title = section.querySelector("h2")?.textContent?.replace(/\s+/g, " ").trim() || section.getAttribute("aria-label") || `Section ${index + 1}`
   const summary = section.querySelector("p")?.textContent?.replace(/\s+/g, " ").trim() || ""
   const kicker = document.createElement("span"); kicker.className = "drawer-section-preview-popover__kicker"; kicker.textContent = "SECTION"
   const heading = document.createElement("strong"); heading.className = "drawer-section-preview-popover__title"; heading.textContent = title
@@ -627,457 +616,6 @@ function ensureDrawerSectionPreviewRail(drawer) {
   state.resizeObserver?.disconnect(); state.resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(syncDrawerSectionPreviewRail) : null; state.resizeObserver?.observe(drawer)
   syncDrawerSectionPreviewRail()
 }
-
-const framerProjectDetails = {
-  "/myfridge": {
-    year: "2024 Spring",
-    title: "MyFridge",
-    category: "UI/UX Prototype",
-    routeImage: "assets/framer-routes/04-myfridge.jpg",
-    leadImage: "assets/framer-live/my-fridge.png",
-    leadAlt: "MyFridge mobile app interface overview",
-    summary:
-      "A refrigerator management and food-waste monitoring app prototype for tracking purchases, freshness status, storage planning, and shopping decisions.",
-    points: [
-      "Team project by Red, Mika, and Kaiyi.",
-      "Research includes problem statement, interviews, insights, persona, competitor analysis, user flow, and wireframes.",
-      "Final output includes high-fidelity mobile screens for onboarding, inventory, receipt scanning, waste tracking, and item details.",
-    ],
-    blocks: [
-      {
-        title: "Problem",
-        body: "Fresh food often exceeds its shelf life because users do not plan purchase quantity, storage, and cooking timing clearly enough. The prototype focuses on reducing waste of both money and food.",
-      },
-      {
-        title: "How Might We",
-        body: "How might an app help users organize refrigerator storage, raw materials, leftovers, freshness reminders, meal plans, and shopping plans in one coherent flow?",
-      },
-    ],
-  },
-  "/assethub": {
-    year: "2024 Spring",
-    title: "AssetHub",
-    category: "Interaction Prototype",
-    routeImage: "assets/framer-routes/05-assethub.jpg",
-    leadImage: "assets/framer-live/youtube-pjbu-hq.jpg",
-    leadAlt: "AssetHub interface prototype",
-    summary:
-      "An interaction prototype for managing large collections of digital assets across online and offline resource locations.",
-    points: [
-      "Targets images, videos, 3D models, and text resources across multiple devices and platforms.",
-      "Explores a concise system for locating and organizing files without losing context.",
-      "Prototype documentation is presented through a layered interface and embedded design preview.",
-    ],
-    blocks: [
-      {
-        title: "Overview",
-        body: "Managing vast collections of digital assets can become overwhelming and time-consuming. AssetHub proposes a central place that helps users target resources efficiently.",
-      },
-      {
-        title: "Interaction",
-        body: "The page frames the tool as a practical interface system rather than a marketing concept, emphasizing access, file context, and cross-platform organization.",
-      },
-    ],
-  },
-  "/pitchfork": {
-    year: "2024 Fall",
-    title: "Pitchfork Magazine",
-    category: "Graphic Design",
-    routeImage: "assets/framer-routes/06-pitchfork.jpg",
-    leadImage: "assets/framer-live/pitchfork.jpg",
-    leadAlt: "Pitchfork magazine cover design",
-    summary:
-      "A print-focused graphic design exercise reimagining a Pitchfork magazine cover with a high-contrast editorial hierarchy.",
-    points: [
-      "Cover subject: Beyonce, Cowboy Carter.",
-      "Format explores masthead scale, editorial image cropping, barcode placement, and magazine-cover typography.",
-      "The design uses a restrained black-and-white system to keep the image and title hierarchy dominant.",
-    ],
-    blocks: [
-      {
-        title: "Graphic System",
-        body: "The page centers a single magazine cover as the finished artifact, with visual emphasis on typographic proportion, portrait placement, and print layout balance.",
-      },
-      {
-        title: "Output",
-        body: "The final cover is presented as a clean editorial object rather than a process-heavy case study.",
-      },
-    ],
-  },
-}
-
-const caseStudyDetails = {
-  "/ongoing-game-project": {
-    year: "2025\u2013Present",
-    title: "DAD",
-    category: "Game Design / Systems / Playtest Analysis",
-    summary: { en: "A survival game about a year of being helped. You shoot coins at the bills chasing you and buy the ground under your feet; your father clears what you cannot reach, and every time he does it goes on a tab you settle at the end of the year.", zh: "一个关于“被帮助的一年”的生存游戏。你用硬币射击追着你的账单，买下脚下的土地；父亲会替你清掉够不着的账单，而他每帮一次，都会记在账上，到年底一次算清。" },
-    heroImage: null,
-    heroAlt: "DAD gameplay grid with money and survival state",
-    audience: {
-      goal: { en: "Players should feel help as relief in January and as weight by December: every coin they accept makes this month easier and the ending harder.", zh: "玩家应该在一月把帮助当作解脱，到十二月却感到它的重量：每接受一枚硬币，这个月就轻松一点，结局就更难一点。" },
-      audience: { en: "Solo players of short arcade survival games like Vampire Survivors who also want the systems to carry a story, the way Papers, Please does.", zh: "喜欢《吸血鬼幸存者》这类短局街机生存游戏、同时希望系统本身能讲故事（就像《请出示文件》那样）的单人玩家。" },
-      map: { target: { label: "DAD", x0: -0.92, x1: -0.18, y0: -0.3, y1: 0.7 }, groups: [{ label: "Vampire Survivors players", x: -0.5, y: 0.05, core: true }, { label: "Papers, Please players", x: -0.55, y: 0.5, core: true }, { label: "Twin-stick shooter fans", x: 0.3, y: 0.55 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Testers could not tell when DAD became the enemy, so making that turn readable is the iteration I am on now.", zh: "测试者分辨不出 DAD 是什么时候变成敌人的，所以让这个转折变得看得懂，是我现在正在做的迭代。" },
-      { label: "My role", en: "My project from system diagram to playable build: design, economy and tuning.", zh: "从系统图到可玩版本都是我的项目：设计、经济系统和数值调校。" },
-    ],
-    sections: dadSections,
-    access: "Play the current build. The tuned values on this page are the ones in it.",
-  },
-  "/game-prototype": {
-    year: "2026 Spring",
-    title: "Slow\u2019em Down",
-    category: "Game Prototype / Innovative Mechanic",
-    summary: { en: "An old woman is about to walk onto a level crossing and a train is already coming. You cannot move her and you cannot stop it — you can drop a pocket of slowed time on one part of the scene and buy the seconds to do something about it.", zh: "一位老奶奶正要走上铁道口，火车已经开过来了。你不能移动她，也拦不住火车——你能做的，是在场景的某一处放下一团减慢的时间，替自己争取几秒钟去做点什么。" },
-    heroImage: null,
-    heroAlt: "Slow\u2019em Down local time-slow zone",
-    audience: {
-      goal: { en: "Players should feel the comic panic of an accident assembling in front of them, and the relief of buying just enough seconds to stop it. The skill is noticing early, not reacting fast.", zh: "玩家应该感受到一场意外在眼前一点点成形时那种带点滑稽的慌张，以及刚好争取到几秒、及时阻止它的如释重负。技巧在于及早察觉，而不是反应快。" },
-      audience: { en: "Solo players of quick, dark-comic puzzle games like Dumb Ways to Die, and fans of time-bending action like Superhot who enjoy reading a scene and stepping in once.", zh: "喜欢《Dumb Ways to Die》这类短促黑色幽默解谜的单人玩家，以及喜欢《Superhot》这类操控时间玩法、享受“先读懂场景再出手一次”的玩家。" },
-      map: { target: { label: "Slow’em Down", x0: -0.92, x1: -0.12, y0: -0.78, y1: 0.2 }, groups: [{ label: "Dumb Ways to Die players", x: -0.52, y: -0.42, core: true }, { label: "Superhot players", x: -0.5, y: 0.52 }, { label: "Casual puzzle players", x: 0.12, y: -0.62 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Slowing the whole scene left nothing to decide; cutting it to local zones turned it into a choice of target.", zh: "减慢整个场景让玩家无从选择；把它缩成局部区域后，它变成了“选目标”的决定。" },
-      { label: "Playtest", en: "Two of three sessions agreed the train works and the other setups do not yet; the kitchen level is my answer on paper.", zh: "三次测试里有两次得出同样的结论：火车那一段成立，其他设置还不行；厨房关是我在纸上给出的答案。" },
-    ],
-    sections: slowSections,
-    access: "Playable on itch.io. The tuned values on this page are the ones in that build.",
-  },
-  "/shroom-pot-showdown": {
-    year: "2026 Spring",
-    title: "Shroom Pot Showdown",
-    category: "Alternative Controller / Two Player",
-    summary: { en: "Two players share one pot: the mushroom leans and bounces to escape while the chopstick player tracks, catches, and holds it long enough to eat. The controller turns body movement into the timing and prediction of a chase.", zh: "两名玩家共用一口锅：蘑菇倾身、弹跳着逃跑，筷子玩家则追踪、夹住它，而且要夹得够久才能吃掉。控制器把身体动作变成了追逐中的时机与预判。" },
-    heroImage: "assets/case-study/shroom-gameplay.png",
-    heroAlt: "Shroom Pot Showdown shared pot gameplay",
-    audience: {
-      goal: { en: "Two players should feel a chase they read in each other’s bodies: the mushroom’s lean, the chopsticks’ hesitation, and the laugh when a catch slips.", zh: "两名玩家应该感受到一场从对方身体上读出来的追逐：蘑菇的倾身、筷子的迟疑，以及一夹落空时的大笑。" },
-      audience: { en: "Friends side by side at showcases and parties who like physical, local multiplayer: the crowd for Overcooked-style couch play and alternative-controller arcades.", zh: "在展会和聚会上并排玩的朋友，喜欢身体参与的本地多人游戏——也就是《胡闹厨房》式沙发游戏和另类控制器街机的那群玩家。" },
-      map: { target: { label: "Shroom Pot Showdown", x0: 0.18, x1: 0.95, y0: -0.88, y1: -0.05 }, groups: [{ label: "Couch co-op players", x: 0.6, y: -0.32, core: true }, { label: "Alt-controller showcase visitors", x: 0.52, y: -0.7, core: true }, { label: "Motion game players", x: -0.3, y: -0.25 }] },
-    },
-    points: [
-      { label: "Iteration", en: "In March, leaning forward tipped the view instead of moving the mushroom; we remapped the ball, and in April it became the favourite controller, 10 of 19.", zh: "三月时，身体前倾只会让画面倾斜，蘑菇并不前进；我们重新映射了瑜伽球，到了四月，它成了最受欢迎的控制器（19 人中 10 人）。" },
-      { label: "My role", en: "Team C: I built the yoga-ball base and gyro, and reworked the controller calibration between rounds.", zh: "Team C：我做了瑜伽球底座和陀螺仪，并在两轮测试之间重做了控制器校准。" },
-    ],
-    sections: shroomSections,
-    access: "Both recordings are on this page. The playtest numbers come from the team's two survey rounds, 22 March and 5–22 April 2026.",
-  },
-  "/alt-controller-2025-a": {
-    year: "2025 Fall",
-    title: "Super99",
-    category: "Game Design / Data Mapping / Physical Input",
-    summary: { en: "A supermarket shift at the checkout. Read what the customer wants — the brand, the size, sugar-free, the discount they expect — find it on the shelf and scan it before their patience runs out. Product data stops being a menu and becomes a decision under pressure.", zh: "一场超市收银台前的轮班。读懂顾客要什么——品牌、尺寸、无糖、他们期待的折扣——在货架上找到它，并在顾客失去耐心之前扫码。商品数据不再是一张菜单，而是一个在压力下做出的决定。" },
-    heroImage: null,
-    heroAlt: "Super99 Figma pitch showing cashier and scanner concept",
-    audience: {
-      goal: { en: "Players should feel the pressure of a queue and the small pride of reading a request right the first time.", zh: "玩家应该感受到排队的压力，以及第一次就读对顾客需求时那一点小小的得意。" },
-      audience: { en: "Casual players and learners who enjoy job simulators like Supermarket Simulator and want to understand product information by using it.", zh: "喜欢《超市模拟器》这类职业模拟游戏的休闲玩家和学习者，他们想在使用中读懂商品信息。" },
-      map: { target: { label: "Super99", x0: -0.92, x1: -0.1, y0: -0.88, y1: -0.12 }, groups: [{ label: "Supermarket Simulator players", x: -0.48, y: -0.36, core: true }, { label: "Learners", x: -0.7, y: -0.72, core: true }, { label: "Overcooked players", x: 0.55, y: -0.42 }] },
-    },
-    points: [
-      { label: "Design decision", en: "I kept product data off menus: every field decides which physical item you take from the shelf, with a barcode scanner as the input.", zh: "我不让商品数据停留在菜单上：每一个字段都决定你从货架上拿哪一件实物，输入方式则是条码扫描枪。" },
-      { label: "My role", en: "Solo: concept, data design and the Unity build.", zh: "个人项目：概念、数据设计和 Unity 制作。" },
-    ],
-    sections: [
-      {
-        kind: "copy-grid",
-        left: {
-          title: "Player Job",
-          en: "The player receives a customer request, finds the item, checks name, size, brand, quantity, and filters, then completes the sale before patience runs out.",
-          zh: "玩家接收顾客需求，依名称、尺寸、品牌、数量与过滤条件找到商品，再在耐心耗尽前完成交易。",
-        },
-        right: {
-          title: "Design Focus",
-          en: "I did not want product data to sit on a menu. Name, size, brand, quantity, and special requirements determine which physical item the player chooses and whether the customer accepts it.",
-          zh: "我不希望商品资料只停留在选单上。名称、尺寸、品牌、数量与特殊需求，应该直接决定玩家从货架上拿哪一件商品，以及顾客是否接受它。",
-        },
-      },
-      {
-        kind: "source-breakdown",
-        title: "From a Customer Request to a Checkout Decision",
-        source: "FIGMA / DATA GAME PITCH / 67:113",
-        lead: { en: "I started from the customer’s side of the counter: a product, a quantity, and the conditions a cashier has to check. Taking an item and scanning its barcode turns those details into an answer the customer can accept or refuse, so every sale is a small test of how well the player read the request.", zh: "我从柜台另一侧的顾客出发：一件商品、一个数量，以及收银员必须核对的条件。拿起商品、扫描条码，会把这些细节变成顾客可以接受或拒绝的回应，所以每一笔交易，都是在检验玩家有没有读懂需求。" },
-        blocks: [
-          { title: "Request Fields", en: "The request can specify product name, size, brand, quantity, gluten-free or sugar-free requirements, and discount conditions. These fields are meant to change what the player takes from the shelf.", zh: "顾客需求可以指定商品名称、尺寸、品牌、数量、无麸质或无糖条件，以及折扣条件。这些栏位应该改变玩家从货架上拿取的商品。" },
-          { title: "Cashier Pressure", en: "Customer patience turns a data lookup into a timed decision. The pitch also explores the tension between earning more and honoring a discount instead of treating the sale as a neutral database operation.", zh: "顾客耐心把资料查找变成限时决策。Pitch 也探索多赚钱与执行折扣之间的张力，而不是把交易当成中性的资料库操作。" },
-          { title: "Learning Emphasis", en: "The board frames the project as a learning-focused data game. The player learns the relationship between a request, a product attribute, a barcode, and the customer’s response through repeated checkout decisions.", zh: "这张板把专案定位成以学习为重点的资料游戏。玩家透过重复结帐决策，理解需求、商品属性、条码与顾客回应之间的关系。" },
-          { title: "Why a Scanner", en: "A scanner makes the decision physical: the player commits to one product with a gesture every cashier knows, and the customer answers at once. Reading, choosing and committing happen in the hands rather than on a menu.", zh: "扫描枪让决定变成实体的动作：玩家用每个收银员都熟悉的手势认定一件商品，顾客立刻给出回应。读懂、选择和确认，都发生在双手之间，而不是在菜单上。" },
-        ],
-      },
-      {
-        kind: "flow",
-        title: "Player Loop / Design Target",
-        steps: [
-          ["Request", "Read customer fields", "读取顾客栏位"],
-          ["Shelf", "Find the physical match", "找到货架上的匹配物件"],
-          ["Scan", "Map input to feedback", "把输入映射到回馈"],
-          ["Decision", "Verify, sell, or retry", "验证、售出或重试"],
-        ],
-      },
-      {
-        kind: "callout",
-        kicker: "Player experience",
-        title: "What the Loop Teaches",
-        en: "Request, shelf, scan, response: each pass through the loop teaches one more link between what a customer says, what a product label shows and what the barcode confirms. The player learns product data by being wrong in front of a customer, not by reading a list.",
-        zh: "需求、货架、扫描、回应：每走一次这个循环，玩家就多学会一层联系——顾客说的话、商品标签上写的内容、条码确认的结果。玩家是在顾客面前出错、再修正的过程中学会读懂商品数据，而不是靠背一张清单。",
-      },
-    ],
-    access: "A solo data game: the pitch, the player loop and the checkout decision are on this page.",
-  },
-}
-
-// Short supporting pages use the same evidence order as the four review cases.
-// They stay deliberately narrow where the local archive does not contain a
-// matched playtest or a complete interaction recording.
-Object.assign(caseStudyDetails, {
-  "/myfridge": {
-    year: "2024 Spring",
-    title: "MyFridge",
-    category: "UI/UX Prototype",
-    summary:
-      "A fridge app for people in their first job who live alone: food comes in from the receipt instead of a shopping list, the app warns before anything goes off, and a weekly report puts the waste in dollars.",
-    heroImage: null,
-    heroAlt: "MyFridge onboarding screen",
-    points: [
-      "Group 4 in Interaction 1 (IxD 101), Spring 2024: Kaiyi, Mika, Allen and me.",
-      "Picked from three candidate problems, then narrowed by seven interviews.",
-      "I put together the findings and drew one of the two wireframe sets.",
-      "No shopping list anywhere: almost nobody we interviewed keeps one.",
-    ],
-    sections: myfridgeSections,
-    access: "Made with Kaiyi, Mika and Allen for Interaction 1 (IxD 101), Spring 2024.",
-  },
-  "/to-be-chosen": {
-    year: "2025 Spring \u2192 Fall",
-    title: "To Be Chosen",
-    category: "Narrative Design / Multi-POV Structure",
-    summary: { en: "A cheer squad’s bus breaks down on the way home and the driver goes missing. Every beat is played through whichever girl is carrying the scene, so each of them ends holding an incomplete account — and the player is the only one who sees all of them.", zh: "一支啦啦队在回家路上遇上巴士抛锚，司机随后失踪。每一段剧情都通过当时承担这场戏的那个女孩来体验，于是每个人最后都只握有一份不完整的经过——而玩家是唯一看见全部的人。" },
-    heroImage: null,
-    heroAlt: "To Be Chosen POV switch chart",
-    audience: {
-      goal: { en: "Players should feel dread coming from the world, never from the girls, and the unease of being the only one who holds the whole picture.", zh: "玩家应该感受到恐惧来自这个世界、而不是女孩们之间，以及“只有自己握有全貌”的那种不安。" },
-      audience: { en: "Players of choice-driven, multi-perspective horror like Until Dawn and The Quarry, often played on a couch with friends calling out the choices.", zh: "喜欢《直到黎明》《采石场惊魂》这类选择驱动、多视角恐怖游戏的玩家——常常是几个朋友坐在沙发上一起喊着做选择。" },
-      map: { target: { label: "To Be Chosen", x0: -0.5, x1: 0.6, y0: -0.4, y1: 0.45 }, groups: [{ label: "Until Dawn players", x: 0.12, y: 0.05, core: true }, { label: "Narrative adventure fans", x: -0.28, y: -0.32, core: true }, { label: "Horror fans", x: -0.35, y: 0.72 }] },
-    },
-    points: [
-      { label: "Iteration", en: "One girl who saw everything became a mystery she solved for the player, so I rebuilt it around five limited viewpoints.", zh: "一个看见一切的女孩，等于替玩家解开了谜，所以我把它重建成五个有限视角。" },
-      { label: "My role", en: "Narrative Director on a team of four: I owned the perspective structure and wrote the revision pass.", zh: "四人团队中的叙事总监：我负责视角结构，并亲自写了修订方案。" },
-    ],
-    sections: tbcSections,
-    access: "Written with Jinqi Chang, Kris Kuerten and Bedi Ruan for Storytelling For Games, Fall 2025.",
-  },
-  "/analog-game": {
-    year: "2024 Fall",
-    title: "Build and Shoot",
-    category: "Analog Game / Rules and Systems",
-    summary: "A turn-based game for up to four players on a floating 15 × 15 island. Players move with cards, build territory, manage inventory weight, and shoot across a board that changes with every turn.",
-    heroImage: "assets/framer-live/analog-game.png",
-    heroAlt: "Build and Shoot analog game board and rules reference",
-    points: ["Player action: spend a turn moving, building, managing weight, or shooting.", "Design question: how much rule memory can the board ask for before the turn stops being readable?", "Current version: the GDD and rules are available; a matched playtest recording is still needed before I describe a final result."],
-    sections: supportingReadableSections["/analog-game"],
-    access: "The fourth-iteration GDD documents the rules and playtest concerns. A recorded match is still needed to show the complete turn sequence in use.",
-  },
-  "/curtain": {
-    year: "2026 Spring → Present",
-    title: "Curtain",
-    category: "Game Prototype / Spatial Rules",
-    summary: { en: "A horror game about building a house room by room while something outside asks to be let in: “I’m so cold, may I come in?” Rooms that touch fuse into one space, doors appear where they meet, and every opening you make for light or passage is also a way in.", zh: "一个“一间一间盖房子”的恐怖游戏，而屋外有个东西一直在请求进来：“我好冷，可以让我进来吗？”相接的房间会融合成一个空间，门会出现在它们交会的地方，而你为了光线或通行打开的每一个口子，也都是它进来的路。" },
-    heroImage: null,
-    heroAlt: "Curtain spatial prototype grid and units",
-    audience: {
-      goal: { en: "Players should feel hospitality turn into threat: the house they built to be comfortable is the house the visitor walks into.", zh: "玩家应该感受到“待客”变成威胁：为了住得舒服而盖起来的房子，正是访客走进来的那座房子。" },
-      audience: { en: "Solo players of slow, domestic horror, the audience for That’s Not My Neighbor and Five Nights at Freddy’s, who also like shaping their own space.", zh: "喜欢缓慢、居家式恐怖的单人玩家——《那不是我的邻居》《玩具熊的五夜后宫》的受众——同时也喜欢亲手塑造自己的空间。" },
-      map: { target: { label: "Curtain", x0: -0.92, x1: -0.12, y0: -0.35, y1: 0.62 }, groups: [{ label: "That’s Not My Neighbor players", x: -0.5, y: 0.05, core: true }, { label: "Five Nights at Freddy’s fans", x: -0.5, y: 0.45, core: true }, { label: "Cozy builders", x: -0.3, y: -0.66 }] },
-    },
-    points: [
-      { label: "Iteration", en: "My first version ran on windows and daylight money; the current build rebuilds the house around rooms that fuse, with doors only where three cells meet.", zh: "我的第一版靠窗户和阳光赚钱运转；现在的版本把房子重建为会融合的房间，只有在三格相接处才会出现门。" },
-      { label: "My role", en: "I designed the rules and built the game, with a second contributor in the repository.", zh: "规则由我设计、游戏由我制作，仓库里还有一位合作者参与。" },
-    ],
-    sections: supportingReadableSections["/curtain"],
-    access: "Open the playable build below to try the house-building half of the game.",
-  },
-  "/bns_gdd": {
-    year: "2024 Fall",
-    title: "Build n Shoot",
-    category: "Analog Game / Game Design Document",
-    summary: { en: "The rulebook for Build n Shoot, rebuilt so a new player can learn the game from the page: the component key, the turn, the purchase matrix and the AI guards’ behaviour, each set as live type.", zh: "Build n Shoot 的规则书，重建成新玩家看着页面就能学会的样子：元件图例、回合流程、购买矩阵和 AI 守卫的行为，全部用可读的文字排版。" },
-    heroImage: null,
-    heroAlt: "Build n Shoot design document",
-    points: [
-      { label: "Player", en: "Two to four players who like tactics with a little chaos: strategy fans, achievers and hunters, fantasy fans.", zh: "两到四名喜欢带点混乱的战术游戏的玩家：策略爱好者、成就型与杀手型玩家、奇幻题材爱好者。" },
-      { label: "Experience", en: "Movement builds the battlefield: every square you cross is territory, and territory buys the cover you fight from.", zh: "移动就是在搭建战场：你走过的每一格都是领地，而领地换来你作战时依靠的掩体。" },
-      { label: "Iteration", en: "Four iterations: an inventory, then AI guards, then guard behaviour rewritten as clear situations.", zh: "四次迭代：先加入物品栏，再加入 AI 守卫，最后把守卫行为改写成清楚的情境规则。" },
-      { label: "My role", en: "Designed, written and playtested by me.", zh: "由我设计、撰写并组织试玩。" },
-    ],
-    sections: bnsGddSections,
-    access: "The case study for the game itself is on the Build and Shoot page.",
-  },
-  "/pitchfork": {
-    year: "2024 Fall",
-    title: "Pitchfork Magazine",
-    category: "Editorial Design / Typography",
-    summary:
-      "A full twenty-page issue, not a cover study. The brief was to rebuild an existing music publication\u2019s editorial system \u2014 masthead, grid, image treatment, typographic hierarchy \u2014 and then run an entire issue through it without the system breaking.",
-    heroImage: null,
-    heroAlt: "Pitchfork magazine issue",
-    // The magazine leads the case as an interactive object (print-mockup.js).
-    // Opens on the contents spread, the strongest first image of the issue.
-    printMockup: { publication: "pitchfork", start: 2 },
-    points: [
-      "Twenty pages: a cover, nine spreads and a back, laid out as eleven print sheets.",
-      "Black and white throughout, so hierarchy has to come from scale and position alone.",
-      "The masthead sets the measure; every interior page is built against it.",
-    ],
-    sections: [
-      {
-        kind: "copy-grid",
-        left: {
-          title: "The System First",
-          en: "I started with the masthead, because on a music magazine it is the one element that has to survive every cover. Once its proportion was fixed, it set the measure for the grid, and the interior pages were built against that measure rather than designed one at a time.",
-          zh: "我從刊頭開始，因為在一本音樂雜誌上，它是唯一必須撐過每一期封面的元素。刊頭的比例一旦定下來，網格的基準也就定了；之後的內頁是依著這個基準長出來的，而不是一頁一頁單獨設計。",
-        },
-        right: {
-          title: "Why Black and White",
-          en: "Working without colour removes the easiest way to make a page look organised. What is left is scale, weight and position \u2014 which is the part of editorial design I wanted to be forced to get right.",
-          zh: "不用顏色，就等於放棄了讓版面看起來有秩序的最省事的手段。剩下的只有尺度、字重與位置\u2014\u2014而那正是我希望被逼著做對的那部分編輯設計。",
-        },
-      },
-      pitchforkPlates,
-    ],
-    access: "The issue is shown here as the print sheets it was laid out on.",
-  },
-  "/butter-beatdown": {
-    year: "2025 Fall",
-    title: "Butter Beatdown 2: No Churning Back",
-    category: "Alternative Controller / Fabrication / Physical Computing",
-    summary: { en: "A waist-high wooden butter churn you play by churning to a beat. Andrew built the first controller out of a laundry basket and wrote the game; I designed and built the second generation and the physical computing inside it.", zh: "一台齐腰高的木制搅乳桶，玩法是跟着节拍搅动。Andrew 用洗衣篮做了第一代控制器，也写了游戏；第二代控制器和里面的电路则由我设计和制作。" },
-    heroImage: null,
-    heroAlt: "Butter Beatdown 2 controller",
-    audience: {
-      goal: { en: "Players should feel churning as labour and as rhythm at once, and laugh at how hard they are working.", zh: "玩家应该同时感受到搅动是体力活、也是节奏，并为自己这么卖力而笑出来。" },
-      audience: { en: "Anyone at a showcase table: party and rhythm players who want a game they understand from the object in front of them, not from a tutorial.", zh: "展会桌前的任何人：喜欢聚会游戏和节奏游戏、希望靠眼前的物件而不是教程就能看懂的玩家。" },
-      map: { target: { label: "Butter Beatdown 2", x0: -0.15, x1: 0.9, y0: -0.9, y1: -0.08 }, groups: [{ label: "Showcase visitors", x: 0.42, y: -0.66, core: true }, { label: "Party game players", x: 0.62, y: -0.3, core: true }, { label: "Rhythm game players", x: 0.1, y: 0.35 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Andrew’s laundry basket proved the motion; my wooden barrel made it feel like a real churn.", zh: "Andrew 的洗衣篮证明了这个动作成立；我的木桶让它真正有了搅乳桶的手感。" },
-      { label: "My role", en: "I led the second-generation controller — design, fabrication and wiring — with Andrew on the game.", zh: "我主导了第二代控制器的设计、制作和布线，Andrew 负责游戏本身。" },
-    ],
-    sections: butterSections,
-    access: "Built with Andrew Villasenor for Alternative Controllers, Fall 2025.",
-  },
-  "/alt-controller-2025-b": {
-    year: "2025 Fall",
-    title: "SushiGo",
-    category: "Alternative Controller / VisionOS Prototype",
-    summary: { en: "A sushi counter you work with your bare hands: pick up the knife, cut the salmon, lay the slice on rice, plate it and send it out. On Apple Vision Pro there is no controller — your grip, your wrist and your aim are the whole interface.", zh: "一个用双手经营的寿司吧台：拿起刀、切三文鱼、把鱼片放到米饭上、装盘、出餐。在 Apple Vision Pro 上没有任何控制器——你的抓握、手腕和目光就是全部的操作界面。" },
-    heroImage: "assets/framer-live/alt-controller-2025-b.png",
-    heroAlt: "SushiGo spatial cooking prototype",
-    audience: {
-      goal: { en: "Players should feel the satisfaction of a clean cut, and a kitchen that runs on their own two hands.", zh: "玩家应该感受到一刀切好的满足，以及一个完全靠自己双手运转的厨房。" },
-      audience: { en: "People trying spatial computing for the first time, and fans of hands-on job sims like Job Simulator and Cooking Simulator VR.", zh: "第一次接触空间计算的人，以及喜欢《工作模拟》《料理模拟器 VR》这类亲手操作的职业模拟游戏的玩家。" },
-      map: { target: { label: "SushiGo", x0: -0.92, x1: -0.1, y0: -0.9, y1: -0.1 }, groups: [{ label: "Job Simulator players", x: -0.46, y: -0.38, core: true }, { label: "Vision Pro first-timers", x: -0.66, y: -0.74, core: true }, { label: "Cooking sim fans", x: 0.3, y: -0.25 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Leap Motion hand tracking first, then Apple Vision Pro, where a grasp holds food and a look-and-pinch presses buttons.", zh: "先用 Leap Motion 做手部追踪，再转到 Apple Vision Pro：抓握用来拿食物，看向并捏合用来按按钮。" },
-      { label: "My role", en: "The first version was made with Susan and Conred; I designed the gesture sequence and the interface.", zh: "第一版与 Susan、Conred 合作完成；手势流程和界面由我设计。" },
-    ],
-    sections: supportingReadableSections["/alt-controller-2025-b"],
-    access: "Read the serving sequence before the platform notes. The current version uses the verified visionOS interaction materials.",
-  },
-  "/alt-controller-2025-c": {
-    year: "2025 Fall",
-    title: "Squirrel Samurai",
-    category: "Alternative Controller / Physical Computing",
-    summary: { en: "A two-player duel fought with your feet. Each squirrel samurai attacks and defends by direction, and stepping on a floor pedal commits your body to a lane before the hit lands, so every strike is a small bet you make standing up.", zh: "一场用双脚进行的双人对决。每只松鼠武士都按方向进攻和防守，踩下地面踏板，就等于在攻击落下之前用身体选定一条路线，所以每一击都是你站着下的一个小赌注。" },
-    heroImage: "assets/framer-live/alt-controller-2025-c.png",
-    heroAlt: "Squirrel Samurai physical controller prototype",
-    audience: {
-      goal: { en: "Players should feel commitment: the body picks a lane before the hit, so every strike is a bet made standing up.", zh: "玩家应该感受到“决断”：身体在出手之前就选好了路线，所以每一击都是站着下的赌注。" },
-      audience: { en: "Two players side by side who like quick local duels: the crowd for Nidhogg and for fighting games at a party.", zh: "喜欢快节奏本地对决、并排站着玩的两名玩家——聚会上玩《Nidhogg》和格斗游戏的那群人。" },
-      map: { target: { label: "Squirrel Samurai", x0: 0.2, x1: 0.95, y0: -0.45, y1: 0.58 }, groups: [{ label: "Nidhogg players", x: 0.58, y: 0.12, core: true }, { label: "Fighting game fans", x: -0.45, y: 0.72 }, { label: "Party players", x: 0.66, y: -0.62 }] },
-    },
-    points: [
-      { label: "Iteration", en: "Players read attacks at once but hesitated on defence, so my next build separates the defence pedal and its feedback.", zh: "玩家一眼就能读懂攻击，却在防守上犹豫，所以我的下一版会把防守踏板和它的反馈单独拆出来。" },
-      { label: "My role", en: "I designed the pedal mapping and the attack and defence feedback.", zh: "踏板映射以及攻防反馈都由我设计。" },
-    ],
-    sections: [
-      { kind: "copy-grid", left: { title: "Body as Direction", en: "The controller uses four buttons and floor pedals. A step strengthens a directional attack, so the player’s body commits to a lane before the result appears.", zh: "控制器使用四个按键与地面踏板。踩下踏板会强化一个方向的攻击，因此玩家在结果出现前，先用身体选定一条路线。" }, right: { title: "What Players Read", en: "Players understood the attack and the damage it did almost at once. Defence was where they hesitated, which told me the problem was feedback, not the pedal: a block has to look as decisive as a hit.", zh: "攻击与造成伤害的回馈通常能被理解。防御比较不清楚，下一轮应该单独测试防御踏板与它的回馈。" } },
-      { kind: "flow", title: "Input → Result", steps: [["Step", "Commit to a direction", "踩下踏板选定方向"], ["Attack", "Strengthen the action", "强化攻击"], ["Hit", "Read damage feedback", "阅读伤害回馈"], ["Defend", "Check the other pedal", "确认另一个防御踏板"]] },
-      { kind: "callout", kicker: "Design problem", title: "Making Defence Readable", en: "My next build splits attack and defence into separate short tasks. Before each action the player points to the direction they expect, and the feedback has to confirm it, so both moves read as clearly as the hit already does.", zh: "把攻击与防御拆成两个短任务。玩家行动前先指出预期方向，再记录回馈是否确认了这个预期。" },
-    ],
-    access: "A two-player floor-pedal duel: the input, the attack read and the defence change are on this page.",
-  },
-  "/service-game-ui": {
-    year: "2026 Spring",
-    title: "The Mystery of Instrument",
-    category: "Service Game UI Prototype",
-    summary: "A service-game interface prototype. The case study focuses on how a player reads a task and acts through the interface; the long recording remains supporting evidence rather than a claim about the whole game loop.",
-    heroImage: "assets/framer-live/service-game-ui-2026-a.png",
-    heroAlt: "The Mystery of Instrument service game interface",
-    audience: {
-      goal: { en: "Players should feel an inheritance becoming theirs: every song they play restores a piece of their father’s instrument, and of his memory.", zh: "玩家应该感受到一份遗产慢慢变成自己的：每演奏一首歌，就修好父亲乐器的一部分，也找回一段他的记忆。" },
-      audience: { en: "Mobile players who love music, collection and story, the audience for Deemo and Cytus, with orchestras for those who want to play alongside others.", zh: "热爱音乐、收藏和故事的手游玩家——《Deemo》《Cytus》的受众——乐团玩法则留给想和别人一起玩的人。" },
-      map: { target: { label: "The Mystery of Instrument", x0: -0.75, x1: 0.35, y0: -0.85, y1: 0.08 }, groups: [{ label: "Deemo and Cytus players", x: -0.3, y: -0.28, core: true }, { label: "Collection gacha players", x: 0.15, y: -0.6, core: true }, { label: "Rhythm game regulars", x: 0.05, y: 0.45 }] },
-    },
-    points: ["Player task: read the service state and choose the next interface action.", "Design question: which information must be visible before a player can complete the task?", "Current version: interface material is confirmed; a full game loop and measured outcome are still open."],
-    sections: [
-      { kind: "copy-grid", left: { title: "Task First", en: "The interface is organized around one task. The player needs to know what is pending, what can be selected, and what confirms completion.", zh: "介面圍繞一個任務來整理。玩家需要知道什麼尚未完成、可以選什麼，以及什麼會確認完成。" }, right: { title: "Evidence Boundary", en: "The available recording is long and does not yet show a complete loop. The next short walkthrough should end with the service result.", zh: "目前錄影很長，還沒有展示完整循環。下一段短錄影需要一路拍到服務結果。" } },
-      { kind: "callout", title: "Next Evidence", en: "Add a short task recording with the starting state, the player’s selection, and the confirmation state. Keep the long archive as optional reference.", zh: "加入一段短任務錄影，包含起始狀態、玩家選擇與確認狀態。長錄影保留作為選讀資料。" },
-    ],
-    access: "The interface is the current case focus. A short task walkthrough is the next useful recording.",
-  },
-  "/narrative-design-document": {
-    year: "2025 Spring",
-    title: "Untitled Sans",
-    category: "Type Specimen / Editorial Layout",
-    summary: "A type specimen booklet exploring Untitled Sans through letterform observation, editorial references, and page-level composition.",
-    heroImage: "assets/framer-live/narrative-doc-2025-b.jpeg",
-    heroAlt: "Untitled Sans type specimen booklet",
-    printMockup: { publication: "specimen", start: 1 },
-    points: ["Design task: make letterform behaviour visible through scale, rhythm, and layout.", "Design question: how can a specimen show the type system instead of only displaying a font name?", "Current version: the booklet is a graphic and type case, separate from To Be Chosen narrative design."],
-    sections: [
-      specimenPlates,
-      { kind: "copy-grid", left: { title: "Type as Material", en: "The booklet studies the typeface through its shapes, spacing, and repeated text. Reference images and the Under the Skin comparison give the pages a visual question before the specimen becomes a catalogue.", zh: "小冊子透過字形、字距與重複文字研究這套字體。參考圖片與 Under the Skin 的比較先提出視覺問題，再讓 specimen 成為目錄。" }, right: { title: "Layout Goal", en: "Scale, crop, and page rhythm should make the letterforms felt at different distances. The work is a type and layout case, not a narrative chart.", zh: "字級、裁切與頁面節奏應該讓讀者在不同距離感受到字形。這是字體與版面案例，不是敘事圖表。" } },
-      { kind: "callout", title: "Reading Order", en: "Read the booklet as a sequence of observation, reference, specimen, and layout decision. Keep it separate from the To Be Chosen player journey.", zh: "把小冊子按觀察、參考、字體展示與版面決定的順序閱讀。它與 To Be Chosen 的玩家旅程分開。" },
-    ],
-    access: "This is a graphic design case. The source images remain the reference for the final specimen pages.",
-  },
-})
-for (const [path, sections] of Object.entries(editorialReadableSections)) {
-  const route = path === "untitled-sans" ? "/narrative-design-document" : `/${path}`
-  const detail = framerProjectDetails[route]
-  if (detail) detail.readableSections = sections
-  // Untitled Sans is a case-study route, so keep its existing native layout
-  // and add the editorial reading as ordinary bilingual sections. This keeps
-  // the source board available as an archive link without shrinking it into
-  // the body of the page.
-  if (path === "untitled-sans" && caseStudyDetails[route]) {
-    caseStudyDetails[route].sections = [
-      ...(caseStudyDetails[route].sections || []),
-      ...sections.map((section) => ({
-        kind: "text",
-        title: section.heading,
-        paragraphs: [{ en: section.body, zh: section.zh }],
-      })),
-    ]
-  }
-}
-
-// The two rebuilt cases are sourced from the local archive and replace the
-// older image-only records. The historical UI/UX URL remains a drawer alias.
-Object.assign(caseStudyDetails, rebuiltCaseStudies)
-// Space Bounty Hunter is rebuilt in its own module, with its own section kinds.
-Object.assign(caseStudyDetails, sbhCaseStudies)
-// The three Type 3 print projects, each opening on its booklet.
-Object.assign(caseStudyDetails, type3CaseStudies)
-caseStudyDetails["/service-game-ui"] = extendInstrumentCase(caseStudyDetails["/service-game-ui"])
-Object.assign(extraSectionRenderers, instrumentSectionRenderers)
-Object.assign(extraSectionRenderers, sbhSectionRenderers)
-// Hanging print scenes (Hohhot's badges and pole banners): print-mockup-entry.js.
-Object.assign(extraSectionRenderers, printSectionRenderers)
-framerProjectDetails["/uiux-prototype"] = framerProjectDetails["/assethub"]
 
 const app = document.querySelector("#app")
 const base = document.body.dataset.base || "/"
@@ -3079,115 +2617,6 @@ function formatChineseHtml(value) {
 
 const copyTranslations = new Map([
   [
-    "A turn-based strategy shooting board-game prototype built around movement, building, territory control, and tactical combat on a 15 by 15 grid.",
-    "一個回合制策略射擊桌遊原型，以移動、建造、領地控制，以及 15 × 15 棋盤上的戰術戰鬥為核心。",
-  ],
-  ["Player Format: PvP, maximum 4 players.", "玩家形式：PvP，最多 4 名玩家。"],
-  ["Estimated Play Time: 30 minutes.", "預估遊玩時間：30 分鐘。"],
-  [
-    "Primary Goal: eliminate the other player and be the last one standing.",
-    "主要目標：淘汰其他玩家，成為最後留在場上的人。",
-  ],
-  [
-    "Core hook: use movement to create building and shooting opportunities, reshaping the map into tactical advantage.",
-    "核心機制：透過移動創造建造與射擊機會，將地圖重新塑造成戰術優勢。",
-  ],
-  [
-    "The design defines cards, avatars, dice, blocks, territory marks, power-ups, procedures, purchasing, combat range, and inventory rules as a complete board-game document.",
-    "此設計將卡牌、角色棋子、骰子、方塊、領地標記、增益道具、流程、購買、戰鬥範圍與庫存規則整理成一份完整的桌遊文件。",
-  ],
-  [
-    "The prototype connects traversal, building, shooting, and resource management into one turn structure, so each action can change both board state and future strategy.",
-    "原型將移動、建造、射擊與資源管理整合進同一個回合結構，使每個行動都能同時改變棋盤狀態與後續策略。",
-  ],
-  [
-    "A refrigerator management and food-waste monitoring app prototype for tracking purchases, freshness status, storage planning, and shopping decisions.",
-    "一個冰箱管理與食物浪費監測 App 原型，用於追蹤購買紀錄、新鮮度狀態、收納規劃與購物決策。",
-  ],
-  ["Team project by Red, Mika, and Kaiyi.", "由 Red、Mika 與 Kaiyi 共同完成的團隊專案。"],
-  [
-    "Research includes problem statement, interviews, insights, persona, competitor analysis, user flow, and wireframes.",
-    "研究內容包含問題定義、訪談、洞察、使用者角色、競品分析、使用者流程與線框稿。",
-  ],
-  [
-    "Final output includes high-fidelity mobile screens for onboarding, inventory, receipt scanning, waste tracking, and item details.",
-    "最終輸出包含高保真手機介面，涵蓋新手引導、庫存、收據掃描、浪費追蹤與品項細節。",
-  ],
-  [
-    "Fresh food often exceeds its shelf life because users do not plan purchase quantity, storage, and cooking timing clearly enough. The prototype focuses on reducing waste of both money and food.",
-    "新鮮食材常因使用者沒有清楚規劃購買數量、儲存方式與烹調時間而超過保存期限。此原型聚焦於降低金錢與食物的雙重浪費。",
-  ],
-  [
-    "How might an app help users organize refrigerator storage, raw materials, leftovers, freshness reminders, meal plans, and shopping plans in one coherent flow?",
-    "一個 App 如何能在同一套連貫流程中，協助使用者整理冰箱收納、原材料、剩菜、新鮮度提醒、餐食計畫與購物計畫？",
-  ],
-  [
-    "An interaction prototype for managing large collections of digital assets across online and offline resource locations.",
-    "一個互動原型，用於管理分散在線上與離線資源位置中的大量數位素材。",
-  ],
-  [
-    "Targets images, videos, 3D models, and text resources across multiple devices and platforms.",
-    "目標涵蓋跨裝置與跨平台的圖片、影片、3D 模型與文字資源。",
-  ],
-  [
-    "Explores a concise system for locating and organizing files without losing context.",
-    "探索一套簡潔的定位與整理檔案系統，同時保留檔案原本的脈絡。",
-  ],
-  [
-    "Prototype documentation is presented through a layered interface and embedded design preview.",
-    "原型文件透過分層介面與嵌入式設計預覽呈現。",
-  ],
-  [
-    "Managing vast collections of digital assets can become overwhelming and time-consuming. AssetHub proposes a central place that helps users target resources efficiently.",
-    "管理龐大的數位素材集合容易變得繁瑣且耗時。AssetHub 提出一個集中位置，協助使用者更有效率地鎖定所需資源。",
-  ],
-  [
-    "The page frames the tool as a practical interface system rather than a marketing concept, emphasizing access, file context, and cross-platform organization.",
-    "此頁面將工具定位為實用的介面系統，而非行銷概念，並強調存取、檔案脈絡與跨平台整理。",
-  ],
-  [
-    "A print-focused graphic design exercise reimagining a Pitchfork magazine cover with a high-contrast editorial hierarchy.",
-    "一個以印刷為核心的平面設計練習，重新想像 Pitchfork 雜誌封面，並建立高對比的編輯層級。",
-  ],
-  ["Cover subject: Beyonce, Cowboy Carter.", "封面主題：Beyonce，Cowboy Carter。"],
-  [
-    "Format explores masthead scale, editorial image cropping, barcode placement, and magazine-cover typography.",
-    "版式探索刊頭尺度、編輯影像裁切、條碼位置與雜誌封面字體排印。",
-  ],
-  [
-    "The design uses a restrained black-and-white system to keep the image and title hierarchy dominant.",
-    "設計使用克制的黑白系統，使影像與標題層級保持主導。",
-  ],
-  [
-    "The page centers a single magazine cover as the finished artifact, with visual emphasis on typographic proportion, portrait placement, and print layout balance.",
-    "頁面以單一雜誌封面作為完成品核心，視覺重點放在字體比例、人像位置與印刷版面平衡。",
-  ],
-  [
-    "The final cover is presented as a clean editorial object rather than a process-heavy case study.",
-    "最終封面被呈現為乾淨的編輯物件，而不是以流程為主的案例研究。",
-  ],
-  [
-    "A narrative game pitch about slow-paced, non-aggressive storytelling, visual interactive narrative language, and post-modern social problems.",
-    "一個敘事遊戲提案，關於慢節奏、非攻擊性的故事講述、視覺互動敘事語言，以及後現代社會問題。",
-  ],
-  ["Tone: slow-paced and non-aggressive.", "語氣：慢節奏且非攻擊性。"],
-  [
-    "Narrative mode: visual interactive storytelling with music, narration, and sensory audiovisual language.",
-    "敘事模式：結合音樂、旁白與感官視聽語言的視覺互動敘事。",
-  ],
-  [
-    "Theme: personal struggle expanding into broader social challenges including identity, culture, depression, economics, and political shifts.",
-    "主題：個人掙扎延展至更廣泛的社會挑戰，包含身分、文化、憂鬱、經濟與政治變動。",
-  ],
-  [
-    "The story is told from a teenager's perspective in a semi-autobiographical mode, following a young individual across social classes and cultural fragmentation.",
-    "故事以青少年的視角和半自傳式方式講述，跟隨一名年輕個體穿越社會階層與文化碎片化。",
-  ],
-  [
-    "The pitch emphasizes an intuitive, sensory narrative style where visuals, music, and narration work together to carry emotion and story.",
-    "提案強調直覺且感官化的敘事風格，讓視覺、音樂與旁白共同承載情感與故事。",
-  ],
-  [
     "Created a decision-making gameplay structure centered around information reading, judgment, and player actions.",
     "建立一套以資訊閱讀、判斷與玩家行動為核心的決策型遊戲結構。",
   ],
@@ -3210,8 +2639,6 @@ const copyTranslations = new Map([
     "協助 Chesley Nesaeny 教授的 Type 1 與 Type 2 課程。帶領個人與小組評圖，協助學生發展字體排印概念、建立清楚結構，並理解印刷實務。",
   ],
 ])
-for (const [english, chinese] of sbhCopyTranslations) copyTranslations.set(english, chinese)
-for (const [english, chinese] of instrumentCopyTranslations) copyTranslations.set(english, chinese)
 
 function bilingualText(value) {
   const english = escapeHtml(value)
@@ -3286,43 +2713,6 @@ function mediaStyle(project) {
   ].join("; ")
 }
 
-function projectPreviewSummary(project) {
-  if (project.path === "/serialdeminer") {
-    return "A 48-hour game jam project combining mine-detection tools, first-person exploration, and compact puzzle levels in one playable prototype."
-  }
-
-  const caseStudyLeadSummaries = {
-    "/ongoing-game-project": "A 2D survival prototype about turning family help into a resource the player must manage.",
-    "/frontrooms-3d": "A first-person room-stream prototype about reading a shifting Backrooms-inspired sequence and finding a route through it.",
-    "/game-prototype": "A mechanic prototype about reading a moving event and placing a local time-slowing zone.",
-    "/shroom-pot-showdown": "An asymmetric chase between a drifting mushroom and hungry chopsticks.",
-    "/alt-controller-2025-a": "A data-driven supermarket game about turning customer fields into shelf decisions.",
-    "/myfridge": "A fridge app for people in their first job: food comes in from the receipt, and the waste is counted in dollars.",
-    "/assethub": "A single searchable desktop for the images, clips, 3D files, and documents scattered across computer and cloud drives.",
-    "/analog-game": "A turn-based fight where movement paints territory, building changes cover, and every shot reshapes the floating island.",
-  }
-  if (caseStudyLeadSummaries[project.path]) return caseStudyLeadSummaries[project.path]
-
-  const knownSummary = framerProjectDetails[project.path]?.summary
-  if (knownSummary) return knownSummary
-
-  // Case study summaries are bilingual pairs where the copy was rewritten for
-  // the drawer. The lead is a single line of English, so take that half.
-  const caseStudySummary = caseStudyDetails[project.path]?.summary
-  if (caseStudySummary) {
-    return typeof caseStudySummary === "object" ? caseStudySummary.en : caseStudySummary
-  }
-
-  const practice = {
-    game: "game design",
-    ongoing: "ongoing game and narrative",
-    interaction: "interaction design",
-    graphic: "graphic design",
-  }[project.navHash] || "interdisciplinary design"
-
-  return `A selected project from Red Wang’s ${practice} practice. The full project page documents its process, system, and final outcome.`
-}
-
 function projectLeadSide(project) {
   const requestedSide = new URLSearchParams(window.location.search).get("preview-side")
   if (requestedSide === "left" || requestedSide === "right") return requestedSide
@@ -3356,36 +2746,6 @@ function projectIdentityAttributes(project) {
     ? ` data-picture-logo="${project.pictureLogo.map((value) => Number(value.toFixed(5))).join(" ")}"`
     : ""
   return `${project.titleLogo ? ` data-title-logo="true"` : ""}${pictureLogo}${pictureName}${type}${relay}`
-}
-
-function projectLeadMarkup(project, { detail = false } = {}) {
-  const side = projectLeadSide(project)
-  const title = project.pageTitle || project.displayTitle
-  const leadLabel = detail ? `${title} project introduction` : `${title} project preview`
-
-  return `
-    <section class="project-lead project-card is-project-preview" data-card-side="${side}" data-media-bg-mode="${project.mediaBackground ? "fixed" : "image"}"${projectIdentityAttributes(project)} aria-label="${escapeHtml(leadLabel)}" style="${mediaStyle(project)}">
-      <figure class="project-media${project.mediaBackground ? " has-media-background" : ""}">
-        <img
-          ${imageSourceAttrs(project.image)}
-          alt="${escapeHtml(title)}"
-          sizes="(max-width: 700px) calc(100vw - 36px), (max-width: 980px) min(760px, calc(100vw - 48px)), 44vw"
-          loading="eager"
-          fetchpriority="high"
-          decoding="async"
-        />
-      </figure>
-      <div class="project-preview-copy">
-        <div class="project-preview-head">
-          ${projectHeadTitleMarkup(project)}
-          <p class="project-preview-meta">
-            <span class="project-preview-meta-subtitle">${escapeHtml(project.displayTitle)}</span>
-            <span class="project-preview-meta-date">${escapeHtml(project.date)}</span>
-          </p>
-        </div>
-        <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPreviewSummary(project))}</p>
-      </div>
-    </section>`
 }
 
 function projectCard(project, index, loadingIndex = index, options = {}) {
@@ -3431,7 +2791,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
             <span class="project-preview-meta-date">${escapeHtml(project.date)}</span>
           </p>
         </div>
-        <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPreviewSummary(project))}</p>
+        <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPages[project.path].summary)}</p>
       </div>
     </a>`
 }
@@ -3658,12 +3018,6 @@ function publishCaseAccent(card, background) {
     return
   }
 
-  const detailMain = card.closest(".site-main.detail-page")
-  if (detailMain) {
-    applyCaseAccentToScope(detailMain, background)
-    return
-  }
-
   // Expanded catalog lead is a sibling of its drawer, not a child. Carry the
   // sampled header colour onto that drawer only — never onto homepage site-main.
   const drawerState = siteState.projectDetailDrawer
@@ -3684,16 +3038,6 @@ function resolvedCardThemeBackground(card) {
     computed.getPropertyValue("--media-bg").trim() ||
     computed.getPropertyValue("--media-surface").trim()
   )
-}
-
-function syncDetailPageCaseAccent(root = document) {
-  const main = root.querySelector?.(".site-main.detail-page") ||
-    (root.matches?.(".site-main.detail-page") ? root : null)
-  if (!main) return
-  const lead = main.querySelector(".project-lead")
-  const background = resolvedCardThemeBackground(lead) ||
-    main.style.getPropertyValue("--case-accent").trim()
-  if (background) applyCaseAccentToScope(main, background)
 }
 
 function bindDominantMediaBackground(card) {
@@ -4005,200 +3349,12 @@ function homeMarkup() {
     </main>`
 }
 
-// The Build n Shoot GDD lives in the project drawer, not on a page of its own,
-// so it is expressed in the drawer's own section vocabulary — system-grid, flow
-// and copy-grid — plus three kinds the document genuinely needs and the site did
-// not yet have: a symbol key for the physical components, a spec table for the
-// purchase matrix, and a state matrix for the AI. Diagrams are drawn as inline
-// SVG in the same ink/rule/soft-surface language as the rest of the case pages.
-
-function gddPair(pair) {
-  if (!pair) return ""
-  return typeof pair === "string" ? bilingualText(pair) : caseStudyPair(pair)
-}
-
-function gddSymbolKey(section) {
-  const items = section.items
-    .map(
-      (item) => `
-        <li class="gdd-symbol">
-          <span class="gdd-symbol-mark" aria-hidden="true">${item.symbol}</span>
-          <span class="gdd-symbol-body">
-            <span class="gdd-symbol-name">${escapeHtml(item.name)}</span>
-            ${item.qty ? `<span class="gdd-symbol-qty">${escapeHtml(item.qty)}</span>` : ""}
-            <span class="gdd-symbol-copy">${gddPair(item.copy)}</span>
-          </span>
-        </li>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <ul class="gdd-symbol-key">${items}</ul>
-    </section>`
-}
-
-function gddSpecTable(section) {
-  const head = section.head.map((cell) => `<th scope="col">${escapeHtml(cell)}</th>`).join("")
-  const rows = section.rows
-    .map(
-      (row) =>
-        `<tr>${row
-          .map((cell, index) =>
-            index === 0
-              ? `<th scope="row">${escapeHtml(cell)}</th>`
-              : `<td>${escapeHtml(cell)}</td>`,
-          )
-          .join("")}</tr>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-table-scroll"><table class="gdd-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
-}
-
-function gddMatrix(section) {
-  const head = section.states.map((state) => `<th scope="col">${escapeHtml(state)}</th>`).join("")
-  const rows = section.rows
-    .map(
-      (row) =>
-        `<tr><th scope="row">${escapeHtml(row.condition)}</th>${row.cells
-          .map((cell) => {
-            if (!cell || cell === "N/A") return `<td class="gdd-cell-na">N/A</td>`
-            const keep = /^Keep/.test(cell)
-            return `<td class="${keep ? "gdd-cell-keep" : "gdd-cell-switch"}">${escapeHtml(cell)}</td>`
-          })
-          .join("")}</tr>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-table-scroll"><table class="gdd-table gdd-matrix"><thead><tr><th scope="col">Condition</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-      ${section.legend ? `<p class="gdd-note">${gddPair(section.legend)}</p>` : ""}
-    </section>`
-}
-
-function gddDiagram(section) {
-  return `
-    <section class="framer-case-section gdd-section gdd-diagram-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      <figure class="gdd-figure">
-        <div class="gdd-figure-art">${section.svg}</div>
-        <figcaption><span class="gdd-figure-label">${escapeHtml(section.label || "DIAGRAM")}</span><span class="gdd-figure-copy">${gddPair(section.caption)}</span></figcaption>
-      </figure>
-    </section>`
-}
-
-function gddQuestionList(section) {
-  const groups = section.groups
-    .map((group) => {
-      const items = group.questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")
-      return `
-        <div class="gdd-qgroup">
-          <h3 class="gdd-qgroup-label">${escapeHtml(group.group)}</h3>
-          <ol class="gdd-qlist">${items}</ol>
-        </div>`
-    })
-    .join("")
-  const count = section.groups.reduce((n, g) => n + g.questions.length, 0)
-  return `
-    <section class="framer-case-section gdd-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <p class="gdd-qmeta"><span class="gdd-qcount">${count} questions</span><span class="gdd-qstate">no answers recorded in the source</span></p>
-      <div class="gdd-qgroups">${groups}</div>
-      ${section.source ? `<p class="gdd-note"><a href="${escapeHtml(section.source)}" target="_blank" rel="noreferrer">Original survey form ↗</a></p>` : ""}
-    </section>`
-}
-
-// A booklet laid out as plates on a field rather than a filmstrip: varied scale,
-// deliberate offsets, some overlap. Hovering lifts a plate out of the stack;
-// clicking it opens the existing project lightbox, which binds itself to any
-// image inside .detail-page, so no extra wiring is needed here.
 // 100vw includes the classic scrollbar, so a full-bleed field overflows by its
 // width and the page gains a horizontal scroll. Publish the difference once and
 // keep it current on resize; overlay scrollbars simply report 0.
 function syncPageGutter() {
   const gutter = Math.max(0, window.innerWidth - document.documentElement.clientWidth)
   document.documentElement.style.setProperty("--page-gutter", `${gutter}px`)
-}
-
-function gddPlates(section) {
-  const plates = section.plates
-    .map((plate, index) => {
-      const style = [
-        plate.span ? `--plate-span:${plate.span}` : "",
-        plate.offset ? `--plate-offset:${plate.offset}` : "",
-        plate.rotate ? `--plate-rotate:${plate.rotate}deg` : "",
-        plate.lift ? `--plate-lift:${plate.lift}` : "",
-      ].filter(Boolean).join(";")
-      // The .project-media wrapper is not decoration: it is the box the dither
-      // engine and the colour halftone both mount their canvases into, which is
-      // what lets a held plate use the same surface a filtered card uses.
-      return `
-        <figure class="gdd-plate${plate.wide ? " gdd-plate--wide" : ""}" style="${style}">
-          <div class="project-media">
-            <img ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt || section.title)}" loading="lazy" decoding="async" />
-          </div>
-          ${plate.label ? `<figcaption>${escapeHtml(plate.label)}</figcaption>` : ""}
-        </figure>`
-    })
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section gdd-plates-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="gdd-plates">${plates}</div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
-}
-
-// Reference imagery is shown through the site's own halftone — the same effect
-// the catalog applies to a card that falls outside the selected category. The
-// engine only paints when it sees .catalog[data-active-filter] wrapping a
-// .project-card.is-filter-muted with a .project-media, so the markup reproduces
-// that shape exactly and the existing runtime CSS makes the canvas visible.
-function gddHalftone(section) {
-  const plate = (entry, variant) => `
-        <figure class="project-card is-filter-muted gdd-halftone-plate gdd-halftone-plate--${variant}">
-          <div class="project-media">
-            <img ${imageSourceAttrs(entry.image)} alt="${escapeHtml(entry.alt || section.title)}" loading="lazy" decoding="async" data-lightbox-disabled="true" />
-          </div>
-        </figure>`
-  const cast = section.cast
-    .map((member) => {
-      const [lead, ...rest] = member.plates
-      // Source credits belong to the typographic system, not baked into the picture.
-      const credits = member.credits?.length
-        ? `<ul class="gdd-cast-credits">${member.credits.map((entry) => `<li>${escapeHtml(entry)}</li>`).join("")}</ul>`
-        : ""
-      return `
-      <article class="gdd-cast-member" style="--cast-span:${member.span}">
-        ${plate(lead, "lead")}
-        ${rest.length ? `<div class="gdd-cast-subs">${rest.map((entry) => plate(entry, "sub")).join("")}</div>` : ""}
-        <div class="gdd-cast-note">
-          <span class="gdd-cast-name">${escapeHtml(member.name)}</span>
-          <span class="gdd-cast-role">${escapeHtml(member.role)}</span>
-          <p class="gdd-cast-copy">${gddPair(member.copy)}</p>
-          ${credits}
-        </div>
-      </article>`
-    })
-    .join("")
-  return `
-    <section class="framer-case-section gdd-section gdd-halftone-section" aria-label="${escapeHtml(section.title)}">
-      <h2 class="gdd-h2">${escapeHtml(section.title)}</h2>
-      ${section.intro ? `<p class="gdd-intro">${gddPair(section.intro)}</p>` : ""}
-      <div class="catalog gdd-halftone-field" data-active-filter="halftone">${cast}</div>
-      ${section.note ? `<p class="gdd-note">${gddPair(section.note)}</p>` : ""}
-    </section>`
 }
 
 function paintHalftonePlates(root = document) {
@@ -4210,180 +3366,6 @@ function paintHalftonePlates(root = document) {
     if (img.complete && img.naturalWidth) paint()
     else img.addEventListener("load", paint, { once: true })
   }
-}
-
-// A section can carry a short kicker naming what it answers — Player experience,
-// Design problem, Iteration, Playtest, Team — set above its heading so a
-// reviewer can find the evidence while scrolling.
-function gddSectionMarkup(section) {
-  const html = gddSectionBody(section)
-  if (!section.kicker) return html
-  return html.replace(/^(\s*<section\b[^>]*>)/, `$1<p class="case-section-tag">${escapeHtml(section.kicker)}</p>`)
-}
-
-function gddSectionBody(section) {
-  const extra = extraSectionRenderers[section.kind]
-  if (extra) return extra(section, { escapeHtml, gddPair, imageSourceAttrs })
-  if (section.kind === "symbol-key") return gddSymbolKey(section)
-  if (section.kind === "spec-table") return gddSpecTable(section)
-  if (section.kind === "matrix") return gddMatrix(section)
-  if (section.kind === "diagram") return gddDiagram(section)
-  if (section.kind === "question-list") return gddQuestionList(section)
-  if (section.kind === "plates") return gddPlates(section)
-  if (section.kind === "halftone") return gddHalftone(section)
-  return caseStudySectionMarkup(section)
-}
-
-function detailMarkup(project) {
-  if (project.path === "/serialdeminer") return serialDeminerDetailMarkup(project)
-  if (caseStudyDetails[project.path]) return caseStudyDetailMarkup(project, caseStudyDetails[project.path])
-  if (framerProjectDetails[project.path] && !project.webglEmbed) {
-    return framerProjectDetailMarkup(project, framerProjectDetails[project.path])
-  }
-
-  const projectMedia = project.webglEmbed || project.itchEmbed
-    ? projectPlayableMarkup(project)
-    : `<figure class="detail-screenshot">
-        <img ${imageSourceAttrs(project.image)} alt="${escapeHtml(project.pageTitle)} full-page reference" loading="lazy" fetchpriority="low" decoding="async" />
-      </figure>`
-
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page" data-route="${escapeHtml(project.path)}">
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="detail-shell">
-        ${projectMedia}
-      </article>
-    </main>`
-}
-
-// Render playable builds independently of the article's editorial sections.
-// Both standalone routes and homepage drawers use this same markup.
-function projectPlayableMarkup(project) {
-  if (!project.webglEmbed && !project.itchEmbed) return ""
-  const source = project.webglEmbed ? asset(project.webglEmbed) : project.itchEmbed
-  return `
-    <section class="framer-case-section case-study-playable-section" aria-label="Play ${escapeHtml(project.pageTitle)}">
-      <div class="case-study-playable-heading">
-        <h2>Play ${escapeHtml(project.pageTitle)}</h2>
-        <a href="${escapeHtml(source)}" target="_blank" rel="noreferrer">Open game in a new tab ↗</a>
-      </div>
-      <p>${caseStudyPair({ en: "Click inside the game to use its keyboard and mouse controls. You can also switch to full screen from the game window.", zh: "點擊遊戲畫面後，即可使用鍵盤與滑鼠操作。也可以在遊戲視窗內切換全螢幕。" })}</p>
-      <figure class="detail-playable${project.webglEmbed ? " detail-playable-webgl" : ""}">
-        <iframe
-          src="${escapeHtml(source)}"
-          title="Play ${escapeHtml(project.pageTitle)}"
-          allow="autoplay; fullscreen; gamepad"
-          allowfullscreen
-          loading="lazy"
-          referrerpolicy="strict-origin-when-cross-origin"
-        ></iframe>
-      </figure>
-    </section>`
-}
-
-function caseStudyPair(pair) {
-  return bilingualRich(escapeHtml(pair.en), escapeHtml(pair.zh))
-}
-
-function caseStudyMediaImage(section) {
-  return `
-    <figure class="case-study-media case-study-image">
-      <img ${imageSourceAttrs(section.image)} alt="${escapeHtml(section.alt)}" loading="lazy" decoding="async" />
-      <figcaption>
-        <span class="case-study-media-label">${escapeHtml(section.label)}</span>
-        <span class="case-study-media-copy">${caseStudyPair(section.caption)}</span>
-      </figcaption>
-    </figure>`
-}
-
-function caseStudyMediaVideo(section) {
-  return `
-    <figure class="case-study-media case-study-video">
-      <video controls preload="metadata" playsinline poster="${asset(section.poster)}">
-        <source src="${asset(section.video)}" type="video/mp4" />
-      </video>
-      <figcaption>
-        <span class="case-study-media-label">${escapeHtml(section.label)}</span>
-        <span class="case-study-media-copy">${caseStudyPair(section.caption)}</span>
-      </figcaption>
-    </figure>`
-}
-
-function caseStudyFlow(section) {
-  const steps = section.steps
-    .map(
-      ([label, en, zh], index) => `
-        <li class="case-study-flow-step">
-          <span class="case-study-flow-label">${escapeHtml(label)}</span>
-          <strong>${escapeHtml(en)}</strong>
-          <span class="case-study-flow-zh" lang="zh-Hant">${escapeHtml(zh)}</span>
-          ${index < section.steps.length - 1 ? '<span class="case-study-flow-arrow" aria-hidden="true">→</span>' : ""}
-        </li>`
-    )
-    .join("")
-
-  return `
-    <section class="case-study-flow-section" aria-label="${escapeHtml(section.title)}">
-      <h2>${escapeHtml(section.title)}</h2>
-      <ol class="case-study-flow">${steps}</ol>
-    </section>`
-}
-
-function caseStudySourceBreakdown(section) {
-  const blocks = section.blocks
-    .map(
-      (block) => `
-        <article class="case-study-source-block">
-          <h3>${escapeHtml(block.title)}</h3>
-          <p>${caseStudyPair({ en: block.en, zh: block.zh })}</p>
-        </article>`,
-    )
-    .join("")
-  return `
-    <section class="framer-case-section case-study-source-section">
-      <div class="case-study-source-heading">
-        <div><span class="case-study-media-label">${escapeHtml(section.source)}</span><h2>${escapeHtml(section.title)}</h2></div>
-        <p>${caseStudyPair(section.lead)}</p>
-      </div>
-      <div class="case-study-source-grid">${blocks}</div>
-    </section>`
-}
-
-function caseStudySectionMarkup(section) {
-  if (section.kind === "copy-grid") {
-    return `
-      <section class="framer-case-section framer-copy-grid case-study-copy-grid">
-        <div><h2>${escapeHtml(section.left.title)}</h2><p>${caseStudyPair(section.left)}</p></div>
-        <div><h2>${escapeHtml(section.right.title)}</h2><p>${caseStudyPair(section.right)}</p></div>
-      </section>`
-  }
-  if (section.kind === "video") {
-    return `<section class="framer-case-section framer-media-section case-study-media-section">${caseStudyMediaVideo(section)}</section>`
-  }
-  if (section.kind === "image") {
-    return `<section class="framer-case-section framer-media-section case-study-media-section">${caseStudyMediaImage(section)}</section>`
-  }
-  if (section.kind === "system-grid") {
-    const items = section.items
-      .map(([label, en, zh]) => `<li><span class="case-study-system-label">${escapeHtml(label)}</span><strong>${escapeHtml(en)}</strong><span lang="zh-Hant">${escapeHtml(zh)}</span></li>`)
-      .join("")
-    return `<section class="framer-case-section case-study-system-section"><h2>${escapeHtml(section.title)}</h2><ul class="case-study-system-grid">${items}</ul></section>`
-  }
-  if (section.kind === "source-breakdown") return caseStudySourceBreakdown(section)
-  if (section.kind === "flow") return caseStudyFlow(section)
-  if (section.kind === "callout") {
-    return `
-      <section class="framer-case-section case-study-callout">
-        <h2>${escapeHtml(section.title)}</h2>
-        <p>${caseStudyPair(section)}</p>
-      </section>`
-  }
-  return `
-    <section class="framer-case-section framer-text-section case-study-text-section">
-      <h2>${escapeHtml(section.title)}</h2>
-      ${section.paragraphs.map((paragraph) => `<p>${caseStudyPair(paragraph)}</p>`).join("")}
-    </section>`
 }
 
 // A print project opens on the object itself: full width, frameless, before
@@ -4413,313 +3395,6 @@ function printLeadFolds() {
   return Math.min(stage * 1.25, window.innerHeight - 160) >= stage * 0.9
 }
 
-function caseStudyDetailMarkup(project, detail) {
-  // A point can be a plain string, or { label, en, zh } — a labelled answer
-  // (Player, Experience, Iteration, My role) that a reviewer can scan.
-  const points = detail.points
-    .map((point) =>
-      point && typeof point === "object"
-        ? `<li class="case-point"><span class="case-point-label">${escapeHtml(point.label)}</span><span class="case-point-copy">${caseStudyPair(point)}</span></li>`
-        : `<li>${bilingualText(point)}</li>`,
-    )
-    .join("")
-  const sections = detail.sections.map(gddSectionMarkup).join("")
-  const sourceLinks = {
-    "/ongoing-game-project": "https://www.figma.com/design/xmD79sBtEvt0lfst75cMDz/Game-Development-4?node-id=447-58",
-    "/game-prototype": "https://www.figma.com/design/0tCbAiVUlrPId3RWd9LRif/AltControl?node-id=644-422",
-    "/shroom-pot-showdown": "https://www.figma.com/design/174btXmgZagM2UU2Ud7TXz/Alt2Team3_ShroomPotShowdown?node-id=102-487",
-    "/alt-controller-2025-a": "https://www.figma.com/design/xmD79sBtEvt0lfst75cMDz/Game-Development-4?node-id=67-113",
-    "/to-be-chosen": "https://www.figma.com/slides/wSwsDkCUN6ki055dD6gZpG",
-    "/curtain": "https://www.figma.com/design/0tCbAiVUlrPId3RWd9LRif/AltControl?node-id=963-1231",
-    "/alt-controller-2025-b": "https://www.figma.com/design/0tCbAiVUlrPId3RWd9LRif/AltControl?node-id=176-77",
-  }
-  const sourceLink = sourceLinks[project.path]
-  const detailSourceLinks = detail.sourceLinks || []
-  const accentBackground = project.mediaBackground || ""
-  const accentContrast = accentBackground ? caseAccentContrast(accentBackground) : null
-  const accentStyle = accentBackground
-    ? ` style="--case-accent: ${escapeHtml(accentBackground)}; --case-accent-stroke: ${escapeHtml(accentContrast.stroke)}"`
-    : ""
-  const accentContrastAttr = accentContrast?.needsStroke ? ` data-case-accent-contrast="light"` : ""
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page framer-case-page case-study-page" data-route="${escapeHtml(project.path)}"${accentStyle}${accentContrastAttr}>
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="framer-case-shell case-study-shell" aria-label="${escapeHtml(detail.title)} case study">
-        ${detail.printMockup ? printMockupLeadMarkup(detail.printMockup) : ""}
-        <header class="framer-case-hero case-study-hero">
-          <div class="case-study-hero-grid${(detail.heroImage && !detail.printMockup) || projectPrototypes[project.path] ? "" : " case-study-hero-grid--text"}">
-            ${prototypeHeroMarkup(project, { escapeHtml }) || (detail.heroImage && !detail.printMockup ? `<figure class="case-study-hero-image"${detail.heroImage === project.image ? " data-repeats-lead" : ""}><img ${imageSourceAttrs(detail.heroImage)} alt="${escapeHtml(detail.heroAlt)}" loading="lazy" decoding="async" /></figure>` : "")}
-          <div class="case-study-hero-copy"><p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p><ul>${points}</ul></div>
-          </div>
-        </header>
-        ${detail.audience ? gddSectionMarkup({ kind: "audience", kicker: "Player experience", ...detail.audience }) : ""}
-        ${projectPlayableMarkup(project)}
-        ${sections}
-        <footer class="framer-case-footer case-study-footer">
-          <div><h2>Access</h2><p>${bilingualText(detail.access)}</p>${project.webglEmbed ? `<p><a href="${asset(project.webglEmbed)}" target="_blank" rel="noreferrer">Open playable build ↗</a></p>` : ""}${sourceLink ? `<p><a href="${sourceLink}" target="_blank" rel="noreferrer">Open Figma source board ↗</a></p>` : ""}${detailSourceLinks.map((link) => `<p><a href="${escapeHtml(link.href)}"${link.external ? ' target="_blank" rel="noreferrer"' : ""}>${escapeHtml(link.label)}</a></p>`).join("")}</div>
-          <div><h2>Current version</h2><p>${detail.currentVersion ? bilingualText(detail.currentVersion) : "Built from the current project files, recorded gameplay, and editable design sources. Open tests are labeled where they occur."}</p></div>
-        </footer>
-      </article>
-    </main>`
-}
-
-function framerProjectDetailMarkup(project, detail) {
-  const points = detail.points
-    .map((point) => `<li>${bilingualText(point)}</li>`)
-    .join("")
-  const blocks = detail.blocks
-    .map(
-      (block) => `
-        <section>
-          <h2>${escapeHtml(block.title)}</h2>
-          <p>${bilingualText(block.body)}</p>
-        </section>`
-    )
-    .join("")
-
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page framer-derived-page" data-route="${escapeHtml(project.path)}">
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="framer-derived-shell" aria-label="${escapeHtml(detail.title)} project page">
-        ${prototypeHeroMarkup(project, { escapeHtml }) ? `<section class="framer-case-section framer-prototype-section" aria-label="Interactive Figma prototype">${prototypeHeroMarkup(project, { escapeHtml })}</section>` : ""}
-        <section class="framer-derived-intro">
-          <figure>
-            <img ${imageSourceAttrs(detail.leadImage)} alt="${escapeHtml(detail.leadAlt)}" loading="eager" decoding="async" />
-          </figure>
-          <div>
-            <p>${detail.summary && typeof detail.summary === "object" ? caseStudyPair(detail.summary) : bilingualText(detail.summary)}</p>
-            <ul>${points}</ul>
-          </div>
-        </section>
-
-        <section class="framer-derived-blocks">
-          ${blocks}
-        </section>
-        ${detail.readableSections?.length ? `<section class="framer-derived-readable" aria-label="Readable design process">${detail.readableSections.map(section => `<section><h2>${escapeHtml(section.heading)}</h2><p>${section.zh ? caseStudyPair({en: section.body, zh: section.zh}) : escapeHtml(section.body)}</p></section>`).join("")}</section>` : ""}
-
-        <p class="framer-derived-source-note"><a href="${asset(detail.routeImage)}" target="_blank" rel="noreferrer">Open the original design board ↗</a></p>
-
-        <section class="framer-derived-footer">
-          <div>
-            <h2>Overview</h2>
-            <p>${escapeHtml(project.displayTitle)}</p>
-            <p>${escapeHtml(project.date)}</p>
-          </div>
-          <div>
-            <h2>Access</h2>
-            <p><a href="mailto:zwang29@inside.artcenter.edu">zwang29@inside.artcenter.edu</a></p>
-          </div>
-        </section>
-      </article>
-    </main>`
-}
-
-const SERIAL_DEMINER_ASSET_VERSION = "20260831-rgb1"
-
-function caseImagePath(path) {
-  if (path.includes("?")) return path
-  if (path.startsWith("assets/serial-deminer/")) {
-    return `${path}?v=${SERIAL_DEMINER_ASSET_VERSION}`
-  }
-  return path
-}
-
-function caseImage(path, alt, className = "") {
-  return `
-    <figure class="framer-case-image ${className}">
-      <img ${imageSourceAttrs(caseImagePath(path))} alt="${escapeHtml(alt)}" loading="lazy" decoding="async" />
-    </figure>`
-}
-
-// A project's own video stands on its own picture until the player has come
-// (scripts/capture-video-stills.mjs), so the article never opens on an empty box.
-function youtubeEmbed(id, className = "", { still = false } = {}) {
-  return `
-    <div class="framer-youtube ${className}">
-      ${still ? `<img class="framer-youtube-still" src="${asset(`assets/video-stills/${id}.webp`)}" width="1280" height="720" alt="" decoding="async" />` : ""}
-      <iframe
-        src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}"
-        title="Serial Deminer video"
-        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        allowfullscreen
-        loading="lazy"
-      ></iframe>
-    </div>`
-}
-
-// Serial Deminer opens with the same player-experience block as the case
-// studies; the research sections further down explain how we arrived at it.
-const serialDeminerAudience = {
-  goal: { en: "Players should feel one key action set off a chain of events like falling dominoes: seamless, satisfying, unpredictable and a little dangerous, at a relaxed pace that lets them read the puzzle first.", zh: "玩家应该感受到一个关键动作引发一连串事件，像骨牌一样倒下：流畅、痛快、难以预料，还带点危险，同时节奏放松，让他们先读懂谜题。" },
-  audience: { en: "Casual puzzle players, and the game jam crowd around them: designers, students and critics browsing jam entries for clever ideas.", zh: "休闲解谜玩家，以及围绕着他们的 game jam 人群：浏览参赛作品、寻找巧妙点子的设计师、学生和评论者。" },
-  map: { target: { label: "Serial Deminer", x0: -0.92, x1: 0.1, y0: -0.85, y1: 0.2 }, groups: [{ label: "Casual puzzle players", x: -0.5, y: -0.45, core: true }, { label: "Windowframe and Blueprint Hell players", x: -0.45, y: 0.02, core: true }, { label: "Jam designers and critics", x: 0.45, y: 0.5 }] },
-}
-
-function serialDeminerDetailMarkup(project) {
-  return `
-    ${headerMarkup()}
-    <main class="site-main detail-page framer-case-page" data-route="${escapeHtml(project.path)}">
-      ${projectLeadMarkup(project, { detail: true })}
-      <article class="framer-case-shell" aria-label="Serial Deminer case study">
-        <section class="framer-case-section framer-media-section">
-          ${youtubeEmbed("yZgmrNLV1Pg", "framer-youtube-wide", { still: true })}
-          <div class="framer-media-grid framer-media-grid-three">
-            ${caseImage("assets/serial-deminer/01-iPBd_9mAN.png", "Serial Deminer gameplay view")}
-            ${caseImage("assets/serial-deminer/02-we8S3oXEt.png", "Serial Deminer title menu")}
-            ${caseImage("assets/serial-deminer/03-O5UGVmFqY.png", "Serial Deminer level select menu")}
-          </div>
-        </section>
-
-        ${gddSectionMarkup({ kind: "audience", kicker: "Player experience", ...serialDeminerAudience })}
-        <section class="framer-case-section framer-copy-grid framer-copy-sans">
-          <div>
-            <h2>Brief</h2>
-            <p>${bilingualRich(
-              `In <em>Serial Deminer</em>, you take on the role of a skilled de-miner on a high-stakes mission to clear hazardous landmines and create a safe path for an incoming convoy. Using a suite of specialized gadgets — including a marking flag, a metal detector, and explosives — your objective is to locate, mark, and detonate mines in a strategic, precise manner.`,
-              `在 <em>Serial Deminer</em> 中，玩家扮演一名熟练的拆弹人员，执行高风险任务，清除危险地雷并为即将抵达的车队建立安全路径。玩家会使用一系列专用工具，包含标记旗、金属探测器与爆裂物；目标是以策略性且精准的方式定位、标记并引爆地雷。`,
-            )}</p>
-          </div>
-          <div>
-            <h2>Key Features</h2>
-            <p>${bilingualRich(
-              `<strong>Marking Flag</strong>: Place flags to identify mines you've found, helping you avoid rechecking areas and making your path safer.`,
-              `<strong>标记旗</strong>：放置旗帜来标示已找到的地雷，避免重复检查同一区域，并让路径更安全。`,
-            )}</p>
-            <p>${bilingualRich(
-              `<strong>Metal Detector</strong>: Sweeps for hidden mines; listen for beeps that indicate the proximity of a mine.`,
-              `<strong>金属探测器</strong>：扫描隐藏地雷；透过哔声判断地雷的接近程度。`,
-            )}</p>
-            <p>${bilingualRich(
-              `<strong>Explosives</strong>: Carefully place explosives on mines to clear them. Only use this gadget when in detonation range.`,
-              `<strong>爆裂物</strong>：小心地将爆裂物放置在地雷上以清除它们。只有在可引爆范围内才能使用此工具。`,
-            )}</p>
-          </div>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          ${caseImage("assets/serial-deminer/04-h_Ht3aFZJ.png", "GMTK Game Jam 2024", "framer-image-wide")}
-          <div class="framer-media-grid framer-media-grid-three">
-            ${caseImage("assets/serial-deminer/05-ouNqxE_cR.png", "Windowframe game reference")}
-            ${caseImage("assets/serial-deminer/06-Oz6q4Ddvz.png", "Blueprint Hell game reference")}
-            ${caseImage("assets/serial-deminer/07-L4wEXwwl6.png", "Puzzle game reference")}
-          </div>
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Target Audience</h2>
-          <p>${bilingualRich(
-            `After reflecting on the theme for this game jam, I first considered our target audience. Following discussions with my teammates and reviewing our research, we reached the following conclusions:`,
-            `在思考这次 game jam 主题后，我首先考虑的是我们的目标受众。经过与队友讨论并整理研究内容后，我们得到以下结论：`,
-          )}</p>
-          <p>${bilingualRich(
-            `We analyzed the winning entries from the GMTK 2024 Game Jam on itch.io. After playing and discussing these games, one keyword stood out: “<strong>Puzzle</strong>.” Beyond impressive visuals and arts, we noticed that clever and engaging puzzle designs consistently captivated us and left a lasting impression. Based on this, we concluded that our target audience should be players who enjoy a <strong>Casual gaming experience</strong> and are <strong>Enthusiastic about solving puzzles</strong>.`,
-            `我们分析了 itch.io 上 GMTK 2024 Game Jam 的获奖作品。游玩并讨论这些作品后，一个关键词变得非常明确：「<strong>解谜</strong>」。除了令人印象深刻的视觉与美术，我们也注意到聪明且有趣的谜题设计总是能吸引我们并留下深刻印象。基于此，我们认为目标受众应该是喜欢 <strong>休闲游戏体验</strong> 并且 <strong>热衷解谜</strong> 的玩家。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Secondly, as a 48-hour game jam project, an important target audience of our project includes <strong>Game design professionals and students</strong> like us. These individuals value design details, the game’s relevance to the theme, and its overall completeness as a finished product.`,
-            `其次，作为一个 48 小时 game jam 专案，我们的重要目标受众也包含像我们一样的 <strong>游戏设计专业人士与学生</strong>。这类人会重视设计细节、作品与主题的关联性，以及它作为完成品的整体完整度。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Of course, another key audience includes <strong>Game enthusiasts and critics</strong> interested in exploring jam entries—those who enjoy browsing diverse games and experiencing the creative ideas these lightweight projects deliver.`,
-            `当然，另一个重要受众是对探索 jam 作品有兴趣的 <strong>游戏爱好者与评论者</strong>；他们喜欢浏览各式各样的游戏，并体验这些轻量专案所传达的创意想法。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Player Experience</h2>
-          <p>${bilingualRich(
-            `Based on our target audience and the competition's theme, we began brainstorming the game experience we wanted to create. Expanding on the theme of “chain reaction,” we envisioned an experience where a single trigger sets off a series of automatic events like dominoes falling. This experience should feel exciting—seamless, satisfying, unpredictable, and chaotically dangerous.`,
-            `基于目标受众与比赛主题，我们开始发想想要创造的游戏体验。延伸「连锁反应」的主题，我们想像一种由单一触发点启动一连串自动事件的体验，就像骨牌倒下一样。这种体验应该令人兴奋、流畅、满足、不可预测，并带有混乱的危险感。`,
-          )}</p>
-          <p>${bilingualRich(
-            `From a puzzle perspective, solving puzzles is a slow yet deliberate process. Therefore, our game experience should encourage a steady pace, allowing players to explore and understand the puzzles at their own rhythm.`,
-            `从解谜角度来看，解谜是一个缓慢但需要深思熟虑的过程。因此，我们的游戏体验应鼓励稳定的节奏，让玩家能依照自己的步调探索并理解谜题。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Thus, our game’s experience prompt is: <strong>“Explore and solve puzzles in a relaxed and enjoyable atmosphere, while experiencing how a single key action can influence the entire puzzle-solving process.”</strong>`,
-            `因此，我们的游戏体验提示是：<strong>「在轻松愉快的氛围中探索并解决谜题，同时体验一个关键行动如何影响整个解谜过程。」</strong>`,
-          )}</p>
-          <p>${bilingualRich(
-            `The gameplay is designed to last 3-5 minutes, allowing players to make numerous attempts within a short time without losing progress upon failure. Players are immersed in a relaxed and enjoyable environment, focused on exploring puzzles and mastering the game mechanics.`,
-            `游玩时长被设计为 3 到 5 分钟，让玩家能在短时间内多次尝试，并且不会因失败而失去大量进度。玩家会沉浸在轻松愉快的环境中，专注于探索谜题与掌握游戏机制。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          <div class="framer-media-grid framer-media-grid-two">
-            ${caseImage("assets/serial-deminer/08-kqrm2l48I.png", "Death Coming reference")}
-            ${caseImage("assets/serial-deminer/09-impQt8jik.png", "Bejeweled reference")}
-            ${youtubeEmbed("0yMnnqxGgME", "framer-youtube-half")}
-            ${youtubeEmbed("Unz-V2NGGCg", "framer-youtube-half")}
-          </div>
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Research &amp; Exploration</h2>
-          <p>${bilingualRich(
-            `When brainstorming the game’s format and mechanics, we explored various directions and references. I initially proposed “Bejeweled” as the inspiration for our project. I believe its gameplay, where players rearrange a 2D grid of gems through simple drag-and-drop actions, aligns well with the theme of “chain reaction.” A single, light action can trigger potential chain explosions, allowing players to enjoy the automatic interactions between gems of different colors and properties while earning score rewards.`,
-            `在发想游戏形式与机制时，我们探索了不同方向与参考。我最初提出以 “Bejeweled” 作为专案灵感来源。我认为它让玩家透过简单拖放动作重新排列 2D 格子中的宝石，这种玩法与「连锁反应」主题相当契合。一个轻量的单一步骤就能触发潜在的连锁爆发，让玩家在获得分数奖励的同时，享受不同颜色与属性宝石之间的自动互动。`,
-          )}</p>
-          <p>${bilingualRich(
-            `Another game reference comes from the Chinese 2D puzzle game <em>“死神来了” (Death Coming)</em>. Unlike <em>Bejeweled</em>, this game focuses more on the connection between narrative and gameplay. Players take on the role of a trainee grim reaper, interacting with objects in each level’s scene. Using fewer steps to trigger more object interactions and cause more character deaths results in higher scores. The key takeaway from this game is its engaging premise and setting, which are tightly integrated with the gameplay, creating a cohesive and immersive experience.`,
-            `另一个游戏参考来自中文 2D 解谜游戏 <em>《死神来了》（Death Coming）</em>。不同于 <em>Bejeweled</em>，这款游戏更强调叙事与玩法之间的连结。玩家扮演实习死神，与每个关卡场景中的物件互动。使用越少步骤触发越多物件互动，并造成更多角色死亡，就能得到更高分数。这款游戏给我们的重要启发，是它有吸引人的前提与设定，并与玩法紧密整合，形成连贯且沉浸的体验。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          <div class="framer-media-grid framer-media-grid-three framer-media-grid-checkers">
-            ${caseImage("assets/serial-deminer/10-Rg6ZVaB8p.png", "Puzzle layout research diagram")}
-            ${caseImage("assets/serial-deminer/11-UU2kbPdbH.png", "Puzzle layout chain diagram")}
-            ${caseImage("assets/serial-deminer/12-VG2jA9Il6.png", "Puzzle layout map diagram")}
-          </div>
-          ${caseImage("assets/serial-deminer/13-zIT2xV17Q.png", "Level sketch", "framer-image-centered")}
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Design &amp; Iteration</h2>
-          <p>${bilingualRich(
-            `Based on our research, we initially considered a gameplay design focused on a maze that players could navigate by creating paths through explosions. Players would need to find a way to clear obstacles and continue exploring. This would involve making a key decision after careful thought to progress. The maze’s puzzles should strike a balance between being neither too easy nor too difficult—players should quickly understand what needs to be done (how to approach the puzzle) but spend time figuring out how to execute it (how to solve the puzzle).`,
-            `基于研究，我们一开始考虑以迷宫为核心的玩法设计，让玩家透过爆炸创造路径并在迷宫中前进。玩家需要找到清除障碍并继续探索的方法，而这需要在深思熟虑后做出关键决策才能推进。迷宫谜题需要在不过于简单与不过于困难之间取得平衡；玩家应能快速理解需要做什么，也就是如何接近谜题，但需要花时间思考如何执行，也就是如何解开谜题。`,
-          )}</p>
-          <p>${bilingualRich(
-            `We refined this idea further, considering what setting and actions would best fit our gameplay. We drew inspiration from the real-life concept of miners using explosives to carve out mine shafts, shaping our game’s premise. Players take on the role of a path designer working for miners, responsible for determining the placement of explosives.`,
-            `我们进一步细化这个想法，思考什么样的设定与行动最适合这套玩法。我们从现实中矿工使用爆裂物开凿矿道的概念汲取灵感，并以此形塑游戏前提。玩家扮演为矿工工作的路径设计者，负责决定爆裂物的放置位置。`,
-          )}</p>
-          <p>${bilingualRich(
-            `To align with the chain reaction theme, the entire explosion sequence can only be initiated once. Players cannot manually detonate each explosive but must strategically arrange them in specific positions and quantities to ensure the first explosive connects with the last, completing the chain and clearing the path to progress.`,
-            `为了符合连锁反应主题，整段爆炸序列只能被启动一次。玩家不能手动引爆每个爆裂物，而必须以特定位置与数量进行策略性排列，确保第一个爆裂物能连接到最后一个，完成连锁并清出前进路径。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-section framer-media-section">
-          <div class="framer-media-grid framer-media-grid-two framer-level-top">
-            ${caseImage("assets/serial-deminer/14-ouluH8FSt.png", "Level design blockout")}
-            ${caseImage("assets/serial-deminer/15-bK7P1H_1k.png", "Level design editor view")}
-          </div>
-          ${caseImage("assets/serial-deminer/16-kp3Djjey5.png", "Serial Deminer level design overview", "framer-image-centered framer-level-wide")}
-        </section>
-
-        <section class="framer-case-section framer-text-section">
-          <h2>Design &amp; Iteration (Level Design)</h2>
-          <p>${bilingualRich(
-            `Bedi and I were responsible for the in-game level design. We translated the initial 2D sketches into 3D levels based on narrative and gameplay requirements, followed by internal playtesting and adjustments. While designing the levels, I considered player flow and matched the progression to the narrative. The early levels were designed to be simple, then increased in complexity. Our target for the puzzle-solving pace was 3–5 minutes, but this page does not present a matched timing study for every level.`,
-            `Bedi 和我负责游戏内的关卡设计。我们根据叙事与玩法需求，将最初的 2D 草图转换成 3D 关卡，再进行内部测试与调整。在设计关卡时，我会考虑玩家流动，让进程与叙事相符。早期关卡先保持简单，再逐步增加复杂度。我们把解谜节奏设定在 3–5 分钟左右，但目前页面没有每个关卡的对照计时研究。`,
-          )}</p>
-        </section>
-
-        <section class="framer-case-footer">
-          <div>
-            <h2>Access</h2>
-            <p>Itch.io:</p>
-            <p><a href="https://drcharless-scp.itch.io/serial-deminer" target="_blank" rel="noreferrer">https://drcharless-scp.itch.io/serial-deminer</a></p>
-          </div>
-        </section>
-      </article>
-    </main>`
-}
-
 // The site has one document. A project body is a drawer under its card on the
 // home grid, so there is no second thing to render: a project URL is an entry
 // point into this page, handled by claimEntryRouteAsDrawer().
@@ -4737,7 +3412,6 @@ function render() {
   refreshDomCache()
   resetCatalogFilterState()
   setupMediaDominantBackgrounds(app)
-  syncDetailPageCaseAccent(app)
   setupHeader()
   setupNavHoverSpacing({ force: true })
   setupNavHoverInteraction()
@@ -5259,7 +3933,7 @@ function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
   const wasSmall = document.body.dataset.headerCompact === "true"
   const small = interior > (wasSmall ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
   setHeaderNavLayout(small, metrics)
-  headerNavFold.paint(interior, small)
+  headerNavFold.paint(interior, small, height, logo)
 }
 
 function setHeaderNavLayout(small, metrics = readHeaderMetrics()) {
@@ -5380,7 +4054,8 @@ function requestProjectDetailHeaderUpdate() {
   // the preview's at that width, not the ones captured when it opened. So does
   // a new width of the column (projectBarColumn).
   const restColumn = projectBarColumn(card)
-  if (card.__detailHeaderRestWidth !== window.innerWidth || card.__detailHeaderRestColumn !== restColumn) {
+  if (card.__detailHeaderRestWidth !== window.innerWidth || card.__detailHeaderRestTall !== window.innerHeight ||
+      card.__detailHeaderRestColumn !== restColumn) {
     if (Number.isFinite(card.__detailHeaderRestWidth)) {
       const rest = measureProjectPreviewLeadRest(card)
       if (rest) {
@@ -5389,6 +4064,7 @@ function requestProjectDetailHeaderUpdate() {
       }
     }
     card.__detailHeaderRestWidth = window.innerWidth
+    card.__detailHeaderRestTall = window.innerHeight
     card.__detailHeaderRestColumn = restColumn
   }
   // Responsive content bounding keeps changing while the site header settles:
@@ -8499,6 +7175,15 @@ function flushScrollEffects() {
   }
 }
 
+// An open bar is pinned to the masthead's edge as it is painted, not to where
+// that edge is going.
+function followPaintedHeader() {
+  if (!activeProjectPreview() && !activeProjectDetailDrawer()) return
+  siteState.detailHeaderLiveBottomDirty = true
+  setRootStyleProperty("--project-preview-sticky-top", `${paintedHeaderBottom().toFixed(2)}px`)
+  requestProjectDetailHeaderUpdate()
+}
+
 function startResponsiveLayoutTransition() {
   // A resize drag can emit dozens of events. Keep one transition window for
   // the burst instead of restarting it on every event, which would leave the
@@ -8510,12 +7195,11 @@ function startResponsiveLayoutTransition() {
   // the flow with it, without a scroll. An open bar's fold is measured from
   // those places, so it is measured again on each of these frames, or what
   // follows the bar slides under its edge until the next scroll.
-  const follow = () => {
-    if (activeProjectPreview() || activeProjectDetailDrawer()) requestProjectDetailHeaderUpdate()
-  }
+  const follow = followPaintedHeader
   const followFrame = () => {
     if (document.body.dataset.layoutTransition !== "true") return
     follow()
+    holdReadingPlace()
     requestAnimationFrame(followFrame)
   }
   requestAnimationFrame(followFrame)
@@ -8523,6 +7207,12 @@ function startResponsiveLayoutTransition() {
     delete document.body.dataset.layoutTransition
     siteState.layoutTransitionTimer = 0
     follow()
+    holdReadingPlace()
+    noteReadingPlace()
+    // The menu's letters have their new size only now: what was measured of
+    // them on the way there is measured again.
+    setupNavHoverSpacing({ force: true })
+    headerNavFold.remeasure()
   }, 620)
 }
 
@@ -8569,6 +7259,7 @@ function setupHeader() {
     const current = snapshot?.scrollY ?? (window.scrollY || window.pageYOffset || 0)
     const delta = current - siteState.lastScrollY
     siteState.lastScrollY = current
+    noteReadingPlace()
     // Runtime snapshots arrive inside its requestAnimationFrame flush.
     requestScrollEffectsUpdate(delta, { inFrame: Boolean(snapshot) })
   }
@@ -8577,6 +7268,8 @@ function setupHeader() {
   } else {
     window.addEventListener("scroll", handleScrollFrame, { passive: true })
   }
+
+  for (const input of ["wheel", "touchmove", "keydown"]) window.addEventListener(input, dropReadingPlace, { passive: true })
 
   syncPageGutter()
 
@@ -8597,6 +7290,19 @@ function setupHeader() {
     // paint. Waiting for the coalesced RAF lets media-query layout changes
     // flash at their new breakpoint for one frame.
     startResponsiveLayoutTransition()
+    // How far the masthead is folded is a matter of the scroll and of its
+    // height at this width: the share it had at the old width would leave it
+    // too high or too low, and take the edge from the browser.
+    if (document.documentElement.dataset.headerEdge === "scroll") {
+      siteState.targetProgress = clamp(Math.max(0, window.scrollY || window.pageYOffset || 0) / readHeaderMetrics().distance, 0, 1)
+      siteState.visualProgress = siteState.targetProgress
+    }
+    // Here already: the frame that shows the new layout shows the same place.
+    if (readingPlace && readingPlace.width !== window.innerWidth) {
+      updateHeaderFromScroll()
+      requestProjectDetailHeaderUpdate()
+      holdReadingPlace()
+    }
     if (siteState.resizeFrame) return
     siteState.resizeFrame = requestAnimationFrame(() => {
       siteState.resizeFrame = 0
@@ -8609,6 +7315,9 @@ function setupHeader() {
         applyHomeReturnTransitionVisual()
       } else {
         applyHeaderProgress(siteState.visualProgress)
+        // That has sent the edge to its new place; the bar goes there with it.
+        followPaintedHeader()
+        holdReadingPlace()
       }
       setupNavHoverSpacing({ force: true })
       requestLayoutEffectsUpdate({ rules: true, footer: true })
@@ -8974,6 +7683,7 @@ function scheduleProjectPreviewTransitionIntent(card, expanded, target = null) {
 }
 
 function flushProjectPreviewTransitionIntent() {
+  noteReadingPlace()
   const intent = siteState.projectPreviewTransitionIntent
   if (!intent || siteState.projectPreviewScrollCard || document.documentElement.dataset.projectPreviewTransition ||
       activeProjectDetailDrawer()?.element.dataset.drawerState === "closing") return
@@ -10014,6 +8724,9 @@ function runProjectPreviewExitGhost(
         kept.paint({ window: at(keptTo.window), bitmap: at(keptTo.bitmap) }, gone)
       }
       seatBar()
+      // The cards that come back with it are seen through the same edges as at
+      // rest from their first frame on.
+      window.__RED_REVEAL_MOTION__?.refreshViewport?.()
       return gone >= 1
     },
     land: cleanup,
@@ -10288,8 +9001,9 @@ function handleProjectTypeSystemIntent(event) {
   warmProjectTypeSystem(event.target?.closest?.("[data-project-card][data-type-system]"))
 }
 
-// Faces that arrived after the bar was measured change its lines: measure it
-// again before its next frame.
+// Faces that arrived after the bar was measured change its lines, and a picture
+// or a title logo that did changes the place kept for it: measure it again
+// before its next frame.
 function handleProjectFontsLoaded() {
   const card = activeProjectPreview()
   if (!card || !staleProjectBarPlan(card)) return
@@ -10408,6 +9122,11 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
 
   bindDominantMediaBackground(card)
   if (expanded) applyDominantMediaBackground(card)
+  if (expanded) {
+    for (const image of card.querySelectorAll(".project-preview-logo, .project-media > img")) {
+      if (!image.naturalWidth) image.addEventListener("load", handleProjectFontsLoaded, { once: true })
+    }
+  }
 
   card.classList.toggle("is-project-preview", expanded)
   card.setAttribute("aria-expanded", expanded ? "true" : "false")
@@ -10525,14 +9244,13 @@ function setProjectPreview(card, expanded) {
   playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeams)
 }
 
-function projectDetailBodyMarkup(project) {
-  const fullMarkup = detailMarkup(project)
-  const mainStart = fullMarkup.indexOf("<main")
-  if (mainStart < 0) return fullMarkup
-  const bodyStart = fullMarkup.indexOf(">", mainStart)
-  const bodyEnd = fullMarkup.lastIndexOf("</main>")
-  if (bodyStart < 0 || bodyEnd <= bodyStart) return fullMarkup
-  return fullMarkup.slice(bodyStart + 1, bodyEnd)
+const projectArticleTools = {
+  escapeHtml,
+  chinese: formatChineseText,
+  imageSourceAttrs,
+  asset,
+  prototypeMarkup: (project) => prototypeHeroMarkup(project, { escapeHtml }),
+  printLeadMarkup: printMockupLeadMarkup,
 }
 
 function activeProjectDetailDrawer() {
@@ -10641,7 +9359,7 @@ function openProjectDetailSheet(state, scene) {
   }
   syncProjectDetailHeaderAnchor(card, drawer)
   // A bar that was still following the scroll goes on from there.
-  if (Number.isFinite(scene.inside)) resumeProjectBar(card, scene.inside)
+  if (scene.inside) resumeProjectBar(card, scene.inside)
   requestProjectDetailHeaderUpdate()
   if (prefersReducedMotion()) { land(); return }
   const barRect = card.getClientRects()[0]
@@ -10698,6 +9416,99 @@ function captureReadingPlace(card) {
     }
   }
   return null
+}
+
+// The page keeps its place when the window takes another width. Cards go from
+// two in a row to one below the other and back, pictures and lines take other
+// heights: the page position stays the same number and shows another place, and
+// a bar that was open stood thousands of pixels away. So what the reader has
+// before them is noted while the page lies still, and held from the resize on
+// until everything has its new size: an open or folding bar with as much of it
+// folded as before, else the card or the line under the header or the mini bar.
+const READING_LINES = "h1, h2, h3, h4, p, li, figure, img, video, iframe, table"
+const READING_PLACE_REST_MS = 160
+let readingPlace = null
+let readingPlaceTimer = 0
+
+function noteReadingPlace() {
+  window.clearTimeout(readingPlaceTimer)
+  readingPlaceTimer = window.setTimeout(() => {
+    readingPlaceTimer = 0
+    const root = document.documentElement.dataset
+    if (document.body.dataset.layoutTransition || root.projectPreviewTransition || root.projectPreviewAnchor ||
+        activeProjectDetailDrawer()?.motion || isHomeReturnTransitionActive() || isSectionScrollMotionActive()) {
+      noteReadingPlace()
+      return
+    }
+    readingPlace = findReadingPlace()
+  }, READING_PLACE_REST_MS)
+}
+
+function findReadingPlace() {
+  // The top of the page stays the top of the page.
+  if ((window.scrollY || window.pageYOffset || 0) < readHeaderMetrics().distance) return null
+  const width = window.innerWidth
+  const header = siteState.headerVisualBottom || 0
+  const card = activeProjectPreview()
+  const bar = card?.getClientRects()[0]
+  const seen = bar?.bottom > header + 1 && bar.top < window.innerHeight
+  const folded = Number.parseFloat(card?.style.getPropertyValue("--project-detail-header-progress")) || 0
+  if (seen && folded < 0.999) return { width, card, folded, below: folded > 0 ? 0 : Math.max(0, bar.top - header) }
+  const edge = seen ? bar.bottom : header
+  const drawer = activeProjectDetailDrawer()?.element
+  const article = drawer?.getClientRects()[0]
+  const candidates = article?.bottom > edge + 2 && article.top < window.innerHeight
+    ? drawer.querySelectorAll(READING_LINES)
+    : document.querySelectorAll(`[data-project-card], .about-section :is(${READING_LINES})`)
+  for (const element of candidates) {
+    if (element === card) continue
+    const rect = element.getClientRects()[0]
+    if (!(rect?.height > 4) || rect.bottom <= edge + 2) continue
+    const passed = edge - rect.top
+    return { width, element, underBar: seen, passed: Math.max(0, passed / rect.height), below: Math.max(0, -passed) }
+  }
+  return null
+}
+
+// The masthead's lower edge as it is painted: on its way to a new width's
+// height it is not yet where it is going.
+function paintedHeaderBottom() {
+  const painted = document.body.dataset.layoutTransition === "true"
+    ? siteState.dom.header?.getClientRects()[0]?.bottom
+    : 0
+  return painted > 0 ? painted : siteState.headerVisualBottom || 0
+}
+
+function holdReadingPlace() {
+  const place = readingPlace
+  if (!place || place.width === window.innerWidth || isHomeReturnTransitionActive()) return
+  const header = paintedHeaderBottom()
+  const scrollY = window.scrollY || window.pageYOffset || 0
+  const card = activeProjectPreview()
+  let off = Number.NaN
+  if (place.card) {
+    if (place.card !== card) return
+    const article = Boolean(activeProjectDetailDrawer())
+    const open = article ? card.__detailHeaderOpenHeight : siteState.projectPreviewLead?.rest?.openHeight
+    const top = article ? card.__detailHeaderStart - scrollY : projectPreviewLeadFlowTop(card)
+    const fold = place.folded > 0 ? place.folded * (open - projectBarCompactHeight(open)) : 0
+    off = top - header - Math.min(place.below, window.innerHeight / 2) + fold
+  } else if (place.element?.isConnected) {
+    const rect = place.element.getClientRects()[0]
+    const bar = place.underBar ? card?.getClientRects()[0] : null
+    const edge = bar ? header + projectBarCompactHeight(bar.height) : header
+    if (rect) off = rect.top + rect.height * place.passed - place.below - edge
+  }
+  if (!(Math.abs(off) > 0.75)) return
+  setPageScrollTop(clamp(scrollY + off, 0, pageMaxScrollY()))
+  updateHeaderFromScroll()
+  requestProjectDetailHeaderUpdate()
+  rebaseScrollOwners()
+}
+
+// Whoever scrolls now has the page.
+function dropReadingPlace() {
+  if (document.body.dataset.layoutTransition === "true") readingPlace = null
 }
 
 function restoreReadingPlace(place) {
@@ -10798,6 +9609,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
       delete card.__detailHeaderRestWidth
+      delete card.__detailHeaderRestTall
       delete card.__detailHeaderRestColumn
       // The bar is handed back as it is painted: its inside goes on from there.
       restProjectBar(card, { keepInside: !immediate })
@@ -10986,12 +9798,6 @@ function reserveMediaRoom(drawer) {
     const size = mediaSizes.get(address.startsWith(base) ? address.slice(base.length) : address)
     if (!size) return
     if (!item.style.aspectRatio) item.style.aspectRatio = `auto ${size[0]} / ${size[1]}`
-    // A picture that stands at its own width has none before it has come.
-    if (!item.matches(".case-study-image img") || (item.complete && item.naturalWidth)) return
-    item.style.setProperty("--media-width", `${size[0]}px`)
-    item.style.setProperty("--media-ratio", String(size[0] / size[1]))
-    item.setAttribute("data-media-room", "")
-    item.addEventListener("load", () => item.removeAttribute("data-media-room"), { once: true })
   })
 }
 
@@ -11000,7 +9806,7 @@ function reserveMediaRoom(drawer) {
 // click that opens it only has to put it in.
 function buildProjectDetailDrawer(card, project) {
   const drawer = document.createElement("section")
-  drawer.className = `project-detail-drawer${project.path === "/serialdeminer" ? " framer-case-page" : framerProjectDetails[project.path] ? " framer-derived-page" : ""}`
+  drawer.className = "project-detail-drawer"
   drawer.id = `project-detail-drawer-${String(card.dataset.index || project.path.slice(1)).replace(/[^a-z0-9_-]+/gi, "-")}`
   drawer.dataset.drawerState = "closed"
   drawer.setAttribute("aria-label", `${project.pageTitle} project details`)
@@ -11009,9 +9815,7 @@ function buildProjectDetailDrawer(card, project) {
   if (project.drawerSurface) drawer.style.setProperty("--project-detail-surface", project.drawerSurface)
   // A project with its own type system sets its article in it too.
   if (project.typeSystem) drawer.dataset.typeSystem = project.typeSystem
-  drawer.innerHTML = `<div class="project-detail-drawer-inner">${projectDetailBodyMarkup(project)}</div>`
-  drawer.querySelectorAll(".framer-case-footer, .case-study-footer, .framer-derived-footer, .project-detail-drawer-inner .project-lead")
-    .forEach((element) => element.remove())
+  drawer.innerHTML = `<div class="project-detail-drawer-inner">${projectArticleMarkup(project, projectPages[project.path], projectArticleTools)}</div>`
   // Games, videos and prototypes wait until the reader is at them
   // (wakeProjectDetailFrames); a browser's own lazy loading starts them two
   // screens ahead, which is the moment the article opens.
@@ -11019,8 +9823,11 @@ function buildProjectDetailDrawer(card, project) {
     frame.dataset.src = frame.getAttribute("src")
     frame.removeAttribute("src")
   })
+  // A tap opens a picture through a listener on the document
+  // (project-lightbox.js). Safari on a phone or tablet makes a click of a tap
+  // only where something below the body listens for one.
+  drawer.querySelectorAll("img:not([data-lightbox-disabled])").forEach((picture) => picture.addEventListener("click", () => {}))
   reserveMediaRoom(drawer)
-  enhanceProjectTables(drawer)
   paintHalftonePlates(drawer)
   return drawer
 }
@@ -11234,7 +10041,7 @@ function openProjectDetailDrawer(card, target) {
   // motion starts from here.
   const scene = captureDrawerScene(card)
   const heldPast = projectPreviewLeadHeld(card)
-  scene.inside = projectBarInside(card)
+  scene.inside = projectBarMoment(card)
   // A preview folded by the scroll hands the drawer its unfolded geometry:
   // the lead's open height and copy insets are measured from it below.
   holdProjectBarStill(card)

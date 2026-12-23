@@ -17,7 +17,10 @@ const cases = [
   { name: "Slow’em Down", route: "/game-prototype/", build: "/innovative-game-mechanic-redw/", ready: () => document.querySelector("#unity-loading")?.classList.contains("complete") },
   { name: "Curtain", route: "/curtain/", build: "/curtain-play/", ready: () => !!window.unityInstance },
 ].filter(item => !process.env.AUDIT_PROJECT || item.name === process.env.AUDIT_PROJECT)
-const browser = await chromium.launch({ headless: true })
+// The games fill the page's width. Drawn without the graphics card they are too
+// slow to answer in time, and the audit reports what no reader sees.
+const browser = await chromium.launch({ headless: true, channel: "chromium", args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] })
+  .catch(() => chromium.launch({ headless: true }))
 const results = []
 async function assertBounds(page, scope) {
   const bounds = await scope.locator(".detail-playable").evaluate(e => {
@@ -38,7 +41,7 @@ try {
       if (response.url().includes(`${item.build}Build/`) && !response.ok()) failedAssets.push(`${response.status()} ${response.url()}`)
     })
     await page.goto(new URL(item.route, origin).href, { waitUntil: "domcontentloaded" })
-    const section = page.locator(".case-study-playable-section")
+    const section = page.locator(".pa-play")
     await section.waitFor()
     assert.equal(await section.locator("iframe").count(), 1, `${item.name}: one inline game`)
     await section.locator("iframe").scrollIntoViewIfNeeded()
@@ -51,7 +54,7 @@ try {
     await frame.locator("#unity-canvas").click()
     await page.waitForTimeout(500)
     const desktop = await assertBounds(page, section)
-    assert(await page.locator(".case-study-source-section,.case-study-text-section,.case-study-system-section").count() > 0, "Design content remains beside the game")
+    assert(await page.locator(".project-article .pa-text").count() > 0, "Design content remains beside the game")
     const canvas = await frame.locator("#unity-canvas").evaluate(e => ({ width: e.width, height: e.height }))
     assert(canvas.width > 0 && canvas.height > 0, "Unity canvas is initialized")
     await section.screenshot({ path: join(output, `${item.build.split('/')[1]}-desktop.png`) })

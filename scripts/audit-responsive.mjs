@@ -217,6 +217,9 @@ async function checkPaintedRules(page, card, label) {
     await page.waitForTimeout(350)
     await page.waitForFunction(() => document.documentElement.dataset.headerMotion !== "moving")
     await page.waitForTimeout(120)
+    // The bar folds in the frame after a scroll. On a busy machine that frame
+    // can still be to come; measured before it, the bar has its old height.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const y = await card.evaluate((element, edge) => window.__auditRect.call(element)[edge], edge)
     const buffer = await page.screenshot()
     await writeFile(join(output, `${label}-${edge}.png`), buffer)

@@ -13,7 +13,7 @@ export const printStills = {
   },
   specimen: {
     start: 1,
-    aspect: 1.29758,
+    aspect: 1.31119,
     alt: "Untitled Sans. Pages 2–3 / 16. Untitled Sans specimen page 3",
     open: "assets/print-stills/specimen-open.webp",
     folded: "assets/print-stills/specimen-folded.webp"

@@ -1,0 +1,105 @@
+// One way of growing and shrinking with the scroll, for the whole site (Red,
+// 2026-12-22: 「整个网站的过渡逻辑应该是一致的」).
+//
+// Whatever folds has an edge and an inside. The edge is the scroll itself: one
+// pixel for one pixel, in the same frame, so it never leaves what stands
+// against it. The inside goes the same way on one curve, a beat behind: every
+// part has a continuous path from its large place and size to its small ones,
+// and this file says how far along it is. There is no threshold at which a
+// layout flips, no timed step and no fade; scrolling back runs the same path
+// backwards, and soon after the scroll has stopped everything lies still.
+//
+// Used by the site header (main.js, header-nav-fold.js) and by an open
+// project's bar in every layout, with an article under it or without
+// (main.js, project-bar-fold.js, stacked-project-bar.js).
+
+// The follower is a spring without a swing. It starts softly after a wheel
+// notch, keeps the pace of an even scroll and is home, to the eye, 0.2s after
+// the scroll has stopped.
+const STIFFNESS = 22
+// No further behind than this share of the way: a flick moves the edge faster
+// than the inside can follow, and what is laid out for a tall bar has no room
+// in one that has already closed.
+const LONGEST_TRAIL = 0.22
+const HOME = 0.0008
+const LONGEST_STEP_S = 0.05
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+
+/**
+ * `paint(value)` draws the inside at `value` (0 large, 1 small) and is called
+ * at once with every `to()`, and in every frame until the inside is home.
+ */
+export function createScrollFold(paint) {
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)")
+  let value = Number.NaN
+  let target = Number.NaN
+  let speed = 0
+  let frame = 0
+  let last = 0
+
+  const stop = () => {
+    if (frame) cancelAnimationFrame(frame)
+    frame = 0
+    last = 0
+    speed = 0
+  }
+  const step = (time) => {
+    frame = 0
+    const dt = last ? Math.min(LONGEST_STEP_S, Math.max(0, (time - last) / 1000)) : 1 / 60
+    last = time
+    const away = value - target
+    const pull = speed + STIFFNESS * away
+    const left = Math.exp(-STIFFNESS * dt)
+    value = target + (away + pull * dt) * left
+    speed = (speed - STIFFNESS * pull * dt) * left
+    if (Math.abs(value - target) < HOME && Math.abs(speed) < HOME * STIFFNESS) {
+      value = target
+      stop()
+    } else {
+      frame = requestAnimationFrame(step)
+    }
+    paint(value)
+  }
+
+  return {
+    /** The scroll has moved the edge to `progress`. */
+    to(progress) {
+      target = progress
+      if (still?.matches || !Number.isFinite(value)) {
+        this.jump(progress)
+        return
+      }
+      const held = clamp(value, target - LONGEST_TRAIL, target + LONGEST_TRAIL)
+      if (held !== value) {
+        // Carried along by the edge: from here on it comes home without
+        // slowing down first.
+        value = held
+        speed = STIFFNESS * (target - value)
+      }
+      if (!frame && value !== target) frame = requestAnimationFrame(step)
+      paint(value)
+    },
+    /** Be there, without a way: a page that opens in the middle, a new width. */
+    jump(progress) {
+      stop()
+      target = progress
+      value = progress
+      paint(value)
+    },
+    /** Forget where it was. The next `to()` begins where it is sent. */
+    clear() {
+      stop()
+      value = Number.NaN
+      target = Number.NaN
+    },
+    /** Take up another fold's place, for a bar that changes hands. */
+    from(progress) {
+      stop()
+      value = progress
+    },
+    get value() { return value },
+    get target() { return target },
+    get moving() { return Boolean(frame) },
+  }
+}

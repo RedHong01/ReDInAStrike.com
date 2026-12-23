@@ -4,6 +4,16 @@ html.red-perf-pass-1 {
   --logo-width: calc(var(--perf-layout-logo-size) * 0.7776);
 }
 
+/* On a wide upright screen cards stand one below the other, as on every
+   narrower one, and their column does not follow the logo there either: with a
+   whole column to grow, a picture grew faster than the page was scrolled, and
+   what the reader scrolled up to went down. */
+@media (min-width: 981px) and (orientation: portrait) {
+  html.red-perf-pass-1 {
+    --logo-width: calc(48px * 0.7776);
+  }
+}
+
 html.red-perf-pass-1 .site-header {
   --logo-width: calc(var(--logo-size) * 0.7776);
   --vertical-nav-gap: clamp(3px, calc(var(--logo-size) / 38), 4px);

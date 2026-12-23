@@ -9,7 +9,7 @@
 // plates still reach the held state, just without the transition.
 
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
-import { renderCard } from "./dither-engine.js?v=20260905-perf1"
+import { renderCard } from "./dither-engine.js?v=20261222-tone1"
 
 const FIELD_SELECTOR = ".gdd-plates"
 const PLATE_SELECTOR = ".gdd-plate"

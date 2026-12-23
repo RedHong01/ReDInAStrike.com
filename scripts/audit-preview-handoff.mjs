@@ -1184,7 +1184,10 @@ async function installEdgeLog(page) {
       const depth = (node) => node ? Number(getComputedStyle(node).zIndex) || 0 : 0
       const over = [".project-preview-exit-ghost", ".project-preview-exit-slab", ".project-bar-seams", ".project-preview-source-layer"]
         .some((name) => depth(document.querySelector(name)) >= depth(document.querySelector(".site-header")))
-      log.push({ phase, header, page: scrollY, bar, row, over, mini: Boolean(document.querySelector(".project-preview-exit-slab")) })
+      // And it is paper as long as it lies there: the header is glass.
+      const ground = document.querySelector(".project-preview-exit-slab") || document.querySelector(".project-preview-exit-ghost")
+      const tint = ground ? Math.max(0, header - ground.getClientRects()[0].top) - parseFloat(getComputedStyle(ground).backgroundSize.split(" ")[1]) : 0
+      log.push({ phase, header, page: scrollY, bar, row, over, tint, mini: Boolean(document.querySelector(".project-preview-exit-slab")) })
     }
     // Sizes are observed after every frame callback has run and before the
     // paint; an observer made in this frame is asked after the page's own.
@@ -1200,8 +1203,9 @@ async function installEdgeLog(page) {
 
 function assertOneLine(frames, label) {
   assert(frames.length > 5, `${label}: sampled the motion (${frames.length} frames)`)
-  for (const [at, { header, bar, row, over, mini }] of frames.entries()) {
+  for (const [at, { header, bar, row, over, tint, mini }] of frames.entries()) {
     assert(!over, `${label}, frame ${at}: the bar lies over the site header`)
+    assert(tint <= 2, `${label}, frame ${at}: ${tint.toFixed(1)}px of the leaving bar's ground show through the site header`)
     const off = (side) => Math.max(bar[side], header) - Math.max(row[side], header)
     assert(Math.abs(off("top")) <= 1.5, `${label}, frame ${at}: the upper edges are ${off("top").toFixed(1)}px apart`)
     // The mini bar is no shorter than it is; its row may end above that.
@@ -1265,7 +1269,7 @@ async function checkEdges(engine, width, height, slug, { past = 0, wheel = "", f
   await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-preview-exit-ghost"))
   const closed = await page.evaluate(() => window.__edgeLog.splice(0))
   if (width > 980 && width > height) assertOneLine(closed.filter((frame) => frame.phase === "exiting" && frame.bar && frame.row), `${label}: closing`)
-  else assert(closed.every((frame) => !frame.over), `${label}: closing: the bar lies under the site header`)
+  else assert(closed.every((frame) => !frame.over && frame.tint <= 2), `${label}: closing: the bar lies under the site header, unseen`)
   await page.close()
   console.log(`PASS ${label}`)
 }
@@ -1395,7 +1399,7 @@ async function checkNeighboursGiveWay() {
   console.log("PASS the cards beside an open project give way dot by dot")
 }
 
-// The dots of a card lie on its picture. Six covers are drawn smaller than
+// The dots of a card lie on its picture. Five covers are drawn smaller than
 // their box and stand at its top or bottom; their dots were laid 24px off, so
 // the picture dropped when the pointer brought its colours back. The dots are
 // compared with the picture as the browser places it: how far would the dots

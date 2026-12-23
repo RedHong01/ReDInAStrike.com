@@ -362,7 +362,7 @@ Red: 「然后从交互上，我希望能改进比如说如果用户的鼠标在
 - **`print-mockup-data.js`:** every page has `hd: assets/booklets/hd/<book>-NN.jpg`, except Pitchfork's covers, whose originals are smaller than the site's.
 - **`public/assets/booklets/hd/`:** 69 JPEGs, 41 MB, each with the same framing as its base image.
   - **Pitchfork:** the original spread exports (up to 3400 × 2200), checked as the same edit as the site's spreads.
-  - **Untitled Sans:** rendered from the colour-fixed final PDF at 3072 px. That PDF has deeper blacks than the site's images, so each page was colour-matched to its base image (a per-channel tone curve fitted on aligned pixels).
+  - **Untitled Sans:** rendered from the colour-fixed final PDF at 3072 px and colour-matched to the base images. *Replaced on 22 Dec, base and detail together ("Untitled Sans pages" below).*
   - **Type 3:** rendered from the same PDFs at 3072 px.
   - The exact source paths and the build script are outside the repo, in `~/Downloads/print-mockup-hd/README.md`.
 - **`scripts/audit-print-assets.mjs`:** also checks every detail image: same framing (within 0.5%), larger, and at most 4096 px.
@@ -642,6 +642,16 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
   - the non-turning page changes by 0 levels while the leaf moves;
   - frame-to-frame change is even.
 
+## Untitled Sans pages (22 Dec)
+
+Red, on the mockup: the pages show crop marks, and in places the tint behind them does not cover the whole page; find those places, repair the original, put the new file into the mockup and replace the old one everywhere.
+
+- **What was wrong.** The images were whole press sheets (696 × 903 pt, marks included) from the April PDF, not pages (666 × 873 pt). On pages 3 and 9 the tint covered only part of the page.
+- **The repaired design file** is a copy of the proof-read September version (its wording differs from April's: corrected captions and spec labels). In the copy: the cover's halftone letters are back (the last saved original had lost them), every ground and photo runs to the 9 pt bleed (photos on pages 2, 5, 8, 11 and 13 enlarged by 0.5 to 2%), and page 10's type is in the document's Rich Black like the rest. The original was not touched. Its place is in the README outside the repo.
+- **The site's images** (`specimen-NN.jpg`, 1144 × 1500, and `hd/`, 2344 × 3072) are InDesign's own export at 504 dpi, where a page is a whole number of pixels (at 506 dpi the last column was half the facing page), reduced with Lanczos. The type is C60 K100 in the file; for the screen it takes RGB 0/20/35, the value the file's own rules have for the same black.
+- **Also changed:** `aspect` and `pageWidthMm` (234.95) in `print-mockup-data.js`, `media-sizes.js`, the page size named under the plates, the two first-frame stills, and the project card's picture (`framer-live/narrative-doc-2025-b.*`).
+- **Not redone:** the social videos in `social-studio/` and the recordings outside the repo still show the old pages.
+
 ## Gaps
 
 1. **No human feel test yet.** The animation loop was verified in headless Chromium. In the app's built-in browser pane, which throttles animation frames when hidden, it was driven through the `test` hooks instead. Someone should drag corners, edges and the middle of a page on a mouse, a trackpad and a phone. Tuning values live in `print-paper-model.js` (`paperMechanics`, `restingBend`, `foldTilt`, the `want` arc in `leafPose`) and in `stepTurn` in `print-mockup.js`.
@@ -653,7 +663,7 @@ Red then named [Paper Mono](https://paper.design/mono) as the sample to follow. 
    - a flip in Sheet view;
    - self-shadow inside the curl;
    - poster and accordion geometry, foil, PET film, and video export.
-4. Untitled Sans exports carry crop marks at the page corners. They are in the artwork, not a rendering fault.
+4. ~~Untitled Sans exports carry crop marks at the page corners.~~ Fixed on 22 Dec (Red: 「原文件里面首先是没有 crop mark 的」): the pages now come from the repaired design file, at trim size; see "Untitled Sans pages" below.
 5. **Escape in the studio while zoomed closes the studio.** The studio focuses one of its buttons when it opens, so the stage's own Escape handling never sees the key. This was already so in `adef70e`, checked on 13 Dec. A fix would give the studio the loupe's window-level Escape, which needs care when the drawer's book is zoomed under it.
 6. **The studio's Publication menu lists only Pitchfork and Untitled Sans** (`print-mockup-entry.js`), so it shows blank for the Type 3 books.
 

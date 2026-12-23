@@ -4,7 +4,7 @@
 
   const ROOT_CLASS = "red-perf-pass-1"
   const PROJECT_MEDIA_SETTLE_MS = 120
-  const LAYOUT_LOGO_BUCKET_PX = 1
+  const LAYOUT_LOGO_BUCKET_PX = 0.25
   const LAYOUT_HEADER_BUCKET_PX = 1
   const HEADER_HEIGHT_VISUAL_STEP_PX = 0.5
   const LOGO_VISUAL_STEP_PX = 0.25
@@ -167,7 +167,6 @@
   })
 
   const HEADER_ONLY_PROPERTIES = new Set([
-    "--nav-scale",
     "--detail-opacity",
     "--glass-alpha",
     "--glass-blur",
@@ -176,8 +175,8 @@
     "--header-flow-gap",
     "--header-full-height",
     "--header-compact-height",
-    "--header-interior-height",
     "--header-interior-logo-size",
+    "--header-interior-height",
   ])
   const FOOTER_FRAME_CALLBACKS = new Set([
     "animateFooterGallery",
@@ -247,6 +246,13 @@
     writeNative(rootStyle, name, next, priority)
   }
 
+  function setLayoutLogo(value, priority) {
+    if (rootProxyCache.get("--perf-layout-logo-size") === value) return
+    setRootProxy("--perf-layout-logo-size", value, priority)
+    // Every row has moved: nothing that was measured before still holds.
+    window.dispatchEvent(new Event("red:layout-geometry-invalidated"))
+  }
+
   CSSStyleDeclaration.prototype.setProperty = function performanceScopedSetProperty(name, value, priority) {
     if (this !== rootStyle || typeof name !== "string") {
       return nativeSetProperty.call(this, name, value, priority)
@@ -255,21 +261,19 @@
     if (name === "--logo-size") {
       const visualValue = quantizedPx(value, LOGO_VISUAL_STEP_PX)
       setHeaderProperty("--logo-size", visualValue, priority)
-      // Once the layout synchronizer is loaded it owns this proxy and eases
-      // toward the visual value. Avoid overwriting its in-between frame with
-      // the prelude's quantized target on every header update.
-      if (!window.__RED_LAYOUT_SURFACE_SYNC__) {
-        setRootProxy("--perf-layout-logo-size", quantizedPx(value, LAYOUT_LOGO_BUCKET_PX), priority)
-      }
+      // The catalogue stands beside the logo and widens as the logo shrinks, so
+      // every row's place on the page depends on this. It belongs to the edge
+      // (scroll-fold.js): in the scroll's own frame, before anything is measured
+      // in it. Until 22 December 2026 it was eased on a clock of its own, and
+      // the page went on sliding after the scroll had stopped.
+      setLayoutLogo(quantizedPx(value, LAYOUT_LOGO_BUCKET_PX), priority)
       return
     }
 
     if (name === "--header-height") {
       const visualValue = quantizedPx(value, HEADER_HEIGHT_VISUAL_STEP_PX)
       setHeaderProperty("--header-height", visualValue, priority)
-      if (!window.__RED_LAYOUT_SURFACE_SYNC__) {
-        setRootProxy("--perf-layout-header-height", quantizedPx(value, LAYOUT_HEADER_BUCKET_PX), priority)
-      }
+      setRootProxy("--perf-layout-header-height", visualValue, priority)
       return
     }
 

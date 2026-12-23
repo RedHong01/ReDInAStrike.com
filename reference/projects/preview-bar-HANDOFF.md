@@ -1,4 +1,4 @@
-# 交接：项目条、迷你 header、文章抽屉、标题 logo、项目字体
+# 交接：项目条、迷你 header、文章抽屉、标题 logo、项目字体、滚动缩放、点阵
 
 > 最后更新：2026-12-22（Claude）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
 > 精确的本地路径（字体和 logo 源文件、测试脚本、工作流日志）不进公开仓库，写在仓库外：`~/Downloads/preview-bar-handoff/README.md`。
@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-截至 `ba86f98`（12-20 12:31）的内容都已提交。12-22 的工作（见第 0 节）中途被 Red 提交过一次（`e3ca555`，15:10），之后的改动未提交。`docs/` 没有重新生成（最后一次 12-13），线上还是旧版。
+截至 `ba86f98`（12-20 12:31）的内容都已提交。12-22 的工作（见第 0 节）中途被 Red 提交过两次（`e3ca555`，15:10；`ecc5120`，16:25，已含鼠标悬停的修正），之后的改动（Pitchfork 封面、Untitled Sans 换页、滚动缩放、点阵）未提交。`docs/` 没有重新生成（最后一次 12-13），线上还是旧版。
 
 ### 0. 展开和收起的过渡重做（12-22）
 
@@ -15,6 +15,10 @@ Red 的要求，按时间顺序：
 2. 「颜色的 bar 先 full bleed 之后，上面的内容再以同样的方式显现」，但不能让演出时间翻倍。
 3. 「type 还有图片应该是在他们原本应该在的位置的附近显示出来的」，并要求调研近两年的专业作品集，给出几套常见做法。
 4. 「不要有这种地方，显得不够专业」（圈出收起时条的底线和分隔线叠成 2px、还有台阶）。
+5. 「不用非得在手机上去 run……你也得测试其他的大小的断点啊，比如说是 iPad 和 Mac」：直接在桌面浏览器里看，各种屏幕尺寸都要测。
+6. 「在我的鼠标 hover 要对应卡片的时候，有些项目它会从原本的位置降下来，会上下移动错位一些……解决任何出现的这种错位」。
+7. 「上下scroll的时候，给比如说header这种上下放大和缩小等组建增加平滑过渡。包括组件内部的内容的size变化也是」「整个网站的过渡逻辑应该是一致的」。
+8. 「有些项目在dither之后直接消失了，我需要你保证他们在dither之后也是能够辨认的」。
 
 现在的做法（规格见 `MOTION_SYSTEM_SPEC.md` 第 9 节）：
 
@@ -29,14 +33,31 @@ Red 的要求，按时间顺序：
 - 其他行的分隔线 240ms 缩回、伸出，不再一帧消失或出现。
 - 手机上的受众图：游戏名从图里移到下面的图例（带色块），不再压住编号。
 - Curtain 的卡片图四边各裁 3px：原图右边有一条亮线、上边有一条黑线，在深色条上看得见。
+- **鼠标移上去图片往下掉，已修。** 只发生在点阵状态（开着一个项目或选了分类时）的五张卡：Pitchfork、Narrative Design Document、OFF SCREEN、Hohhot 掉 24px，Enlargements 往上走。它们的封面缩小到 86%、贴着图框的上边或下边：浏览器先摆位置再缩小，点阵却是先缩小再摆。三处算法一起改（`dither-engine.js`、`active-color-snow.js`、`main.js` 的 `getHalftoneImageRect()`），新审计 `--only=place` 逐张比较点阵和图片。22 张卡都比过改前改后的点阵位置，其中 16 张逐帧拍过「移上去、停住、移开」，图、说明文字、图框在每一帧都不动；打开的条（完整的和迷你的）也不动。
+- **收起时条从 header 下面走**（z-index 18）。原来收到一半时，条被折进去的那一截盖在 header 上，logo 消失 0.3 秒，所有宽度都有。那一截现在画成纸色：header 是半透明的，深色条会让它一帧变灰。
+- **手机横着拿时**，条比卡片矮，条和下面的卡片之间露出过最多 147px 的空隙；现在底色一直垫到下面的卡片。
 
-**等 Red 选内容的出现方式。** 地址加 `?reveal=cut|fade|rise|wipe|stay|typed` 可以在本地直接看，不加就是 `wipe`。选定之后：在 `project-bar-print.js` 里只留那一种，删掉 `projectBarWay()` 和其余的 `WAYS`；没选 `stay` 的话，一并删掉 `projectPictureLayer()`、`main.js` 里的 `kept` / `sourceLayer.picture` 和 `.project-bar-picture`；没选 `typed` 的话，删掉 `typeProjectPreviewCopy()`。选了 `stay` 还要补：开着一个项目、用手指点另一张（点阵状态的）卡片时，图不能一下子变彩色。
+- **所有跟着滚动放大、缩小的东西，全站同一套逻辑**（`src/scroll-fold.js`，规格第 6 节）。分两层：*边*（header 和条的高度、列表的栏宽）就是滚动本身，一像素对一像素；*里面*（logo、菜单、图片、标题、小字）走同一条路，晚一拍跟上（弹簧、不回弹，停下约 0.2 秒到位）。没有阈值，没有计时，没有淡出，往回滚就是同一条路倒着走。
+  - 顶部 header：菜单从竖列变横排，原来一帧跳最多 340px（选着分类时 411px），现在每个字有自己的路线（`header-nav-fold.js`）。旧脚本 `header-nav-containment.js` 已删。
+  - 桌面条：原来有两个阈值，标题一帧跳 136–361px，图片 260ms 淡出。现在只排版一次（`paired-project-bar.js`）：先是边压过简介、图片往页边缩小、标题和图片中线对齐；然后文字走到条的中间，图片从 header 下面出去。字行一直左对齐，最后四分之一才居中。22 个项目同一种走法。
+  - 窄屏条：同一套分层，里面也晚一拍（原来一格滚轮整个瞬间到位）。
+  - 列表的栏宽原来有自己的计时，从页面顶部甩下来，停住之后各行还会继续滑（第二行 45px、第三行 90px）。现在在滚动的那一帧就到位（`performance-prelude.js` 的 `setLayoutLogo()`），`layout-surface-sync.js` 不再使用。
+  - 竖着的大屏（iPad 13 寸竖放）：栏宽不再跟着 logo 变，第一条不会先长高 89px 再缩小。
+  - 菜单：鼠标移上去、移开，字词滑开、滑回，不再一帧跳 40–66px；大 header 里竖列不再上下跳 7.5px。
+  - About、简历、文章里打出来的字先占好最终的位置，下面的内容不再被顶上顶下（原来最多 48px）。
+- **变成点之后每个项目都认得出来**（`dither-engine.js`，规格第 2 节）。原来太浅的图几乎没有点（Enlargements、Assets Hub），太暗的图糊成一片（Shroom Pot）。现在每张图按自己的明暗定曲线，小字和脸的边缘会加强，白色的封面有一圈点边。格子大小、点的画法都没变。
+
+**测过的屏幕（12-22，滚动缩放改动之前）。** 每种尺寸走完整一遍：合上、展开、边滚边缩、迷你条、收到一半时关闭、切换到另一个项目；逐帧量条和行的上下边、接缝的线、header、有没有横向溢出。Safari 内核走了三个项目（Build and Shoot、Curtain、页面第一个 Serial Deminer），Chrome 内核走了 Curtain 和 Serial Deminer，全部通过：
+iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad mini 744×1133 / 1133×744，11 寸 834×1194 / 1194×834，13 寸 1032×1376 / 1376×1032，分屏 678×1032；MacBook 1470×835、1512×860、1728×990；1920×970；2560×1300。
+真 iPhone 的 Safari 没有测（模拟器在机器高负载时一直黑屏，Red 也说不用）。
+
+**等 Red 选内容的出现方式。** 对比页的链接（只有 Red 能看）在仓库外的 README 里。 地址加 `?reveal=cut|fade|rise|wipe|stay|typed` 可以在本地直接看，不加就是 `wipe`。选定之后：在 `project-bar-print.js` 里只留那一种，删掉 `projectBarWay()` 和其余的 `WAYS`；没选 `stay` 的话，一并删掉 `projectPictureLayer()`、`main.js` 里的 `kept` / `sourceLayer.picture` 和 `.project-bar-picture`；没选 `typed` 的话，删掉 `typeProjectPreviewCopy()`。选了 `stay` 还要补：开着一个项目、用手指点另一张（点阵状态的）卡片时，图不能一下子变彩色。
 
 ### 1. 任何宽度都会缩成小 header（Red：「任何断点我都希望它能够变成小的header」）
 
-- 桌面（>980px 横屏）：`updateProjectPreviewLead()`（`src/main.js`）。窄屏（≤980px 或竖屏）：`src/stacked-project-bar.js/.css`。高度：92 / 84 / 76px。
-- 窄屏的条只排版一次，收缩时每个部分按"收缩量"画在静止位置和迷你条位置之间，没有阈值、没有计时。
-- 图片怎么让位，分三种：图片本身就是 logo（`pictureLogo`）→ 图片缩成迷你条的 logo；图里的名字画在和条同色的底上（`pictureName`：Pitchfork、The Mystery of Instrument、To Be Chosen）→ 图里的名字自己走到迷你条，升上来的文字像一块板从下面把图盖住；其他 → 图缩到和标题 logo 一样宽后不再缩，被推到 header 下面，logo 从它的下边缘露出来。
+- 收缩归条自己管（`src/project-bar-fold.js`，预览和文章共用一个），`main.js` 只算边在哪里。桌面（>980px 横屏）的走法在 `src/paired-project-bar.js`，窄屏（≤980px 或竖屏）在 `src/stacked-project-bar.js/.css`，共用的量法和画法在 `src/project-bar-parts.js`。高度：92 / 84 / 76px。
+- 条只排版一次，收缩时每个部分按"收缩量"画在静止位置和迷你条位置之间，没有阈值、没有计时。
+- 窄屏上图片怎么让位，分三种：图片本身就是 logo（`pictureLogo`）→ 图片缩成迷你条的 logo；图里的名字画在和条同色的底上（`pictureName`：Pitchfork、The Mystery of Instrument、To Be Chosen）→ 图里的名字自己走到迷你条，升上来的文字像一块板从下面把图盖住；其他 → 图缩到和标题 logo 一样宽后不再缩，被推到 header 下面，logo 从它的下边缘露出来。
 - 从页面顶部快速甩下来后，桌面条会比它的行矮 44px（栏宽还在变宽，条高没有重测）。已修：`watchProjectPreviewColumn()`。
 
 ### 2. 第一个项目贴住 header（「任何断点下，第一个项目和上方的header不应该有任何gap」）
@@ -106,12 +127,13 @@ Red 的要求，按时间顺序：
 
 1. Red 选定内容的出现方式后收尾（见第 0 节）。
 2. 提交（等 Red 说）。提交前 `git status --porcelain`，多个会话共用这个仓库。`docs/` 只在 Red 要求时用 `node scripts/build.mjs` 生成。
-3. 桌面条改成和窄屏一样的连续收缩（现在有两个阈值，图片和简介用 260ms 淡出）。可选。
-4. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；站点菜单从竖列一帧变成一行；1024×1366 页面顶部的条会先长高 81px 再收缩；Super99、DAD、Space Bounty Hunter、Slow'em Down、SushiGo、Enlargements、OFF SCREEN 在收缩到八九成时，图里的名字和露出来的 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
-5. MyFridge 的 Figma 原型链接 404：文件还在，需要 Red 把分享设成知道链接的人可看。
+3. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；收缩途中图里的名字和标题 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下；手机上选着 Game 分类时，说明那一行会压到 logo 右边 26px。
+4. MyFridge 的 Figma 原型链接 404：文件还在，需要 Red 把分享设成知道链接的人可看。
 
 ## Red 待决定
 
+- 内容怎么出现（第 0 节，建议「原位擦出」）。
+- 条的底色是从图片里取的，Safari 和 Chrome 缩图的算法不同，取出来的颜色也不同：Build and Shoot 和它的 GDD 在 Chrome 是 `rgb(204 213 182)`（偏绿），在 Safari 是 `rgb(218 216 181)`（偏黄）；Super99 是 `rgb(194 205 214)` / `rgb(181 189 195)`；其余相差很小。要统一就给项目写死 `mediaBackground`，颜色由 Red 定。
 - 桌面条变高后，图片留在卡片的位置（上 24px、下 73px），还是在条里居中？
 - 能否下载两个开源字体：Baloo 2（Shroom Pot 正文）、Plus Jakarta Sans（MyFridge）。
 - 需要授权才能上线的字体：Pitchfork（Desire Pro、IvyPresto、Garamond Premier Pro、Publico Headline）、Enlargements 正文（LTC Caslon、Trade Gothic LT）、OFF SCREEN（Willow、Alternate Gothic ATF、News Gothic）、Untitled Sans（Klim）、Super99（Eras ITC）、Butter Beatdown（Hansel Rough、Texas Tango、Rodin）。
@@ -126,7 +148,9 @@ Red 的要求，按时间顺序：
 ## 怎么验证
 
 - 开发服务器端口 5173（`.claude/launch.json`）。
-- 审计脚本：`audit:preview-handoff`（十一组，可用 `--only=`：lines, edges, seams, category, hover, push, switch, stack, close, drawer, snapshot；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
+- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page`、`--sizes=`、`--projects=`）：每个项目的条每 2px 画一次，找碰在一起的、出界的、一步跳太远的；header 来回滚一遍；页面跳一大步之后还有没有东西在动。
+- `audit:dither-legibility`（点阵：`--sizes=`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。
+- 其他审计脚本：`audit:preview-handoff`（十二组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
 - 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。
 - 改了作品图、纸张、灯光、相机或起始页后，重新运行 `scripts/capture-print-stills.mjs`。

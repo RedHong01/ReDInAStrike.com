@@ -108,7 +108,7 @@
   --muted: rgba(var(--rich-black-rgb), 0.62);
   --header-height: 200px;
   --logo-size: 150px;
-  --nav-scale: 1;
+  --nav-scale: 0.88;
   --detail-opacity: 1;
   --glass-alpha: 0.76;
   --glass-blur: 18px;
@@ -553,9 +553,9 @@ body {
    browser scrolls the lower edge (the glass and the rule) up with the content
    on the content's own frame, one pixel per pixel, then holds the compact bar.
    No flow-gap backfill is needed, the footprint never changes. The interior
-   is pinned to the top of the viewport inside that box and sized by the
-   interior progress, which trails the edge a beat; when the edge outruns it,
-   the edge pushes it up rather than letting it hang below the rule.
+   is pinned to the top of the viewport inside that box, never higher than the
+   edge has left it room, so the logo and the menu stand about the middle of
+   the bar; opening, they follow a beat behind (scroll-fold.js).
    --logo-size (and what is derived from it) is scoped to the header here, so
    the trailing lockup never reaches the catalogue's logo-derived width, which
    keeps following the edge. Overflow stays visible: the header must not
@@ -575,7 +575,7 @@ html[data-header-edge="scroll"] body:not([data-home-return-transition]) .site-he
 html[data-header-edge="scroll"] body:not([data-home-return-transition]) .header-inner {
   position: sticky;
   top: 0;
-  height: var(--header-interior-height);
+  height: var(--header-interior-height, var(--header-height));
 }
 
 .brand {
@@ -616,6 +616,39 @@ html[data-header-edge="scroll"] body:not([data-home-return-transition]) .header-
   transform: scale(var(--nav-scale));
   transform-origin: right center;
   overflow: visible;
+}
+
+/* The menu's column and its row are each set for the logo they stand beside at
+   rest, whatever size that logo has just now: the words are painted on their
+   way from the one place to the other (header-nav-fold.js), and what they set
+   out from has to keep still. */
+.nav-list {
+  --logo-size: 150px;
+  --logo-width: calc(var(--logo-size) * 0.7776);
+  --vertical-nav-gap: clamp(3px, calc(var(--logo-size) / 38), 4px);
+  --vertical-nav-title-size: clamp(12px, calc((var(--logo-size) - var(--vertical-nav-gap) - var(--vertical-nav-gap) - var(--vertical-nav-gap) - var(--vertical-nav-gap)) / 5), 30px);
+  --expanded-nav-title-size: var(--vertical-nav-title-size);
+  --expanded-nav-detail-size: calc(clamp(10px, calc(var(--vertical-nav-title-size) * 0.42), 12px) + 1px);
+}
+
+body[data-header-compact="true"] .nav-list {
+  --logo-size: 48px;
+}
+
+@media (max-width: 759px) {
+  body[data-header-compact="true"] .nav-list {
+    --logo-size: 52px;
+  }
+}
+
+.nav-list[data-nav-folding] .nav-item {
+  transition: none !important;
+  will-change: auto;
+}
+
+.nav-list[data-nav-measuring],
+.nav-list[data-nav-measuring] * {
+  transition: none !important;
 }
 
 .nav-item {
@@ -711,6 +744,7 @@ html[data-header-edge="scroll"] body:not([data-home-return-transition]) .header-
   clip-path: inset(0 0 100% 100%);
   transform: translate3d(0, -8px, 0) scale(0.985);
   transform-origin: 100% 0;
+  scale: var(--nav-detail-fold, 1);
   transition:
     opacity 260ms ease,
     transform 420ms var(--nav-detail-ease),
@@ -1426,6 +1460,17 @@ body[data-layout-transition="true"] .about-section {
   width: var(--project-preview-ghost-width, 100vw);
   height: var(--project-preview-ghost-height, 0);
   pointer-events: none;
+}
+
+/* The part of either that lies under the site header (a sheet of glass) is
+   paper, as it was while the project was open. */
+.project-card.project-preview-exit-ghost,
+.project-preview-exit-slab {
+  background-image: linear-gradient(var(--paper), var(--paper)) !important;
+  background-position: 0 0 !important;
+  background-size: 100% var(--project-preview-ghost-covered, 0px) !important;
+  background-repeat: no-repeat !important;
+  background-origin: border-box !important;
 }
 
 .project-card.is-project-preview[data-card-side="left"] .project-media,
@@ -2244,62 +2289,14 @@ body[data-layout-transition="true"] .about-section {
   );
   min-height: 0;
   overflow: visible;
-  transition: grid-template-columns 180ms var(--responsive-ease);
+  transition: none;
   will-change: height;
-}
-
-/* During drawer close, interpolate the sticky lead back to its full preview
-   height before the open-state attributes are removed. This keeps compact
-   layouts from snapping from the small inner header to the original card. */
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] {
-  transition:
-    grid-template-columns 420ms var(--responsive-ease),
-    height 760ms var(--responsive-ease),
-    margin-bottom 760ms var(--responsive-ease);
 }
 
 .project-card.is-project-preview[data-project-detail-open="true"] .project-media {
   height: 100%;
   min-height: 0;
   aspect-ratio: auto;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"] .project-preview-copy {
-  padding: var(--project-detail-header-pad, 20px);
-  transition:
-    padding 180ms var(--responsive-ease),
-    grid-template-rows 180ms var(--responsive-ease),
-    transform 180ms var(--responsive-ease);
-}
-
-/* The detail header progressively removes its secondary type and summary.
-   Keep the remaining typography centered once those rows no longer occupy
-   space, and animate the text blocks as the layout changes instead of
-   snapping them into their compact positions. */
-.project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-head {
-  align-items: center;
-  justify-items: center;
-  gap: 0;
-  text-align: center;
-  transition:
-    gap 180ms var(--responsive-ease),
-    transform 180ms var(--responsive-ease);
-}
-
-.project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-head h2 {
-  justify-self: center;
-  text-align: center;
-  transform: translate3d(0, 0, 0);
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"] .project-preview-head h2,
-.project-card.is-project-preview[data-project-detail-open="true"] .project-preview-meta,
-.project-card.is-project-preview[data-project-detail-open="true"] .project-preview-summary,
-.project-card.is-project-preview[data-project-detail-open="true"] .project-preview-enter {
-  transition:
-    transform 180ms var(--responsive-ease),
-    max-height 220ms var(--responsive-ease),
-    margin 220ms var(--responsive-ease);
 }
 
 /* A detail card remains the visual anchor while its article scrolls. Keep a
@@ -2315,29 +2312,6 @@ body[data-layout-transition="true"] .about-section {
   animation: none !important;
 }
 
-/* At the minimum sticky-header height, retain the title/type but remove the
-   preview bitmap. The media box keeps the sampled project colour, so the
-   compact header remains a solid anchor without paying for image painting. */
-.project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-media > img {
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 260ms ease, visibility 0s linear 260ms;
-}
-
-.project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-media canvas {
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 260ms ease, visibility 0s linear 260ms;
-}
-
-/* And back the same way: unfolding past the threshold used to show the whole
-   picture in one frame. */
-.project-card.is-project-preview[data-project-detail-open="true"]:not([data-project-detail-header-minimized="true"]) .project-media > img {
-  transition: opacity 260ms ease, visibility 0s;
-}
-
 /* For the frames in which the bar is measured, or changes hands between the
    preview and the article (holdProjectBarStill in main.js). */
 .project-card[data-project-bar-still="all"],
@@ -2345,180 +2319,6 @@ body[data-layout-transition="true"] .about-section {
 .project-card[data-project-bar-still]::after,
 .project-card[data-project-bar-still="all"] * {
   transition: none !important;
-}
-
-/* Once the sticky card reaches its minimum height, the image column no longer
-   contributes to the header layout. Let the copy span the full bar so a
-   title with no visible secondary type is centered in the entire header. */
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-media {
-  grid-column: 1;
-  grid-row: 1;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-copy {
-  grid-column: 1 / -1;
-  grid-row: 1;
-  justify-items: center;
-  text-align: center;
-}
-
-/* Keep the title on the same full-width track while the drawer retracts.
-   The closing state removes the minimized attribute before teardown; retaining
-   this placement prevents the text from jumping back into one half of the
-   card before the height and surface animations finish. */
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-media {
-  grid-column: 1;
-  grid-row: 1;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-preview-copy {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-.project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-media {
-  background: var(--preview-media-bg, var(--media-bg, var(--media-surface)));
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-media > img {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-  transition: opacity 260ms ease, visibility 0s linear;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-media canvas {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-  transition: opacity 260ms ease, visibility 0s linear;
-}
-
-.project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-summary,
-.project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-enter {
-  max-height: 0;
-  /* A summary that is still being typed holds its full height inline. */
-  min-height: 0 !important;
-  margin: 0;
-  overflow: hidden;
-  opacity: 1;
-  pointer-events: none;
-  transform: translate3d(0, -6px, 0);
-  transition:
-    max-height 220ms var(--responsive-ease),
-    margin 220ms var(--responsive-ease),
-    transform 180ms var(--responsive-ease);
-}
-
-/* The title's secondary line is part of the compact header identity. Keep it
-   visible after the summary and affordance collapse, and let the title/meta
-   pair stay centered as one vertical block. */
-.project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-meta {
-  max-height: 100px;
-  margin: clamp(7px, 0.75vw, 12px) 0 0;
-  overflow: visible;
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate3d(0, 0, 0);
-}
-
-.project-card.is-project-preview[data-project-detail-header-compressed="true"] .project-preview-copy {
-  grid-template-rows: 1fr;
-  align-content: center;
-  gap: 0;
-  transition: gap 180ms var(--responsive-ease), grid-template-rows 180ms var(--responsive-ease);
-}
-
-/* At the smallest header height the title and its subtitle must fit as one
-   centered block. Reduce only the title's display size and remove vertical
-   copy padding so the pair cannot rise above or clip through the sticky card. */
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-copy {
-  padding-top: 0;
-  padding-bottom: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  align-content: center;
-  min-height: 0;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-head {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  gap: 0;
-  width: 100%;
-  min-height: 0;
-  text-align: center;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-meta {
-  min-height: 0 !important;
-  align-self: center;
-  flex-direction: row;
-  align-items: baseline;
-  justify-content: center;
-  gap: clamp(8px, 1vw, 14px);
-  margin-top: clamp(4px, 0.5vw, 6px);
-  max-width: 100%;
-  white-space: nowrap;
-  font-size: clamp(10px, 1.05vw, 13px);
-  line-height: 1;
-}
-
-/* At the minimum height the collapsed summary and affordance must stop
-   participating in the flex measure. Their borders/line boxes otherwise add
-   a few pixels below the title, which makes the title block overflow upward
-   into the homepage header. Keep the properties animatable while collapsing
-   their final footprint to zero. */
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-copy {
-  gap: 0 !important;
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-summary,
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-enter {
-  flex: 0 0 0;
-  block-size: 0;
-  min-block-size: 0;
-  max-block-size: 0;
-  margin-block: 0 !important;
-  padding-block: 0 !important;
-  border-block-width: 0 !important;
-  overflow: hidden;
-}
-
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-head h2 {
-  font-size: clamp(28px, 4vw, 40px);
-  line-height: 1;
-  transition:
-    font-size 180ms var(--responsive-ease),
-    transform 180ms var(--responsive-ease);
-}
-
-/* Restore the compact card's secondary metadata as the drawer retracts. A
-   concrete max-height lets the browser interpolate from the compressed zero
-   height instead of revealing the copy on the final teardown frame. */
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-preview-summary,
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-preview-meta,
-.project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-closing="true"] .project-preview-enter {
-  max-height: 1000px;
-  overflow: hidden;
-  opacity: 1;
-  pointer-events: auto;
-  transition:
-    max-height 680ms var(--responsive-ease),
-    margin 680ms var(--responsive-ease),
-    opacity 260ms ease 120ms;
 }
 
 .about-card,
@@ -3507,18 +3307,12 @@ body[data-header-compact="true"][data-nav-density="titles"] .nav-detail {
   z-index: 1;
 }
 
-body[data-nav-density="mobile"] .header-inner,
-body[data-nav-density="tiny"] .header-inner {
-  align-items: flex-start;
-  padding-top: var(--header-pad);
-}
-
 body[data-nav-density="mobile"] .nav-list,
 body[data-nav-density="tiny"] .nav-list {
   position: absolute;
   left: auto;
   right: var(--header-pad);
-  top: calc(var(--header-pad) + var(--logo-size) / 2);
+  top: 50%;
   width: calc(100vw - var(--header-pad) * 2 - var(--logo-width) - var(--mobile-nav-side-gap));
   flex-direction: column;
   align-items: flex-end;
@@ -3583,12 +3377,6 @@ body[data-nav-density="tiny"] .nav-item:focus-visible .nav-detail {
   max-height: 20px;
   margin-top: 3px;
   transform: translateY(0);
-}
-
-body[data-header-compact="true"][data-nav-density="mobile"] .header-inner,
-body[data-header-compact="true"][data-nav-density="tiny"] .header-inner {
-  align-items: center;
-  padding-top: 0;
 }
 
 body[data-header-compact="true"][data-nav-density="mobile"] .nav-list,
@@ -4986,47 +4774,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   grid-column: 1;
 }
 
-/* At the minimum header height the type spans the complete bar, while the
-   media remains the background paint layer.  The zero-footprint summary and
-   affordance rules above then leave the title/subtitle as one centered block. */
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-copy {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] {
-  /* The minimum header is the exact seam with the homepage header. Clip the
-     card only at this state so the copy and the overscanned surface cannot
-     paint back into the homepage header during the last transition frames. */
-  overflow: clip;
-  clip-path: inset(0);
-}
-
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-copy {
-  /* Keep the centered title/type block off both edges of the compact bar.
-     The clamp leaves enough room at the tiny breakpoint while preserving a
-     visibly softer inset on desktop. */
-  padding-block: clamp(4px, 0.8vw, 8px) !important;
-  padding-inline: clamp(14px, 3vw, 42px) !important;
-}
-
-/* A 320px card cannot fit the long project title at the desktop compact
-   scale. Keep the title on one line so the subtitle and the compact bar's
-   vertical padding remain visible together. */
-@media (max-width: 380px) {
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-head h2 {
-    font-size: clamp(18px, 6vw, 23px);
-    line-height: 1;
-    white-space: nowrap;
-    transform: none;
-  }
-
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"] .project-preview-meta {
-    font-size: clamp(10px, 1.05vw, 12px);
-    line-height: 1;
-  }
-}
-
 /* The seam fallback keeps its horizontal overscan for full bleed, but its
    vertical paint must begin at the detail card edge once the card is sticky. */
 .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-preview-header-seam="true"]::after {
@@ -5069,35 +4816,6 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     + .project-card:not(.is-project-preview)::before {
     display: none;
   }
-}
-
-/* Match typography to the compressed height before the minimized attribute is
-   reached.  This keeps the title inside the shrinking card throughout the
-   transition instead of clipping the old 48px line at its upper edge. */
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-compressed="true"] .project-preview-head h2 {
-  font-size: clamp(28px, 4vw, 40px);
-  line-height: 1;
-  transition:
-    font-size 420ms var(--responsive-ease),
-    line-height 420ms var(--responsive-ease),
-    transform 420ms var(--responsive-ease);
-}
-
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-compressed="true"] .project-preview-meta {
-  font-size: clamp(12px, 1.8vw, 14px);
-  line-height: 1.1;
-  margin-top: 4px;
-  transition:
-    font-size 420ms var(--responsive-ease),
-    line-height 420ms var(--responsive-ease),
-    margin 420ms var(--responsive-ease),
-    opacity 260ms ease;
-}
-
-/* The site's own title face reaches a quarter of its size below the line: in
-   the mini bar a "y" or a "g" stood in the subtitle. */
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-detail-header-minimized="true"]:not([data-type-system]):not([data-title-logo="true"]) .project-preview-meta {
-  margin-top: 10px;
 }
 
 /* Keep the shared seam paint on the detail edge itself; the hidden ::before
@@ -5427,56 +5145,31 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .project-preview-exit-ghost::before { top: 0 !important; bottom: auto !important; }
 .project-preview-exit-ghost::after { top: auto !important; bottom: 0 !important; }
 
-/* Drawer entry keeps the preview's type in place. Its padding contracts only
-   with scroll progress, using the exact insets captured from the preview. */
+/* Folded or with its article under it, the bar keeps the layout the preview has
+   at rest, to the insets captured from it, and only its height changes: its one
+   row stays as tall as the bar is open, and the bar is clipped at its lower
+   edge. Where the parts are on the way to the mini bar is painted on them
+   (paired-project-bar.js; stacked-project-bar.css has the other layout). */
 .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-preview-copy {
   padding:
-    calc(8px + (var(--project-detail-copy-top, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)))
-    calc(8px + (var(--project-detail-copy-right, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)))
-    calc(8px + (var(--project-detail-copy-bottom, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)))
-    calc(8px + (var(--project-detail-copy-left, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)));
+    var(--project-detail-copy-top, 42px)
+    var(--project-detail-copy-right, 42px)
+    var(--project-detail-copy-bottom, 42px)
+    var(--project-detail-copy-left, 42px);
   grid-template-rows: auto 1fr;
   clip-path: none;
 }
 
-/* As the bar folds, the title block leaves its rest place at the top of the
-   column and settles on the picture's middle, so at every height it lines up
-   with what is drawn instead of the empty top of a contained picture (Red,
-   2026-12-19). The picture's middle is the bar's, less half of the caption's
-   room under it while that is still there; the block's rest top is the fold's
-   own copy padding. Weighted by the interior ease, it is all paint: the progress the
-   scroll writes moves it, nothing lays out again, and nothing trails the
-   scroll (the compressed state's transform transition is dropped). A logo
-   picture centres its copy by layout instead (review-emphasis.css), and the
-   minimum bar has its own centred layout. */
 @media (min-width: 981px) and (orientation: landscape) {
-  .catalog .project-card.is-project-preview[data-project-detail-open="true"]:not([data-title-logo="true"]):not([data-project-detail-header-minimized="true"]) .project-preview-head {
-    --project-head-align: min(1, var(--project-detail-header-ease, 0) / 0.3);
-    --project-head-bar: calc(
-      var(--project-detail-header-expanded-height, 0px) * (1 - var(--project-detail-header-progress, 0)) +
-      var(--project-detail-header-min-height, 0px) * var(--project-detail-header-progress, 0)
-    );
-    --project-head-rest: calc(8px + (var(--project-detail-copy-top, 42px) - 8px) * (1 - var(--project-detail-header-ease, 0)));
-    transform: translate3d(
-      0,
-      calc(var(--project-head-align) * (var(--project-head-bar) / 2 - var(--project-caption-step) * 1.5 * (1 - var(--project-detail-header-progress, 0)) - var(--project-head-rest)) - var(--project-head-align) * 50%),
-      0
-    );
-    transition: gap 180ms var(--responsive-ease);
+  .catalog .project-card.is-project-preview[data-project-detail-open="true"] {
+    grid-template-rows: var(--project-detail-header-expanded-height, 420px);
   }
-}
 
-@media (min-width: 981px) and (orientation: landscape) {
-  /* Folding, the caption's room under the picture is given up with the edge:
-     a level picture at the mini bar, the card's own box at rest. */
   .catalog .project-card.is-project-preview[data-project-detail-open="true"] .project-media > img {
     top: calc(var(--project-rule-card-gap) - var(--project-slot-picture-slack));
     bottom: auto;
     width: calc(100% - var(--content-edge-pad) - var(--project-card-column-gap) / 2);
-    height: max(0px, calc(
-      100% - (var(--project-rule-card-gap) - var(--project-slot-picture-slack)) * 2 -
-      var(--project-caption-step) * 3 * (1 - var(--project-detail-header-progress, 0))
-    ));
+    height: calc(100% - (var(--project-rule-card-gap) - var(--project-slot-picture-slack)) * 2 - var(--project-caption-step) * 3);
     object-fit: contain;
   }
   .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-card-side="left"] .project-media > img { left: var(--content-edge-pad); }

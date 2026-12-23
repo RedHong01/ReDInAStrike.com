@@ -1,7 +1,8 @@
 // The two booklets, laid out as plates. Page images are the newest complete
 // exports: Pitchfork from the 2026-05-11 print sheets, the Specimen from the
-// 16-page Wk14 colour-fixed PDF. Both were rasterised from the print files, not
-// re-photographed, so the type is the type.
+// repaired design file of 2026-12-22 (trim size, no marks). Both were
+// rasterised from the design files, not re-photographed, so the type is the
+// type.
 
 export const pitchforkPlates = {
   kind: "plates",
@@ -55,7 +56,7 @@ export const specimenPlates = {
       { image: "assets/booklets/specimen-16.jpg", span: 4, offset: "64px", rotate: 0, alt: "Untitled Sans specimen page 16", label: "PAGE 16" },
   ],
   note: {
-    en: "Set at 696 \u00d7 903 pt. A separate single-spread insert accompanies the booklet.",
-    zh: "開本 696 \u00d7 903 pt。另有一份獨立的單跨頁插頁與本冊搭配。",
+    en: "Set at 666 \u00d7 873 pt. A separate single-spread insert accompanies the booklet.",
+    zh: "開本 666 \u00d7 873 pt。另有一份獨立的單跨頁插頁與本冊搭配。",
   },
 }

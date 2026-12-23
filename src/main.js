@@ -6,7 +6,7 @@ import {
   smooth01,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
-import { renderCard as renderDitherCard } from "./dither-engine.js?v=20260905-perf1"
+import { renderCard as renderDitherCard } from "./dither-engine.js?v=20261222-tone1"
 import { supportingReadableSections } from "./readable-source-sections.js"
 import { editorialReadableSections } from "./editorial-readable-sections.js"
 import { bnsGddSections } from "./bns-gdd-sections.js"
@@ -32,15 +32,21 @@ import { enhanceProjectTables } from "./table-row-focus.js"
 import { losslessImagePairs } from "./lossless-image-pairs.js"
 import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
+import { createScrollFold } from "./scroll-fold.js"
+import { createHeaderNavFold } from "./header-nav-fold.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
+import { isStackedProjectBar } from "./stacked-project-bar.js"
 import {
-  clearStackedProjectBar,
-  isStackedProjectBar,
-  paintStackedProjectBar,
-  planStackedProjectBar,
-  refitStackedProjectBar,
+  dropProjectBar,
+  foldProjectBar,
   projectBarColumn,
-} from "./stacked-project-bar.js"
+  projectBarCompactHeight,
+  projectBarInside,
+  projectBarPlan,
+  restProjectBar,
+  resumeProjectBar,
+  staleProjectBarPlan,
+} from "./project-bar-fold.js"
 import {
   boundDrawer,
   captureDrawerScene,
@@ -112,13 +118,15 @@ const projects = [
     date: "12/9/2024",
     path: "/pitchfork",
     navHash: "graphic",
+    // The whole cover as it was printed, its white margins included (Red,
+    // 2026-12-22): from September on the picture had been cut to the ink.
     image: "assets/framer-live/pitchfork.jpg",
     // The masthead cut from the issue's cover (booklets/pitchfork-01.jpg).
     titleLogo: "assets/case-study/pitchfork-wordmark.png",
     // Where the picture draws the project's name on plain ground, the bar's own
     // colour (x, y, width, height as shares): stacked, that name itself goes to
     // the mini bar (stacked-project-bar.js).
-    pictureName: [8 / 552, 6 / 694, 540 / 552, 146 / 694],
+    pictureName: [76 / 1275, 140 / 1650, 1122 / 1275, 306 / 1650],
     imagePosition: "center top",
     // A print piece sits whole on the card's paper white, not cropped to the
     // card's edges with its type against them (Red, 2026-12-19). Contain plus
@@ -365,16 +373,8 @@ const BINARY_HANDOFF_SKIP_ATTRIBUTE = "data-binary-handoff-skip"
 // Ignore tiny jitter-frame weight changes so subpixel boundary drift does not
 // continuously flip transition direction while scrolling.
 const PROJECT_RULE_WEIGHT_UPDATE_EPSILON = 0.004
-// How quickly the sticky lead's interior catches up with the edge that the
-// scroll has already moved. ~90ms of trail: enough for the copy to read as
-// settling rather than snapping, short enough that it is finished by the time
-// a reader stops scrolling.
-const PROJECT_DETAIL_HEADER_EASE_SPEED = 11
-const PROJECT_DETAIL_HEADER_EASE_EPSILON = 0.001
-// A flick can move the edge faster than the interior can follow. Cap how far
-// behind it is allowed to fall, so the copy is never still laid out for a
-// tall card inside a bar that has already collapsed around it.
-const PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL = 0.22
+// A share of the fold too small to be one.
+const PROJECT_BAR_REST_EPSILON = 0.001
 // Thickness of the article's closing rule (.project-detail-drawer::after).
 const PROJECT_DETAIL_SEAM_RULE_PX = 1
 // The incoming rule takes the seam over once it is within this distance of
@@ -416,15 +416,14 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
-// The nav switches layout (full ↔ titles) around 0.7 of the header's interior
-// progress, with a dead band, so a scroll resting near the threshold cannot
-// flip it back and forth.
+// Which of the menu's two layouts (column, row) lies under its words while
+// they are on their way between the two (header-nav-fold.js): the nearer one,
+// with a dead band.
 const HEADER_COMPACT_ENTER = 0.74
 const HEADER_COMPACT_EXIT = 0.66
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-height",
   "--logo-size",
-  "--nav-scale",
   "--detail-opacity",
   "--glass-alpha",
   "--glass-blur",
@@ -436,8 +435,8 @@ const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-flow-gap",
   "--header-full-height",
   "--header-compact-height",
-  "--header-interior-height",
   "--header-interior-logo-size",
+  "--header-interior-height",
 ])
 
 function projectDateRank(project) {
@@ -1232,13 +1231,6 @@ const siteState = {
   projectPreviewScrollPreviousBehavior: null,
   scrollDirection: 1,
   projectDetailDrawer: null,
-  projectDetailHeaderProgress: Number.NaN,
-  projectDetailHeaderEase: Number.NaN,
-  projectDetailHeaderEaseFrame: 0,
-  projectDetailHeaderEaseTime: 0,
-  projectDetailHeaderOpenHeight: 0,
-  projectDetailHeaderCompactHeight: 0,
-  projectDetailHeaderStickyStart: 0,
   // A pinned first-click preview folding into the drawer lead's mini bar
   // without an open drawer (updateProjectPreviewLead).
   projectPreviewLead: null,
@@ -1363,7 +1355,7 @@ function isSectionScrollMotionActive() {
 function isHeaderMotionActive() {
   return Boolean(siteState.followFrame) ||
     Boolean(siteState.headerTrackSettleTimer) ||
-    Boolean(siteState.headerInteriorFrame) ||
+    headerFold.moving ||
     Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
 }
 
@@ -1489,12 +1481,12 @@ function asset(path) {
 // identically (verified mean/max channel delta 0/0), so the dither engine's
 // getImageData palette derivation is unaffected. The three JPEG sources are
 // lossy re-encodes, measured through Chrome's own decoder as mean/max channel
-// delta: pitchfork 0.61/17, youtube-pjbu-hq 1.91/21, narrative-doc-2025-b
-// 3.13/65. None is dithered stipple art — narrative-doc-2025-b is a halftone
-// poster over heavy film grain, where the delta is grain reshuffling rather
-// than structural loss (checked at 3x on the densest halftone region: diamonds
-// sharp, no ringing, no chroma fringing). The snow engine quantizes to 9-28
-// palette levels on a downsampled grid, so none of this can surface.
+// delta: pitchfork 0.91/27, youtube-pjbu-hq 1.91/21, narrative-doc-2025-b
+// 3.24/28. None is dithered stipple art — narrative-doc-2025-b (the Untitled
+// Sans specimen's cover, from its design file) is a halftone over heavy film
+// grain, where the delta is grain reshuffling rather than structural loss. The
+// snow engine quantizes to 9-28 palette levels on a downsampled grid, so none
+// of this can surface.
 // Keep the original as the src fallback so the image remains a direct child of
 // .project-media and older browsers still get a usable source; browsers with
 // WebP support select the smaller candidate through srcset.
@@ -1517,24 +1509,12 @@ const EXACT_WEBP_IMAGE_PAIRS = new Map([
   ["assets/framer-live/youtube-pjbu-hq.jpg", "assets/framer-live/youtube-pjbu-hq.webp"],
 ])
 
-// Sources whose original file is unfit to ship as the no-WebP fallback. The
-// narrative-doc-2025-b master is a 1,562,396 B CMYK press export carrying a
-// 557,168 B "U.S. Web Coated (SWOP) v2" profile; the .opt.jpeg beside it is the
-// same 789x1024 frame converted to sRGB through that profile at relative
-// colorimetric intent (what Chrome itself does) and weighs 273,244 B. Swap only
-// the src here — the srcset WebP above still wins wherever it is supported, and
-// the untouched master stays on disk as the archival original.
-const OPTIMIZED_FALLBACK_IMAGE_PAIRS = new Map([
-  ["assets/framer-live/narrative-doc-2025-b.jpeg", "assets/framer-live/narrative-doc-2025-b.opt.jpeg"],
-])
-
 function imageSourceAttrs(path) {
   const sourcePath = String(path || "")
   const queryStart = sourcePath.search(/[?#]/)
   const basePath = queryStart === -1 ? sourcePath : sourcePath.slice(0, queryStart)
   const suffix = queryStart === -1 ? "" : sourcePath.slice(queryStart)
-  const fallbackPath = OPTIMIZED_FALLBACK_IMAGE_PAIRS.get(basePath) || basePath
-  const sourceUrl = asset(`${fallbackPath}${suffix}`)
+  const sourceUrl = asset(`${basePath}${suffix}`)
   const webpPath = EXACT_WEBP_IMAGE_PAIRS.get(basePath)
 
   if (!webpPath) return `src="${escapeHtml(sourceUrl)}"`
@@ -4945,13 +4925,8 @@ function applyFigmaCaptureState() {
 
     // The capture URL is a static-state contract. Resolve the moving header to
     // the requested endpoint instead of depending on scroll timing or inertia.
+    // How far the bar is folded is a matter of the page's position alone.
     const applyRequestedDetailState = () => {
-      if (state === "detail-compressed" || state === "detail-minimized" || state === "detail-exited") {
-        card.setAttribute("data-project-detail-header-compressed", "true")
-      }
-      if (state === "detail-minimized" || state === "detail-exited") {
-        card.setAttribute("data-project-detail-header-minimized", "true")
-      }
       if (state === "detail-exited") {
         card.setAttribute("data-project-detail-header-exited", "true")
         card.closest(".project-row")?.setAttribute("data-project-detail-header-exited", "true")
@@ -5092,11 +5067,15 @@ function setElementStyleProperty(element, name, value) {
 }
 
 function setRuleRevealWeight(element, name, value) {
-  const next = Number.parseFloat(value)
-  if (!Number.isFinite(next)) return
+  const read = Number.parseFloat(value)
+  if (!Number.isFinite(read)) return
+  // Gone is gone and whole is whole: a change too small to be written used to
+  // leave a dash of a few pixels standing in the middle of the window.
+  const next = read < PROJECT_RULE_WEIGHT_UPDATE_EPSILON ? 0 : read > 1 - PROJECT_RULE_WEIGHT_UPDATE_EPSILON ? 1 : read
   const current = Number.parseFloat(element.style.getPropertyValue(name))
-  if (Number.isFinite(current) && Math.abs(current - next) < PROJECT_RULE_WEIGHT_UPDATE_EPSILON) return
-  element.style.setProperty(name, value)
+  if (current === next) return
+  if (next > 0 && next < 1 && Math.abs(current - next) < PROJECT_RULE_WEIGHT_UPDATE_EPSILON) return
+  element.style.setProperty(name, String(next))
 }
 
 function cachedRuleRect(record) {
@@ -5252,34 +5231,47 @@ function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scro
   }
 }
 
-// The masthead's interior: the logo, the nav's scale and the nav's layout. On
-// the scroll mapping it trails the edge a beat (easeHeaderInterior), so a
-// flick that collapses the edge between two frames still shows the lockup
-// being compressed into the bar; everywhere else it moves with the edge. It is
-// drawn inside the fixed-height header box only (styles.css scopes
-// --logo-size to it while the browser draws the edge), so nothing outside the
-// header moves after the scroll stops.
-function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
-  const height = quantizeHeaderHeight(
-    metrics.fullHeight + (metrics.compactHeight - metrics.fullHeight) * interior,
-  )
-  const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * interior
-  const navScale = 1 + (0.88 - 1) * interior
-  setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
-  setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
-  setRootStyleProperty("--nav-scale", navScale.toFixed(4))
+// The masthead's inside: the logo's size, and the menu between its column and
+// its row (header-nav-fold.js). It follows the edge on the site's one curve
+// (scroll-fold.js); everywhere but on the scroll it goes with the edge. What
+// has to fit under the edge, the logo and the middle everything stands about,
+// is held in by it: closing, it goes with the edge; opening, it follows. It is
+// drawn inside the fixed-height header box only (styles.css scopes --logo-size
+// to it while the browser draws the edge), so nothing outside the header moves
+// after the scroll stops.
+const headerFold = createScrollFold((fold) => {
+  applyHeaderInterior(fold)
+  if (!headerFold.moving) return
+  // The header reports "moving" until its inside has settled too.
+  siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
+  if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
+})
+const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
 
-  const wasCompact = document.body.dataset.headerCompact === "true"
-  const isCompact = interior > (wasCompact ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
+function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
+  const held = Math.max(interior, headerFold?.target || 0)
+  const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * held
+  const height = metrics.fullHeight + (metrics.compactHeight - metrics.fullHeight) * held
+  setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
+  setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
+  // Which of the menu's two layouts lies under its words. The change is not
+  // seen: they are painted on their way between the two all along.
+  const wasSmall = document.body.dataset.headerCompact === "true"
+  const small = interior > (wasSmall ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
+  setHeaderNavLayout(small, metrics)
+  headerNavFold.paint(interior, small)
+}
+
+function setHeaderNavLayout(small, metrics = readHeaderMetrics()) {
   const density =
     metrics.width < 560
       ? "tiny"
       : metrics.width < 760
         ? "mobile"
-        : isCompact
+        : small
           ? "titles"
           : "full"
-  const headerCompact = isCompact ? "true" : "false"
+  const headerCompact = small ? "true" : "false"
   setBodyDatasetValue("navDensity", density)
   setBodyDatasetValue("headerCompact", headerCompact)
   const navMetricKey = `${density}:${headerCompact}`
@@ -5287,49 +5279,6 @@ function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
     siteState.navMetricKey = navMetricKey
     setupNavHoverSpacing()
   }
-}
-
-function settleHeaderInterior(progress) {
-  if (siteState.headerInteriorFrame) cancelAnimationFrame(siteState.headerInteriorFrame)
-  siteState.headerInteriorFrame = 0
-  siteState.headerInteriorTime = 0
-  siteState.headerInteriorProgress = progress
-}
-
-// Carry the interior toward the progress the edge has already reached, with
-// the drawer lead's settle (easeProjectDetailHeaderInterior): the same speed,
-// and never more than the same trail behind.
-function easeHeaderInterior(time) {
-  siteState.headerInteriorFrame = 0
-  const target = siteState.visualProgress
-  if (
-    !Number.isFinite(target) ||
-    !Number.isFinite(siteState.headerInteriorProgress) ||
-    isHomeReturnTransitionActive()
-  ) {
-    settleHeaderInterior(target)
-    return
-  }
-
-  const elapsed = siteState.headerInteriorTime
-    ? Math.min(0.05, (time - siteState.headerInteriorTime) / 1000)
-    : 1 / 60
-  siteState.headerInteriorTime = time
-
-  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
-  let interior = siteState.headerInteriorProgress + (target - siteState.headerInteriorProgress) * amount
-  if (Math.abs(target - interior) < PROJECT_DETAIL_HEADER_EASE_EPSILON) interior = target
-  siteState.headerInteriorProgress = interior
-  applyHeaderInterior(interior)
-
-  // The header reports "moving" until its interior has settled too.
-  siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
-  if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
-  if (interior === target) {
-    siteState.headerInteriorTime = 0
-    return
-  }
-  siteState.headerInteriorFrame = requestAnimationFrame(easeHeaderInterior)
 }
 
 function applyHeaderProgress(progress, options = {}) {
@@ -5345,11 +5294,9 @@ function applyHeaderProgress(progress, options = {}) {
   const logo = metrics.fullLogo + (metrics.compactLogo - metrics.fullLogo) * progress
   // `progress` is the edge: the painted bottom, the flow footprint and every
   // value read outside the header (--header-height and --logo-size feed the
-  // catalogue's layout through layout-surface-sync.js) follow it, as a
-  // function of the scroll. `interior` is the lockup inside that edge; only
-  // the scroll mapping lets it trail (trackHeaderProgress).
-  const interior = Number.isFinite(options.interior) ? clamp(options.interior, 0, 1) : progress
-  if (!Number.isFinite(options.interior)) settleHeaderInterior(progress)
+  // catalogue's layout, performance-prelude.js) follow it, as a function of the
+  // scroll. What is inside that edge follows it on the scroll only (`follow`,
+  // trackHeaderProgress).
   const detailOpacity = 1
   const glassAlpha = 0.76 + (1 - 0.76) * coverProgress
   const glassBlur = 18 + (26 - 18) * coverProgress
@@ -5376,7 +5323,8 @@ function applyHeaderProgress(progress, options = {}) {
   siteState.detailHeaderLiveBottom = height
   siteState.detailHeaderLiveBottomDirty = false
   syncHeaderFlowGap(height, scrollTop)
-  applyHeaderInterior(interior, metrics)
+  if (options.follow) headerFold.to(progress)
+  else headerFold.jump(progress)
   syncHeaderEdgeMode(progress, coverProgress, scrollTop)
   requestProjectDetailHeaderUpdate()
   requestLayoutEffectsUpdate({
@@ -5450,7 +5398,7 @@ function requestProjectDetailHeaderUpdate() {
   // so reading this edge cannot feed our own collapse back into the layout.
   syncProjectDetailHeaderAnchor(card, drawerState.element, drawerRect)
   const openHeight = card.__detailHeaderOpenHeight
-  const compactHeight = projectPreviewLeadCompactHeight(openHeight)
+  const compactHeight = projectBarCompactHeight(openHeight)
   const stickyStart = card.__detailHeaderStart - headerHeight
   // The lead collapses like a surface with a physical edge: one pixel of
   // scroll removes exactly one pixel of its height, so its painted bottom
@@ -5509,44 +5457,27 @@ function requestProjectDetailHeaderUpdate() {
     drawerState.stickySibling = sibling || null
   }
 
-  if (siteState.projectDetailHeaderCard && siteState.projectDetailHeaderCard !== card) {
-    clearProjectDetailHeaderMotion()
-  }
-
-  siteState.projectDetailHeaderCard = card
-  siteState.projectDetailHeaderOpenHeight = openHeight
-  siteState.projectDetailHeaderCompactHeight = compactHeight
-  siteState.projectDetailHeaderStickyStart = stickyStart
   // The scroll position is the animation for the edge itself: nothing is eased
   // between it and the painted height. Following the scroll through a spring
   // used to let a fast flick outrun the collapse, leaving the lead tall over
   // copy it should have already uncovered, and easing back on the way up would
   // open a paper gap above the article now that the flow footprint no longer
-  // tracks the animated height. The interior is a different matter: it settles
-  // toward the same state a beat behind the edge, so the bar reads as a
-  // surface being compressed rather than a layout snapping between two sizes.
-  siteState.projectDetailHeaderProgress = progress
-  if (prefersReducedMotion() || isStackedProjectBar() || !Number.isFinite(siteState.projectDetailHeaderEase)) {
-    siteState.projectDetailHeaderEase = progress
-  } else {
-    siteState.projectDetailHeaderEase = clamp(
-      siteState.projectDetailHeaderEase,
-      progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-      progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-    )
-  }
-  applyProjectDetailHeaderProgress(card, progress, siteState.projectDetailHeaderEase, openHeight, compactHeight)
+  // tracks the animated height. The bar's inside is a different matter: it
+  // follows the edge a beat behind (project-bar-fold.js).
+  writeProjectBarEdge(card, progress, openHeight, compactHeight)
+  foldProjectBar(card, { progress, openHeight, compactHeight })
   if (!closing) {
     const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
     syncProjectDetailRule(drawerState, drawerRect, headerHeight, seam)
   }
-  if (
-    !siteState.projectDetailHeaderEaseFrame &&
-    Math.abs(progress - siteState.projectDetailHeaderEase) >= PROJECT_DETAIL_HEADER_EASE_EPSILON
-  ) {
-    siteState.projectDetailHeaderEaseTime = 0
-    siteState.projectDetailHeaderEaseFrame = requestAnimationFrame(easeProjectDetailHeaderInterior)
-  }
+}
+
+// How far the bar's edge has come: the card's height and what it gives back to
+// the page are worked out from these (styles.css).
+function writeProjectBarEdge(card, progress, openHeight, compactHeight) {
+  setElementStyleProperty(card, "--project-detail-header-progress", progress.toFixed(4))
+  setElementStyleProperty(card, "--project-detail-header-expanded-height", `${openHeight.toFixed(2)}px`)
+  setElementStyleProperty(card, "--project-detail-header-min-height", `${compactHeight.toFixed(2)}px`)
 }
 
 // The lead is an opaque slab, never a fading veil. While the article scrolls
@@ -5600,98 +5531,6 @@ function syncProjectDetailRule(state, drawerRect, headerBottom, seam) {
   if (visible) rule.style.transform = `translateY(${Math.round(edge)}px)`
 }
 
-/**
- * Carry the interior of the sticky lead toward the progress the edge has
- * already reached. Only the padding and the copy/media state changes ride this
- * value; the card's own height stays welded to the scroll, so the softer
- * settle never costs the article any of its first lines.
- */
-function easeProjectDetailHeaderInterior(time) {
-  siteState.projectDetailHeaderEaseFrame = 0
-  const drawerState = activeProjectDetailDrawer()
-  const card = drawerState?.card
-  if (!card?.isConnected || !drawerState?.element || (drawerState.element.dataset.drawerState === "closing" && !drawerState.motion)) {
-    clearProjectDetailHeaderMotion()
-    return
-  }
-
-  const target = siteState.projectDetailHeaderProgress
-  if (!Number.isFinite(target)) return
-
-  const elapsed = siteState.projectDetailHeaderEaseTime
-    ? Math.min(0.05, (time - siteState.projectDetailHeaderEaseTime) / 1000)
-    : 1 / 60
-  siteState.projectDetailHeaderEaseTime = time
-
-  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
-  let ease = siteState.projectDetailHeaderEase + (target - siteState.projectDetailHeaderEase) * amount
-  if (Math.abs(target - ease) < PROJECT_DETAIL_HEADER_EASE_EPSILON) ease = target
-  siteState.projectDetailHeaderEase = ease
-
-  applyProjectDetailHeaderProgress(
-    card,
-    target,
-    ease,
-    siteState.projectDetailHeaderOpenHeight,
-    siteState.projectDetailHeaderCompactHeight,
-  )
-
-  if (ease === target) {
-    siteState.projectDetailHeaderEaseTime = 0
-    return
-  }
-  siteState.projectDetailHeaderEaseFrame = requestAnimationFrame(easeProjectDetailHeaderInterior)
-}
-
-function clearProjectDetailHeaderMotion() {
-  if (siteState.projectDetailHeaderEaseFrame) {
-    cancelAnimationFrame(siteState.projectDetailHeaderEaseFrame)
-    siteState.projectDetailHeaderEaseFrame = 0
-  }
-  siteState.projectDetailHeaderEaseTime = 0
-  siteState.projectDetailHeaderEase = Number.NaN
-  siteState.projectDetailHeaderProgress = Number.NaN
-  siteState.projectDetailHeaderCard = null
-  siteState.projectDetailHeaderOpenHeight = 0
-  siteState.projectDetailHeaderCompactHeight = 0
-  siteState.projectDetailHeaderStickyStart = 0
-}
-
-function applyProjectDetailHeaderProgress(card, progress, ease, openHeight, compactHeight) {
-  if (!card?.isConnected) return
-  // `progress` is the edge: it is the scroll, expressed as height. `ease`
-  // trails it by about a tenth of a second and carries everything that only
-  // affects paint inside that edge.
-  setElementStyleProperty(card, "--project-detail-header-progress", progress.toFixed(4))
-  setElementStyleProperty(card, "--project-detail-header-ease", ease.toFixed(4))
-  setElementStyleProperty(card, "--project-detail-header-expanded-height", `${openHeight.toFixed(2)}px`)
-  setElementStyleProperty(card, "--project-detail-header-min-height", `${compactHeight.toFixed(2)}px`)
-  setElementStyleProperty(card, "--project-detail-header-pad", `${(8 + (1 - ease) * 34).toFixed(2)}px`)
-  // Where cards stack, the bar keeps one layout and its parts are painted on
-  // their way to the mini bar as a function of the edge alone: no compressed
-  // or minimized arrangement to switch to (stacked-project-bar.js).
-  const stack = isStackedProjectBar() ? stackedProjectBarPlan(card) : null
-  if (stack) {
-    card.removeAttribute("data-project-detail-header-compressed")
-    card.removeAttribute("data-project-detail-header-minimized")
-    paintStackedProjectBar(card, stack, openHeight + (compactHeight - openHeight) * progress)
-    return
-  }
-  if (card.__stackedProjectBar) dropStackedProjectBar(card)
-  // Both state changes keep a small dead band around their threshold so a
-  // reader resting mid-collapse cannot make the copy flicker between its two
-  // arrangements.
-  const compressed = card.hasAttribute("data-project-detail-header-compressed")
-  if (ease > (compressed ? 0.18 : 0.24)) card.setAttribute("data-project-detail-header-compressed", "true")
-  else card.removeAttribute("data-project-detail-header-compressed")
-  // Keep the media paint until the header is genuinely at its minimum. This
-  // gives the sticky card a stable hand-off point instead of hiding the image
-  // as soon as the metadata starts collapsing.
-  const minimized = card.hasAttribute("data-project-detail-header-minimized")
-  if (ease > (minimized ? 0.64 : 0.7)) card.setAttribute("data-project-detail-header-minimized", "true")
-  else card.removeAttribute("data-project-detail-header-minimized")
-}
-
 // -------------------------------------------------------------------------
 // Preview lead: the first-click preview folds into the mini bar on scroll.
 //
@@ -5711,48 +5550,16 @@ const PROJECT_PREVIEW_LEAD_ATTRIBUTE = "data-project-preview-lead"
 const PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES = [
   "data-project-detail-open",
   PROJECT_PREVIEW_LEAD_ATTRIBUTE,
-  "data-project-detail-header-compressed",
-  "data-project-detail-header-minimized",
 ]
 const PROJECT_PREVIEW_LEAD_CARD_PROPERTIES = [
   "--project-detail-header-progress",
-  "--project-detail-header-ease",
   "--project-detail-header-expanded-height",
   "--project-detail-header-min-height",
-  "--project-detail-header-pad",
   "--project-detail-copy-top",
   "--project-detail-copy-right",
   "--project-detail-copy-bottom",
   "--project-detail-copy-left",
 ]
-
-// The mini bar's height, for the preview and the drawer lead alike.
-function projectPreviewLeadCompactHeight(openHeight) {
-  return Math.min(openHeight, window.innerWidth < 560 ? 76 : window.innerWidth < 980 ? 84 : 92)
-}
-
-// The stacked bar's parts at rest and in the mini bar, measured once per
-// width of the window and of the column it stands in (`column`, where the
-// caller has read it). While its type is still typing in, the last full
-// measure of the lines stands.
-function stackedProjectBarPlan(card, { measure = false, column = card.__stackedProjectBar?.column } = {}) {
-  const cached = card.__stackedProjectBar
-  if (cached && !measure) {
-    if (cached.width === window.innerWidth && cached.column === column) return cached
-    if (card.querySelector('.project-preview-copy [data-typewriter-body="typing"]')) {
-      if (cached.width === window.innerWidth) card.__stackedProjectBar = refitStackedProjectBar(card, cached)
-      return card.__stackedProjectBar
-    }
-  }
-  const plan = planStackedProjectBar(card, projectPreviewLeadCompactHeight)
-  if (plan) card.__stackedProjectBar = plan
-  return plan || cached || null
-}
-
-function dropStackedProjectBar(card) {
-  clearStackedProjectBar(card)
-  card.__stackedProjectBar = null
-}
 
 /**
  * The element that pins an open preview: its row in paired columns, the card
@@ -5851,7 +5658,7 @@ function holdProjectBarStill(card, what = "all") {
 
 function measureProjectPreviewLeadRest(card) {
   if (isStackedProjectBar()) {
-    const plan = stackedProjectBarPlan(card, { column: projectBarColumn(card) })
+    const plan = projectBarPlan(card, { column: projectBarColumn(card) })
     return plan && { openHeight: plan.height, copy: [], width: window.innerWidth, height: window.innerHeight, column: plan.column }
   }
   const lifted = card.hasAttribute("data-project-detail-open")
@@ -5875,6 +5682,8 @@ function measureProjectPreviewLeadRest(card) {
     height: window.innerHeight,
     column: projectBarColumn(card),
   }
+  // A bar on its fold has to know where its parts now rest.
+  if (lifted) projectBarPlan(card, { measure: true })
   if (saved) {
     saved.attributes.forEach((name) => card.setAttribute(name, "true"))
     saved.properties.forEach(([name, value]) => {
@@ -5892,14 +5701,14 @@ function writeProjectPreviewLeadCopyInsets(card, rest) {
 
 // `settled`: the bar comes into being at the height this position asks for (it
 // is about to be pushed in, or an article was closed under it), so its inside
-// has nothing to follow; `ease` is how far it had followed.
+// is there with it, or goes on from where the article's bar had it.
 function updateProjectPreviewLead(how) {
   foldProjectPreviewLead(how)
   // What has moved the bar's place has moved that of the row it pushes out.
   activeProjectPreview()?.__projectBarMotion?.follow()
 }
 
-function foldProjectPreviewLead({ settled = false, ease = Number.NaN } = {}) {
+function foldProjectPreviewLead({ settled = false } = {}) {
   const drawer = activeProjectDetailDrawer()
   const card = drawer ? null : activeProjectPreview()
   const row = card?.closest(".project-row")
@@ -5918,9 +5727,8 @@ function foldProjectPreviewLead({ settled = false, ease = Number.NaN } = {}) {
 
   const folded = card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
   let state = siteState.projectPreviewLead
-  const arriving = !state || state.card !== card
-  if (arriving) {
-    state = { card, row, rest: null, ease: settled ? ease : Number.NaN, progress: 0, easeFrame: 0, easeTime: 0, column: null }
+  if (!state || state.card !== card) {
+    state = { card, row, rest: null, progress: 0, column: null }
     siteState.projectPreviewLead = state
     watchProjectPreviewColumn(state)
   }
@@ -5929,9 +5737,10 @@ function foldProjectPreviewLead({ settled = false, ease = Number.NaN } = {}) {
   if (!folded || !state.rest || state.rest.width !== window.innerWidth || state.rest.height !== window.innerHeight ||
       state.rest.column !== projectBarColumn(card)) {
     state.rest = measureProjectPreviewLeadRest(card)
+    if (folded && state.rest) writeProjectPreviewLeadCopyInsets(card, state.rest)
   }
   const openHeight = state.rest?.openHeight || 0
-  const compactHeight = projectPreviewLeadCompactHeight(openHeight)
+  const compactHeight = projectBarCompactHeight(openHeight)
   const travel = openHeight - compactHeight
   syncProjectPreviewRunway(card, travel)
   const held = projectPreviewLeadHeld(card)
@@ -5943,12 +5752,11 @@ function foldProjectPreviewLead({ settled = false, ease = Number.NaN } = {}) {
   // mapping the drawer lead uses, so both bars fold identically.
   // Less than a pixel is the browser rounding the page position, not a fold.
   const progress = held < 0.75 ? 0 : clamp(held / travel, 0, 1)
-  // Back at the pin the edge is home, but a paired bar's interior still trails
-  // it. Keep the borrowed state until that has settled too, or a quick return
-  // snaps the type and the summary to rest in one frame.
-  const settling = (folded || settled) && Number.isFinite(state.ease) && !prefersReducedMotion() &&
-    !isStackedProjectBar() && state.ease > PROJECT_DETAIL_HEADER_EASE_EPSILON
-  if (progress <= PROJECT_DETAIL_HEADER_EASE_EPSILON && !settling) {
+  // Back at the pin the edge is home, but the inside still follows it. Keep
+  // the borrowed state until that has arrived too, or a quick return snaps the
+  // type and the picture to rest in one frame.
+  const arriving = (folded || settled) && projectBarInside(card) > PROJECT_BAR_REST_EPSILON
+  if (progress <= PROJECT_BAR_REST_EPSILON && !arriving) {
     releaseProjectPreviewLead({ keepState: true })
     return
   }
@@ -5956,52 +5764,26 @@ function foldProjectPreviewLead({ settled = false, ease = Number.NaN } = {}) {
   if (!folded) {
     // The lead's copy insets come from the preview, so its first folded
     // frame lays the type out exactly where the preview had it.
+    if (!isStackedProjectBar()) projectBarPlan(card, { measure: true })
     writeProjectPreviewLeadCopyInsets(card, state.rest)
-    if (!settled) state.ease = Number.NaN
   }
   state.progress = progress
-  state.ease = prefersReducedMotion() || isStackedProjectBar()
-    ? progress
-    : clamp(
-      Number.isFinite(state.ease) ? state.ease : settled ? progress : 0,
-      progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-      progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-    )
-  applyProjectDetailHeaderProgress(card, progress, state.ease, openHeight, compactHeight)
+  writeProjectBarEdge(card, progress, openHeight, compactHeight)
   if (!folded) {
     card.setAttribute("data-project-detail-open", "true")
     card.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
     row.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
   }
-  if (!state.easeFrame && Math.abs(progress - state.ease) >= PROJECT_DETAIL_HEADER_EASE_EPSILON) {
-    state.easeTime = 0
-    state.easeFrame = requestAnimationFrame(easeProjectPreviewLeadInterior)
-  }
-}
-
-// The interior settles a beat behind the edge, as the drawer lead's does
-// (easeProjectDetailHeaderInterior).
-function easeProjectPreviewLeadInterior(time) {
-  const state = siteState.projectPreviewLead
-  if (!state) return
-  state.easeFrame = 0
-  const { card } = state
-  if (!card?.isConnected || !card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE) || !state.rest) return
-  const elapsed = state.easeTime ? Math.min(0.05, (time - state.easeTime) / 1000) : 1 / 60
-  state.easeTime = time
-  const amount = 1 - Math.exp(-PROJECT_DETAIL_HEADER_EASE_SPEED * elapsed)
-  let ease = state.ease + (state.progress - state.ease) * amount
-  if (Math.abs(state.progress - ease) < PROJECT_DETAIL_HEADER_EASE_EPSILON) ease = state.progress
-  state.ease = ease
-  const openHeight = state.rest.openHeight
-  applyProjectDetailHeaderProgress(card, state.progress, ease, openHeight, projectPreviewLeadCompactHeight(openHeight))
-  if (ease === state.progress) {
-    state.easeTime = 0
+  foldProjectBar(card, {
+    progress,
+    openHeight,
+    compactHeight,
+    from: settled ? progress : 0,
     // Settled at the pin: only now does the card go back to the preview rules.
-    if (state.progress <= PROJECT_DETAIL_HEADER_EASE_EPSILON) releaseProjectPreviewLead({ keepState: true })
-    return
-  }
-  state.easeFrame = requestAnimationFrame(easeProjectPreviewLeadInterior)
+    home: () => {
+      if (siteState.projectPreviewLead === state) releaseProjectPreviewLead({ keepState: true })
+    },
+  })
 }
 
 // The column keeps widening for a moment after the scroll that folded the
@@ -6030,16 +5812,12 @@ function watchProjectPreviewColumn(state) {
 function releaseProjectPreviewLead({ keepState = false } = {}) {
   const state = siteState.projectPreviewLead
   if (!state) return
-  if (state.easeFrame) cancelAnimationFrame(state.easeFrame)
-  state.easeFrame = 0
-  state.easeTime = 0
-  state.ease = Number.NaN
   state.progress = 0
   const { card, row } = state
   if (card?.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) {
     PROJECT_PREVIEW_LEAD_CARD_ATTRIBUTES.forEach((name) => card.removeAttribute(name))
     PROJECT_PREVIEW_LEAD_CARD_PROPERTIES.forEach((name) => card.style.removeProperty(name))
-    clearStackedProjectBar(card)
+    restProjectBar(card)
   }
   row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
   if (keepState) return
@@ -8657,28 +8435,9 @@ function trackHeaderProgress(progress) {
     return
   }
   siteState.visualProgress = progress
-  // The interior trails the edge, never by more than the drawer lead's cap, so
-  // the lockup is never still laid out for a tall header inside a bar that has
-  // already collapsed around it.
-  const interior =
-    prefersReducedMotion() || !Number.isFinite(siteState.headerInteriorProgress)
-      ? progress
-      : clamp(
-          siteState.headerInteriorProgress,
-          progress - PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-          progress + PROJECT_DETAIL_HEADER_EASE_MAX_TRAIL,
-        )
   // Settles once the scroll stops.
   publishHeaderMotionState(true)
-  applyHeaderProgress(progress, { interior })
-  siteState.headerInteriorProgress = interior
-  if (
-    !siteState.headerInteriorFrame &&
-    Math.abs(progress - interior) >= PROJECT_DETAIL_HEADER_EASE_EPSILON
-  ) {
-    siteState.headerInteriorTime = 0
-    siteState.headerInteriorFrame = requestAnimationFrame(easeHeaderInterior)
-  }
+  applyHeaderProgress(progress, { follow: true })
   // One live deadline timer: further changes extend the deadline instead of
   // replacing the timer on every scroll frame.
   siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
@@ -9339,7 +9098,7 @@ function createProjectPreviewExitGhost(card) {
   // pinned, whatever the row does.
   const lead = siteState.projectPreviewLead?.card === card ? siteState.projectPreviewLead : null
   const held = Math.max(0, projectPreviewLeadHeld(card) || 0)
-  const rides = held <= 0.5 || Boolean(lead?.rest && lead.progress < 1 - PROJECT_DETAIL_HEADER_EASE_EPSILON)
+  const rides = held <= 0.5 || Boolean(lead?.rest && lead.progress < 1 - PROJECT_BAR_REST_EPSILON)
   const follower = projectPreviewFollower(card)
   const followerTop = follower?.getClientRects()[0]?.top
   const ghost = card.cloneNode(true)
@@ -9361,15 +9120,8 @@ function createProjectPreviewExitGhost(card) {
     }
   })
   keepProjectTypeOnItsLines(card, ghost, stacked)
-  // While the bar folds, the title block rides a paint-only transform toward
-  // the picture's middle (styles.css, "lines up with what is drawn"). The list
-  // above does not freeze transforms, and the rule is catalogue-scoped, so
-  // carry it: a close from mid-fold must start with the type where it was.
-  const liveHead = card.querySelector(".project-preview-head")
-  const ghostHead = ghost.querySelector(".project-preview-head")
-  if (liveHead && ghostHead) {
-    ghostHead.style.setProperty("transform", getComputedStyle(liveHead).transform, "important")
-  }
+  // Where the fold has painted the bar's parts is written on the parts, and has
+  // come along with them.
   // Image edge/size values depend on the live layout proxy (the header/logo
   // edge can continue settling during the wipe). Do not freeze those values
   // on a body-level snapshot; the normal preview selectors can resolve them
@@ -9460,8 +9212,11 @@ function createProjectPreviewExitGhost(card) {
  * From the commit on the leaving bar has the place its card has on the page,
  * upper and lower edge alike, so the two stay on one line however the page
  * moves until the bar is gone. What was folded away under the site header is
- * plain ground, and comes out from there if the page is scrolled back. Under a
- * mini bar, which stays where it is pinned, that ground is a piece of its own.
+ * plain ground, and comes out from there if the page is scrolled back; as long
+ * as it lies there it is paper, as it was while the project was open: the
+ * header is glass, and dark ground behind it turned it grey in one frame.
+ * Under a mini bar, which stays where it is pinned, the ground is a piece of
+ * its own.
  * Returns the function that seats it, to be called in every frame.
  */
 function seatProjectPreviewExit(exitMotion, card) {
@@ -9485,13 +9240,17 @@ function seatProjectPreviewExit(exitMotion, card) {
     ghost.before(slab)
     exitMotion.slab = slab
   }
+  const header = document.querySelector(".site-header")
   let topWas = Infinity
   let heightWas = Infinity
+  let coveredWas = 0
   return () => {
     const box = anchor.getClientRects()[0]
     if (!box) return
     const top = box.top + above + window.scrollY
     const height = box.height - above + below
+    const covered = Math.max(0, (header?.getClientRects()[0]?.bottom || 0) - box.top - above - 1)
+    if (Math.abs(covered - coveredWas) > 0.02) slab.style.setProperty("--project-preview-ghost-covered", `${(coveredWas = covered).toFixed(2)}px`)
     if (Math.abs(top - topWas) > 0.02) slab.style.setProperty("--project-preview-ghost-top", `${(topWas = top).toFixed(2)}px`)
     if (Math.abs(height - heightWas) > 0.02) slab.style.setProperty("--project-preview-ghost-height", `${(heightWas = height).toFixed(2)}px`)
   }
@@ -9638,7 +9397,7 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeam
 // elsewhere on the site.
 function typeProjectPreviewCopy(card) {
   // Measured with its type complete; from here on it types in.
-  if (isStackedProjectBar()) stackedProjectBarPlan(card, { measure: true })
+  if (isStackedProjectBar() || !card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) projectBarPlan(card, { measure: true })
   card.querySelectorAll(".project-preview-copy .project-preview-meta, .project-preview-copy .project-preview-summary")
     .forEach((block) => window.__redTypewriter?.retype(block))
 }
@@ -10529,13 +10288,13 @@ function handleProjectTypeSystemIntent(event) {
   warmProjectTypeSystem(event.target?.closest?.("[data-project-card][data-type-system]"))
 }
 
-// Faces that arrived after the bar was measured change its lines: measure the
-// stacked bar again before its next frame.
+// Faces that arrived after the bar was measured change its lines: measure it
+// again before its next frame.
 function handleProjectFontsLoaded() {
   const card = activeProjectPreview()
-  if (!card?.__stackedProjectBar) return
-  card.__stackedProjectBar.width = Number.NaN
+  if (!card || !staleProjectBarPlan(card)) return
   if (siteState.projectPreviewLead) siteState.projectPreviewLead.rest = null
+  if (Number.isFinite(card.__detailHeaderRestWidth)) card.__detailHeaderRestColumn = Number.NaN
   requestProjectDetailHeaderUpdate()
 }
 
@@ -10615,7 +10374,7 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   const current = activeProjectPreview()
   if (!expanded) {
     pictureRelayReset(card)
-    if (card.__stackedProjectBar) dropStackedProjectBar(card)
+    dropProjectBar(card)
     dropProjectDetailDraft(card)
   }
   if (current && current !== card) pictureRelayReset(current)
@@ -10640,7 +10399,7 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   if (current && current !== card) {
     current.classList.remove("is-project-preview")
     current.removeAttribute("data-project-preview-ready")
-    if (current.__stackedProjectBar) dropStackedProjectBar(current)
+    dropProjectBar(current)
     dropProjectDetailDraft(current)
     current.setAttribute("aria-expanded", "false")
     current.querySelector(".project-preview-copy")?.setAttribute("aria-hidden", "true")
@@ -10863,7 +10622,7 @@ function openProjectDetailSheet(state, scene) {
   }
   // The lead takes the preview's height before anything is measured from it.
   const openHeight = card.__detailHeaderOpenHeight
-  applyProjectDetailHeaderProgress(card, 0, 0, openHeight, projectPreviewLeadCompactHeight(openHeight))
+  writeProjectBarEdge(card, 0, openHeight, projectBarCompactHeight(openHeight))
   // The bar keeps the fold the page has given it: an article opened from the
   // mini bar comes out from under the mini bar.
   const held = Math.max(0, scene.held || 0)
@@ -10881,6 +10640,8 @@ function openProjectDetailSheet(state, scene) {
     rebaseScrollOwners()
   }
   syncProjectDetailHeaderAnchor(card, drawer)
+  // A bar that was still following the scroll goes on from there.
+  if (Number.isFinite(scene.inside)) resumeProjectBar(card, scene.inside)
   requestProjectDetailHeaderUpdate()
   if (prefersReducedMotion()) { land(); return }
   const barRect = card.getClientRects()[0]
@@ -11011,9 +10772,6 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
   // to leave it at, or the thing on screen that must not move.
   const finish = ({ scrollTop = null, keep = null } = {}) => {
     if (siteState.projectDetailDrawer !== state) return
-    // The bar is handed back as it is painted, its inside included.
-    const ease = siteState.projectDetailHeaderEase
-    clearProjectDetailHeaderMotion()
     cancelProjectPreviewAnchor()
     state.motion?.clear()
     state.motion = null
@@ -11036,13 +10794,14 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     state.row?.style.removeProperty("--project-detail-sticky-tail")
     if (card?.isConnected) {
       holdProjectBarStill(card)
-      for (const attribute of ["data-project-detail-open", "data-project-detail-header-compressed", "data-project-detail-header-minimized", "data-project-detail-header-closing", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
+      for (const attribute of ["data-project-detail-open", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
       delete card.__detailHeaderRestWidth
       delete card.__detailHeaderRestColumn
-      clearStackedProjectBar(card)
-      for (const name of ["progress", "ease", "expanded-height", "min-height", "pad", "push"]) {
+      // The bar is handed back as it is painted: its inside goes on from there.
+      restProjectBar(card, { keepInside: !immediate })
+      for (const name of ["progress", "expanded-height", "min-height", "push"]) {
         card.style.removeProperty(`--project-detail-header-${name}`)
       }
       card.setAttribute("aria-expanded", "true")
@@ -11056,7 +10815,10 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
       carryPageHome(card, place - scrollTop)
     }
     if (keep) restoreReadingPlace(keep)
-    if (!immediate) updateProjectPreviewLead({ settled: true, ease })
+    if (!immediate) {
+      updateProjectPreviewLead({ settled: true })
+      if (card?.isConnected && !card.hasAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)) restProjectBar(card)
+    }
     if (keep && !immediate) carryBarHome(card, paintedTop)
     if (refresh) refreshAfterProjectPreviewChange()
     state.afterClose?.(card)
@@ -11472,18 +11234,19 @@ function openProjectDetailDrawer(card, target) {
   // motion starts from here.
   const scene = captureDrawerScene(card)
   const heldPast = projectPreviewLeadHeld(card)
+  scene.inside = projectBarInside(card)
   // A preview folded by the scroll hands the drawer its unfolded geometry:
   // the lead's open height and copy insets are measured from it below.
   holdProjectBarStill(card)
   releaseProjectPreviewLead()
-  // The stacked lead is this preview, moved: plan it while it rests.
-  if (isStackedProjectBar()) stackedProjectBarPlan(card)
+  // The article's bar is this preview, moved: plan it while it rests.
+  projectBarPlan(card, { measure: !isStackedProjectBar() })
   const previewCopyStyle = getComputedStyle(card.querySelector(".project-preview-copy"))
   for (const side of ["top", "right", "bottom", "left"]) {
     card.style.setProperty(`--project-detail-copy-${side}`, previewCopyStyle.getPropertyValue(`padding-${side}`))
   }
   const openHeight = Math.max(1, card.getClientRects()[0].height)
-  const travel = openHeight - projectPreviewLeadCompactHeight(openHeight)
+  const travel = openHeight - projectBarCompactHeight(openHeight)
   scene.held = Number.isFinite(heldPast) ? clamp(heldPast, 0, travel) : 0
 
   const draft = card.__projectDetailDraft

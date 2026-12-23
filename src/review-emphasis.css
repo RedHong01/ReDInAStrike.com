@@ -324,18 +324,14 @@
   grid-column: 1 / -1;
 }
 
-/* A project whose own logo is its name (titleLogo in main.js: Serial Deminer,
-   Pitchfork, FRONTROOMSSS, Butter Beatdown 2) is never titled in the site's
-   type. While the picture shows, the title slot takes no room; once the bar
-   folds to its minimum and the picture leaves, the slot opens one logo line
-   tall, pushing the subtitle down like a slab, and the logo is the title. The
-   name stays in the markup, visually hidden, for screen readers. */
+/* A project whose own logo is its name (titleLogo in main.js) is never titled
+   in the site's type. While the picture shows, the title slot takes no room; as
+   the bar folds, the slot opens one logo line tall and the logo is uncovered in
+   it (paired-project-bar.js, stacked-project-bar.js: place, size and how much
+   of it). The name stays in the markup, visually hidden, for screen readers. */
 .project-preview-head h2.has-project-logo {
-  position: relative;
   height: 0;
   margin: 0;
-  overflow: clip;
-  transition: height 180ms var(--responsive-ease);
 }
 
 .project-preview-head h2.has-project-logo .project-preview-title-text {
@@ -350,59 +346,33 @@
   border: 0;
 }
 
+/* Placed from the copy's corner. */
 .project-preview-logo {
-  display: block;
-  height: calc(0.8em / var(--project-title-logo-name, 1));
-  width: auto;
-  max-width: min(100%, 420px);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: none;
+  max-width: none;
   object-fit: contain;
   pointer-events: none;
 }
 
-.project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-preview-head h2.has-project-logo {
-  height: calc(0.8em / var(--project-title-logo-name, 1));
-}
-
-/* A logo with small lines of its own under its name (titleLogoName) keeps the
-   subtitle a little further off, or the two read as one block. */
-.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-title-logo="true"][data-project-detail-header-minimized="true"] .project-preview-meta {
-  margin-top: calc(clamp(4px, 0.5vw, 6px) + (1 - var(--project-title-logo-name, 1)) * 8px);
-}
-
-/* The compressed and minimized title rules each set their own transition
-   list; keep the slot's opening in it whichever state is arriving. */
-.catalog .project-card.is-project-preview[data-title-logo="true"] .project-preview-head h2.has-project-logo {
-  transition:
-    height 180ms var(--responsive-ease),
-    font-size 180ms var(--responsive-ease);
-}
-
 /* Beside a logo picture the copy has no title to hang from the top of the
    column, and the top of a contained logo is empty PNG. So the column centres
-   its block on the drawn logo instead, at rest and through the fold, and the
-   collapsing summary hands its room back on both sides as the bar folds.
-   The logo's middle sits --title-logo-shift from the bar's: its PNG margins
-   are uneven (--picture-ink-mid, from the project data), and under the
-   picture the bar keeps the room of the card's caption until it folds. A
-   content box whose paddings differ by twice that shift is centred exactly
-   there, whatever the fold's padding is. All layout, so the open and close
-   snapshots, which freeze padding, carry it without a jump. */
+   its block on the drawn logo instead. The logo's middle sits
+   --title-logo-shift from the bar's: its PNG margins are uneven
+   (--picture-ink-mid, from the project data), and under the picture the bar
+   keeps the room of the card's caption. A content box whose paddings differ by
+   twice that shift is centred exactly there. */
 @media (min-width: 981px) and (orientation: landscape) {
-  .catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-copy {
-    --title-logo-bar: calc(
-      var(--project-detail-header-expanded-height, var(--project-slot-height)) * (1 - var(--project-detail-header-progress, 0)) +
-      var(--project-detail-header-min-height, 0px) * var(--project-detail-header-progress, 0)
-    );
-    --title-logo-caption: calc(var(--project-caption-step) * 3 * (1 - var(--project-detail-header-progress, 0)));
+  .catalog .project-row > .project-card.is-project-preview[data-title-logo="true"] .project-preview-copy {
+    --title-logo-caption: calc(var(--project-caption-step) * 3);
     --title-logo-paint: min(
-      calc(var(--title-logo-bar) - var(--project-rule-card-gap) * 2 - var(--title-logo-caption)),
+      calc(var(--project-detail-header-expanded-height, var(--project-slot-height)) - var(--project-rule-card-gap) * 2 - var(--title-logo-caption)),
       calc((50vw - var(--content-edge-pad) - var(--project-card-column-gap) / 2) * var(--picture-aspect, 0))
     );
     --title-logo-shift: calc(var(--title-logo-paint) * (var(--picture-ink-mid, 0.5) - 0.5) - var(--title-logo-caption) / 2);
-    --title-logo-pad: calc((
-      clamp(38px, 4.65vw, 72px) - 8px +
-      clamp(30px, 3.5vw, 54px) - 8px
-    ) / 2 * (1 - var(--project-detail-header-ease, 0)) + 8px);
+    --title-logo-pad: calc((clamp(38px, 4.65vw, 72px) + clamp(30px, 3.5vw, 54px)) / 2);
     grid-template-rows: auto auto;
     align-content: center;
     padding-top: calc(var(--title-logo-pad) + max(0px, var(--title-logo-shift) * 2));
@@ -413,34 +383,22 @@
 /* With no title in the slot, the head's title-to-subtitle gap and the
    subtitle's top margin only push the subtitle away from nothing (Red,
    2026-12-19: "the spacing doesn't need to be this dramatic"). At every
-   width; the minimum bar sets its own spacing when the logo slot opens. */
-.catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-head {
+   width. */
+.catalog .project-row > .project-card.is-project-preview[data-title-logo="true"] .project-preview-head {
   row-gap: 0;
 }
 
-.catalog .project-card.is-project-preview[data-title-logo="true"]:not([data-project-detail-header-minimized="true"]) .project-preview-meta {
+.catalog .project-row > .project-card.is-project-preview[data-title-logo="true"] .project-preview-meta {
   margin-top: 0;
 }
 
 /* A picture's own opening motion (picture-relay.js, FRONTROOMSSS's S relay)
    is drawn under the picture, on the picture's box and fit; JS copies the
-   box every frame. It leaves with the picture when the bar is minimal. */
+   box every frame. As the bar folds it goes with the picture's box. */
 .project-media > .picture-relay {
   position: absolute;
   display: block;
   pointer-events: none;
-  transition: opacity 260ms ease, visibility 0s;
-}
-
-.project-card.is-project-preview[data-project-detail-header-minimized="true"] .project-media > .picture-relay {
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity 260ms ease, visibility 0s linear 260ms;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .project-preview-head h2.has-project-logo,
-  .catalog .project-card.is-project-preview[data-title-logo="true"] .project-preview-head h2.has-project-logo { transition: none; }
 }
 
 /* Single images in a case study never grow past their own pixels or past most

@@ -179,7 +179,7 @@ async function copyText(text) {
 async function getCombinedConfig() {
   const [{ PUBLISHED_DITHER_CONFIG }, engine, motion] = await Promise.all([
     import("./dither-default.js?v=20260905-perf1"),
-    import("./dither-engine.js?v=20260905-perf1"),
+    import("./dither-engine.js?v=20261222-tone1"),
     import("./motion-default.js?v=20260905-perf1"),
   ])
 

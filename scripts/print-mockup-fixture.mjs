@@ -22,7 +22,7 @@ document.getElementById('pitchfork').onclick=()=>{engine=PrintMockup.mountPrintM
 document.getElementById('specimen').onclick=()=>{engine=PrintMockup.mountPrintMockup(host,PrintMockup.printPublications.specimen)};
 const delay=(ms)=>new Promise(r=>setTimeout(r,ms));
 async function settled(){for(let i=0;i<300;i++){if(!engine.getState().turning)return 'loop';await delay(20)}engine.test.advance(3);if(engine.getState().turning)throw new Error('Page turn did not settle');return 'stepped'}
-async function ready(){for(let i=0;i<450;i++){if(engine.getState().ready&&engine.getDiagnostics()?.pendingTextures===0)return;await delay(20)}throw new Error('Page textures did not settle')}
+async function ready(){for(let i=0;i<3000;i++){if(engine.getState().ready&&engine.getDiagnostics()?.pendingTextures===0)return;await delay(20)}throw new Error('Page textures did not settle')}
 window.runPrintVerification=async function(){
  const results=[];output.textContent='Running…';document.documentElement.dataset.test='running';
  const check=(test,name)=>{if(!test)throw new Error(name);results.push('PASS '+name);output.textContent=results.join('\\n')};

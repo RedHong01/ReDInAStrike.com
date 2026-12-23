@@ -29,7 +29,7 @@ const gl = new Proxy({
 } })
 let imageStarts = 0
 globalThis.Image = class {
-  naturalWidth = 1156; naturalHeight = 1500
+  naturalWidth = 1144; naturalHeight = 1500
   set src(value) { if (value) imageStarts++ }
   decode() { return Promise.resolve() }
 }

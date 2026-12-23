@@ -8,9 +8,10 @@
 // for the bar's whole life, as a first-click preview and as an open article's
 // lead alike. Folding only shortens the card, and paints each part somewhere
 // on the straight way between its place at rest and its place in the mini bar.
-// Every position is a function of the bar's height, and the height is a
-// function of the scroll, so there is no threshold, no timed step and nothing
-// that keeps moving once the scroll has stopped; scrolling back retraces it.
+// Heights follow the bar's lower edge, and that is the scroll; what goes
+// sideways and the size of the type follow the inside, a beat behind
+// (scroll-fold.js). So there is no threshold and no timed step; scrolling back
+// retraces it.
 //
 // The fold has two stretches. First the bar's lower edge rises over the
 // summary. Then the edge carries the subtitle and the name up with it and the
@@ -23,6 +24,11 @@
 // under the site header as it is, and the logo comes out from under its lower
 // edge.
 
+import {
+  clamp, clearProjectBarParts, coverPicture, glide, lerp, logoNameShare, paintedBox, pictureRegion, placeLogo,
+  placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth,
+} from "./project-bar-parts.js"
+
 const STACKED_QUERY = "(max-width: 980px), (orientation: portrait)"
 const stackedMedia = window.matchMedia?.(STACKED_QUERY) || null
 
@@ -30,10 +36,6 @@ const stackedMedia = window.matchMedia?.(STACKED_QUERY) || null
 export function isStackedProjectBar() {
   return Boolean(stackedMedia?.matches)
 }
-
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
-const lerp = (from, to, t) => from + (to - from) * t
-const span = (t, from, to) => clamp((t - from) / (to - from), 0, 1)
 
 // From here on (share of the second stretch) a squeezed picture yields its
 // place to the title logo.
@@ -43,50 +45,6 @@ const NAME_CLEAR_FROM = 0.55
 // A date that sits on its own line at rest first slides past the end of the
 // subtitle, then up beside it, so the two lines never cross.
 const DATE_SLIDE_UNTIL = 0.6
-
-function parts(card) {
-  const find = (selector) => card.querySelector(selector)
-  const title = find(".project-preview-head > h2")
-  return {
-    media: find(".project-media"),
-    image: find(".project-media > img"),
-    copy: find(".project-preview-copy"),
-    title: title?.classList.contains("has-project-logo") ? null : title,
-    logo: find(".project-preview-logo"),
-    subtitle: find(".project-preview-meta-subtitle"),
-    date: find(".project-preview-meta-date"),
-    summary: find(".project-preview-summary"),
-  }
-}
-
-// The bitmap inside its box: a contained picture's letterbox is not part of it.
-function paintedBox(image, box) {
-  if (!image?.naturalWidth || !image.naturalHeight) return box
-  const scale = Math.min(box.w / image.naturalWidth, box.h / image.naturalHeight)
-  const w = image.naturalWidth * scale
-  const h = image.naturalHeight * scale
-  return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h }
-}
-
-// The width of the text as set: a name that had to break is as wide as its
-// longest line, not as its box.
-function textWidth(element) {
-  if (!element) return 0
-  const range = document.createRange()
-  range.selectNodeContents(element)
-  const lines = [...range.getClientRects()].filter((line) => line.width > 0)
-  return lines.length ? Math.max(...lines.map((line) => line.right)) - Math.min(...lines.map((line) => line.left)) : 0
-}
-
-// "x y w h": where the picture itself draws the project's logo, as shares of
-// its width and height (`pictureLogo`, where it draws nothing else, and
-// `pictureName`, in the project data).
-function pictureRegion(text) {
-  const values = (text || "").split(" ").map(Number)
-  if (values.length !== 4 || values.some((value) => !Number.isFinite(value))) return null
-  const [x, y, w, h] = values
-  return w > 0 && h > 0 ? { x, y, w, h } : null
-}
 
 // Logos carry the same visual weight, not the same height: a two-line mark
 // set to the height of a one-line wordmark reads half its size. `share` is how
@@ -100,47 +58,12 @@ function miniLogoSize(aspect, phone, available, share = 1) {
   return { w, h }
 }
 
-const MOVED = ["media", "title", "logo", "subtitle", "date"]
-
-/**
- * The width of the catalogue's column, which a bar's picture box, and so its
- * height, follows. On desktop and on wide portrait pages it is narrower while
- * the site header is unfolded, so it can change without the window changing.
- */
-export function projectBarColumn(card) {
-  return card.closest(".catalog")?.offsetWidth || 0
-}
-
-// Read the bar as it rests: a fold in progress is lifted and put back inside
-// this one task, so nothing of it is painted.
-function readAtRest(card, part, read) {
-  const held = [[card, "height"]]
-  for (const name of MOVED) {
-    if (part[name]) held.push([part[name], "transform"])
-  }
-  const saved = held.map(([element, name]) => [element, name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)])
-  card.style.setProperty("height", "auto", "important")
-  held.slice(1).forEach(([element, name]) => element.style.setProperty(name, "none", "important"))
-
-  const cardBox = card.getClientRects()[0]
-  const local = (element) => {
-    const box = element?.getClientRects()[0]
-    return box ? { x: box.left - cardBox.left, y: box.top - cardBox.top, w: box.width, h: box.height } : null
-  }
-  const result = cardBox ? read(cardBox, local) : null
-  for (const [element, name, value, priority] of saved) {
-    if (value) element.style.setProperty(name, value, priority)
-    else element.style.removeProperty(name)
-  }
-  return result
-}
-
 /**
  * Measure the bar at rest and lay out the mini bar it folds into. Returns null
  * while the bar cannot be measured (hidden, no picture).
  */
 export function planStackedProjectBar(card, compactHeightFor) {
-  const part = parts(card)
+  const part = projectBarParts(card)
   if (!part.media || !part.image || !part.copy || !part.subtitle) return null
 
   const rest = readAtRest(card, part, (cardBox, local) => ({
@@ -156,7 +79,7 @@ export function planStackedProjectBar(card, compactHeightFor) {
     metaSize: parseFloat(getComputedStyle(part.subtitle).fontSize) || 13,
     titleSize: part.title ? parseFloat(getComputedStyle(part.title).fontSize) || 34 : 0,
     titleWidth: textWidth(part.title),
-  }))
+  }), { open: true })
   if (!rest || !(rest.height > 1) || !(rest.image?.h > 1) || !rest.subtitle) return null
 
   const viewport = document.documentElement.clientWidth
@@ -185,7 +108,7 @@ export function planStackedProjectBar(card, compactHeightFor) {
   const drawn = pictureRegion(card.dataset.pictureLogo)
   const region = drawn || pictureRegion(card.dataset.pictureName)
   // The name's share of the logo's height (`titleLogoName`).
-  const share = (part.logo && Number.parseFloat(card.style.getPropertyValue("--project-title-logo-name"))) || 1
+  const share = part.logo ? logoNameShare(card) : 1
   let name = null
   if (region) {
     const aspect = (picture.w * region.w) / (picture.h * region.h)
@@ -246,9 +169,9 @@ export function planStackedProjectBar(card, compactHeightFor) {
  * type, whose lines stay as they are, moves with it.
  */
 export function refitStackedProjectBar(card, plan) {
-  const part = parts(card)
+  const part = projectBarParts(card)
   if (!part.media || !part.image || !part.copy) return plan
-  const now = readAtRest(card, part, (_, local) => ({ media: local(part.media), image: local(part.image), copy: local(part.copy) }))
+  const now = readAtRest(card, part, (_, local) => ({ media: local(part.media), image: local(part.image), copy: local(part.copy) }), { open: true })
   if (!(now?.image?.h > 1) || !now.copy) return plan
   const x = now.copy.x - plan.copy.x
   const y = now.copy.y - plan.copy.y
@@ -267,37 +190,30 @@ export function refitStackedProjectBar(card, plan) {
   }
 }
 
-// Inline, origin included: a closing snapshot copies the bar into <body>, out
-// of reach of the catalogue's rules, and must carry the parts where they are.
-const place = (element, from, x, y, scale) => {
-  if (!element) return
-  element.style.setProperty("transform-origin", "0 0")
-  element.style.setProperty(
-    "transform",
-    `translate(${(x - from.x).toFixed(2)}px, ${(y - from.y).toFixed(2)}px) scale(${scale.toFixed(5)})`,
-  )
-}
-
-/** Paint the bar's parts for the height its edge has reached. */
-export function paintStackedProjectBar(card, plan, height) {
-  const part = parts(card)
+/** Paint the bar's parts: its edge at `height`, its inside at `inside`. */
+export function paintStackedProjectBar(card, plan, height, inside) {
+  const part = projectBarParts(card)
   const travel = Math.max(1, plan.foldFrom - plan.compact)
-  const t = clamp((plan.foldFrom - height) / travel, 0, 1)
+  const through = (at) => clamp((plan.foldFrom - at) / travel, 0, 1)
+  // `at`: the inside's share of the second stretch. `t`: the edge's, which only
+  // ever holds the inside in; when the bar opens, the inside follows it.
+  const at = through(lerp(plan.height, plan.compact, clamp(inside, 0, 1)))
+  const t = Math.max(through(height), at)
   if (t <= 0) {
-    clearStackedProjectBar(card)
+    clearProjectBarParts(card)
     return
   }
 
   // A date that has to climb up beside the subtitle does so once both have
   // their last size and place across: before that there is no room for it.
-  const across = plan.dateWrapped ? span(t, 0, DATE_SLIDE_UNTIL) : t
+  const across = plan.dateWrapped ? glide(at, 0, DATE_SLIDE_UNTIL) : at
   const metaY = lerp(plan.subtitle.y, plan.subtitleTo.y, t)
   const metaScale = lerp(1, plan.subtitleTo.scale, across)
-  place(part.subtitle, plan.subtitle, lerp(plan.subtitle.x, plan.subtitleTo.x, across), metaY, metaScale)
+  placePart(part.subtitle, plan.subtitle, lerp(plan.subtitle.x, plan.subtitleTo.x, across), metaY, metaScale)
   if (plan.date) {
-    const up = plan.dateWrapped ? span(t, DATE_SLIDE_UNTIL, 1) : t
+    const up = plan.dateWrapped ? glide(at, DATE_SLIDE_UNTIL, 1) : at
     const right = plan.dateTo.x + plan.date.w * plan.dateTo.scale
-    place(
+    placePart(
       part.date,
       plan.date,
       Math.min(lerp(plan.date.x, plan.dateTo.x, across), Math.max(plan.date.x, right - plan.date.w * metaScale)),
@@ -313,12 +229,14 @@ export function paintStackedProjectBar(card, plan, height) {
   let logoShown = 0
   if (plan.region) {
     // The picture is the logo: its drawn logo lands on the mini bar's.
-    const scale = plan.name.w / (plan.picture.w * plan.region.w)
-    const to = {
-      x: plan.centre - plan.name.w / 2 - plan.picture.w * plan.region.x * scale,
-      y: plan.nameTop - plan.picture.h * plan.region.y * scale,
+    const to = plan.name.w / (plan.picture.w * plan.region.w)
+    const scale = lerp(1, to, t)
+    const middle = plan.region.x + plan.region.w / 2
+    picture = {
+      x: lerp(plan.picture.x + plan.picture.w * middle, plan.centre, at) - plan.picture.w * middle * scale,
+      y: lerp(plan.picture.y, plan.nameTop - plan.picture.h * plan.region.y * to, t),
+      scale,
     }
-    picture = { x: lerp(plan.picture.x, to.x, t), y: lerp(plan.picture.y, to.y, t), scale: lerp(1, scale, t) }
     // What else the picture shows goes under the type that comes up, and under
     // the header: at the end only the name is left between the two.
     if (plan.covers) {
@@ -332,7 +250,7 @@ export function paintStackedProjectBar(card, plan, height) {
     let least = 0
     if (plan.title && plan.name) {
       const titleY = lerp(plan.title.y, plan.nameTop, t)
-      place(part.title, plan.title, lerp(plan.title.x, plan.centre - plan.name.w / 2, t), titleY, lerp(1, plan.name.scale, t))
+      placePart(part.title, plan.title, lerp(plan.title.x, plan.centre - plan.name.w / 2, at), titleY, lerp(1, plan.name.scale, at))
       lower = titleY - lerp(plan.title.y - pictureBottom, 6, t)
     } else {
       const gap = lerp(plan.subtitle.y - pictureBottom, plan.nameGap, span(t, 0, LOGO_REVEAL_FROM))
@@ -352,40 +270,9 @@ export function paintStackedProjectBar(card, plan, height) {
   // The whole media box moves, so whatever else is drawn on the picture (its
   // own opening motion, a canvas) stays on it.
   const mediaY = picture.y - (plan.picture.y - plan.media.y) * picture.scale
-  place(part.media, plan.media, picture.x - (plan.picture.x - plan.media.x) * picture.scale, mediaY, picture.scale)
-  if (cover) {
-    const above = Math.max(0, (cover.top - mediaY) / picture.scale)
-    const below = Math.max(0, plan.media.h - (cover.bottom - mediaY) / picture.scale)
-    part.media.style.setProperty("clip-path", `inset(${above.toFixed(2)}px 0px ${below.toFixed(2)}px 0px)`)
-  }
-
-  if (part.logo) {
-    const shown = !plan.region && plan.name && logoShown > 0
-    if (shown) part.logo.style.setProperty("display", "block")
-    else part.logo.style.removeProperty("display")
-    if (shown) {
-      part.logo.style.setProperty("transform-origin", "0 0")
-      part.logo.style.setProperty("width", `${plan.name.w.toFixed(2)}px`)
-      part.logo.style.setProperty("height", `${plan.name.h.toFixed(2)}px`)
-      part.logo.style.setProperty("clip-path", `inset(${((1 - logoShown) * 100).toFixed(2)}% 0 0 0)`)
-      // Placed from the copy's corner, which holds whether or not the copy is
-      // itself being carried off by a closing edge.
-      const x = plan.centre - plan.name.w / 2 - plan.copy.x
-      const y = metaY - plan.nameGap - plan.name.h - plan.copy.y
-      part.logo.style.setProperty("transform", `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`)
-    }
-  }
-}
-
-/** Back to the bar at rest: nothing is left on its parts. */
-export function clearStackedProjectBar(card) {
-  const part = parts(card)
-  for (const name of MOVED) {
-    part[name]?.style.removeProperty("transform")
-    part[name]?.style.removeProperty("transform-origin")
-  }
-  part.media?.style.removeProperty("clip-path")
-  if (part.logo) {
-    for (const name of ["display", "width", "height", "clip-path"]) part.logo.style.removeProperty(name)
+  placePart(part.media, plan.media, picture.x - (plan.picture.x - plan.media.x) * picture.scale, mediaY, picture.scale)
+  if (cover) coverPicture(part.media, plan.media, mediaY, picture.scale, cover.top, cover.bottom)
+  if (plan.name && !plan.region) {
+    placeLogo(part.logo, plan.copy, plan.name, plan.centre - plan.name.w / 2, metaY - plan.nameGap - plan.name.h, logoShown)
   }
 }

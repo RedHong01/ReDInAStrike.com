@@ -1,5 +1,5 @@
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
-import { renderCard } from "./dither-engine.js?v=20260905-perf1"
+import { renderCard } from "./dither-engine.js?v=20261222-tone1"
 import { boundaryRevealMotionConfig } from "./motion-default.js?v=20260905-perf1"
 import {
   binaryGridNeedsUpdate,

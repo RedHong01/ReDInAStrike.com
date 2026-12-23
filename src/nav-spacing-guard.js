@@ -20,6 +20,17 @@
         translate: calc(var(--nav-typewriter-push-x, 0px) + var(--nav-spacing-guard-x, 0px)) 0;
       }
 
+      /* The words glide aside for a detail line, and back: it is typed letter
+         by letter, and taken away at once when its last letter is gone. While
+         the header folds they are on a way of their own (header-nav-fold.js). */
+      body .nav-list:not([data-nav-folding], [data-nav-measuring]) .nav-item {
+        transition:
+          min-width 440ms var(--nav-ease),
+          margin-inline 440ms var(--nav-ease),
+          transform 440ms var(--nav-ease),
+          translate 240ms var(--nav-ease);
+      }
+
       .nav-detail[data-typewriter-nav="true"] {
         --nav-detail-constraint-x: 0px;
         translate: var(--nav-detail-constraint-x) 0;
@@ -33,6 +44,12 @@
     if (Number.isFinite(inline)) return inline
     const computed = parseFloat(getComputedStyle(element).getPropertyValue(name) || "")
     return Number.isFinite(computed) ? computed : 0
+  }
+
+  // Where an element is painted by now, which on its way is not where it is
+  // being sent.
+  function paintedShift(element) {
+    return parseFloat(getComputedStyle(element).translate) || 0
   }
 
   function getCorrection(item) {
@@ -129,6 +146,9 @@
     const nav = document.querySelector(".nav-list")
     if (!nav) return
     bind(nav)
+    // While the menu folds, its words are on their way (header-nav-fold.js),
+    // and that way already ends where this guard would have them.
+    if (nav.hasAttribute("data-nav-folding")) return
 
     const items = [...nav.querySelectorAll(".nav-item[data-nav-category]")]
     if (items.length < 2 || !navUsesHorizontalLayout(nav)) {
@@ -158,8 +178,7 @@
       const rect = title?.getBoundingClientRect()
       if (!rect) return null
       const typewriterPush = readPx(item, "--nav-typewriter-push-x")
-      const guard = getCorrection(item)
-      const renderedShift = (typewriterPush + guard) * scale
+      const renderedShift = paintedShift(item) * scale
       return {
         left: rect.left - renderedShift,
         right: rect.right - renderedShift,
@@ -205,8 +224,12 @@
     // subtitle displacement needed. In extremely narrow impossible states, choose the
     // midpoint so overflow pressure is shared instead of collapsing all titles together.
     const titleAnchorShift = nativeRects[activeIndex].right - detailNative.right
-    const detailShiftRendered = locksActiveDetailToTitle(nav)
-      ? titleAnchorShift
+    // In the small header the line ends where its title ends, but never at the
+    // logo's cost: on a phone the longest one, and the words left of a chosen
+    // one, ran into it.
+    const locked = locksActiveDetailToTitle(nav)
+    const detailShiftRendered = locked
+      ? Math.max(titleAnchorShift, minDetailShift)
       : minDetailShift <= maxDetailShift
         ? nearestZero(minDetailShift, maxDetailShift)
         : (minDetailShift + maxDetailShift) * 0.5
@@ -214,7 +237,10 @@
     let changed = setDetailOffset(activeDetail, detailShiftCss)
 
     const exclusionLeft = detailNative.left + detailShiftRendered - gap
-    const exclusionRight = detailNative.right + detailShiftRendered + gap
+    // It hangs under the titles, so those after it have nothing to clear.
+    const exclusionRight = locked
+      ? nativeRects[activeIndex].right + gap
+      : detailNative.right + detailShiftRendered + gap
     const desiredRenderedShifts = new Array(items.length).fill(0)
 
     // Left side: walk outward from the active category. Every title must stay left of
@@ -310,6 +336,20 @@
     }
 
     schedule()
+  }
+
+  // For the menu's fold (header-nav-fold.js): the room a detail line takes in
+  // the row, settled at once for the layout in effect, how far each word has
+  // been moved for it, and the way back.
+  window.__RED_NAV_SPACING__ = {
+    settle() {
+      if (frame) cancelAnimationFrame(frame)
+      measure()
+    },
+    shift: getCorrection,
+    clear() {
+      clearConstraints([...document.querySelectorAll(".nav-list .nav-item")])
+    },
   }
 
   if (document.readyState === "loading") {

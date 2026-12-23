@@ -67,6 +67,19 @@ export const PARAM_META = new Map(
 )
 
 const MODE_IDS = new Set(DITHER_MODES.map(([id]) => id))
+// Every project has to be recognisable as dots (Red, 2026-12-22). The published
+// curve is right for a picture that has both lights and darks. A white page
+// with small grey type fell under its first step and left nothing; a dark
+// screenshot lay over its last one and left one even field. So the share of the
+// picture that is ink is kept between these two, by moving the curve's ends to
+// the lights or the darks the picture really has (toneOf).
+const INK_LEAST = 0.15
+const INK_MOST = 0.57
+// And what is small keeps its edge against what lies round it: so many cells
+// far, so strongly.
+const DETAIL_RADIUS = 7
+const DETAIL_AMOUNT = 0.7
+const TONE_STEPS = 512
 const SAMPLE_CACHE_LIMIT = 96
 const BINARY_MAP_CACHE_LIMIT = 128
 const BAYER_8 = [
@@ -277,18 +290,163 @@ function sampleImage(img, media, config) {
       const j = i * 4
       luminance[i] = (data[j] * 0.2126 + data[j + 1] * 0.7152 + data[j + 2] * 0.0722) / 255
     }
-    return remember(sampleCache, key, { key, cols, rows, luminance }, SAMPLE_CACHE_LIMIT)
+    const picture = {
+      left: clamp(Math.round(rect.x), 0, cols),
+      top: clamp(Math.round(rect.y), 0, rows),
+      right: clamp(Math.round(rect.x + rect.width), 0, cols),
+      bottom: clamp(Math.round(rect.y + rect.height), 0, rows),
+    }
+    const sheet = isSheet(ctx, img, rect, picture, cols, rows)
+    return remember(sampleCache, key, { key, cols, rows, luminance, picture, sheet, tones: new Map() }, SAMPLE_CACHE_LIMIT)
   } catch {
     return null
   }
 }
 
+// A cover, a poster or a page: opaque to all four edges, with the card's paper
+// round it. A logo on a transparent ground is none, nor is a picture that fills
+// its card.
+function isSheet(ctx, img, rect, picture, cols, rows) {
+  const { left, top, right, bottom } = picture
+  const width = right - left
+  const height = bottom - top
+  const free = (left >= 4 && cols - right >= 4) || (top >= 4 && rows - bottom >= 4)
+  if (!free || width < 8 || height < 8) return false
+  ctx.clearRect(0, 0, cols, rows)
+  ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height)
+  // One cell in: the outermost may be half covered.
+  return [[left + 1, top + 1, width - 2, 1], [left + 1, bottom - 2, width - 2, 1], [left + 1, top + 1, 1, height - 2], [right - 2, top + 1, 1, height - 2]]
+    .every(([x, y, w, h]) => {
+      const { data } = ctx.getImageData(x, y, w, h)
+      let solid = 0
+      for (let i = 3; i < data.length; i += 4) solid += data[i] > 200 ? 1 : 0
+      return solid > (data.length / 4) * 0.9
+    })
+}
+
+/**
+ * The curve for one picture: `from` is the darkness that begins to be ink, `to`
+ * the one that is all ink, `bend` lifts (below 1) or holds back (above 1) what
+ * lies between. It is the published curve wherever that leaves enough of the
+ * picture and not too much.
+ */
+function toneOf(sample, config) {
+  const key = [config.contrast, config.inkGain, config.inkBias].join("|")
+  const cached = sample.tones.get(key)
+  if (cached) return cached
+  const { cols, luminance, picture } = sample
+  const steps = new Float32Array(TONE_STEPS)
+  let count = 0
+  for (let y = picture.top; y < picture.bottom; y += 1) {
+    for (let x = picture.left; x < picture.right; x += 1) {
+      steps[Math.min(TONE_STEPS - 1, Math.floor(clamp(1 - luminance[y * cols + x]) * TONE_STEPS))] += 1
+      count += 1
+    }
+  }
+  const published = { from: 0.5 - 0.5 / config.contrast, to: 0.5 + 0.5 / config.contrast, bend: 1 }
+  const keep = (tone) => {
+    sample.tones.set(key, tone)
+    return tone
+  }
+  if (!count) return keep(published)
+  // The darkness that `share` of the picture stays under.
+  const level = (share) => {
+    let seen = 0
+    for (let i = 0; i < TONE_STEPS; i += 1) {
+      seen += steps[i]
+      if (seen >= share * count) return (i + 0.5) / TONE_STEPS
+    }
+    return 1
+  }
+  const inked = (tone) => {
+    let sum = 0
+    for (let i = 0; i < TONE_STEPS; i += 1) if (steps[i]) sum += steps[i] * inkOf((i + 0.5) / TONE_STEPS, tone, config)
+    return sum / count
+  }
+  const now = inked(published)
+  if (now >= INK_LEAST && now <= INK_MOST) return keep(published)
+  const light = now < INK_LEAST
+  const enough = (tone) => light ? inked(tone) >= INK_LEAST : inked(tone) <= INK_MOST
+  // As little of the way as it takes, first with the ends, then with the bend.
+  const least = (toneAt) => {
+    let low = 0
+    let high = 1
+    for (let i = 0; i < 10; i += 1) {
+      const middle = (low + high) / 2
+      if (enough(toneAt(middle))) high = middle
+      else low = middle
+    }
+    return toneAt(high)
+  }
+  const ends = light
+    // Paper stays paper.
+    ? { from: Math.min(published.from, level(0.02) + 0.02), to: Math.min(published.to, Math.max(level(0.985), level(0.02) + 0.12)) }
+    : { from: Math.max(published.from, level(0.05)), to: Math.max(published.to, level(0.97)) }
+  if (ends.to - ends.from < 0.1) {
+    if (light) ends.to = ends.from + 0.1
+    else ends.from = ends.to - 0.1
+  }
+  const mix = (a, b, share) => a + (b - a) * share
+  const moved = (share) => ({ from: mix(published.from, ends.from, share), to: mix(published.to, ends.to, share), bend: 1 })
+  if (enough(moved(1))) return keep(least(moved))
+  return keep(least((share) => ({ ...moved(1), bend: mix(1, light ? 0.5 : 2.4, share) })))
+}
+
+function inkOf(darkness, tone, config) {
+  return clamp(clamp((darkness - tone.from) / (tone.to - tone.from)) ** tone.bend * config.inkGain + config.inkBias)
+}
+
+// The mean of what lies round every cell, inside the picture: a box, twice.
+function surroundings(values, cols, picture) {
+  const width = picture.right - picture.left
+  const height = picture.bottom - picture.top
+  const corner = picture.top * cols + picture.left
+  // Along every line of cells: `next` is the way to the next line, `step` the
+  // way to the next cell in it.
+  const pass = (source, lines, next, length, step) => {
+    const result = new Float32Array(source.length)
+    for (let line = 0; line < lines; line += 1) {
+      const start = corner + line * next
+      let sum = 0
+      let seen = 0
+      for (let i = 0; i < Math.min(DETAIL_RADIUS, length); i += 1) { sum += source[start + i * step]; seen += 1 }
+      for (let i = 0; i < length; i += 1) {
+        if (i + DETAIL_RADIUS < length) { sum += source[start + (i + DETAIL_RADIUS) * step]; seen += 1 }
+        if (i > DETAIL_RADIUS) { sum -= source[start + (i - DETAIL_RADIUS - 1) * step]; seen -= 1 }
+        result[start + i * step] = sum / seen
+      }
+    }
+    return result
+  }
+  let result = values
+  for (let time = 0; time < 2; time += 1) {
+    result = pass(result, height, cols, width, 1)
+    result = pass(result, width, 1, height, cols)
+  }
+  return result
+}
+
 function buildInk(sample, config) {
-  const ink = new Float32Array(sample.luminance.length)
-  for (let i = 0; i < sample.luminance.length; i += 1) {
-    const darkness = 1 - sample.luminance[i]
-    const contrasted = clamp(0.5 + (darkness - 0.5) * config.contrast)
-    ink[i] = clamp(contrasted * config.inkGain + config.inkBias)
+  const { cols, luminance, picture } = sample
+  const ink = new Float32Array(luminance.length)
+  const tone = toneOf(sample, config)
+  const darkness = luminance.map((light) => 1 - light)
+  const round = surroundings(darkness, cols, picture)
+  for (let y = picture.top; y < picture.bottom; y += 1) {
+    for (let x = picture.left; x < picture.right; x += 1) {
+      const i = y * cols + x
+      ink[i] = inkOf(clamp(darkness[i] + (darkness[i] - round[i]) * DETAIL_AMOUNT), tone, config)
+    }
+  }
+  if (sample.sheet) {
+    // A white sheet on the card's paper ends where nothing is drawn: every
+    // other cell of its edge is, where there is no dark to show it.
+    const mark = (x, y) => {
+      const i = y * cols + x
+      if (ink[i] < 0.3 && darkness[i] < 0.12) ink[i] = (x + y) % 2
+    }
+    for (let x = picture.left; x < picture.right; x += 1) { mark(x, picture.top); mark(x, picture.bottom - 1) }
+    for (let y = picture.top + 1; y < picture.bottom - 1; y += 1) { mark(picture.left, y); mark(picture.right - 1, y) }
   }
   return ink
 }

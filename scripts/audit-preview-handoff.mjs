@@ -1520,6 +1520,60 @@ async function checkPageStaysWhereItIsScrolled(engine) {
   console.log(`PASS the page stays where it is scrolled, ${engine}`)
 }
 
+// A slow line: the picture, and last the faces, come after the bar stands, on a
+// project's own address and on a card pressed before its picture was there. In
+// the end the bar is as tall as what stands in it, nothing is cut off, and over
+// an article it stands right under the header. Without motion, when a project's
+// address opens everything at once.
+async function checkLateArrivals(engine, width, height, slugs) {
+  if (engine === "webkit") safari ||= await webkit.launch({ headless: true })
+  await Promise.all(slugs.flatMap((slug) => ["address", "home"].map(async (way) => {
+    const name = `${engine} ${width} ${slug}, from ${way}`
+    const page = await (engine === "webkit" ? safari : browser).newPage({ viewport: { width, height }, reducedMotion: "reduce" })
+    page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`))
+    // The faces last: Safari sends no event when they have come.
+    await page.route(/\.(woff2|jpe?g|png|webp|svg)(\?|$)/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, route.request().url().includes(".woff2") ? 1500 : 700))
+      await route.continue().catch(() => {})
+    })
+    await page.goto(new URL(way === "home" ? "/" : `/${slug}/`, origin).href, { waitUntil: "domcontentloaded" })
+    if (way === "home") {
+      await page.locator("[data-project-card]").first().waitFor({ state: "attached" })
+      await page.evaluate((slug) => {
+        const card = [...document.querySelectorAll("[data-project-card]")].find((item) => new URL(item.href).pathname.endsWith(`/${slug}/`))
+        card.scrollIntoView({ block: "center", behavior: "instant" })
+        card.click()
+      }, slug)
+    }
+    await page.waitForSelector(way === "home" ? "[data-project-card].is-project-preview" : '.project-detail-drawer[data-drawer-state="settled"]')
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-project-preview-transition") &&
+      [...document.querySelectorAll(".is-project-preview :is(.project-media > img, .project-preview-logo)")].every((image) => image.complete && image.naturalWidth))
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(900)
+    const bar = await page.evaluate(() => {
+      const card = document.querySelector("[data-project-card].is-project-preview")
+      const rect = card.getBoundingClientRect()
+      const lines = [...card.querySelectorAll(".project-preview-copy :is(h2, .project-preview-meta-subtitle, .project-preview-meta-date, .project-preview-summary)")]
+        .filter((line) => getComputedStyle(line).visibility !== "hidden" && line.getBoundingClientRect().height > 2)
+      const lowest = Math.max(...lines.map((line) => line.getBoundingClientRect().bottom))
+      const held = [card.style.getPropertyValue("height"), card.style.getPropertyPriority("height")]
+      card.style.setProperty("height", "auto", "important")
+      const asked = card.getBoundingClientRect().height
+      if (held[0]) card.style.setProperty("height", ...held)
+      else card.style.removeProperty("height")
+      const gap = rect.top - document.querySelector(".site-header").getBoundingClientRect().bottom
+      return { height: rect.height, asked, cut: lowest - rect.bottom, gap }
+    })
+    if (way === "address") assert(Math.abs(bar.gap) <= 2, `${name}: ${bar.gap.toFixed(1)}px between the header and the bar`)
+    // The page rests on whole pixels, which folds the bar by up to 1.5px; what is
+    // looked for here is a line of type or more.
+    assert(Math.abs(bar.height - bar.asked) <= 3, `${name}: ${bar.height.toFixed(1)}px tall, what is in it asks for ${bar.asked.toFixed(1)}px`)
+    assert(bar.cut <= 0.5, `${name}: ${bar.cut.toFixed(1)}px of its type cut off`)
+    await page.close()
+  })))
+  console.log(`PASS a bar whose picture and faces come late, ${engine} ${width}: ${slugs.length} projects`)
+}
+
 const groups = {
   async lines() {
     await Promise.all(["chromium", "webkit"].map(async (engine) => {
@@ -1602,6 +1656,14 @@ const groups = {
     await checkStackedFold(676, 1069, "butter-beatdown")
     await checkStackedFold(676, 1069, "analog-game")
     await checkStackedFold(1024, 1366, "service-game-ui-2")
+  },
+  async late() {
+    // A phone screen in a wide picture, a poster, a book cover, a face that
+    // sets its lines shorter than the one that stands in for it.
+    const slugs = ["myfridge", "assethub", "narrative-design-document", "shroom-pot-showdown"]
+    for (const [engine, width, height] of [["chromium", 390, 844], ["webkit", 390, 844], ["chromium", 834, 1194]]) {
+      await checkLateArrivals(engine, width, height, slugs)
+    }
   },
 }
 

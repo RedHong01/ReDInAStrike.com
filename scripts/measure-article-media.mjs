@@ -1,11 +1,12 @@
-// The size of every picture and video in the articles, written to
-// src/media-sizes.js. An article gives each its room before it has loaded
-// (reserveMediaRoom in src/main.js); without it everything under a picture
-// jumps down when the picture arrives.
+// The size of every picture and video in the articles, and of the cards' own
+// pictures, written to src/media-sizes.js. An article gives each its room
+// before it has loaded (reserveMediaRoom in src/main.js), and so does a card
+// (pictureRoomAttr); without it everything under a picture jumps down when the
+// picture arrives, and a bar opened before that is measured too low.
 //
 //   node scripts/measure-article-media.mjs [base URL]
 //
-// Run it with the dev server up after adding or replacing article pictures.
+// Run it with the dev server up after adding or replacing pictures.
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -39,7 +40,7 @@ async function measure(list) {
       await until(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled")
       await wait(1500)
       const found = {}
-      const media = [...document.querySelectorAll(".project-detail-drawer :is(img, video)")].filter((item) => !item.closest("[data-print-mockup]"))
+      const media = [card.querySelector(".project-media > img"), ...document.querySelectorAll(".project-detail-drawer :is(img, video)")].filter((item) => item && !item.closest("[data-print-mockup]"))
       await Promise.all(media.map(async (item) => {
         if (item instanceof HTMLImageElement) {
           item.loading = "eager"
@@ -70,9 +71,10 @@ const parts = await Promise.all(Array.from({ length: lanes }, (_, lane) => measu
 await browser.close()
 const entries = Object.entries(Object.assign({}, ...parts)).sort(([a], [b]) => (a < b ? -1 : 1))
 await writeFile(new URL("../src/media-sizes.js", import.meta.url), `// Written by scripts/measure-article-media.mjs. Do not edit by hand.
-// Natural sizes of the pictures and videos in the articles, by address.
+// Natural sizes of the cards' pictures and of the pictures and videos in the
+// articles, by address.
 export const mediaSizes = new Map([
 ${entries.map(([address, [width, height]]) => `  [${JSON.stringify(address)}, [${width}, ${height}]],`).join("\n")}
 ])
 `)
-console.log(entries.length, "pictures and videos in", hrefs.length, "articles")
+console.log(entries.length, "pictures and videos of", hrefs.length, "projects")

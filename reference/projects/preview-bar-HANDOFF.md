@@ -12,9 +12,10 @@
 
 **12-22 21:10 换账号交接（Red：「开始让所有对话准备交接下一个账号」）。** Red 的两个最新要求都已做完、网站能正常运行；剩下的是「还没做」里的收尾。从那里接。
 
-- 最后一次提交是 `101a015`（Red，12-23 13:06，信息是 "1"，已推送）。再前一次是 `4ba3113`（12-22 19:44），含 Pitchfork 封面、Untitled Sans 换页、滚动缩放和点阵的第一版。
+- **12-23 下午（在分支 `docs-rebuild-2026-12-23` 上，没有进 `main`）**：给 Red 生成 `docs/` 后检查，修了两个本机上不容易碰到的问题。一，网速慢时（直接打开项目链接，或者图片还没到就点了卡片），窄屏的条在图片和字体到之前就量好了高度，之后不再量。手机宽度下有 6 页矮 53–66px，最后几行字被切掉：MyFridge、Assets Hub、Untitled Sans、OFF SCREEN、Hohhot、Enlargements；另外几页差 2–17px。新版 Safari 不再发「字体到了」的事件（`loadingdone`，WebKit bug 304091），所以条和页头菜单现在同时等 `document.fonts.ready`；以前字体晚到时，菜单的字会偏最多 4.6px。二，Safari 开着「减弱动态效果」、直接打开项目链接时，页头和条之间空出一截，条还折了一半（线上旧版也有）。改在 `main.js` 的 `pictureRoomAttr()`、`handleProjectFontsLoaded()`、`flushProjectPreviewTransitionIntent()`；`media-sizes.js` 多了 18 张卡片图；`audit:preview-handoff` 多了 `late` 一组，在旧代码上会失败。规则在 `MOTION_SYSTEM_SPEC.md` 第 9 节。检查过：`audit:preview-handoff` 十三组（`seams` 在机器负载 360 时又误报一次，单独重跑通过）、`audit:scroll-fold` 四组、`audit:responsive` 六种宽度的 `--details-only` 和 `--rules-only`、`audit:inner-pages` 三种宽度；生成的站按 GitHub Pages 的条件（子目录、区分大小写、只有 git 收的文件）在两种内核里打开过 24 个地址，没有报错和缺图，三个 Unity 游戏能开能关。没有在真 iPhone 上试过。停在这里：代码、文档和 `docs/` 都是最终版，之后只把 `late` 的容差从 1.5px 放宽到 3px（`scripts/audit-preview-handoff.mjs`）。下一步等 Red 说「发布」：把整个分支并入 `main` 并推送，线上才会更新。
+- `main` 停在 `101a015`（Red，12-23 13:06，信息是 "1"）。分支 `docs-rebuild-2026-12-23` 接在它后面：`2370571` 是第一次生成的 `docs/`，还带着上面两个问题；再后面的提交是修正和第二次生成的 `docs/`。发布时整个分支一起进 `main`，不要只取 `2370571`。`main` 上再前一次是 `4ba3113`（12-22 19:44），含 Pitchfork 封面、Untitled Sans 换页、滚动缩放和点阵的第一版。
 - **`4ba3113` 之后的修正也都在 `101a015` 里**（独立复查出来的问题，逐条修过）：`src/` 的 `dither-engine.js`、`header-nav-fold.js`、`nav-spacing-guard.js`、`main.js`、`styles.css`、`scroll-fold.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`project-bar-fold.js`、`project-bar-parts.js`、`project-bar-print.js`；删掉的 `src/layout-surface-sync.js`（没有人再引用，它的工作由 `performance-prelude.js` 做）；`scripts/audit-scroll-fold.mjs`、`scripts/audit-dither-legibility.mjs`、`scripts/audit-preview-handoff.mjs`（窄屏条那一组等里面到位再量，否则机器忙时会误报）；`MOTION_SYSTEM_SPEC.md` 和本文件。同一次提交里还有 SushiGo 的新标志和新封面（见第 5 节）。
-- `docs/` 12-23 重新生成了（Red：「生成 docs」，源码就是 `101a015`），还没有提交，所以线上还是 12-13 的旧版。提交和推送由 Red 来，或者等 Red 说。
+- `docs/` 12-23 按 Red 说的「生成 docs」生成过两次，第二次含上面的修正。线上只从 `main` 的 `docs/` 发布，推送别的分支不会更新；在它进 `main` 并推送之前，线上还是 12-13 的旧版。提交和推送由 Red 来，或者等 Red 说。
 - 另一个对话（Curtain 项目的「重建并发布 WebGL，去掉网站上的 Hiragino」）也在为这个网站准备新的 Curtain 游戏包。它的进度写在 Curtain 项目文件夹的 `HANDOFF-WebGL.md`。提交前先看 `git status`，分清哪些是它的、哪些是这里的。
 
 ### 0. 展开和收起的过渡重做（12-22）
@@ -172,11 +173,11 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 - `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize`、`--sizes=`、`--projects=`）：每个项目的条每 2px 画一次，找碰在一起的、出界的、一步跳太远的；header 来回滚一遍；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。
 - `audit:dither-legibility`（点阵：`--sizes=`、`--engines=chromium,webkit`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。两个浏览器内核都要跑：Safari 缩小图片的办法不同。
 - 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。
-- 其他审计脚本：`audit:preview-handoff`（十二组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
+- 其他审计脚本：`audit:preview-handoff`（十三组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot, late；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
 - 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。
 - 改了作品图、纸张、灯光、相机或起始页后，重新运行 `scripts/capture-print-stills.mjs`。
-- 给文章增加或替换图片、视频后，重新运行 `scripts/measure-article-media.mjs`。
+- 给文章增加或替换图片、视频，或者换了卡片自己的图后，重新运行 `scripts/measure-article-media.mjs`。卡片图的比例也从这里来（12-23 起），没有它，慢网速下条会先量矮。
 - 给 `youtubeEmbed(…, { still: true })` 的视频换了封面后，重新运行 `scripts/capture-video-stills.mjs`。
 - 这几个旧审计在 `047ba53` 上就已经失败，描述的是更早的动效或页面结构，不代表新问题：`audit-cursor-compat`（光标尺寸）、`audit-drawer-switch`（旧的抽屉切换）、`audit-event-performance`（把 /uiux-prototype/ 当成没有目录的页面）、`audit-scroll-hover` 的 WebKit 部分。
 - `audit-route-content <旧版地址> <新版地址>` 逐页比较内容。和 `047ba53` 比，只多了视频首帧和书的静态首帧，少了书的两张平面页（只在没有 WebGL 时才放）。

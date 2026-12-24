@@ -1060,6 +1060,14 @@ function imageSourceAttrs(path) {
   return `src="${escapeHtml(sourceUrl)}" srcset="${escapeHtml(asset(`${webpPath}${suffix}`))} 1x"`
 }
 
+// A card's picture has its own proportions before it has loaded, so the bar on
+// narrow windows, which is as tall as its picture asks, opens at its full
+// height on a slow line too (media-sizes.js).
+function pictureRoomAttr(path) {
+  const size = mediaSizes.get(String(path || "").split(/[?#]/)[0])
+  return size ? `style="aspect-ratio: auto ${size[0]} / ${size[1]}"` : ""
+}
+
 function hrefFor(path) {
   if (path === "/") return base
   const slug = path.replace(/^\/+/, "")
@@ -2771,6 +2779,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
       <figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
+          ${pictureRoomAttr(project.image)}
           alt="${escapeHtml(project.pageTitle)}"
           sizes="(max-width: 700px) calc(100vw - 36px), (max-width: 980px) min(760px, calc(100vw - 48px)), 44vw"
           loading="${eagerImage ? "eager" : "lazy"}"
@@ -3420,6 +3429,9 @@ function render() {
     document.fonts.ready
       .then(() => {
         setupNavHoverSpacing({ force: true })
+        // Its words were measured before their face had come, and Safari does
+        // not send the event it listens for (see setProjectPreview).
+        headerNavFold.remeasure()
         invalidateRuleGeometry()
         requestLayoutEffectsUpdate({
           rules: siteState.hasProjectRuleTargets,
@@ -7693,7 +7705,12 @@ function flushProjectPreviewTransitionIntent() {
     requestProjectPreviewExpansion(intent.card)
     if (intent.target) {
       scheduleProjectPreviewTransitionIntent(intent.card, true, intent.target)
-      flushProjectPreviewTransitionIntent()
+      // Without motion nothing stands between the bar and its article, and the
+      // page has just been scrolled to it. Safari goes on answering with the old
+      // place of whatever is sticky until that has been painted, so the article
+      // came out with the page too far down and a gap under the header.
+      if (prefersReducedMotion()) requestAnimationFrame(() => requestAnimationFrame(flushProjectPreviewTransitionIntent))
+      else flushProjectPreviewTransitionIntent()
     }
   } else if (intent.target) {
     openProjectDetailDrawer(intent.card, intent.target)
@@ -9003,12 +9020,17 @@ function handleProjectTypeSystemIntent(event) {
 
 // Faces that arrived after the bar was measured change its lines, and a picture
 // or a title logo that did changes the place kept for it: measure it again
-// before its next frame.
+// before its next frame. Also when there is no plan of it yet, or its article
+// has not been through its first update: a project opened by its own address
+// over a slow line otherwise keeps the height it had with nothing in it, and
+// its last lines are cut off (2026-12-23).
 function handleProjectFontsLoaded() {
   const card = activeProjectPreview()
-  if (!card || !staleProjectBarPlan(card)) return
+  if (!card) return
+  staleProjectBarPlan(card)
   if (siteState.projectPreviewLead) siteState.projectPreviewLead.rest = null
-  if (Number.isFinite(card.__detailHeaderRestWidth)) card.__detailHeaderRestColumn = Number.NaN
+  // No window is this wide: the next update lays the bar out anew.
+  if (Number.isFinite(card.__detailHeaderOpenHeight)) card.__detailHeaderRestWidth = 0
   requestProjectDetailHeaderUpdate()
 }
 
@@ -9126,6 +9148,9 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
     for (const image of card.querySelectorAll(".project-preview-logo, .project-media > img")) {
       if (!image.naturalWidth) image.addEventListener("load", handleProjectFontsLoaded, { once: true })
     }
+    // Safari no longer says when faces have come ("loadingdone", WebKit bug
+    // 304091), but it does keep this promise.
+    if (document.fonts?.status === "loading") document.fonts.ready.then(handleProjectFontsLoaded)
   }
 
   card.classList.toggle("is-project-preview", expanded)

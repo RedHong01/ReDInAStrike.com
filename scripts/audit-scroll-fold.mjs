@@ -17,10 +17,11 @@
 //           more, and an open bar's inside is home soon.
 //   resize  a bar that is open, or folded, stays where it is when the window
 //           takes another width or a phone is turned; and so does it against the
-//           header, on every frame. The header itself glides to its height at
-//           the new width, and ends as a page opened at that width shows it.
+//           header, on every frame. It does not change its arrangement on the way.
+//   widths  the header itself glides to its height at the new width, and ends as a
+//           page opened at that width shows it.
 //
-//   node scripts/audit-scroll-fold.mjs [origin] [--only=bars,header,page,resize]
+//   node scripts/audit-scroll-fold.mjs [origin] [--only=bars,header,page,resize,widths]
 //     [--sizes=1440x900,390x844] [--projects=0,1,2]
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
@@ -35,11 +36,13 @@ try { playwright = require("playwright") } catch {
 const args = process.argv.slice(2)
 const option = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3).split(",") || fallback
 const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5173"
-const only = option("only", ["bars", "header", "page", "resize"])
+const only = option("only", ["bars", "header", "page", "resize", "widths"])
 const sizes = option("sizes", ["1440x900", "1180x820", "834x1194", "390x844"])
 const projects = option("projects", null)
 // Per step of the scroll, while the arrangement stays the same.
 const LONGEST_STEP = 6
+// Per frame of the menu's way from its column to its row, sideways.
+const LONGEST_WAY = 80
 // What everything keeps to the upper and the lower edge of a bar.
 const LEAST_ROOM = 11.5
 const PAGES = 4
@@ -222,7 +225,11 @@ const checkBar = ({ leastRoom }) => (async () => {
 
   // 1. Wherever the scroll may stop, coming from above and from below.
   let before = null
-  for (let height = Math.floor(plan.height) - 1; height >= Math.ceil(plan.compact); height -= 2) {
+  const heights = []
+  for (let height = Math.floor(plan.height) - 1; height > plan.compact; height -= 2) heights.push(height)
+  // The mini bar itself, which a step of 2px may pass over.
+  heights.push(plan.compact)
+  for (const height of heights) {
     const down = plan.turnsAt.map((at) => Number(height < at))
     const up = plan.turnsAt.map((at) => Number(height < at + 12))
     for (const turns of down.join() === up.join() ? [down] : [up, down]) {
@@ -238,6 +245,7 @@ const checkBar = ({ leastRoom }) => (async () => {
       if (Math.min(over, under) < leastRoom) says("close to an edge of the bar, px left", Math.min(over, under))
       for (const key of keys) if (parts[key].l < 8 || parts[key].r > innerWidth - 8) says(`${key} at the side of the window`)
       const name = parts.title || parts.logo || (plan.drawn && parts.picture)
+      if (plan.title && !parts.title) says("the name is missing")
       if (where === "open") {
         if (!parts.picture || (plan.summary && !parts.summary)) says("something is missing")
         const beside = parts.date && Math.abs(tops.date - tops.subtitle) < 1
@@ -274,9 +282,9 @@ const checkBar = ({ leastRoom }) => (async () => {
   // 2. Every way from one arrangement to the next: where it begins, with the edge
   // further and further ahead of it, and back up in a bar that is open again.
   plan.turnsAt.forEach((begins, turn) => {
-    const heights = [begins + 11, plan.height - 0.5, ...[1, 25, 50, 90, 140, 1000].map((past) => Math.max(plan.compact, begins - past))]
+    const edges = [begins + 11, plan.height - 0.5, ...[1, 25, 50, 90, 140, 1000].map((past) => Math.max(plan.compact, begins - past))]
     const others = plan.turnsAt.length > 1 ? [turn === 1 ? 1 : 0, "together"] : [0]
-    for (const height of new Set(heights)) for (const other of others) for (let step = 0; step <= 58; step += 1) {
+    for (const height of new Set(edges)) for (const other of others) for (let step = 0; step <= 58; step += 1) {
       const way = step / 58
       const at = `${Math.round(height)}px, ${Math.round(way * 100)}% of the way`
       const { parts } = show(height, plan.turnsAt.map((_, index) => index === turn || other === "together" ? way : other))
@@ -285,6 +293,8 @@ const checkBar = ({ leastRoom }) => (async () => {
         // The summary is on its way out, and the edge may be faster.
         const out = key === "summary" ? 0 : Math.max(-part.t, part.b - height)
         if (out > 0.5) note(faults, `turn ${turn + 1}: ${key} leaves the bar`, out, at)
+        const aside = Math.max(2 - part.l, part.r - innerWidth + 2)
+        if (aside > 0) note(faults, `turn ${turn + 1}: ${key} goes out through the side of the window`, aside, at)
       }
     }
   })
@@ -383,9 +393,11 @@ async function header(size) {
       }
       return { faults: [...new Set(faults)], far }
     })
-    // And from the one to the other, at the turn and in one leap. The page's clock
-    // is moved by hand, so that no frame is left out on a busy machine.
-    const going = moving.evaluate(async () => {
+    // And from the one to the other: at the turn; in one leap; just after the
+    // window has taken another height, as it does when a phone's browser folds its
+    // own bars away; and in one of the page's own scrolls, on a slow screen. The
+    // page's clock is moved by hand, so that no frame is left out on a busy machine.
+    const going = moving.evaluate(async (longest) => {
       const { requestAnimationFrame, cancelAnimationFrame } = window
       const frame = () => new Promise((done) => requestAnimationFrame.call(window, done))
       const due = new Map()
@@ -393,33 +405,56 @@ async function header(size) {
       let time = performance.now()
       window.requestAnimationFrame = (run) => { due.set(id += 1, run); return id }
       window.cancelAnimationFrame = (which) => due.delete(which)
-      const tick = () => {
+      const tick = (ms = 1000 / 60) => {
         const now = [...due.values()]
         due.clear()
-        time += 1000 / 60
+        time += ms
         now.forEach((run) => run(time))
       }
       const faults = []
       const layouts = []
-      for (const [from, to] of [[30, 100], [100, 30], [0, 400], [400, 0]]) {
+      const ways = [[30, 100], [100, 30], [0, 400], [400, 0], [30, 100, "after a change of height"], [0, "About", "in the page's own scroll"]]
+      for (const [from, to, how = ""] of ways) {
         window.__go(from)
         await frame()
         await frame()
         for (let i = 0; i < 60; i += 1) tick()
-        window.__go(to)
-        await frame()
-        await frame()
+        const own = to === "About"
+        if (how && !own) {
+          window.dispatchEvent(new Event("resize"))
+          await frame()
+        }
+        let before = window.__menu()
+        if (own) {
+          time = performance.now()
+          // A press takes the focus along, and with it the line of the word before.
+          const about = document.querySelector('.nav-item[href$="#resume"]')
+          about.focus({ preventScroll: true })
+          about.click()
+        } else {
+          window.__go(to)
+          await frame()
+          await frame()
+        }
         for (let i = 0; i < 45; i += 1) {
-          tick()
-          faults.push(...window.__menu().faults.map((fault) => `${fault} on the way from ${from} to ${to}, frame ${i}`))
+          tick(own ? 1000 / 30 : undefined)
+          if (own) await frame()
+          const now = window.__menu()
+          const at = `on the way from ${from} to ${to}${how && ` ${how}`}, frame ${i}`
+          faults.push(...now.faults.map((fault) => `${fault} ${at}`))
+          now.words.forEach((word, k) => {
+            const by = Math.abs(word.l - before.words[k].l)
+            if (by > longest * (own ? 2 : 1)) faults.push(`${word.name} jumps ${by.toFixed(0)}px sideways ${at}`)
+          })
+          before = now
         }
         layouts.push(window.__menu().layout)
       }
       Object.assign(window, { requestAnimationFrame, cancelAnimationFrame })
       due.forEach((run) => window.requestAnimationFrame(run))
-      if (layouts.join() !== "row,column,row,column") faults.push(`it comes to rest as ${layouts.join(", ")}`)
+      if (layouts.join() !== "row,column,row,column,row,row") faults.push(`it comes to rest as ${layouts.join(", ")}`)
       return faults
-    })
+    }, LONGEST_WAY)
     const [stops, ways] = await Promise.all([stopping, going])
     const faults = [...stops.faults, ...ways]
     if (stops.far.by > LONGEST_STEP) faults.push(`${stops.far.name} jumps ${stops.far.by.toFixed(1)}px at ${stops.far.y}`)
@@ -482,27 +517,36 @@ async function resize([from, to]) {
     await film(page)
     await page.setViewportSize({ width, height })
     await page.waitForTimeout(1100)
-    const gaps = (await page.evaluate(() => window.__film)).map((frame) => frame.gap)
+    const frames = await page.evaluate(() => window.__film)
+    const gaps = frames.map((frame) => frame.gap)
     const after = await read()
     const good = folded ? Math.abs(after.gap) < 1.5 && after.height < 110 : Math.abs(after.gap - before.gap) < 3
     if (folded) {
       const apart = Math.max(...gaps.map(Math.abs))
       say(apart < 3, `${from} to ${to}, folded: ${apart < 3 ? "never away from the header's edge" : `${apart.toFixed(1)}px away from the header's edge on the way`}`)
     }
+    // Nobody has scrolled: a bar that crosses over to the other layout is at once
+    // in the arrangement that belongs there.
+    const turning = frames.filter((frame) => frame.turning).length
+    say(!turning, `${from} to ${to}, ${folded ? "folded" : "open"}: ${turning ? `the bar is between two arrangements for ${turning} frames` : "the bar turns to nothing by itself"}`)
     say(good, `${from} to ${to}, ${folded ? "folded" : "open"}: the bar ${good ? "stays" : `goes from ${before.gap.toFixed(0)}px under the header, ${before.height.toFixed(0)}px high, to ${after.gap.toFixed(0)}px, ${after.height.toFixed(0)}px high`}`)
     await page.close()
   }
 }
 
-// Every painted frame: the header's edge, its logo and the bar's distance.
-const film = (page) => page.evaluate(() => {
+// Every painted frame: the header's edge, its logo and the bar's distance, and
+// whether the bar is on its way from one arrangement to another.
+const film = (page) => page.evaluate(async () => {
+  const { projectBarMoment } = await import("/src/project-bar-fold.js")
   window.__film = []
   const next = () => {
     const observer = new ResizeObserver(() => {
       observer.disconnect()
       const edge = document.querySelector(".site-header").getClientRects()[0].bottom
-      const bar = document.querySelector(".is-project-preview")?.getClientRects()[0]
-      window.__film.push({ edge, logo: document.querySelector(".brand-logo").getClientRects()[0].bottom, gap: bar ? bar.top - edge : 0 })
+      const card = document.querySelector(".is-project-preview")
+      const bar = card?.getClientRects()[0]
+      const turning = Boolean(card && projectBarMoment(card)?.turns.some((turn) => turn % 1))
+      window.__film.push({ edge, logo: document.querySelector(".brand-logo").getClientRects()[0].bottom, gap: bar ? bar.top - edge : 0, turning })
     })
     observer.observe(document.body)
     requestAnimationFrame(next)
@@ -545,7 +589,8 @@ async function headerResize([from, to]) {
 
 const checks = { bars, header, page: still }
 for (const name of only) {
-  if (name === "resize") await Promise.all([...TURNS.map(resize), ...WIDTHS.map(headerResize)])
+  if (name === "resize") await Promise.all(TURNS.map(resize))
+  else if (name === "widths") await Promise.all(WIDTHS.map(headerResize))
   else await Promise.all(sizes.map((size) => checks[name](size)))
 }
 await browser.close()

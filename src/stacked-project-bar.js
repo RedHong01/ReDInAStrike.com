@@ -17,8 +17,8 @@
 //   gathered  the summary has gone, and what is left stands about one axis:
 //             picture, name, subtitle with date. The picture gets smaller.
 //   mini      the picture has gone too: the name with subtitle and date under it,
-//             about the middle of the bar (`miniBarAt()`), large at first, then
-//             smaller with the bar.
+//             about the middle of the bar (`miniBarAt()`), as large as there is
+//             room for, and never smaller than in the mini bar.
 //
 // A picture that is the project's logo is the name itself, so that bar goes from
 // open to mini at once. Where the picture draws the project's name on plain
@@ -165,7 +165,8 @@ function layOut(card, part, rest, compact) {
   least = Math.min(least, pictureLeavesAt - underPicture - lines - 2 * picture.y)
 
   // How large the name is where the mini bar begins: out of the picture as it was
-  // in it, set type as it rests.
+  // in it, set type as it rests, both as far as there is room. A name that the
+  // picture draws small grows to its size in the mini bar in the turn and keeps it.
   const from = drawn ? gatherAt : pictureLeavesAt
   const gapLead = Math.max(gap, drawn ? Math.min(24, picture.h * region.h * 0.3) : phone ? 10 : 14)
   let lead = 1
@@ -332,12 +333,15 @@ export function paintStackedProjectBar(card, plan, height, inside, turns = plan.
   }
 
   const meta = way("meta", mini.meta)
+  const out = plan.dateWrapped ? either(glide(first, ...DATE_OUT), glide(ahead, 0, 0.6)) : across
+  const up = plan.dateWrapped ? either(glide(first, ...DATE_UP), glide(ahead, 0.55, 1)) : across
+  // By the time the date stands beside the subtitle, both are as small as one line
+  // of them has to be: on a phone it went out through the side of the window.
+  if (plan.dateWrapped) meta.scale = Math.min(meta.scale, lerp(1, plan.mini.metaLead, out))
   placePart(part.subtitle, plan.subtitle, meta.x, meta.y, meta.scale)
   if (plan.date) {
     // From its place at rest to that beside the subtitle.
     const beside = plan.subtitle.w * meta.scale + plan.mini.dateGap
-    const out = plan.dateWrapped ? either(glide(first, ...DATE_OUT), glide(ahead, 0, 0.6)) : across
-    const up = plan.dateWrapped ? either(glide(first, ...DATE_UP), glide(ahead, 0.55, 1)) : across
     placePart(
       part.date,
       plan.date,

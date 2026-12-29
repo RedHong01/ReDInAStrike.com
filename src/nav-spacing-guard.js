@@ -78,12 +78,18 @@
     return true
   }
 
-  function clearConstraints(items = []) {
+  // A line whose word is no longer the chosen one is taken back letter by letter
+  // where it stands. On a phone the longest one lay on the logo meanwhile.
+  function isLeaving(detail) {
+    return detail.classList.contains("is-typewriter-visible") && detail.textContent !== ""
+  }
+
+  function clearConstraints(items = [], { lines = false } = {}) {
     let changed = false
     items.forEach((item) => {
       changed = setCorrection(item, 0) || changed
       const detail = item.querySelector(".nav-detail")
-      if (detail) changed = setDetailOffset(detail, 0) || changed
+      if (detail && (lines || !isLeaving(detail))) changed = setDetailOffset(detail, 0) || changed
     })
     return changed
   }
@@ -152,7 +158,7 @@
 
     const items = [...nav.querySelectorAll(".nav-item[data-nav-category]")]
     if (items.length < 2 || !navUsesHorizontalLayout(nav)) {
-      clearConstraints(items)
+      clearConstraints(items, { lines: true })
       return
     }
 
@@ -282,7 +288,14 @@
 
       if (index !== activeIndex) {
         const detail = item.querySelector(".nav-detail")
-        if (detail) changed = setDetailOffset(detail, 0) || changed
+        if (!detail) return
+        let offset = 0
+        if (isLeaving(detail)) {
+          // Its word makes room for the new line, but may not take it onto the logo.
+          const here = detail.getBoundingClientRect().left - (paintedShift(item) + getDetailOffset(detail)) * scale
+          offset = Math.max(getDetailOffset(detail), (logoRight + MIN_GAP_PX - here - desiredRenderedShifts[index]) / scale)
+        }
+        changed = setDetailOffset(detail, offset) || changed
       }
     })
 

@@ -25,7 +25,7 @@ const TURN_SLACK = 12
 function barOf(card) {
   let bar = bars.get(card)
   if (!bar) {
-    bar = { plan: null, progress: 0, openHeight: 0, compactHeight: 0, home: null }
+    bar = { plan: null, crossed: false, progress: 0, openHeight: 0, compactHeight: 0, home: null }
     bar.fold = createScrollFold((inside) => paint(card, bar, inside))
     const paintAgain = () => {
       if (Number.isFinite(bar.fold.value)) paint(card, bar, bar.fold.value)
@@ -45,7 +45,7 @@ function setTurns(card, bar, progress, how) {
   const height = edgeHeight(bar, progress)
   bar.turns.forEach((turn, index) => {
     const at = plan.turnsAt[index]
-    turn[how](at === undefined ? 0 : Number(height < at + (turn.target ? TURN_SLACK : 0)))
+    turn[how](at === undefined ? 0 : Number(height < at + (how === "to" && turn.target ? TURN_SLACK : 0)))
   })
 }
 
@@ -80,9 +80,14 @@ export function projectBarPlan(card, { measure = false, column } = {}) {
   const stacked = isStackedProjectBar()
   const cached = bar.plan?.stacked === stacked ? bar.plan : null
   // The window has crossed over to the other layout: that one cuts and shows
-  // other parts, and would leave what this one has cut and shown.
+  // other parts, and would leave what this one has cut and shown. Its turns are
+  // others too. Nobody has scrolled through them, so the bar is at once where it
+  // belongs there; and so it is until the next frame, because the page finds its
+  // place again only after the first of these updates (holdReadingPlace, main.js).
   if (bar.plan && !cached) {
     bar.plan = null
+    bar.crossed = true
+    requestAnimationFrame(() => { bar.crossed = false })
     clearProjectBarParts(card)
   }
   if (cached && !measure && cached.width === window.innerWidth && cached.tall === window.innerHeight &&
@@ -133,7 +138,7 @@ export function foldProjectBar(card, { progress, openHeight, compactHeight, from
     bar.fold.from(from)
     setTurns(card, bar, from, "jump")
   }
-  setTurns(card, bar, progress, "to")
+  setTurns(card, bar, progress, bar.crossed ? "jump" : "to")
   bar.fold.to(progress)
 }
 

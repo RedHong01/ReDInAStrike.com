@@ -99,6 +99,13 @@ function splitLines(bar, only) {
 }
 
 const setClip = (element, value) => element.style.setProperty("clip-path", value, "important")
+// How much of an element its own clip already covers from the right: the logo of a
+// bar that leaves while it is being uncovered (wipePart, project-bar-parts.js).
+const coveredShare = (element) => {
+  const clip = getComputedStyle(element).clipPath
+  if (clip === "inset(50%)") return 1
+  return clamp((Number.parseFloat(/^inset\(\S+ ([\d.]+)%/.exec(clip)?.[1]) || 0) / 100)
+}
 // Nothing of it: a clip that ends on the picture's edge leaves a hair of it.
 const ALL = "inset(50%)"
 
@@ -116,6 +123,7 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
   let set = null
   let begun = false
   let shownPicture = false
+  let covered = 0
 
   // Uncovered by a hard edge that comes `from` one side: `share` still covered.
   // `edge` and `width`: what is drawn begins there and is so wide, as shares of
@@ -194,10 +202,11 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
       if (!begun) {
         begun = true
         set = splitLines(bar)
+        if (logo) covered = coveredShare(logo)
       }
       const share = time.leave ? inOut(at / time.leave) : Number(at > 0)
       if (way !== "stay") drawPicture(share)
-      if (logo) wipe(logo, share)
+      if (logo) wipe(logo, 1 - (1 - share) * (1 - covered))
       set.lines.forEach((line) => drawLine(line, share))
     },
     clear,

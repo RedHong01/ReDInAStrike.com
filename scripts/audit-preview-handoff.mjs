@@ -841,8 +841,9 @@ async function checkRuleAboveTravels() {
 // (stacked-project-bar.js). Every step of the way: the bar stays under the
 // header, its height is what the scroll leaves of it, one to one, the next
 // card stays welded to its edge, and no part of it moves further than the
-// scroll explains, or is there in one step and gone in the next. The way back
-// retraces the way down, and the bar at rest carries nothing of the fold.
+// scroll explains, unless the bar has turned to its next arrangement between the
+// two steps (audit:scroll-fold looks after those). The way back retraces the way
+// down, and the bar at rest carries nothing of the fold.
 async function checkStackedFold(width, height, slug) {
   const label = `stack ${width}x${height} ${slug}`
   const page = await open(width, height)
@@ -961,8 +962,9 @@ async function checkStackedFold(width, height, slug) {
     assert(near(landed[name].y - landed.card.y, rest[name].y - rest.card.y, 0.75), `${label}: the ${name} is back at rest (y)`)
   }
   assert.equal(
-    await card.locator(".project-media, .project-preview-meta-subtitle, .project-preview-meta-date").evaluateAll((nodes) => nodes.filter((node) => node.style.transform).length),
-    0,
+    await card.locator(".project-media, .project-preview-head h2, .project-preview-logo, .project-preview-meta-subtitle, .project-preview-meta-date, .project-preview-summary").evaluateAll((nodes) => nodes
+      .flatMap((node) => ["transform", "clipPath", "display", "width", "height"].filter((name) => node.style[name]).map((name) => `${node.className || node.tagName}: ${name}`)).join(", ")),
+    "",
     `${label}: nothing of the fold is left on the bar at rest`,
   )
 

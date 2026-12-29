@@ -305,8 +305,10 @@ export function createHeaderNavFold(setLayout) {
         const end = right + line.right
         const start = end - line.width
         line.fromLogo = start - (mark.left + mark.size * mark.shape)
-        line.hangsUnder = row.flatMap((word, other) => (other > index && word.left < end && word.right > start ? [other] : []))
-        if (line.hangsUnder.length || start < whole.left + whole.size * whole.shape + CLEAR_OF_LOGO) line.typed = lettersOf(lineOf(items(nav)[index]))
+        // Beside the large logo it is pushed further right, under more of them.
+        const pushed = Math.max(0, whole.left + whole.size * whole.shape + CLEAR_OF_LOGO - start)
+        line.hangsUnder = row.flatMap((word, other) => (other > index && word.left < end + pushed && word.right > start ? [other] : []))
+        if (line.hangsUnder.length || pushed) line.typed = lettersOf(lineOf(items(nav)[index]))
       })
       return { key: key(nav), large, small: row, mark }
     })

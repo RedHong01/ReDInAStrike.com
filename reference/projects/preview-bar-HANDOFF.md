@@ -15,6 +15,14 @@
 - 改的文件：`src/scroll-fold.js`、`project-bar-fold.js`、`project-bar-parts.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`header-nav-fold.js`、`main.js`（`headerTurn`、`paintHeaderInterior()`、`setHeaderTurn()`、`isProjectBarAway()`）、`styles.css`（`--nav-column-scale`；收缩中的条里图框的底色）。
 - 检查：`audit:scroll-fold` 重写了 `bars` 和 `header` 两组，现在直接问「停在这里是不是一个完整的排版」。`audit:preview-handoff` 的 `stack` 组跟着新规则改（换排版的那一步不再要求和滚动一比一）。
 - 跑过并通过：`audit:scroll-fold` 四组；`audit:preview-handoff` 十三组（`snapshot` 在负载 230 时误报过一次：项目字体来晚了，标题先用备用字体排成两行；单独重跑通过）；`audit:responsive` 的 `--details-only` 和 `--rules-only`（390、834、1440）。另外用同样的问题查了 12 种窗口尺寸（375×667 到 2560×1300，含手机横放，每种 22 个项目），Safari 内核查了 8 个项目、3 种宽度。
+- **12-29 独立复查后补的修正**（四个复查各读一块，每条再由另一个人反驳，成立的才改）：
+  - 手机第一次往下滚，浏览器收起自己的工具栏时，页头的 logo 和菜单会慢半拍，字涨到两倍大、压到 logo 上约半秒。现在只有窗口*宽度*变了才开过渡（`main.js` 的 `layoutWidth`、`setHeaderNavLayout()`）。
+  - 手机上副标题很长的项目（Super99 等），日期会从屏幕右边冲出去再回来。现在字号先缩到一行放得下（`stacked-project-bar.js`）。
+  - 迷你条开着时转动平板、或窗口拖过 980px，logo 会消失再重新出来一遍。现在换版式时直接就位，不重播（`project-bar-fold.js` 的 `crossed`）。
+  - 换排版到一半时关闭，只露出一半的 logo 会突然变完整一帧（`project-bar-print.js` 的 `coveredShare()`）。
+  - 网页自己滚动（点卡片、点 About）时，一帧走得太远，菜单会一下子跳成横排；440px 宽的手机选着 Game 往回滚时，那行说明会和 Ongoing 叠一下；从 Game 点到 About 时，那行说明会在 logo 上闪一帧（`nav-spacing-guard.js`）。
+  - 1440px 以下的窗口，图片离场前离边只有 24–31px，现在都是 32px。
+  - 检查补了漏洞：迷你条自身的高度、过渡途中有没有从左右出界、换版式时有没有自己动、收工具栏、网页自己滚动、展开后有没有留下隐藏的痕迹。`resize` 拆成 `resize`（条）和 `widths`（页头）。上面修的几处，除了关闭时的 logo 是用单独的脚本看的，都先在旧代码上确认这些检查查得出来。修完后 `audit:scroll-fold` 五组和 `audit:preview-handoff` 十三组全部通过。
 - 没有在真 iPhone 和真触控板上试过。
 - 已经提交并推送：`31fef21`（Red，12-28 23:33，和另外几个会话的改动在同一次提交里）。`docs/` 没有重做，所以线上还是旧的，等 Red 说。
 
@@ -74,7 +82,7 @@ Red 的要求，按时间顺序：
 iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad mini 744×1133 / 1133×744，11 寸 834×1194 / 1194×834，13 寸 1032×1376 / 1376×1032，分屏 678×1032；MacBook 1470×835、1512×860、1728×990；1920×970；2560×1300。
 真 iPhone 的 Safari 没有测（模拟器在机器高负载时一直黑屏，Red 也说不用）。
 
-**等 Red 选内容的出现方式。** 对比页的链接（只有 Red 能看）在仓库外的 README 里。 地址加 `?reveal=cut|fade|rise|wipe|stay|typed` 可以在本地直接看，不加就是 `wipe`。选定之后：在 `project-bar-print.js` 里只留那一种，删掉 `projectBarWay()` 和其余的 `WAYS`；没选 `stay` 的话，一并删掉 `projectPictureLayer()`、`main.js` 里的 `kept` / `sourceLayer.picture` 和 `.project-bar-picture`；没选 `typed` 的话，删掉 `typeProjectPreviewCopy()`。选了 `stay` 还要补：开着一个项目、用手指点另一张（点阵状态的）卡片时，图不能一下子变彩色。
+**等 Red 选内容的出现方式。** 对比页的链接（只有 Red 能看）在仓库外的 README 里。 地址加 `?reveal=cut|fade|rise|wipe|stay|typed` 可以在本地直接看，不加就是 `wipe`。选定之后：在 `project-bar-print.js` 里只留那一种，删掉 `projectBarWay()` 和其余的 `WAYS`；没选 `stay` 的话，一并删掉 `projectPictureLayer()`、`main.js` 里的 `kept` / `sourceLayer.picture` 和 `.project-bar-picture`；没选 `typed` 的话，删掉 `typeProjectPreviewCopy()`。选了 `stay` 还要补：条一打开就已经收得很小时，飞过来的图落定那一帧会消失（那种排版里没有图），要让它跟着条里的图一起擦掉；开着一个项目、用手指点另一张（点阵状态的）卡片时，图不能一下子变彩色。
 
 ### 1. 任何宽度都会缩成小 header（Red：「任何断点我都希望它能够变成小的header」）
 
@@ -182,7 +190,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 ## 怎么验证
 
 - **所有对话只用一个地址看网站：`http://127.0.0.1:5173/`**，它直接读源码，改完刷新就是最新。先跑 `./scripts/serve-local.sh --ensure`（没开才开，不动别人的服务），再用 `preview_start` 的 `redinastrike-dev` 接上去。不要另开端口给 Red 看；自己做新旧对比要开的临时端口，用完就关。5174（旧的 `dist/` 自启服务）12-28 已停用；4178 是 `docs/`，构建出来的内容，不一定最新。
-- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize`、`--sizes=`、`--projects=`）：每个项目的条在每一个可能停下的高度（每 2px）看是不是一个完整的排版：同一条左边线或同一条中轴、名字在副标题上面而且更大、没有只露一半的、没有被切的、离上下边至少 12px；再把每一次换排版从头到尾走一遍，包括一下子滑过头和往回滚。header 来回滚一遍，菜单只能是竖列或横排；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。用真实显卡跑，两种尺寸全部项目约 25 秒。
+- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize,widths`、`--sizes=`、`--projects=`）：每个项目的条在每一个可能停下的高度（每 2px）看是不是一个完整的排版：同一条左边线或同一条中轴、名字在副标题上面而且更大、没有只露一半的、没有被切的、离上下边至少 12px；再把每一次换排版从头到尾走一遍，包括一下子滑过头和往回滚。header 来回滚一遍，菜单只能是竖列或横排；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。用真实显卡跑，两种尺寸全部项目约 25 秒。
 - `audit:dither-legibility`（点阵：`--sizes=`、`--engines=chromium,webkit`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。两个浏览器内核都要跑：Safari 缩小图片的办法不同。
 - 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。
 - 其他审计脚本：`audit:preview-handoff`（十三组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot, late；两三组可以同时跑）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。

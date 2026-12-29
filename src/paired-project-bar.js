@@ -23,17 +23,17 @@
 // itself, and goes there too.
 //
 // Nothing comes close to the bar's edges (「完全不应该在scroll的时候贴到边缘，带来不必要
-// 的tension」): picture and type keep `ROOM` above and below for as long as they are
-// there, and neither edge ever cuts through one.
+// 的tension」): from what it has at rest, the picture's room above and below goes to
+// `ROOM` by the time it leaves, the type has at least that, and neither edge ever
+// cuts through one.
 import {
   between, clamp, clearProjectBarParts, edgeAhead, either, glide, lerp, logoNameShare, miniBarAt, paintedBox, pictureRegion, placeLogo,
   placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth, wipePart, wipePicture,
 } from "./project-bar-parts.js"
 
-// What picture and type keep to both edges, and its share of a bar that is less
-// high than the picture needs (a flick: the edge is ahead of the turn).
+// What picture and type have to both edges when the bar turns, and what the name
+// and its lines have in the mini bar.
 const ROOM = 32
-const ROOM_SHARE = 0.13
 const MINI_ROOM = 12
 // Logos carry the same visual weight, not the same height, as in the stacked bar
 // (stacked-project-bar.js): a narrow mark, or one of two lines, set as high as a
@@ -214,7 +214,8 @@ export function paintPairedProjectBar(card, plan, height, inside, turns = plan.t
   // Open: the room for the picture, and its middle, which the type comes level
   // with.
   const even = glide(fold, 0, (plan.height - turnAt) / (plan.height - plan.compact))
-  const margin = Math.min(ROOM, bar * ROOM_SHARE)
+  // Less than ROOM only where a flick has the edge ahead of the turn.
+  const margin = Math.min(ROOM, (bar * ROOM) / turnAt)
   const above = lerp(plan.image.y, margin, even)
   const below = lerp(plan.height - plan.image.y - plan.image.h, margin, even)
   const room = bar - above - below

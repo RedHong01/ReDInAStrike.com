@@ -648,6 +648,7 @@ const siteState = {
   layoutPendingFooter: false,
   layoutPendingFooterImmediate: false,
   layoutTransitionTimer: 0,
+  layoutWidth: window.innerWidth,
   homeReturnTransition: null,
   homeReturnTransitionId: 0,
   homeReturnScrollLocked: false,
@@ -2056,6 +2057,9 @@ function syncScrollDrivenVisuals({
   syncFooter = true,
   syncRules = true,
   publishMoving = false,
+  // A frame of one of the page's own scrolls: however far it goes, the header
+  // folds in it as it does under the reader's hand.
+  glide = false,
 } = {}) {
   const currentY = window.scrollY || window.pageYOffset || 0
   siteState.lastScrollY = currentY
@@ -2070,7 +2074,7 @@ function syncScrollDrivenVisuals({
       siteState.targetProgress = progress
       siteState.visualProgress = progress
       publishHeaderMotionState(true)
-      applyHeaderProgress(progress)
+      applyHeaderProgress(progress, { scrolled: glide })
     } else {
       setHeaderTarget(progress, true)
     }
@@ -3992,13 +3996,25 @@ function setHeaderNavLayout(small, metrics = readHeaderMetrics()) {
           ? "titles"
           : "full"
   const headerCompact = small ? "true" : "false"
+  const navMetricKey = `${density}:${headerCompact}`
+  if (siteState.navMetricKey === navMetricKey) {
+    setBodyDatasetValue("navDensity", density)
+    setBodyDatasetValue("headerCompact", headerCompact)
+    return
+  }
+  siteState.navMetricKey = navMetricKey
+  // The menu has its other layout at once. Its words are painted on their way
+  // there (header-nav-fold.js), and with the transitions that a new width sets
+  // going they would be moved from places that are themselves on the move.
+  const nav = document.querySelector(".nav-list")
+  const still = nav && !nav.hasAttribute("data-nav-measuring")
+  if (still) nav.setAttribute("data-nav-measuring", "")
   setBodyDatasetValue("navDensity", density)
   setBodyDatasetValue("headerCompact", headerCompact)
-  const navMetricKey = `${density}:${headerCompact}`
-  if (siteState.navMetricKey !== navMetricKey) {
-    siteState.navMetricKey = navMetricKey
-    setupNavHoverSpacing()
-  }
+  setupNavHoverSpacing()
+  if (!still) return
+  void nav.offsetWidth
+  nav.removeAttribute("data-nav-measuring")
 }
 
 function applyHeaderProgress(progress, options = {}) {
@@ -4043,8 +4059,9 @@ function applyHeaderProgress(progress, options = {}) {
   siteState.detailHeaderLiveBottom = height
   siteState.detailHeaderLiveBottomDirty = false
   syncHeaderFlowGap(height, scrollTop)
-  const jumped = !options.follow && !(Math.abs(progress - headerFold.target) < HEADER_JUMP)
-  setHeaderTurn(progress, jumped ? "jump" : "to")
+  const opens = !Number.isFinite(headerFold.target)
+  const jumped = !options.follow && !options.scrolled && Math.abs(progress - headerFold.target) >= HEADER_JUMP
+  setHeaderTurn(progress, opens || jumped ? "jump" : "to")
   if (options.follow) headerFold.to(progress)
   else headerFold.jump(progress)
   syncHeaderEdgeMode(progress, coverProgress, scrollTop)
@@ -6486,7 +6503,7 @@ function scrollToPageSection(hash, options = {}) {
     const eased = smoothstep(raw)
     const nextY = clamp(startY + (targetY - startY) * eased, 0, pageMaxScrollY())
     window.scrollTo({ top: nextY, left: 0, behavior: "auto" })
-    syncScrollDrivenVisuals({ publishMoving: true })
+    syncScrollDrivenVisuals({ publishMoving: true, glide: true })
 
     if (raw >= 1) {
       finish()
@@ -7144,7 +7161,8 @@ function setHeaderTarget(nextProgress, immediate = false) {
     siteState.visualProgress = siteState.targetProgress
     publishHeaderMotionState(true)
     applyHeaderProgress(siteState.visualProgress)
-    publishHeaderMotionState(false)
+    // If the menu is still on its way, its own last frame says so.
+    publishHeaderMotionState(headerTurn.moving)
     return
   }
 
@@ -7356,8 +7374,12 @@ function setupHeader() {
     if (moving?.motion && moving.motionWidth !== window.innerWidth) moving.motion.settle()
     // Set the transition state in the resize event itself, before the next
     // paint. Waiting for the coalesced RAF lets media-query layout changes
-    // flash at their new breakpoint for one frame.
-    startResponsiveLayoutTransition()
+    // flash at their new breakpoint for one frame. Only for another width: a
+    // phone's browser folds its own bars away in the reader's first scroll, and
+    // for the half second after that change of height the masthead's logo and
+    // menu trailed behind the scroll that was folding them.
+    if (window.innerWidth !== siteState.layoutWidth) startResponsiveLayoutTransition()
+    siteState.layoutWidth = window.innerWidth
     // How far the masthead is folded is a matter of the scroll and of its
     // height at this width: the share it had at the old width would leave it
     // too high or too low, and take the edge from the browser.
@@ -7382,7 +7404,7 @@ function setupHeader() {
       if (isHomeReturnTransitionActive()) {
         applyHomeReturnTransitionVisual()
       } else {
-        applyHeaderProgress(siteState.visualProgress)
+        applyHeaderProgress(siteState.visualProgress, { scrolled: true })
         // That has sent the edge to its new place; the bar goes there with it.
         followPaintedHeader()
         holdReadingPlace()
@@ -8986,7 +9008,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
       behavior: "auto",
     })
     siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
-    syncScrollDrivenVisuals({ publishMoving: true })
+    syncScrollDrivenVisuals({ publishMoving: true, glide: true })
     if (raw >= 1) {
       finish()
       return
@@ -9159,7 +9181,7 @@ function scrollBarToHeader(state) {
     const next = startY + (target - startY) * progress
     const now = window.scrollY || window.pageYOffset || 0
     setPageScrollTop(way > 0 ? Math.max(now, next) : way < 0 ? Math.min(now, next) : next)
-    syncScrollDrivenVisuals({ publishMoving: true, syncFooter: false, syncRules: false })
+    syncScrollDrivenVisuals({ publishMoving: true, glide: true, syncFooter: false, syncRules: false })
   })
 }
 

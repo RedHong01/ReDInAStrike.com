@@ -96,6 +96,11 @@ uniform vec2 uFaceFit, uReverseFit, uFiberScale;
 // how high a whole page is there; uShown, how much of its height the picture has.
 uniform vec4 uFaceCrop, uReverseCrop;
 uniform float uShown;
+// The sharper pictures of the two faces while they come in over these (the renderer's
+// DETAIL_FADE); how far they have, the face's and the reverse's; and how each fits.
+uniform sampler2D uFaceFiner, uReverseFiner;
+uniform vec2 uFiner;
+uniform vec4 uFinerFit;
 // A folded book (bookLayout's fold): how much less of the unprinted hair at a
 // page's edge is drawn along the spine, where a picture runs on over the fold
 // (not on a page whose artwork is narrower than the paper: it has a margin there).
@@ -137,20 +142,69 @@ ${color}
 float pixelsTo(float distance, float coordinate) {
   return distance / max(length(vec2(dFdx(coordinate), dFdy(coordinate))), 1e-6);
 }
+// Where a place on the page lies in its picture: never beyond the page's own edge
+// (two pages may share a picture).
+vec2 onPicture(vec2 p, vec4 crop) {
+  p = clamp(p, 0.0, 1.0);
+  return vec2(crop.x + p.x * crop.y, crop.z + min(1.0 - p.y, uShown) * crop.w);
+}
+// The picture as one pixel sees it. A single read, sharpened (a LOD bias of -0.35),
+// passed over part of any line finer than a pixel: Hohhot's 3 pt grid came out now
+// dark, now pale, in bands that ran over the page as it turned. A softer read is no
+// way out: the half-size copies (mips) have bands of their own.
+// So it is read at four places in the pixel, each in a row and a column of its own,
+// a quarter of a pixel apart (no more and no less: then whatever comes round once a
+// pixel cancels out), and once more over two pixels. A part of that is taken off
+// again, which gives back the edge that averaging costs, so type is as sharp as before:
+// a fifth, and up to a third where a texel is about a pixel and has most to lose.
+// It never gets lighter or darker than the four were, or type on tinted paper would
+// have a pale rim. Where the picture is enlarged the four draw together (reach), and at
+// twice its size they are one plain read.
+vec3 seenAs(sampler2D image, vec2 p, vec4 crop) {
+  vec2 dx = dFdx(p), dy = dFdy(p), part = vec2(crop.y, -crop.w), texels = vec2(textureSize(image, 0)) * part;
+  // texels to a pixel, the longer way
+  float scale = sqrt(max(dot(dx * texels, dx * texels), dot(dy * texels, dy * texels)));
+  float reach = clamp(2.0 * scale - 1.0, 0.0, 1.0), edge = mix(0.35, 0.2, clamp(2.0 * scale - 2.4, 0.0, 1.0)) * reach;
+  vec2 at = vec2(0.125, 0.375) * reach, gx = dx * part, gy = dy * part;
+  vec3 c = vec3(0.0), dark = vec3(1.0), light = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 one = textureGrad(image, onPicture(p + dx * at.x + dy * at.y, crop), gx * 0.65, gy * 0.65).rgb;
+    c += one; dark = min(dark, one); light = max(light, one);
+    at = vec2(-at.y, at.x);
+  }
+  return clamp(c * 0.25 * (1.0 + edge) - textureGrad(image, onPicture(p, crop), gx * 2.0, gy * 2.0).rgb * edge, dark, light);
+}
 // Artwork lookup in page coordinates. Exports whose proportions differ from
 // the paper are fitted, never stretched; the margin is unprinted paper.
-vec4 artwork(sampler2D image, vec2 uv, vec4 crop, vec2 fit) {
+// fine: read for its own sake (seenAs), unlike what only shines through faintly.
+vec4 artwork(sampler2D image, vec2 uv, vec4 crop, vec2 fit, bool fine) {
   vec2 p = (uv - 0.5) / fit + 0.5;
   vec2 edge = fwidth(p) * 0.75 + 1e-5;
   vec2 inside2 = smoothstep(-edge, edge, p) * (1.0 - smoothstep(1.0 - edge, 1.0 + edge, p));
   if (uSeam > 0.0 && vUV.x < 0.02 && fit.x > 0.999) inside2.x = mix(inside2.x, 1.0, uSeam);
+  // That hair at a page's edge is thinner than a pixel. Along the head of a sheet
+  // behind, which lies aslant, it would come and go: dashes, where one dark sheet
+  // lies over another. There it is a line of its own, as strong everywhere.
+  if (uBehind > 0.0) {
+    vec2 one = vec2(length(vec2(dFdx(p.x), dFdy(p.x))), length(vec2(dFdx(p.y), dFdy(p.y))));
+    vec2 line = max(1.0 - abs(min(p, 1.0 - p) / max(one, 1e-6) - 1.0), 0.0);
+    inside2 = mix(inside2, 1.0 - 0.12 * line, step(0.999, fit) * min(uBehind * 4.0, 1.0));
+  }
   float inside = inside2.x * inside2.y;
-  // A small negative LOD bias: a page drawn a little smaller than its image
-  // would otherwise blend in a third of the next, half-size mip and go soft.
-  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, crop.z + min(1.0 - clamp(p.y, 0.0, 1.0), uShown) * crop.w), -0.35).rgb;
-  return vec4(mix(vec3(1.0), c, inside), inside);
+  vec3 c = fine ? seenAs(image, p, crop) : texture(image, onPicture(p, crop), -0.35).rgb;
+  // (What is not printed on red film is film: it runs on to its edge.)
+  return vec4(mix(uFilm > 0.5 ? c : vec3(1.0), c, inside), inside);
+}
+// The print on the other side of the sheet, where it lies behind this place.
+vec3 reverseOf(vec2 uv, bool fine) {
+  vec2 at = vec2(1.0 - uv.x, uv.y);
+  vec3 c = artwork(uReverse, at, uReverseCrop, uReverseFit, fine).rgb;
+  return uFiner.y > 0.0 ? mix(c, artwork(uReverseFiner, at, uReverseCrop, uFinerFit.zw, fine).rgb, uFiner.y) : c;
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// Where on the pages this lies, for the shadow of the leaf in the air. The hair a
+// sheet behind has beyond the spine (fillFold's first column) is part of its roll.
+vec3 lying() { return vUV.x < 0.0 ? vec3(min(vWorld.x, -0.004), vWorld.yz) : vWorld; }
 // The share of the room's light that a sheet lying over this one keeps from it.
 // At that sheet's edge it takes up half the room; further out less, the sooner
 // the closer the two lie.
@@ -161,7 +215,10 @@ float overhead(vec2 p, vec4 over, vec2 gap, float slant) {
 }
 float roomLight() {
   if (uBehind < 0.001) return 1.0;
-  return 1.0 - uBehind * max(overhead(vWorld.xy, uOverPage, uOverGap.xy, 1.0), overhead(vWorld.xy, uOverSheet, uOverGap.zw, uSlant));
+  float over = max(overhead(vWorld.xy, uOverPage, uOverGap.xy, 1.0), overhead(vWorld.xy, uOverSheet, uOverGap.zw, uSlant));
+  // The face that shows behind the page gets a good deal less than that. White
+  // sheets on a white page of the site (Pitchfork) could not be seen otherwise.
+  return 1.0 - uBehind * (uNormalSign < 0.0 ? min(0.12 + 2.0 * over, 1.0) : over);
 }
 // GGX lobe of a light (without Fresnel), as the paper's below.
 float ggx(vec3 n, vec3 l, vec3 v, float a2) {
@@ -196,13 +253,13 @@ float studio(vec3 r, float spread, float valley) {
 }
 vec4 filmShade(vec3 art, vec2 uv, vec3 n, float s, float coverage) {
   float silver = silverOf(art);
-  float under = uShowThrough > 0.0005 ? silverOf(artwork(uReverse, vec2(1.0 - uv.x, uv.y), uReverseCrop, uReverseFit).rgb) : 0.0;
+  float under = uShowThrough > 0.0005 ? silverOf(reverseOf(uv, true)) : 0.0;
   vec3 T = uTint, T2 = T * T;
   vec3 v = normalize(uEye - vWorld), l = uLight, r = reflect(-v, n);
-  vec2 kept = uReceive > 0.5 ? leafShadow(vWorld) : vec2(0.0);
+  vec2 kept = uReceive > 0.5 ? leafShadow(lying()) : vec2(0.0);
   vec3 keyed = 1.0 - kept.x * (1.0 - uThrough);
   float valley = (1.0 - uSpineShade * 0.42 * exp(-s / 0.05)) * roomLight();
-  vec3 lit = uAmbient * (0.62 + 0.38 * n.z) * valley * (1.0 - kept.y * (vWorld.x < 0.0 ? uRoom.x : uRoom.y)) + uKey * max(dot(n, l), 0.0) * keyed;
+  vec3 lit = uAmbient * (0.62 + 0.38 * n.z) * valley * (1.0 - kept.y * (lying().x < 0.0 ? uRoom.x : uRoom.y)) + uKey * max(dot(n, l), 0.0) * keyed;
   vec3 dn1 = dFdx(n), dn2 = dFdy(n);
   float wide = min(2.0 * (dot(dn1, dn1) + dot(dn2, dn2)), 0.18) + uSoftness * 0.02;
   vec3 key = uKey * uSpecular * keyed;
@@ -241,7 +298,8 @@ void main() {
   vec3 n = normalize(vNormal) * uNormalSign;
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
-  vec3 art = artwork(uFace, uv, uFaceCrop, uFaceFit).rgb;
+  vec3 art = artwork(uFace, uv, uFaceCrop, uFaceFit, true).rgb;
+  if (uFiner.x > 0.0) art = mix(art, artwork(uFaceFiner, uv, uFaceCrop, uFinerFit.xy, true).rgb, uFiner.x);
   if (uFilm > 0.5) { outColor = filmShade(art, uv, n, s, coverage); return; }
   // Ink sinking into an absorbent sheet spreads, so tints print darker (dot
   // gain). The spread itself, about a tenth of a millimetre, is under a texel.
@@ -275,7 +333,8 @@ void main() {
   ink *= reach; film *= reach;
   float reverseInk = 0.0;
   if (uShowThrough > 0.0005 || uTransmit > 0.0005) {
-    vec3 reverse = toLinear(artwork(uReverse, vec2(1.0 - uv.x, uv.y), uReverseCrop, uReverseFit).rgb);
+    // (Through rice paper the other side can be read.)
+    vec3 reverse = toLinear(reverseOf(uv, uShowThrough > 0.2));
     reverseInk = 1.0 - luma(reverse);
   }
   printed *= 1.0 - uShowThrough * cloud * reverseInk * (1.0 - 0.7 * ink);
@@ -310,9 +369,9 @@ void main() {
   vec3 l = uLight;
   float ndl = dot(np, l);
   // What the leaf in the air keeps from here: of the key light, of the room's.
-  vec2 kept = uReceive > 0.5 ? leafShadow(vWorld) : vec2(0.0);
+  vec2 kept = uReceive > 0.5 ? leafShadow(lying()) : vec2(0.0);
   vec3 keyed = 1.0 - kept.x * (1.0 - uThrough);
-  float open = 1.0 - kept.y * (vWorld.x < 0.0 ? uRoom.x : uRoom.y);
+  float open = 1.0 - kept.y * (lying().x < 0.0 ? uRoom.x : uRoom.y);
   // The binding valley sees less of the room.
   float valley = (1.0 - uSpineShade * 0.42 * exp(-s / 0.05)) * roomLight();
   float room = uAmbient * (0.62 + 0.38 * np.z) * valley * open;
@@ -450,6 +509,10 @@ float beside(vec2 p, vec4 r, float high, vec2 spine) {
   vec2 lo = p - r.xz, hi = r.yw - p;
   return side(-lo.y, lo.x, hi.x, high) + side(-hi.y, lo.x, hi.x, high) + side(-lo.x, lo.y, hi.y, high) * spine.x + side(-hi.x, lo.y, hi.y, high) * spine.y;
 }
+// Held up as it is, a folded book would take a little of the room's light from the
+// table a long way off: a broad, hardly visible grey that ends where the table is
+// no longer drawn (layTable), or lies on the project's bar. It ends sooner.
+float close(float off) { return 1.0 - smoothstep(0.05, 0.2, off); }
 // What a sheet that stands over the table keeps from the place p on it, of the key
 // light (x) and of the room's (y). from: where it comes out of the roll, as seen
 // from above; further left there is none of it.
@@ -464,7 +527,7 @@ vec2 standing(vec2 p, vec4 turn, vec2 at, float from) {
   o = vec2(o.x * turn.x + o.y * turn.y, o.y * turn.x - o.x * turn.y - turn.z);
   key *= box(q, vec4(-9.0, 1.0, -h, h), blur);
   float room = side(o.x - 1.0, o.y + h, h - o.y, near) + side(o.y - h, inward, 1.0 - o.x, near) + side(-h - o.y, inward, 1.0 - o.x, near);
-  return vec2(key, room);
+  return vec2(key, room * close(length(max(vec2(o.x - 1.0, abs(o.y) - h), 0.0))));
 }
 void main() {
   vec2 p = vWorld.xy, slope = -uLight.xy / uLight.z;
@@ -488,8 +551,10 @@ void main() {
       most = uSheet[i].w * standing(t, uSheet[i], uSheetHigh[i], -0.6 * roll);
       key = max(key, most.x); room = max(room, most.y);
     }
-    // The roll stands clear of the table at its left edge, half way up.
-    room = max(room, uRoll.z * side(-roll - t.x, t.y + h, h - t.y, 0.5 * (high - uGround.x - uGround.y * up)));
+    // The roll stands clear of the table at its left edge, half way up. (Added, not
+    // the darker of the two: they are two sides of one thing, and meet at its corners.)
+    float off = -roll - t.x;
+    room += uRoll.z * side(off, t.y + h, h - t.y, 0.5 * (high - uGround.x - uGround.y * up)) * close(length(max(vec2(off, abs(t.y) - h), 0.0)));
   }
   key *= PILE; room *= 0.6;
   // The leaf in the air. Still in its pile, or back in it (uLoose), it throws the

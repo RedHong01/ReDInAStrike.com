@@ -28,6 +28,9 @@ SOURCE = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/Library/Fon
 def used():
     text = ""
     for path in sorted(glob.glob(f"{ROOT}/src/*.js")) + [f"{ROOT}/index.html"]:
+        # iCloud's conflict copies ("main 2.js") are no part of the site.
+        if re.search(r" \d+\.js$", path):
+            continue
         with open(path, encoding="utf8") as file:
             source = file.read()
         source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)

@@ -2,14 +2,16 @@
 // order, taken from the same list the live book is made of
 // (print-mockup-data.js), and the light pictures that stand for them
 // (scripts/make-page-map-pictures.mjs).
+import { bookletFolios } from "./booklet-folios.js"
 import { printPublications } from "./print-mockup-data.js"
 
 export const MAP_WIDTHS = [320, 640]
 
 /**
- * Every page of a booklet, first cover to last: its picture (`crop` says which
- * part of it, where one file holds a spread), the large one, the small ones,
- * and what it shows.
+ * Every page of a booklet, first cover to last: its place among them (which
+ * names its small pictures), the page number a reader knows it by, its picture
+ * (`crop` says which part of it, where one file holds a spread), the large one,
+ * the small ones, and what it shows.
  */
 export function mapPages(id) {
   const book = printPublications[id]
@@ -18,6 +20,7 @@ export function mapPages(id) {
     const over = i === 0 ? book.wrapper?.front : i === book.pages.length - 1 ? book.wrapper?.back : null
     return {
       number: i + 1,
+      folio: bookletFolios[id][i],
       src: over?.fallback || page.src,
       hd: over ? over.fallback.replace("booklets/", "booklets/hd/") : page.hd,
       crop: over ? undefined : page.crop,

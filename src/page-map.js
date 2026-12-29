@@ -18,12 +18,18 @@
 // can be changed under the map itself (page-map-try.js).
 //
 // The page the reader has turned the live booklet to is marked in the map, and
-// in one row of drawings right under that booklet (<page-strip>, ?strip=off):
-// there it is seen while the pages turn.
+// in one row of drawings right under that booklet (<page-strip>, ?strip=off).
+// While a page turns there, a small one goes over here, with the same bend and
+// in the same frame (page-map-leaf.js). The two rules that mark a page stand
+// only while it lies still.
+//
+// The numbers are the reader's, as the booklet prints them: the covers have
+// names, page 1 is the first right-hand page inside (booklet-folios.js).
 //
 // What the maps found in use have in common, with their numbers:
 // reference/page-map-visualizer.md. State and open questions:
 // reference/projects/page-map-HANDOFF.md.
+import { sayPages } from "./booklet-folios.js"
 import { mapBook, MAP_WIDTHS } from "./page-map-data.js"
 
 /**
@@ -40,7 +46,7 @@ export function pageMapMarkup({ book, plate, words = "" }, { asset, escapeHtml, 
   const picture = (page) => `<img class="page-map-page" src="${asset(page.small(MAP_WIDTHS[1]))}" srcset="${MAP_WIDTHS.map((width) => `${asset(page.small(width))} ${width}w`).join(", ")}" sizes="${sizes}" alt="${escapeHtml(page.alt)}" loading="lazy" decoding="async" draggable="false" />`
   // Not <li>: the site's cursor takes that for copy and cuts a hole for its label
   // into it (invert-cursor.js).
-  const sheet = (pages, i) => `<div class="page-map-sheet" role="listitem"><button type="button" class="page-map-key" aria-expanded="false" aria-label="${i ? `Pages ${pages[0].number} and ${pages[1].number}` : "Cover, back and front"}"${i ? ' tabindex="-1"' : ""}></button><div class="page-map-real">${pages.map(picture).join("")}</div></div>`
+  const sheet = (pages, i) => `<div class="page-map-sheet" role="listitem"><button type="button" class="page-map-key" aria-expanded="false" aria-label="${sayPages(pages.map(({ folio }) => folio))}"${i ? ' tabindex="-1"' : ""}></button><div class="page-map-real">${pages.map(picture).join("")}</div></div>`
   return `<page-map class="page-map" data-book="${escapeHtml(book)}" style="--map-sheet:${ratio.toFixed(5)};--map-across:${across}${plate ? `;--map-plate:${plate.ratio}` : ""}">
     <figure>
       <div class="page-map-stage">${plate ? `<img class="page-map-plate" ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt)}" loading="lazy" decoding="async" />` : ""}<div class="page-map-sheets" role="list" aria-label="Every page of ${escapeHtml(title)}">${sheets.map(sheet).join("")}</div></div>
@@ -163,8 +169,12 @@ function swept(low, high, edge) {
 
 /* ---------- The live booklet ---------- */
 
+/** A window that becomes narrow folds the book: its left page goes round the
+    spine behind the right one (`folded`, 0 to 1). From where on the sheet is
+    seen meanwhile: the page's edge, as from above, until it is upright. */
+const seenFrom = (folded) => (1 - Math.max(0, Math.cos(Math.PI * folded))) / 2
 /** Where a state of the live book (print-mockup.js) lies in the map. */
-function placeOfBook({ view, spread, page, fold }, { sheets, leaves }) {
+function placeOfBook({ view, spread, page, fold, folded = fold ? 1 : 0 }, { sheets, leaves }) {
   const count = sheets.length
   if (view === "sheet") {
     const number = clamp(page - 2 * leaves, 1, 2 * count)
@@ -172,7 +182,7 @@ function placeOfBook({ view, spread, page, fold }, { sheets, leaves }) {
   }
   const sheet = spread - leaves
   // Closed it shows one half of the cover. Folded, as on a phone, right pages.
-  return sheet <= 0 ? partOf({ sheet: 0, side: 1 }) : sheet >= count ? partOf({ sheet: 0, side: 0 }) : partOf({ sheet, side: fold ? 1 : undefined })
+  return sheet <= 0 ? partOf({ sheet: 0, side: 1 }) : sheet >= count ? partOf({ sheet: 0, side: 0 }) : { sheet, from: seenFrom(folded), to: 1 }
 }
 
 /** A leaf without a live one, `k` of the way over: as the book's buttons turn it. */
@@ -202,7 +212,8 @@ function listenToBook(host, { changed, landed }) {
   // Where along the book a part is. The back cover comes last.
   const along = ({ sheet, from }) => (sheet || from ? sheet + from : map.sheets.length)
   const clock = createClock(changed)
-  book.lies = placeOfBook(state(), map)
+  let was = state()
+  book.lies = placeOfBook(was, map)
   // Where it lies or is on its way to by itself; null while a live leaf has it.
   let goal = book.lies
   let quiet = 0
@@ -228,10 +239,19 @@ function listenToBook(host, { changed, landed }) {
   }
   const look = () => {
     clearTimeout(quiet)
-    const now = state(), here = placeOfBook(now, map)
+    const now = state(), here = placeOfBook(now, map), moved = now.view !== was.view || now.spread !== was.spread
+    was = now
     if (!now.direction) {
       left = false
-      if (!goal || !same(goal, here)) lie(here)
+      if (!goal || (moved && !same(goal, here))) lie(here)
+      else if (!same(goal, here)) {
+        // The same place, more of it or less: the book folds or opens. No page
+        // is turned there, the left one just goes or comes, and so it does here.
+        clock.stop("leaf")
+        Object.assign(book, { lies: here, leaf: null, still: true })
+        goal = here
+        changed()
+      }
       return
     }
     // The map's own leaf may finish while the book's next one is only lifted.
@@ -470,7 +490,7 @@ const RULES_COME_MS = 280
  * The two rules stand only round a page that lies still. As soon as a leaf is
  * turned they run in to its middle and are gone; once the new page lies there
  * they are drawn out of its middle again. `round(part)`: what lies still, or
- * null.
+ * null. More or less of the same page (the book folds) takes them along.
  */
 function createStand(stage, place) {
   const rules = createRules(stage, place)
@@ -486,7 +506,13 @@ function createStand(stage, place) {
     round(part) {
       // At first they are simply there.
       if (at === undefined) { at = to = part; out = part ? 1 : 0 }
-      if (part === to || (part && to && same(part, to))) { paint(); return }
+      if (part && to && part.sheet === to.sheet && part.to === to.to) {
+        if (at === to) at = part
+        to = part
+        paint()
+        return
+      }
+      if (part === to) { paint(); return }
       to = part
       go()
     },
@@ -523,9 +549,10 @@ function createPlan(host, items, sheets, clock, { arrives }) {
     if (muted === 1 && hover > to - from) [left, right] = [0, hover]
     right = Math.min(right, soft(there))
     // Only where it is cut: at the sheet's own edge the drawing's would shine
-    // through.
+    // through. A page that is away is cut to nothing, and beside its sheet: cut
+    // to nothing at its edge, a hair of it could still be seen.
     const cut = (share) => `${share > 0.001 ? (share * 100).toFixed(3) : -1}%`
-    reals[i].style.clipPath = !drawn || (left < 0.001 && right > 0.999) ? "" : `inset(-1% ${cut(1 - right)} -1% ${cut(Math.min(left, right))})`
+    reals[i].style.clipPath = !drawn || (left < 0.001 && right > 0.999) ? "" : right - left < 0.001 ? "inset(-1% 103% -1% -3%)" : `inset(-1% ${cut(1 - right)} -1% ${cut(left)})`
     items[i].classList.toggle("is-there", there === 1)
   }
 
@@ -682,7 +709,7 @@ const drawnLayout = async (book, sheets, name, image) => {
 }
 const inkImage = (book, kind) => (number) => `<img src="${base()}assets/booklets/map/${book}-${String(number).padStart(2, "0")}-${kind}.png" alt="" decoding="async" draggable="false" data-lightbox-disabled="true" />`
 const drawings = {
-  lines: async (book, sheets) => sheets.map((pages) => sheetOf("lines", pages.map(({ number }) => half(false, `<span>${number}</span>`)))),
+  lines: async (book, sheets) => sheets.map((pages) => sheetOf("lines", pages.map(({ folio }) => half(false, `<span>${folio}</span>`)))),
   black: (book, sheets) => drawnLayout(book, sheets, "black"),
   cut: (book, sheets) => drawnLayout(book, sheets, "cut", inkImage(book, "cut")),
   dots: (book, sheets) => drawnLayout(book, sheets, "dots", inkImage(book, "dots")),

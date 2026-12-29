@@ -13,7 +13,7 @@
 import { bookCamera, foldTilt, leafPoint, leafPose, paperMechanics, restingBend, studioLight } from "./print-paper-model.js"
 import { paperStocks, printPublications } from "./print-mockup-data.js"
 
-const COLUMNS = 20
+const COLUMNS = 28
 const HEIGHTS = [0.5, 0, -0.5]
 // What a lifted leaf needs beside its sheet and over it, as shares of a page's
 // width: it comes nearer to the eye.
@@ -44,7 +44,9 @@ export function leafShape(book, state, { config, cover = false } = {}) {
   // Without the live book's hollow along the spine: here a leaf lies on a flat
   // sheet, and is exactly as large as its page when it does.
   const pose = leafPose({ theta, bend: state.bend ?? restingBend(theta, mech), tilt: state.tilt ?? foldTilt(grip, aspect, mech, theta), grip, aspect, mech, side, rise0: 0, rise1: 0, base0: 0, base1: 0 })
-  const { distance } = bookCamera({ stageWidth: 1.75, stageHeight: 1, aspect })
+  // From where the book is looked at: over its middle, and over the one page it
+  // shows when it is folded, as on a phone.
+  const { center = 0, fold = false } = state, { distance } = bookCamera({ stageWidth: fold ? 0.8 : 1.75, stageHeight: 1, aspect, fold })
   const { direction: light, ambient, key } = studioLight(settings, [1, 1, 1])
   const columns = [], point = [0, 0, 0], normal = [0, 0, 0]
   for (let i = 0; i <= COLUMNS; i++) {
@@ -52,7 +54,7 @@ export function leafShape(book, state, { config, cover = false } = {}) {
       leafPoint(pose, i / COLUMNS, height * aspect, point, normal)
       const [x, y, z] = point, near = distance / (distance - z), up = normal[2] < 0 ? -1 : 1
       const lit = Math.max(0, up * (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]))
-      return { x: x * near, y: y * near, flat: x, z, light: ambient * (0.62 + 0.38 * up * normal[2]) + key * lit }
+      return { x: center + (x - center) * near, y: y * near, flat: x, z, light: ambient * (0.62 + 0.38 * up * normal[2]) + key * lit }
     })
     columns.push({ s: i / COLUMNS, head: rows[0], middle: rows[1], foot: rows[2], light: Math.min(1, (rows[0].light + rows[1].light + rows[2].light) / 3) })
   }
@@ -164,21 +166,23 @@ function drawLeaf(pen, columns, faces, ratio) {
     const { picture, width, height, line } = faces[face], part = columns.slice(from, to + 1)
     const [first, last] = [part[0].middle[0], part.at(-1).middle[0]]
     if (Math.abs(last - first) < 0.5) continue
-    // The page in upright strips, an upper and a lower half each, a pixel wider
-    // and longer than their place so that no seam shows.
+    // The page in upright strips, an upper and a lower half each. A strip has
+    // straight sides and the leaf is twisted: so each has the mean slant of its
+    // two ends, and reaches as far over the next one, and each half over the
+    // other, as they part, and a pixel more.
     for (let i = 1; i < part.length; i++) {
       const [a, b] = face === "right" ? [part[i - 1], part[i]] : [part[i], part[i - 1]]
-      const [ua, ub] = face === "right" ? [a.s, b.s] : [1 - a.s, 1 - b.s], wide = b.middle[0] - a.middle[0]
-      if (wide < 0.1) continue
-      const more = Math.min(1 - ua, (ub - ua) * (1 + Math.min(1, 1 / wide))), grow = more / (ub - ua), half = height / 2
+      const [ua, ub] = face === "right" ? [a.s, b.s] : [1 - a.s, 1 - b.s], half = height / 2
       for (const end of ["head", "foot"]) {
-        const [p, q, m] = [a[end], b[end], a.middle], down = end === "head" ? 1 : -1
+        const [p, q, m, n] = [a[end], b[end], a.middle, b.middle], down = end === "head" ? 1 : -1, tall = Math.abs(m[1] - p[1])
+        const wide = (q[0] - p[0] + n[0] - m[0]) / 2, slant = (q[1] - p[1] + n[1] - m[1]) / 2
+        if (wide < 0.1) continue
+        const share = Math.min(1 - ua, ((ub - ua) * (Math.max(q[0] - p[0], n[0] - m[0]) + 1)) / Math.max(0.5, wide)), grow = share / (ub - ua)
+        const more = Math.min(half, ((Math.abs(q[1] - p[1] - (n[1] - m[1])) + 1) * half) / tall)
         // From the end of the strip towards its middle.
-        pen.setTransform((q[0] - p[0]) * grow, (q[1] - p[1]) * grow, (m[0] - p[0]) / half, (m[1] - p[1]) / half, p[0], p[1])
-        pen.save()
+        pen.setTransform(wide * grow, slant * grow, (m[0] - p[0]) / half, (m[1] - p[1]) / half, p[0], p[1])
         pen.scale(1, down)
-        pen.drawImage(picture, ua * width, down > 0 ? 0 : half - 1, more * width, half + 1, 0, down > 0 ? 0 : -half - 1, 1, half + 1)
-        pen.restore()
+        pen.drawImage(picture, ua * width, down > 0 ? 0 : half - more, share * width, half + more, 0, down > 0 ? 0 : -half - more, 1, half + more)
       }
     }
     pen.setTransform(1, 0, 0, 1, 0, 0)

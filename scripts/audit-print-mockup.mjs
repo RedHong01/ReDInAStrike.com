@@ -65,7 +65,7 @@ async function rest() {
   await openFixture(fallback)
   await fallback.waitForSelector('[data-renderer="flat"]')
   await fallback.locator('[data-step="1"]').click()
-  assert.match(await fallback.locator(".pm-counter").innerText(), /2–3/)
+  assert.match(await fallback.locator(".pm-counter").innerText(), /^Pages I–II$/)
   assert.equal(await fallback.locator(".pm-fallback img").count(), 2)
   assert.ok(await fallback.locator("[data-original]").getAttribute("href"))
   console.log("PASS WebGL unavailable: flat pages, navigation and original artwork remain available")
@@ -174,4 +174,27 @@ async function rest() {
   assert.equal(await chrome.evaluate(() => !!document.querySelector(".pm-lift")), false, "destroy removes the lifted layer")
   console.log("PASS chrome: lifted over a sticky header at rest and while turning; lifts and returns with its drawer without a pixel changing that nothing covers")
   await chrome.close()
+  // Folded and enlarged, the book keeps the pointer all through the turn onto its
+  // back cover. That turn leaves no page on the right, and the very tap that asked
+  // for it used to go through the book, to a link on the page under it.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  await openFixture(phone)
+  const kept = await phone.evaluate(async () => {
+    const drawer = document.getElementById("lead"), host = document.getElementById("fixture"), book = PrintMockup.printPublications.pitchfork
+    drawer.dataset.drawerState = "settled"; drawer.style.setProperty("--pm-lead-height", "420px"); host.style.maxWidth = "300px"
+    const engine = window.__embed = PrintMockup.mountPrintMockup(host, book, { mode: "embed", start: book.pages.length / 2 - 1, bleed: drawer, lift: { container: drawer } })
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    for (let i = 0; i < 450 && !(engine.getState().ready && engine.getDiagnostics()?.pendingTextures === 0); i++) await wait(20)
+    await wait(500)
+    const r = document.querySelector(".pm-stage").getBoundingClientRect(), spot = [r.left + r.width * 0.6, r.top + r.height * 0.5]
+    const mine = () => document.elementFromPoint(...spot)?.classList.contains("pm-lift-hit")
+    engine.test.zoomAt(2, ...spot); engine.test.renderNow()
+    const rest = mine(); let frames = 0, lost = 0
+    engine.next()
+    for (; frames < 300 && engine.getState().turning; frames++) { engine.test.advance(1 / 60, 1 / 60); if (engine.getState().turning && !mine()) lost++ }
+    return { fold: engine.getState().fold, rest, frames, lost, last: engine.getState().spread === book.pages.length / 2 }
+  })
+  assert(kept.fold && kept.rest && kept.frames > 20 && kept.lost === 0 && kept.last, `the enlarged book keeps the pointer through the turn onto its back cover (${JSON.stringify(kept)})`)
+  console.log("PASS phone: enlarged, the folded book keeps the pointer all through the turn onto its back cover")
+  await phone.close()
 }

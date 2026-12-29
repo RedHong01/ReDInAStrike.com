@@ -24,7 +24,7 @@ export async function productionAssets(root, template) {
     bundle: true,
     splitting: true,
     format: "esm",
-    target: "es2022",
+    target: ["es2022", "safari15.4"],
     minify: true,
     charset: "utf8",
     // The render kernel uses callback names to suspend offscreen footer work.
@@ -46,7 +46,7 @@ export async function productionAssets(root, template) {
     // Preserve public script locations instead of relocating that contract.
     if (!match[2].startsWith("src/")) continue
     const source = await readFile(join(root, match[2].startsWith("src/") ? match[2] : `public/${match[2]}`), "utf8")
-    const { code } = await transform(source, { minify: true, keepNames: true, charset: "utf8", target: "es2022" })
+    const { code } = await transform(source, { minify: true, keepNames: true, charset: "utf8", target: ["es2022", "safari15.4"] })
     const hash = createHash("sha256").update(code).digest("hex").slice(0, 12)
     const name = `${basename(match[2], ".js")}-${hash}.js`
     files.push({ name, contents: code })

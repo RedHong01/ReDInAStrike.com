@@ -3405,10 +3405,10 @@ function printMockupLeadMarkup(lead) {
   const still = printStills[lead.publication]?.start === lead.start ? printStills[lead.publication] : null
   const folded = printLeadFolds()
   const picture = still
-    ? `<img class="print-lead-still" ${folded ? "data-folded " : ""}src="${escapeHtml(asset(folded ? still.folded : still.open))}" style="--pm-aspect:${still.aspect}${folded && still.paper ? `;--pm-paper:${still.paper}` : ""}" alt="${escapeHtml(still.alt)}" decoding="async" data-lightbox-disabled="true" />`
+    ? `<img class="print-lead-still" ${folded ? "data-folded " : ""}src="${escapeHtml(asset(folded ? still.folded : still.open))}" style="--pm-aspect:${still.aspect}${folded && still.paper ? `;--pm-paper:${still.paper};--pm-rise:${still.rise || 0}` : ""}" alt="${escapeHtml(still.alt)}" decoding="async" data-lightbox-disabled="true" />`
     : ""
   return `
-        <section class="case-print-lead" aria-label="Interactive print preview">
+        <section class="case-print-lead" aria-label="Interactive print preview" style="--pm-fit:${folded ? 1 : 0}">
           <div data-print-mockup="${escapeHtml(lead.publication)}" data-print-start="${Number(lead.start) || 0}"><div class="print-lead-stage">${picture}</div></div>
         </section>`
 }
@@ -7288,7 +7288,7 @@ function setupHeader() {
     const current = snapshot?.scrollY ?? (window.scrollY || window.pageYOffset || 0)
     const delta = current - siteState.lastScrollY
     siteState.lastScrollY = current
-    noteReadingPlace()
+    noteReadingPlaceOnTheWay()
     // Runtime snapshots arrive inside its requestAnimationFrame flush.
     requestScrollEffectsUpdate(delta, { inFrame: Boolean(snapshot) })
   }
@@ -7298,7 +7298,8 @@ function setupHeader() {
     window.addEventListener("scroll", handleScrollFrame, { passive: true })
   }
 
-  for (const input of ["wheel", "touchmove", "keydown"]) window.addEventListener(input, dropReadingPlace, { passive: true })
+  for (const input of ["wheel", "touchmove", "keydown", "pointerdown"]) window.addEventListener(input, dropReadingPlace, { passive: true })
+  document.addEventListener("print-mockup:refit", followBook)
 
   syncPageGutter()
 
@@ -7321,7 +7322,10 @@ function setupHeader() {
     // phone's browser folds its own bars away in the reader's first scroll, and
     // for the half second after that change of height the masthead's logo and
     // menu trailed behind the scroll that was folding them.
-    if (window.innerWidth !== siteState.layoutWidth) startResponsiveLayoutTransition()
+    if (window.innerWidth !== siteState.layoutWidth) {
+      startResponsiveLayoutTransition()
+      keepReadingPlace()
+    }
     siteState.layoutWidth = window.innerWidth
     // How far the masthead is folded is a matter of the scroll and of its
     // height at this width: the share it had at the old width would leave it
@@ -7331,7 +7335,7 @@ function setupHeader() {
       siteState.visualProgress = siteState.targetProgress
     }
     // Here already: the frame that shows the new layout shows the same place.
-    if (readingPlace && readingPlace.width !== window.innerWidth) {
+    if (readingPlace && (readingPlace.width !== window.innerWidth || readingPlace.moved)) {
       updateHeaderFromScroll()
       requestProjectDetailHeaderUpdate()
       holdReadingPlace()
@@ -9453,23 +9457,60 @@ function captureReadingPlace(card) {
 // before them is noted while the page lies still, and held from the resize on
 // until everything has its new size: an open or folding bar with as much of it
 // folded as before, else the card or the line under the header or the mini bar.
-const READING_LINES = "h1, h2, h3, h4, p, li, figure, img, video, iframe, table"
+// A live book is read as a whole: as long as a good part of it is seen, its upper
+// edge is what is held, also while it folds and its frame takes another height
+// (print-mockup.js); of one that is mostly passed, the lines that follow are.
+const READING_LINES = "h1, h2, h3, h4, p, li, figure, img, video, iframe, table, .pm-stage"
 const READING_PLACE_REST_MS = 160
+const READING_PLACE_SCROLL_MS = 100
 let readingPlace = null
 let readingPlaceTimer = 0
+let readingPlaceScrolledAt = 0
 
-function noteReadingPlace() {
+// The layout glides for one stretch of time however often the width changes in it
+// (startResponsiveLayoutTransition), and what a change at its end sets moving, the
+// rows above the reader, moves on after it. So the place is held for as long after
+// the last change as after the first.
+const READING_PLACE_HOLD_MS = 620
+let readingPlaceHeldUntil = 0
+let readingPlaceFrame = 0
+
+function keepReadingPlace() {
+  readingPlaceHeldUntil = performance.now() + READING_PLACE_HOLD_MS
+  if (readingPlaceFrame) return
+  const hold = () => {
+    holdReadingPlace()
+    readingPlaceFrame = performance.now() < readingPlaceHeldUntil ? requestAnimationFrame(hold) : 0
+    if (!readingPlaceFrame) noteReadingPlace()
+  }
+  readingPlaceFrame = requestAnimationFrame(hold)
+}
+
+function noteReadingPlace(after = READING_PLACE_REST_MS) {
   window.clearTimeout(readingPlaceTimer)
   readingPlaceTimer = window.setTimeout(() => {
     readingPlaceTimer = 0
     const root = document.documentElement.dataset
-    if (document.body.dataset.layoutTransition || root.projectPreviewTransition || root.projectPreviewAnchor ||
+    if (document.body.dataset.layoutTransition || readingPlaceFrame || bookRefits() || root.projectPreviewTransition || root.projectPreviewAnchor ||
         activeProjectDetailDrawer()?.motion || isHomeReturnTransitionActive() || isSectionScrollMotionActive()) {
       noteReadingPlace()
       return
     }
+    // The window has another width already and the page has not been told: Safari takes some
+    // ten milliseconds over it. A place noted now would pass for one of the new width.
+    if (window.innerWidth !== siteState.layoutWidth) return
     readingPlace = findReadingPlace()
-  }, READING_PLACE_REST_MS)
+    // Still scrolling, or only just at rest: look again, until the page has stood still for a while.
+    if (performance.now() - readingPlaceScrolledAt < READING_PLACE_REST_MS) noteReadingPlace(READING_PLACE_SCROLL_MS)
+  }, after)
+}
+
+// While the page scrolls, and coasts after a flick, the place is noted as it goes. Put off
+// by every frame of the scroll, it was the one from before the flick: with a phone turned
+// in the middle of it the page went back there, a dozen screens away.
+function noteReadingPlaceOnTheWay() {
+  readingPlaceScrolledAt = performance.now()
+  if (!readingPlaceTimer) noteReadingPlace(READING_PLACE_SCROLL_MS)
 }
 
 function findReadingPlace() {
@@ -9489,13 +9530,27 @@ function findReadingPlace() {
     ? drawer.querySelectorAll(READING_LINES)
     : document.querySelectorAll(`[data-project-card], .about-section :is(${READING_LINES})`)
   for (const element of candidates) {
-    if (element === card) continue
+    // (The strip under the live book moves with its pages, page-map.js; what stands in
+    // the film before it hangs in the window, print-fold.js.)
+    if (element === card || element.closest("page-strip, .pf-stage")) continue
     const rect = element.getClientRects()[0]
     if (!(rect?.height > 4) || rect.bottom <= edge + 2) continue
     const passed = edge - rect.top
+    // (The end of a film that closes on its book, print-fold.js, stands for the book.)
+    const book = element.matches(".pm-stage") ? element : element.matches(".pf-end") ? drawer?.querySelector(".pm-stage") : null
+    if (book) {
+      const box = book.getClientRects()[0]
+      if (!box || box.top > window.innerHeight || bookIsPassed(box, edge)) continue
+      return { width, element: book, underBar: seen, passed: 0, below: box.top - edge }
+    }
     return { width, element, underBar: seen, passed: Math.max(0, passed / rect.height), below: Math.max(0, -passed) }
   }
   return null
+}
+
+// Whether so little of the live book is still seen that what follows it is read.
+function bookIsPassed(box, edge) {
+  return box.bottom - edge < 0.35 * Math.min(box.height, window.innerHeight - edge)
 }
 
 // The masthead's lower edge as it is painted: on its way to a new width's
@@ -9509,7 +9564,12 @@ function paintedHeaderBottom() {
 
 function holdReadingPlace() {
   const place = readingPlace
-  if (!place || place.width === window.innerWidth || isHomeReturnTransitionActive()) return
+  // Back at the width it was noted at, the page has to come back as well: it was
+  // moved in between (a tablet turned there and back, a window dragged to and fro).
+  if (!place || (place.width === window.innerWidth && !place.moved) || isHomeReturnTransitionActive()) return
+  // A sheet on its way back under the bar carries its lines with it.
+  if (activeProjectDetailDrawer()?.element.dataset.drawerState === "closing") return
+  place.moved = true
   const header = paintedHeaderBottom()
   const scrollY = window.scrollY || window.pageYOffset || 0
   const card = activeProjectPreview()
@@ -9521,11 +9581,18 @@ function holdReadingPlace() {
     const top = article ? card.__detailHeaderStart - scrollY : projectPreviewLeadFlowTop(card)
     const fold = place.folded > 0 ? place.folded * (open - projectBarCompactHeight(open)) : 0
     off = top - header - Math.min(place.below, window.innerHeight / 2) + fold
-  } else if (place.element?.isConnected) {
+  } else if (place.element) {
     const rect = place.element.getClientRects()[0]
     const bar = place.underBar ? card?.getClientRects()[0] : null
     const edge = bar ? header + projectBarCompactHeight(bar.height) : header
-    if (rect) off = rect.top + rect.height * place.passed - place.below - edge
+    // (Of a book that opens into a lower frame a good third stays in sight.)
+    if (rect) off = rect.top + rect.height * place.passed - Math.max(place.below, -0.65 * rect.height) - edge
+    else {
+      // The film before a book that a low window has no room for, or the picture that
+      // the live book has replaced: the book is there instead.
+      const book = activeProjectDetailDrawer()?.element.querySelector(".pm-stage")?.getClientRects()[0]
+      if (book && (place.element.matches(".print-lead-still") || place.element.closest(".pf"))) off = book.top - edge
+    }
   }
   if (!(Math.abs(off) > 0.75)) return
   setPageScrollTop(clamp(scrollY + off, 0, pageMaxScrollY()))
@@ -9534,9 +9601,40 @@ function holdReadingPlace() {
   rebaseScrollOwners()
 }
 
-// Whoever scrolls now has the page.
-function dropReadingPlace() {
-  if (document.body.dataset.layoutTransition === "true") readingPlace = null
+// A live book that folds or opens for another width takes longer than the rest of
+// the page, and moves what follows it until then (print-mockup.js).
+function bookRefits() {
+  return Boolean(document.querySelector(".print-mockup[data-refit]"))
+}
+
+// The live book has taken another height (print-mockup.js, at every step of its way).
+// Where no place is held, the reader having scrolled since or only the window's
+// height having changed, the page goes along with what follows a book that is
+// mostly passed. That fights no scroll.
+function followBook(event) {
+  const place = readingPlace, by = event.detail?.by ?? 0
+  if (place && (place.moved || place.width !== window.innerWidth)) { holdReadingPlace(); return }
+  const drawer = activeProjectDetailDrawer()?.element
+  if (Math.abs(by) < 0.01 || !drawer || drawer.dataset.drawerState === "closing" || isHomeReturnTransitionActive()) return
+  const box = event.target.querySelector?.(".pm-stage")?.getClientRects()[0]
+  const bar = activeProjectPreview()?.getClientRects()[0]
+  const edge = Math.max(paintedHeaderBottom(), bar?.top < window.innerHeight ? bar.bottom : 0)
+  if (!box || !bookIsPassed(box, edge)) return
+  setPageScrollTop(clamp((window.scrollY || window.pageYOffset || 0) + by, 0, pageMaxScrollY()))
+  updateHeaderFromScroll()
+  requestProjectDetailHeaderUpdate()
+  rebaseScrollOwners()
+}
+
+// Whoever scrolls now has the page. What the live book has taken for itself (its
+// keys, the wheel over an enlarged page), a wheel that zooms and keys that scroll
+// nothing are no scroll; a press on the window's scrollbar or with the middle button
+// is one. (Not told from the scroll itself: the page moves itself a good deal then.)
+const SCROLLING_KEYS = /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Tab| )$/
+function dropReadingPlace(event) {
+  if (event?.defaultPrevented || (event?.type === "wheel" && event.ctrlKey) || (event?.type === "keydown" && !SCROLLING_KEYS.test(event.key))) return
+  if (event?.type === "pointerdown" && event.button !== 1 && !(event.target === document.documentElement && event.clientX >= document.documentElement.clientWidth)) return
+  if (readingPlace?.moved || document.body.dataset.layoutTransition === "true" || readingPlaceFrame || bookRefits()) readingPlace = null
 }
 
 function restoreReadingPlace(place) {

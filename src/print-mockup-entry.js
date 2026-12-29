@@ -83,6 +83,7 @@ function mountBook(host, { mountPrintMockup, printPublications }, hold = false) 
   return mountPrintMockup(host, printPublications[id], {
     mode: "embed",
     bleed: host.closest(".case-print-lead"),
+    frame: host.closest(".case-print-lead"),
     lift: { container: host.closest(".project-detail-drawer") },
     start: Number(host.dataset.printStart || 0),
     still: host.querySelector(".print-lead-still"),
@@ -103,6 +104,36 @@ export function stagePrintMockups(root) {
   })
 }
 
+// Until the script of a book that is shown being made (print-fold.js) is here, on a slow line,
+// its long stretch is looked after from here: the live book keeps out of its picture, is there for
+// whoever has come to the end, and a project that closes takes the stage up from where it stands.
+function mindStretch(host) {
+  const stage = host.querySelector(".pf-stage"), place = host.nextElementSibling, drawer = host.closest(".project-detail-drawer"), events = new AbortController()
+  let stands = 0, veiled = null
+  const look = () => {
+    const f = host.getBoundingClientRect(), s = stage.getBoundingClientRect(); if (!s.height || drawer?.dataset.drawerState === "closing") return
+    stands = s.top - f.top
+    // from where the words under the book come up: they would lie on the poster
+    const past = f.bottom - s.bottom < Math.max(2, s.height - (place?.querySelector(".pm-stage, .print-lead-stage")?.offsetHeight || s.height)), book = place?.printMockup; host.dataset.over = String(past)
+    if (book && veiled !== !past) { veiled = !past; book.veil?.(veiled) }
+  }
+  addEventListener("scroll", look, { passive: true, signal: events.signal })
+  const watch = [new MutationObserver(look), new MutationObserver(() => { if (drawer.dataset.drawerState === "closing") Object.assign(stage.style, { position: "relative", top: `${stands}px` }) })]
+  if (place) watch[0].observe(place, { childList: true, subtree: true })
+  if (drawer) watch[1].observe(drawer, { attributes: true, attributeFilter: ["data-drawer-state"] })
+  look()
+  return () => { events.abort(); watch.forEach((w) => w.disconnect()) }
+}
+
+// It could not be loaded: the stretch goes, the book is there. Whoever was in the stretch finds
+// the book under the bar, whoever was past it stays where they were (as in print-fold.js, giveUp).
+function withoutStretch(host) {
+  const place = host.nextElementSibling, standing = () => place?.getBoundingClientRect().top ?? 0
+  const top = Number.parseFloat(getComputedStyle(host.querySelector(".pf-stage")).top) || 0, from = host.getBoundingClientRect().top, was = standing()
+  host.dataset.state = "off"; place?.printMockup?.veil?.(false)
+  if (place && from < top) scrollBy({ top: standing() - Math.min(was, top), behavior: "instant" })
+}
+
 // The scenes further down an article start as the reader comes near them. Their
 // shaders are compiled from now on (print-gl-prepare.js), so that the start
 // does not hold up the scroll that brings them in.
@@ -111,18 +142,18 @@ export function enhancePrintMockups(root = document) {
     if (mounted.has(host)) return
     const record = { observer: null, engine: null, cancelled: false }
     mounted.set(host, record)
-    const prepared = loadFoldRuntime().then((runtime) => { runtime.preloadFold(host.dataset.printFold).catch(() => {}); return runtime.prepareFold() })
-    prepared.catch(() => {})
+    loadFoldRuntime().then((runtime) => { runtime.preloadFold(host.dataset.printFold).catch(() => {}); return runtime.prepareFold() }).catch(() => {})
+    const alone = record.alone = mindStretch(host)
     const start = async () => {
       record.observer?.disconnect()
       try {
-        await prepared
         const { mountPrintFold, printFolds } = await loadFoldRuntime()
-        if (record.cancelled || !host.isConnected) return
+        alone(); if (record.cancelled || !host.isConnected) return
         record.engine = mountPrintFold(host, printFolds[host.dataset.printFold])
       } catch {
+        alone()
         // The page opens on the book, as every other project's does.
-        if (!record.cancelled) host.dataset.state = "off"
+        if (!record.cancelled) withoutStretch(host)
       }
     }
     if (typeof IntersectionObserver === "function") {
@@ -217,6 +248,7 @@ export function destroyPrintMockups(root) {
     if (!root.contains(host)) continue
     record.cancelled = true
     record.observer?.disconnect()
+    record.alone?.()
     record.engine?.destroy()
     mounted.delete(host)
   }

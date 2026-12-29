@@ -516,12 +516,16 @@ function bindBodyAttributeObserver() {
 function collectTypingTextNodes(block) {
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
   const records = []
+  const blanks = [] // between the elements of the markup: nothing to type
   let offset = 0
   while (walker.nextNode()) {
     const node = walker.currentNode
     const value = node.nodeValue || ""
     if (!value) continue
-    if (/^\s+$/.test(value) && value.includes("\n")) continue
+    if (/^\s+$/.test(value) && value.includes("\n")) {
+      blanks.push(node)
+      continue
+    }
     records.push({
       node,
       text: value,
@@ -530,39 +534,69 @@ function collectTypingTextNodes(block) {
     })
     offset += value.length
   }
-  return { records, total: offset }
+  return { records, blanks, total: offset }
 }
 
-function measureLineStarts(records) {
-  const starts = new Set()
-  let previousTop = null
-  let range = null
-  try {
-    range = document.createRange()
-    for (const record of records) {
-      const text = record.text
-      const tokenPattern = /\S+\s*/g
-      let match
-      while ((match = tokenPattern.exec(text))) {
-        const localStart = match.index
-        const localEnd = Math.min(text.length, match.index + match[0].length)
-        range.setStart(record.node, localStart)
-        range.setEnd(record.node, localEnd)
-        const rects = range.getClientRects()
-        if (!rects.length) continue
-        const top = rects[0].top
-        if (previousTop !== null && Math.abs(top - previousTop) > 2) {
-          starts.add(record.start + localStart)
-        }
-        previousTop = rects[rects.length - 1].top
+// Where the finished text breaks: for every text node the places a new line begins at. While a
+// block is typed it keeps just these breaks (typedText); worked out anew with every letter, a word
+// would stand at the end of one line first and hop into the next with a later letter.
+function measureBreaks(records) {
+  const range = document.createRange()
+  let last = null
+  let before = null
+  const blockOf = (node) => {
+    let element = node.parentElement
+    while (element?.parentElement && /^(inline|contents)$/.test(getComputedStyle(element).display)) element = element.parentElement
+    return element
+  }
+  // A new line that is there anyway, by a <br> or by another block, needs no break of its own.
+  const parted = (a, b) => {
+    range.setStartAfter(a)
+    range.setEndBefore(b)
+    return Boolean(range.cloneContents().querySelector("br")) || blockOf(a) !== blockOf(b)
+  }
+  for (const record of records) {
+    record.breaks = []
+    if (before && parted(before, record.node)) last = null
+    before = record.node
+    const at = (from, to) => {
+      range.setStart(record.node, from)
+      range.setEnd(record.node, to)
+      return [...range.getClientRects()].filter(({ height }) => height > 0)
+    }
+    // Two typefaces on one line do not begin at the same height: a new line is half a letter lower.
+    const lower = (a, b) => b.top - a.top > Math.max(a.height, b.height) * 0.5
+    const step = (index, rect) => {
+      if (last && lower(last, rect)) record.breaks.push(index)
+      last = rect
+    }
+    for (const { 0: word, index } of record.text.matchAll(/\S+/g)) {
+      const rects = at(index, index + word.length)
+      if (!rects.length) continue
+      if (!lower(rects[0], rects.at(-1))) { step(index, rects[0]); continue }
+      // Chinese goes on over several lines without a space.
+      let offset = index
+      for (const character of word) {
+        const [rect] = at(offset, offset + character.length)
+        if (rect) step(offset, rect)
+        offset += character.length
       }
     }
-  } catch {
-    return starts
-  } finally {
-    range?.detach?.()
   }
-  return starts
+  range.detach?.()
+}
+
+function typedText(record, length) {
+  const text = record.text.replace(/[\n\r\t]/g, " ")
+  let typed = ""
+  let from = 0
+  for (const place of record.breaks || []) {
+    if (place >= length) break
+    // (without the space the line ended with: in Safari that would be a line of its own)
+    typed += text.slice(from, place).replace(/ +$/, "") + "\n"
+    from = place
+  }
+  return typed + text.slice(from, length)
 }
 
 function charDuration(character) {
@@ -608,8 +642,8 @@ function setVisibleCharacterCount(state, count) {
 
   for (const record of state.records) {
     let next = ""
-    if (count >= record.end) next = record.text
-    else if (count > record.start) next = record.text.slice(0, count - record.start)
+    if (count >= state.total) next = record.text
+    else if (count > record.start) next = typedText(record, Math.min(count, record.end) - record.start)
     if (record.node.nodeValue !== next) record.node.nodeValue = next
   }
 }
@@ -629,7 +663,7 @@ function findTimelineCount(timeline, elapsed) {
 // that is being typed: what stands beside it and under it stays where it is.
 function holdTypedSize(block, rect) {
   const { display } = getComputedStyle(block)
-  block.style.minHeight = `${Math.ceil(rect.height)}px`
+  block.style.minHeight = `${rect.height}px` // not rounded: what is under it would move by that
   if (display !== "inline") block.style.minWidth = `${rect.width.toFixed(2)}px`
   // A block made of parts: they share the room by what stands in them, and a
   // caret after the last of them would be a line of its own.
@@ -651,6 +685,8 @@ function releaseTypedSize(block) {
     part.style.removeProperty("min-height")
     part.style.removeProperty("min-width")
   }
+  block.style.removeProperty("white-space")
+  block.style.removeProperty("text-wrap")
   delete block.dataset.typewriterCaret
 }
 
@@ -696,14 +732,21 @@ function startBodyState(block) {
   const rect = block.getBoundingClientRect()
   if (rect.width <= 1 || rect.height <= 1) return
 
-  const { records, total } = collectTypingTextNodes(block)
+  const { records, blanks, total } = collectTypingTextNodes(block)
   if (!records.length || total < 2) {
     block.dataset.typewriterBody = "done"
     bodyObserver?.unobserve(block)
     return
   }
 
-  const lineStarts = measureLineStarts(records)
+  measureBreaks(records)
+  const lineStarts = new Set(records.flatMap(({ start, breaks }) => breaks.map((place) => start + place)))
+  // The breaks are typed as line ends. Text that is set in some other way than running on keeps its own.
+  if (getComputedStyle(block).whiteSpace === "normal") {
+    block.style.whiteSpace = "pre-line"
+    block.style.setProperty("text-wrap", "wrap") // or Safari weighs every line anew (pretty)
+    blanks.forEach((node) => { node.nodeValue = " " }) // a line end in the markup is only a space
+  } else records.forEach((record) => { record.breaks = [] })
   const timeline = buildTimeline(records, lineStarts, total)
   const state = existing || {
     block,

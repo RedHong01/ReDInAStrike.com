@@ -206,6 +206,12 @@ export function wrapperFaces(pages, wrapper, paper) {
   return [{ ...wrapper.front, paper, wrapper: true }, inside, ...pages, { ...inside }, { ...wrapper.back, paper, wrapper: true }]
 }
 
+// How a page lies on pages that are h high. Open, it dips into the binding: a few
+// millimetres over the first tenth of the page, deeper as the pages on that side
+// grow. In a folded book the binding is flat. dips: 1 open, 0 folded, and between
+// the two while a book goes from the one to the other.
+export const pageLies = (h, dips = 1) => ({ rise: (0.011 + h * 0.6) * dips, base: h * (1 - 0.65 * dips) })
+
 // Leaves, not images: leaf k carries page 2k on its recto and 2k+1 on its
 // verso. Spread n shows page 2n-1 on the left and 2n on the right.
 // options.fold: the booklet folded back on itself, one page facing the
@@ -216,6 +222,8 @@ export function wrapperFaces(pages, wrapper, paper) {
 // behind (scene.wrap); a turn back first brings the leaf round (scene.unwrap).
 // Only a book closed on its back cover lies open, on the left: the turn onto it
 // unfolds the pages behind as it goes, the turn from it folds them back.
+// options.dips: how far its pages still dip into the binding, as an open book's
+// do, on the way from the one layout to the other (pageLies).
 export function bookLayout(publication, settings, stock, options = {}) {
   const pages = publication.pages, aspect = publication.aspect
   const leafCount = Math.ceil(pages.length / 2), maxSpread = Math.floor(pages.length / 2)
@@ -247,9 +255,7 @@ export function bookLayout(publication, settings, stock, options = {}) {
   const leafDepth = (leaf) => Math.max(0.0007, mechanicsFor(leaf).thickness * 1.5)
   const depth = (from, to) => { let h = 0; for (let leaf = from; leaf < to; leaf++) h += leafDepth(leaf); return h }
   const top = (from, to) => 0.0015 + depth(from, to)
-  // Pages dip into the binding: a few millimetres over the first tenth of
-  // the page, deeper as the stack on that side grows.
-  const profile = (h) => (fold ? { rise: 0, base: h } : { rise: 0.011 + h * 0.6, base: h * 0.35 })
+  const dips = fold ? options.dips ?? 0 : 1, profile = (h) => pageLies(h, dips)
   // Height of the flat part of a page lying on a stack of that profile (beyond
   // the gutter curve). A turning leaf is "lifted" by how far it is above it.
   const surface = (h) => { const { rise, base } = profile(h); return leafPoint(leafPose({ aspect, mech: inner, rise0: rise, rise1: rise, base0: base, base1: base }), 0.6, 0, [0, 0, 0])[2] }
@@ -292,8 +298,10 @@ export function bookLayout(publication, settings, stock, options = {}) {
   // the binding; more, and they would cross at the foot, where the rolls are
   // narrow). more: how far one more sheet has come round outside them (0..1):
   // they close up.
+  // publication.lone: a sheet that lies there alone is turned that much of it.
+  const lone = publication.lone ?? 1
   function fan(count, more = 0) {
-    const now = fanShares(count), then = more > 0 ? fanShares(count + 1) : now
+    const shares = (n) => (n === 1 ? [lone] : fanShares(n)), now = shares(count), then = more > 0 ? shares(count + 1) : now
     return now.map((share, leaf) => {
       const turned = mix(share, then[leaf], more)
       return { leafIndex: leaf, up: pages[leaf * 2 + 1], down: pages[leaf * 2], upIndex: leaf * 2 + 1, downIndex: leaf * 2, cover: isCover(leaf), share: turned, roll: shareRoll(rolled, turned, aspect), drop: (count - 1 - leaf + more) * 0.0004 }
@@ -341,7 +349,7 @@ export function bookLayout(publication, settings, stock, options = {}) {
     const span = fold ? { centerSpan: soft ? [0.3, 0.9] : [0.12, 0.88] } : soft ? { centerSpan: leaf.side === coverSide ? [0.55, 0.95] : [0.05, 0.45] } : {}
     return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf, ...span, ...folding }
   }
-  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover, fold, fan, rolled, riseFor }
+  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover, fold, dips, fan, lone, rolled, riseFor }
 }
 
 /* ------------------------------------------------------------------ */
@@ -423,8 +431,11 @@ export const rollReach = (roll, y) => mix(roll.foot, roll.head, clamp(y / roll.a
 export const FOLD_LOWER = 0.03
 // The outermost sheet's roll, in page widths, at the foot and at the head: as wide
 // as Paper Mono's on a letter page, wider on a taller one, or its fan would hardly
-// show. A stiffer sheet (a longer bending length) rolls a little wider.
-export const foldRoll = (mech, aspect) => ({ foot: 0.048, head: 0.2 * mix(1, aspect / 1.3, 0.5) * (0.9 + 0.15 * smoothstep(0.2, 0.8, mech.bendLength)) })
+// show. A stiffer sheet (a longer bending length) rolls a little wider. (Two or
+// three pixels wider, and what is printed further out on the page the booklets
+// open on begins to show at its left edge: a dark speck on Hohhot, a nick in the
+// blue of the type specimen. Look at those two after changing it.)
+export const foldRoll = (mech, aspect) => ({ foot: 0.042, head: 0.192 * mix(1, aspect / 1.3, 0.5) * (0.9 + 0.15 * smoothstep(0.2, 0.8, mech.bendLength)) })
 // How far each of the n sheets behind is turned, as a share of the outermost
 // one's turn, from the inside (the front cover) out. However many there are,
 // they share the same fan: each new sheet takes the outside, and those inside
@@ -465,15 +476,18 @@ export function stackFoldAt(stack, theta) {
 // rows are enough and the bends get the columns. turn: columns over the bends.
 export const FOLD_GRID = [44, 3], FOLD_BENDS = 38
 // from: how far down from the head the mesh goes, in page widths (all of it, else).
-export function fillFold(grid, { roll, fold, z0, lift = 0, from = roll.aspect }) {
-  const { columns, rows, vertices } = grid, { tip, bends, taken, aspect } = roll, f = clamp(fold)
+// hair: how far round it goes on beyond the spine (radians), dip: and how far down.
+// lies: { pose, share, drop }, how the sheet lies in the open book (stackPose), how
+// much of that it still has, and how far under the outermost one it lies there.
+export function fillFold(grid, { roll, fold, z0, lift = 0, from = roll.aspect, hair = 0.0015, dip = 0.01, lies = null }) {
+  const { columns, rows, vertices } = grid, { tip, bends, taken, aspect } = roll, f = clamp(fold), at = [0, 0, 0], facing = [0, 0, 0]
   const lines = []
   for (let c = 0; c <= FOLD_BENDS; c++) {
-    // More of them round the tight bend, where the paper turns fastest. The
-    // first lies a hair beyond the spine, under the page: two edges that only met
-    // there would let the table shine through.
-    const u = c / FOLD_BENDS, [a, m, z] = bends.map(([, l]) => l), q = 0.16
-    const angle = c === 0 ? -0.0015 : u < q ? a * u / q : u > 1 - q ? taken - z * (1 - u) / q : a + m * (u - q) / (1 - 2 * q)
+    // More of them round the tight bend, where the paper turns fastest. The second
+    // is the spine; the first lies a hair beyond it, under the page: two edges that
+    // only met there would let the table shine through.
+    const u = Math.max(0, c - 1) / (FOLD_BENDS - 1), [a, m, z] = bends.map(([, l]) => l), q = 0.16
+    const angle = c === 0 ? -hair : u < q ? a * u / q : u > 1 - q ? taken - z * (1 - u) / q : a + m * (u - q) / (1 - 2 * q)
     lines.push([angle, c === 0 ? along(spineFrame(lift), bends[0][0] * f, angle) : rollFrame(roll, f, angle, lift)])
   }
   const [g, t, b] = lines[FOLD_BENDS][1], ct = Math.cos(taken), st = Math.sin(taken)
@@ -483,7 +497,7 @@ export function fillFold(grid, { roll, fold, z0, lift = 0, from = roll.aspect })
     if (c <= FOLD_BENDS) {
       const [angle, [e, , face]] = lines[c], far = up / Math.cos(angle)
       s = up * Math.tan(angle); n = face
-      vertices[i] = far * e[0]; vertices[i + 1] = far * e[1] - tip; vertices[i + 2] = z0 + far * e[2]
+      vertices[i] = far * e[0]; vertices[i + 1] = far * e[1] - tip; vertices[i + 2] = z0 + far * e[2] - (c || !hair ? 0 : dip)
     } else {
       s = mix(up * Math.tan(taken), 1, (c - FOLD_BENDS) / (columns - FOLD_BENDS))
       const p = s * st + up * ct, q = s * ct - up * st
@@ -491,6 +505,28 @@ export function fillFold(grid, { roll, fold, z0, lift = 0, from = roll.aspect })
     }
     vertices[i + 3] = n[0]; vertices[i + 4] = n[1]; vertices[i + 5] = n[2]
     vertices[i + 6] = s; vertices[i + 7] = v
+    if (!lies) continue
+    leafPoint(lies.pose, Math.max(0, s), (v - 0.5) * aspect, at, facing)
+    at[0] -= Math.min(0, s); at[2] -= lies.drop + (c || !hair ? 0 : dip)
+    for (let j = 0; j < 3; j++) { vertices[i + j] = mix(vertices[i + j], at[j], lies.share); facing[j] = mix(n[j], facing[j], lies.share) }
+    const size = Math.hypot(...facing)
+    for (let j = 0; j < 3; j++) vertices[i + 3 + j] = facing[j] / size
+  }
+  return grid
+}
+
+// A leaf that stops turning and goes round, or has come round and starts to turn,
+// is both for a moment: the sheet of fillFold, laid over by `free` (0..1) to the
+// leaf as it is bent in the air (leafPose). By then the two lie close together.
+export function freeFold(grid, pose, free) {
+  const v = grid.vertices, p = [0, 0, 0], n = [0, 0, 0]
+  for (let i = 0; i < v.length; i += 8) {
+    const lip = v[i + 6] < 0 // the hair beyond the spine: fillLeaf's
+    leafPoint(pose, lip ? -LEAF_LIP : v[i + 6], (v[i + 7] - 0.5) * pose.aspect, p, n)
+    if (lip) p[2] -= 4 * LEAF_LIP
+    let l = 0
+    for (let k = 0; k < 3; k++) { v[i + k] = mix(v[i + k], p[k], free); v[i + 3 + k] = mix(v[i + 3 + k], -pose.side * n[k], free); l += v[i + 3 + k] ** 2 }
+    for (let k = 3; k < 6; k++) v[i + k] /= Math.sqrt(l)
   }
   return grid
 }
@@ -528,7 +564,8 @@ export function hitFan(ray, fan) {
     const [g, t, b] = rollFrame(roll, fold, roll.taken), tip = [0, -roll.tip, z0], dot = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2]
     const k = dot(tip.map((v, i) => v - ray.origin[i]), b) / dot(ray.direction, b), point = ray.origin.map((v, i) => v + ray.direction[i] * k), q = point.map((v, i) => v - tip[i])
     const p = dot(q, g), r = dot(q, t), s = p * Math.sin(roll.taken) + r * Math.cos(roll.taken), y = p * Math.cos(roll.taken) - r * Math.sin(roll.taken) - roll.tip
-    if (s > 0 && s < 1.02 && Math.abs(y) < h + 0.02) return point
+    // (r: how far from where it comes out of its roll. Before that it is no plane.)
+    if (r > -0.02 && s < 1.02 && Math.abs(y) < h + 0.02) return point
   }
   return null
 }
@@ -853,13 +890,17 @@ const mat = {
 // book that has to lie on an exact place (a catalogue card); else it is framed.
 // rise: how far above the middle of the page it looks (bookLayout's riseFor),
 // but never so far that the page's foot would leave the stage.
+// Half the height the stage shows on the table, in page widths, where the book is
+// framed: the whole of it, with a margin round it.
+export function stageReach({ stageWidth, stageHeight, aspect, single = false, fold = false }) {
+  // Folded (bookLayout's fold), one page and the roll beside it.
+  const halfBookW = single ? 0.68 : fold ? 0.6 : 1.12, halfBookH = aspect / 2 * 1.1 + 0.02
+  return Math.max(halfBookH, halfBookW / (stageWidth / Math.max(1, stageHeight)))
+}
 export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, rise = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false, fold = false, zoom = null, reach = 0 }) {
   const o = overscan || { left: overscanX, right: overscanX, top: overscanY, bottom: overscanY }
   const ratio = stageWidth / Math.max(1, stageHeight)
-  // Folded (bookLayout's fold), one page and the roll beside it.
-  const halfBookW = single ? 0.68 : fold ? 0.6 : 1.12
-  const halfBookH = aspect / 2 * 1.1 + 0.02
-  const halfH = reach || Math.max(halfBookH, halfBookW / ratio)
+  const halfH = reach || stageReach({ stageWidth, stageHeight, aspect, single, fold })
   const fovy = fov * PI / 180
   const distance = halfH / Math.tan(fovy / 2)
   const angle = tilt * PI / 180
@@ -953,12 +994,17 @@ export function createGrid(columns, rows) {
 // gutter and the bend live.
 const columnAt = (c, columns) => { const t = c / columns; return t - 0.06 * Math.sin(2 * PI * t) }
 
-export function fillLeaf(grid, pose) {
+// lip: how far the leaf goes on beyond the spine, down under the page beside it
+// (up to LEAF_LIP). A folded book is seen from its right, and there two edges that
+// only meet leave a hair open, in which the sheets behind show as a dark line.
+export const LEAF_LIP = 0.0025
+export function fillLeaf(grid, pose, lip = 0) {
   const { columns, rows, vertices } = grid
   const p = [0, 0, 0], n = [0, 0, 0], aspect = pose.aspect
   for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) {
-    const s = columnAt(c, columns), v = r / rows, i = (r * (columns + 1) + c) * 8
-    leafPoint(pose, s, (v - 0.5) * aspect, p, n)
+    const s = lip ? columnAt(Math.max(0, c - 1), columns - 1) : columnAt(c, columns), v = r / rows, i = (r * (columns + 1) + c) * 8
+    leafPoint(pose, lip && !c ? -lip : s, (v - 0.5) * aspect, p, n)
+    if (lip && !c) p[2] -= 4 * lip
     vertices[i] = p[0]; vertices[i + 1] = p[1]; vertices[i + 2] = p[2]
     vertices[i + 3] = n[0]; vertices[i + 4] = n[1]; vertices[i + 5] = n[2]
     vertices[i + 6] = s; vertices[i + 7] = v

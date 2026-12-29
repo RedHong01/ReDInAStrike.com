@@ -18,11 +18,13 @@ const mech = paperMechanics({ caliper: 100, gsm: 139, modulus: 4.6, curl: 0.5, p
 const LEVER = 1.1 //   held nearer to its middle than this it turns as if held there
 const LIFTS = 1.05 //  how far it can be lifted up or down (radians)
 const HOVER = 0.05
+const DOWN = 0.32 //   so far from lying flat it counts as down, and may be taken again
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 const between = (a, b, x) => smooth((x - a) / (b - a))
 
 export function createHand() {
   let back = false, turn = null // back: it lies on its back
+  let spin = 0 // how far it lies askew: turned over aslant it comes down so, and rights itself
   const begin = (mode, phi, grip) => (turn = { mode, phi, grip, hand: grip, goal: 0, target: 0, clock: 0, theta: 0, thetaVel: 0, bend: 0, bendVel: 0, tilt: 0, tiltVel: 0, still: false })
   const way = (phi) => [Math.cos(phi), Math.sin(phi)] // the direction of the edge that comes up
   // Turned right round it is square to its own sides, whichever way the hand went.
@@ -45,6 +47,20 @@ export function createHand() {
     const lifts = between(0.8, 0.92, Math.abs(Math.sin(phi)))
     return { goal: mix(goal, LIFTS * (1 - Math.exp(-goal / LIFTS)), lifts), phi }
   }
+  // It has come down on its other side. Turned over a line that is not square to its sides it
+  // lies askew by twice that angle.
+  const landed = (t) => { spin = wrap(2 * wrap(t.phi - square(t)) - spin); back = !back }
+  // A sheet let go that has all but come down, taken again: from here on it is a new turn from
+  // the side it was going to lie on, in the very shape it has. False: it is still in the air.
+  function caught() {
+    if (turn?.mode !== "free") return true
+    const t = turn, over = t.target === PI, left = Math.abs(t.target - t.theta), sign = over ? -1 : 1
+    if (left > DOWN) return false
+    if (over) landed(t)
+    const next = begin("held", over ? wrap(t.phi + PI) : t.phi, t.grip)
+    Object.assign(next, { theta: left, thetaVel: sign * t.thetaVel, bend: sign * t.bend, bendVel: sign * t.bendVel })
+    return true
+  }
   const restingBend = (theta) => { const q = theta / PI; return Math.min(theta, 1.55 * mech.softness * theta * (1 - q * q)) }
 
   const hand = {
@@ -66,9 +82,9 @@ export function createHand() {
     // Is there paper to take at (x, y)?
     hit: (x, y) => Math.abs(x) <= POSTER[0] && Math.abs(y) <= POSTER[1],
     take(x, y) {
-      if (turn && turn.mode !== "hover") return false
+      if (turn?.mode === "auto" || !caught()) return false
       const t = turn || begin("held", 0, [x, y])
-      Object.assign(t, { mode: "held", grip: [x, y], hand: [x, y], fresh: true, still: false })
+      Object.assign(t, { mode: "held", grip: [x, y], hand: [x, y], fresh: true, still: false, held: 0 })
       return true
     },
     move(x, y) { if (turn?.mode === "held") { turn.hand = [x, y]; turn.still = false } },
@@ -80,17 +96,24 @@ export function createHand() {
       Object.assign(t, { mode: "free", target: over ? PI : 0, still: false })
     },
     // A key turns it over: 1 the right edge comes up, -1 the left.
-    key(direction) { if (!turn || turn.mode === "hover") { if (turn && turn.theta < 0.02) turn = null; const t = turn || begin("auto", direction > 0 ? 0 : PI, [direction * 1.9, 0]); Object.assign(t, { mode: "auto", clock: LIFT_SECONDS * Math.sqrt(clamp(t.theta / (PI * 0.62))), still: false }) } },
+    key(direction) {
+      if (turn?.mode === "held" || turn?.mode === "auto" || !caught()) return
+      if (turn && turn.theta < 0.02 && Math.abs(turn.bend) < 0.05) turn = null
+      const t = turn || begin("auto", direction > 0 ? 0 : PI, [direction * 1.9, 0])
+      Object.assign(t, { mode: "auto", clock: LIFT_SECONDS * Math.sqrt(clamp(t.theta / (PI * 0.62))), still: false })
+    },
     // The scroll has begun: it goes back to lie as it did, face up.
     home() {
       if (turn) { if (turn.mode === "free" && turn.target === (back ? PI : 0)) return; if (turn.mode === "auto" && back) return; Object.assign(turn, { mode: "free", target: back ? PI : 0, still: false }) }
       else if (back) begin("auto", 0, [1.9, 0])
     },
     // At once (out of sight, or no motion wanted).
-    reset() { back = false; turn = null },
+    reset() { back = false; turn = null; spin = 0 },
     // Whether it moves; eye: how high the view stands above the table.
     step(dt, eye) {
-      const t = turn; if (!t || t.still) return false
+      const askew = spin !== 0, t = turn
+      if (askew) spin = Math.abs(spin) < 1e-3 ? 0 : spin * Math.exp(-dt * 9)
+      if (!t || t.still) return askew
       let goal, omega = 15
       if (t.mode === "held") {
         const { goal: want, phi } = heldGoal(t, eye), turned = wrap(phi - t.phi)
@@ -102,13 +125,16 @@ export function createHand() {
           else t.phi += turned * (1 - Math.exp(-dt * 14)) * (1 - 0.9 * between(0.25 * PI, 0.75 * PI, t.theta))
           goal = want
         }
-        omega = mech.omegaFollow
+        // It is held right there, by the mouse or a finger that one sees; but it comes off the table
+        // softly: the hand has gone a little way already before it counts as a pull.
+        t.held = (t.held || 0) + dt; omega = mech.omegaFollow * mix(0.3, 1.6, smooth(t.held / 0.4))
       } else if (t.mode === "hover") goal = t.goal
       else if (t.mode === "auto") { t.clock += dt; goal = liftGoal(t.clock); omega = 26; if (t.clock >= LIFT_SECONDS) Object.assign(t, { mode: "free", target: PI }) }
       else { goal = t.target; omega = mech.omegaRelease }
       if (t.mode !== "hover") t.phi += wrap(square(t) - t.phi) * (1 - Math.exp(-dt * 9)) * between(0.3 * PI, 0.8 * PI, t.theta) * (flat(t) ? 0 : 1)
-      const { still, settled } = stepLeaf(t, { goal, omega, held: t.mode !== "free" }, mech, 1, dt)
-      if (t.mode === "free" && settled) { if (t.target === PI) back = !back; turn = null }
+      const { still } = stepLeaf(t, { goal, omega, held: t.mode !== "free" }, mech, 1, dt)
+      // What is left of its bend then is nothing one could see, in its shape or in the light on it.
+      if (t.mode === "free" && Math.abs(t.theta - t.target) < 0.0015 && Math.abs(t.thetaVel) < 0.02 && Math.abs(t.bend) < 0.003 && Math.abs(t.bendVel) < 0.04) { if (t.target === PI) landed(t); turn = null }
       else if (t.mode === "hover" && t.goal === 0 && t.theta < 2e-4) turn = null
       else t.still = still && t.mode !== "auto" && t.mode !== "free"
       return true
@@ -116,12 +142,12 @@ export function createHand() {
     // How it lies, or null when it lies as it was printed. left: 1, or how much of all this
     // is left while the scroll takes it back (0 none).
     pose(left = 1) {
-      if (left <= 0 || (!turn && !back)) return null
-      if (!turn) return { side: [1, 1], to: [1, 0], theta: PI * left, bend: 0 }
+      if (left <= 0 || (!turn && !back && !spin)) return null
+      if (!turn) return { side: [1, 1], to: [1, 0], theta: back ? PI * left : 0, bend: 0, spin: (back ? -spin : spin) * left }
       const phi = turn.phi
-      if (!back) return { side: [1, 1], to: way(phi), theta: turn.theta * left, bend: turn.bend * left }
+      if (!back) return { side: [1, 1], to: way(phi), theta: turn.theta * left, bend: turn.bend * left, spin: spin * left }
       // on its back it goes on round to its face
-      return { side: [-1, 1], to: way(mix(0, wrap(phi - square(turn)), left) + square(turn)), theta: PI - (PI - turn.theta) * left, bend: turn.bend * left }
+      return { side: [-1, 1], to: way(mix(0, wrap(phi - square(turn)), left) + square(turn)), theta: PI - (PI - turn.theta) * left, bend: turn.bend * left, spin: spin * left }
     },
   }
   return hand

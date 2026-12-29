@@ -10,7 +10,7 @@ import { pageMapMarkup, pageStripMarkup } from "./page-map.js"
 
 // Whether a book can be shown being made: that asks for motion, WebGL2 and some height
 // (print-fold.js looks again when it starts; the styles know the same height).
-const foldRuns = () => !matchMedia("(prefers-reduced-motion: reduce)").matches && typeof WebGL2RenderingContext === "function"
+const foldRuns = () => !matchMedia("(prefers-reduced-motion: reduce)").matches && typeof WebGL2RenderingContext === "function" && window.innerHeight >= 440
 
 export function projectArticleMarkup(project, page, tools) {
   const { escapeHtml, chinese, imageSourceAttrs, asset, prototypeMarkup, printLeadMarkup } = tools
@@ -84,11 +84,12 @@ export function projectArticleMarkup(project, page, tools) {
   // one row (page-map.js). Before it, where a book is shown being made, the stage
   // of that (print-fold.js): it ends on the closed book. (Its words are no paragraphs and no
   // list: those are typed out as they come into view, typewriter.js, and these stand still.
-  // The empty figure is as long as the scroll through it: at another width the site puts the
-  // reader back at the same share of what they were reading, main.js, findReadingPlace.)
+  // The two empty figures are as long as the scroll through it and as high as the stage after
+  // it: at another width the site puts the reader back at the same share of what they were
+  // reading, main.js, findReadingPlace, and what stands in the stage does not move with the page.)
   const fold = page.book?.fold && foldRuns() ? page.book.fold : null
-  const foldMarkup = ({ still, alt, label, steps, hint }) => `<div class="pf" data-print-fold="${escapeHtml(page.book.publication)}" role="figure" aria-label="${escapeHtml(label)}"><figure class="pf-run" aria-hidden="true"></figure><div class="pf-stage"><img class="pf-still" ${imageSourceAttrs(still)} alt="${escapeHtml(alt)}" decoding="async" data-lightbox-disabled="true" /><div class="pf-row"><div class="pf-steps" role="list">${steps.map((step) => `<span role="listitem">${both(step, "span")}</span>`).join("")}</div><div class="pf-hint">${both(hint, "span")}</div></div></div></div>`
-  const lead = (book) => printLeadMarkup(fold ? { ...book, start: 0 } : book).replace(/(?=<\/section>\s*$)/, () => pageStripMarkup(book.publication, tools)).replace(/(?<=<section class="case-print-lead"[^>]*>)/, () => (fold ? foldMarkup(fold) : ""))
+  const foldMarkup = ({ still, alt, label, steps, hint }) => `<div class="pf" data-print-fold="${escapeHtml(page.book.publication)}" role="figure" aria-label="${escapeHtml(label)}"><figure class="pf-run" aria-hidden="true"></figure><figure class="pf-end" aria-hidden="true"></figure><div class="pf-stage"><img class="pf-still" ${imageSourceAttrs(still)} alt="${escapeHtml(alt)}" decoding="async" data-lightbox-disabled="true" /><div class="pf-row"><div class="pf-steps" role="list">${steps.map((step) => `<span role="listitem">${both(step, "span")}</span>`).join("")}</div><div class="pf-hint">${both(hint, "span")}</div></div></div></div>`
+  const lead = (book) => printLeadMarkup(fold ? { ...book, start: 0 } : book).replace(/(?=<\/section>\s*$)/, () => pageStripMarkup(book.publication, tools)).replace(/<section class="case-print-lead"[^>]*>/, (tag) => (fold ? tag + foldMarkup(fold) : tag))
 
   return `
     <article class="project-article" aria-label="${name}">

@@ -202,6 +202,10 @@
 .project-article .pm-caption :is(.pm-meta, button[aria-pressed="false"]) { color: var(--case-muted); }
 .project-article .pm-caption :is(.pm-meta, .pm-counter, button) { font: inherit; letter-spacing: 0; }
 .project-article .case-print-lead { --pm-lead-pad: var(--pa-pad); }
+/* With two versions the switches take more of the line. It has as many lines on every
+   spread: the arrows stay under the finger that presses them. */
+@media (min-width: 701px) { .project-article .pm-caption:has(.pm-versions) .pm-meta { flex-basis: 300px; } }
+@media (min-width: 820px) { .project-article .pm-caption:has(.pm-versions) .pm-meta { flex-basis: auto; } }
 
 /* The book being made (print-fold.js): a long stretch of scroll, and a stage that
    stands under the project's bar while it is gone through. The live book follows
@@ -211,7 +215,7 @@
   /* The lower edge of the site's header and the folded bar (readHeaderMetrics in
      main.js, projectBarCompactHeight in project-bar-fold.js). */
   --pf-top: 170px;
-  --pf-run: 7424px;
+  --pf-run: 7334px;
   /* On a tall window no taller than leaves the words under the book out of the
      picture until it closes. */
   --pf-stage: min(calc(100svh - var(--pf-top)), calc(max(240px, var(--pm-lead-height)) + 560px));
@@ -219,39 +223,53 @@
   height: calc(var(--pf-run) + var(--pf-stage));
   margin: 0 calc(-1 * var(--pm-lead-pad)) calc(-1 * var(--pf-stage));
 }
-.project-article .pf-run { position: absolute; left: 0; top: 0; width: 100%; height: var(--pf-run); pointer-events: none; }
-.pf-stage { position: sticky; top: var(--pf-top); height: var(--pf-stage); }
-/* A phone's window grows when its own bars go: the paper may use that room. */
+.project-article :is(.pf-run, .pf-end) { position: absolute; left: 0; top: 0; width: 100%; height: var(--pf-run); pointer-events: none; }
+.project-article .pf-end { top: var(--pf-run); height: var(--pf-stage); }
+/* A hand that reaches for the paper marks no words. */
+.pf-stage { position: sticky; top: var(--pf-top); height: var(--pf-stage); -webkit-user-select: none; user-select: none; }
+.pf,
+.pf + [data-print-mockup] { touch-action: pan-y pinch-zoom; }
+[data-paper] { cursor: grab; }
+/* Down to the foot of the window, also where the stage ends above it (a tall
+   window, a phone whose own bars have gone): paper is never cut off there. */
 .pf-canvas,
-.pf-plan { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% + 100lvh - 100svh); pointer-events: none; }
-.pf-plan { font-family: var(--body-latin-font); stroke-width: 1; }
+.pf-plan { position: absolute; left: 0; top: 0; width: 100%; height: calc(100lvh - var(--pf-top)); pointer-events: none; }
+.pf-plan { color: var(--case-ink); font-family: var(--body-latin-font); stroke-width: 1; }
 /* The poster as the first frame shows it, in its place (print-fold-play.js). */
 .pf-still { position: absolute; left: 20px; top: 44px; width: calc(100% - 40px); height: calc(100% - 144px); object-fit: contain; }
 .pf[data-state="live"] .pf-still,
 .pf[data-over="true"] > .pf-stage { visibility: hidden; }
-.pf-hit { position: absolute; touch-action: pan-y; cursor: grab; outline-offset: 6px; }
+.pf-hit { position: absolute; touch-action: pan-y pinch-zoom; cursor: grab; }
+.pf-hit:focus-visible { outline: var(--rule-weight) solid var(--case-ink); outline-offset: 6px; }
+.pf-hit[data-pointer-focus]:focus { outline: none; }
 .pf-hit[data-held] { cursor: grabbing; }
-.pf-row { position: absolute; left: var(--pm-lead-pad); right: var(--pm-lead-pad); bottom: 20px; display: flex; justify-content: space-between; gap: 0 24px; font-size: var(--pa-small); line-height: 24px; color: var(--case-muted); pointer-events: none; }
+.pf-row { position: absolute; inset: 0 var(--pm-lead-pad) 20px; display: flex; align-items: flex-end; justify-content: space-between; gap: 0 24px; font-size: var(--pa-small); line-height: 24px; color: var(--case-muted); pointer-events: none; }
 .pf-steps { display: flex; gap: 0 24px; }
 .pf-steps [data-on] { color: var(--case-ink); }
-.pf-steps [lang="en"]::after, .pf-hint [lang="en"]::after { content: " "; }
+.pf-steps > :is(*, [data-on]) { color: color-mix(in srgb, var(--case-ink) calc(var(--on, 0) * 100%), var(--case-muted)); }
+.pf-row [lang="en"]::after { content: " "; }
+.pf-row [lang|="zh"] { font-size: calc(var(--pa-small) * 0.94); }
+/* As the project opens the foot of the stage is still below the window. Beside a poster
+   that leaves room for it the hint is in sight from the first moment. */
+@media (min-aspect-ratio: 5 / 4) { .pf-hint { position: sticky; bottom: 20px; } }
 .pf[data-state="off"] { display: none; }
 @media (min-height: 440px) and (prefers-reduced-motion: no-preference) {
-  .pf:not([data-over="true"], [data-state="off"]) + [data-print-mockup] :is(.pm-stage, .print-lead-stage) { visibility: hidden; }
+  .pf:not([data-over="true"], [data-over="lent"], [data-state="off"]) + [data-print-mockup] :is(.pm-stage, .print-lead-stage) { visibility: hidden; }
 }
 @media (max-width: 979px) { .project-article .pf { --pf-top: 162px; } }
 @media (max-width: 759px) { .project-article .pf { --pf-top: 172px; } }
 @media (max-width: 700px) {
-  .project-article .pf { --pf-run: 4640px; }
-  .pf-row { bottom: 8px; flex-direction: column; align-items: flex-start; line-height: 20px; }
+  .project-article .pf { --pf-run: 4584px; }
+  .pf-row { bottom: 8px; flex-direction: column; align-items: flex-start; justify-content: flex-end; line-height: 20px; }
   .pf-steps { gap: 0 14px; }
 }
 @media (max-width: 559px) { .project-article .pf { --pf-top: 160px; } }
 /* No room, or no motion wanted: the book alone, as in every other project. */
-@media (max-height: 439px), (prefers-reduced-motion: reduce) { .project-article .pf { display: none; } }
+@media print, (max-height: 439px), (prefers-reduced-motion: reduce) { .project-article .pf { display: none; } }
+@media (forced-colors: active) { .pf-steps [data-on] { text-decoration: underline; text-decoration-thickness: var(--rule-weight); } }
 /* A book with two versions has one switch more than a phone's line holds: two
    whole lines, each from edge to edge. */
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   .project-article .pm-caption:has(.pm-versions) { display: grid; grid-template-columns: 1fr auto auto 1fr; gap: 0; }
   .project-article .pm-caption:has(.pm-versions) .pm-caption-actions { display: contents; }
   .project-article .pm-caption:has(.pm-versions) .pm-counter { grid-area: 1 / 1; }

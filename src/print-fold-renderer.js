@@ -1,30 +1,21 @@
 // Draws the OFF SCREEN poster on its way to the brochure (print-fold-play.js says what is
 // where): six sheets of red film with one metallic silver, one key light from the upper left
-// and the room round them. Maps of every sheet, seen from the light and from straight above,
-// tell each point what lies between it and them, so a sheet's shadow is sharp where it nearly
-// touches and soft where it is lifted. Nothing is random: the same frame is the same picture.
-//
-// The shadows (LIGHTING, TABLE, target and the maps in render) are to be brought in line with
-// those of the site's own mockup (print-paper-shaders.js) and are kept together for that.
-import { COLUMNS, ROWS, STRIP, sheetIndices } from "./print-fold-model.js"
+// and the room round them. What keeps the light from where, and so every shadow, is in
+// print-fold-light.js. Nothing is random: the same frame is the same picture.
+import { COLUMNS, ROWS, STRIP, clamp, mix, sheetIndices, smooth } from "./print-fold-model.js"
 import { softBox, studioLight } from "./print-paper-model.js"
 import { floorFragment, surfaceVertex } from "./print-paper-shaders.js"
 import { prepareShaders } from "./print-gl-prepare.js"
 import { stapleFragment, stapleMesh, stapleVertex, steel } from "./print-staples.js"
+import { COLOR, FoldLight, HEAD, lightPrograms, lighting, sheetOver } from "./print-fold-light.js"
 
-const HEAD = `#version 300 es
-precision highp float; precision highp int;
-`
-const COLOR = `
-vec3 srgb(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
-vec3 shoulder(vec3 c) { vec3 k = vec3(0.94); return mix(c, k + 0.06 * tanh((c - k) / 0.06), step(k, c)); }
-`
 const VERTEX = `${HEAD}
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aS;
 uniform mat4 uVP;
-out vec3 vP; out vec3 vN; out vec2 vS;
-void main() { vP = aP; vN = aN; vS = aS; gl_Position = uVP * vec4(vP, 1.0); }`
-// A staple: thicker while it is in the air, put in its place, leaning with the paper it lies on.
+out vec3 vP; out vec3 vN; out vec2 vS; centroid out vec2 vPrint; flat out vec3 vSide;
+${sheetOver}
+void main() { vP = aP; vN = vSide = aN; vS = vPrint = aS; over(aP, aN); gl_Position = uVP * vec4(vP, 1.0); }`
+// A staple: as thick as one can see while it is in the air, put in its place, leaning with the paper it lies on.
 const WIRE = `${HEAD}
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aS;
 uniform mat4 uVP; uniform vec3 uAt; uniform vec2 uLean; uniform float uFat;
@@ -32,54 +23,6 @@ out vec3 vP; out vec3 vN; out vec2 vS;
 vec3 lean(vec3 p) { return vec3(p.x * uLean.x + p.z * uLean.y, p.y, p.z * uLean.x - p.x * uLean.y); }
 void main() { vN = lean(aN); vP = lean(aP) + vN * uFat + uAt; vS = aS; gl_Position = uVP * vec4(vP, 1.0); }`
 
-// Seen along the light (slope) or from above (slope 0): coverage and height.
-const MAPV = `${HEAD}
-layout(location=0) in vec3 aP;
-uniform vec2 uSlope; uniform vec4 uRect; uniform float uTop;
-out float vZ;
-void main() { vZ = aP.z; vec2 q = (aP.xy - uSlope * aP.z - uRect.xy) * uRect.zw; gl_Position = vec4(q * 2.0 - 1.0, 1.0 - 2.0 * (aP.z + 0.1) / (uTop + 0.2), 1.0); }`
-const MAPF = `${HEAD}
-in float vZ; out vec4 o; void main() { o = vec4(1.0, vZ, 0.0, 1.0); }`
-
-const LIGHTING = `
-// Every sheet has a layer of its own in both maps (seen from the light, and from straight
-// above): coverage and height. So the edge of one is never averaged with the face of
-// another, a sheet never shades itself by mistake, and each shadow is as soft as the
-// distance to the very sheet that throws it.
-uniform highp sampler2DArray uKeyMap, uSkyMap;
-uniform vec4 uKeyRect[6], uSkyRect[6];
-uniform float uHigh[6];
-uniform int uSelf;
-// uWhole: the poster is not cut yet. It is one sheet, in one layer, and shades itself no more
-// than any other.
-uniform float uWhole;
-uniform vec3 uLight, uEye;
-uniform float uMapSize, uSpread, uAmbient, uKey, uShade;
-// How the height of the receiving surface itself changes across the map.
-float steep(vec3 n, vec2 slope) { float k = dot(n.xy, slope) + n.z; k = abs(k) < 0.2 ? 0.2 : abs(k); return min(length(n.xy) / k, 5.0); }
-float layer(highp sampler2DArray m, vec4 rect, int k, vec2 q, float z, float slant, float spread, float turn) {
-  vec2 uv = (q - rect.xy) * rect.zw, e = min(uv, 1.0 - uv); float side = min(e.x, e.y); if (side <= 0.0) return 0.0;
-  // How high the sheet hangs here: read right above this point where it covers it, from
-  // wider and wider round about where it does not. The wider, the less sure: a slanted
-  // surface must not take the sheet under it for one above.
-  float texel = 1.0 / (rect.z * uMapSize), wide = 1.0; vec3 at = vec3(uv, float(k));
-  vec2 s = textureLod(m, at, log2(uMapSize)).rg; if (s.r < 1e-5) return 0.0;
-  float h = s.g / s.r;
-  for (int i = 0; i < 3; i++) { float w = i == 0 ? 1.0 : i == 1 ? 0.2 : 0.035; s = textureLod(m, at, max(0.0, log2(w / texel))).rg; float in_ = smoothstep(0.0, i == 2 ? 0.8 : 0.3, s.r); h = mix(h, s.g / max(s.r, 1e-5), in_); wide = mix(wide, w, in_); }
-  h -= z; float least = 0.003 + 0.0035 * max(z, 0.0) + 0.5 * slant * wide; if (h < least) return 0.0;
-  float r = h * spread + texel * 0.8, lod = max(0.0, log2(r * 0.8 / texel)), sum = textureLod(m, at, lod).r;
-  for (int i = 0; i < 5; i++) { float t = turn + float(i) * 1.2566; sum += textureLod(m, vec3(uv + r * 0.66 * vec2(cos(t), sin(t)) * rect.zw, float(k)), lod).r; }
-  return sum / 6.0 * smoothstep(least, least * 1.6 + 0.012, h) * exp(-0.1 * h) * smoothstep(0.0, 0.14, side);
-}
-float shaded(highp sampler2DArray m, vec4 rect[6], vec2 q, float z, float slant, float spread, float turn) {
-  float clear = 1.0;
-  if (uWhole > 0.5 && uSelf >= 0) return 0.0;
-  for (int k = 0; k < 6; k++) if (k != uSelf && uHigh[k] > z + 0.002) clear *= 1.0 - layer(m, rect[k], k, q, z, slant, spread, turn);
-  return uShade * (1.0 - clear);
-}
-float keyShadow(vec3 p, vec3 n) { vec2 slope = uLight.xy / uLight.z; return shaded(uKeyMap, uKeyRect, p.xy - slope * p.z, p.z, steep(n, slope), uSpread, 0.4); }
-float roomShadow(vec3 p, vec3 n) { return shaded(uSkyMap, uSkyRect, p.xy, p.z, steep(n, vec2(0.0)), 0.95, 1.0); }
-`
 // Red PET film printed with one metallic silver, the recipe of the site's own mockup
 // (print-paper-shaders.js, filmShade; stock redPetSilver). The pages are the silver alone:
 // how much of it lies there (assets/print-fold). Added here, because this film is also seen
@@ -87,7 +30,7 @@ float roomShadow(vec3 p, vec3 n) { return shaded(uSkyMap, uSkyRect, p.xy, p.z, s
 // film's unprinted side (the silver is then a mirror behind red glass), and one open sheet
 // over the light page, which is brighter than two plies in a book.
 const FILM = `
-uniform float uClosed; uniform vec3 uPass, uCentre;
+uniform float uClosed, uAirborne, uAmbient, uKey; uniform vec3 uPass, uCentre, uEye;
 float ggx(vec3 n, vec3 l, vec3 v, float a2) {
   vec3 h = normalize(l + v); float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), nl = max(dot(n, l), 0.0);
   float d = a2 / (3.14159265 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
@@ -95,25 +38,34 @@ float ggx(vec3 n, vec3 l, vec3 v, float a2) {
 }
 const vec3 BACK = vec3(0.12, 0.80, 0.588), WALL = vec3(-0.225, 0.935, -0.273), LEFT = vec3(-0.87, 0.12, 0.478), RIGHT = vec3(0.90, 0.15, 0.409), METAL = vec3(0.62, 0.63, 0.66);
 float lobe(vec3 r, vec3 l, float spread) { return pow(max(dot(r, l), 0.0), spread); }
+// A light much too bright for the picture comes near the most there may be, without a rim there.
+float soft(float x, float most) { return x / (1.0 + x / most); }
 float ceiling(vec3 r) { return 0.07 + 0.2 * smoothstep(-0.2, 1.0, r.z); }
-float studio(vec3 r, float spread, float room) {
-  return (ceiling(r) + 0.5 * lobe(r, uLight, spread) + 0.42 * lobe(r, BACK, spread * 1.6) + 0.6 * lobe(r, WALL, spread * 1.5) + 0.36 * (lobe(r, LEFT, spread * 1.3) + lobe(r, RIGHT, spread * 1.3))) * room;
+vec3 studio(vec3 r, float spread, vec3 key, vec3 room) {
+  return (ceiling(r) + 0.5 * lobe(r, uLight, spread) * key + 0.42 * lobe(r, BACK, spread * 1.6) + 0.6 * lobe(r, WALL, spread * 1.5) + 0.36 * (lobe(r, LEFT, spread * 1.3) + lobe(r, RIGHT, spread * 1.3))) * room;
 }
-vec3 filmShade(float silver, float under, vec3 n, bool front, float key, float room) {
+// key, room: how much of the soft box and of the room is seen from here, for each colour. What is
+// hidden is not mirrored either, nor does it glow through from behind.
+vec3 filmShade(float silver, float under, vec3 n, bool front, vec3 key, vec3 room) {
   vec3 T = uPass, T2 = T * T, v = normalize(uEye - vP), l = uLight;
-  // No sheet is truly flat. Bent by a hair, it is never lit all at once: a light goes over it as a band.
-  vec3 b = normalize(n + 0.075 * (vP - uCentre)), r = reflect(-v, b);
-  float lit = uAmbient * (0.62 + 0.38 * n.z) * room + uKey * max(dot(n, l), 0.0) * key;
-  vec3 d1 = dFdx(n), d2 = dFdy(n); float wide = min(2.0 * (dot(d1, d1) + dot(d2, d2)), 0.18), k = uKey * 2.5 * key;
+  // No sheet is truly flat. Bent by a hair, it is never lit all at once: a light goes over it as
+  // a band. In the air it turns quickly, and is bent more: there the band is narrow.
+  vec3 b = normalize(n + mix(0.075, 0.36, uAirborne) * (vP - uCentre)), r = reflect(-v, b);
+  vec3 lit = uAmbient * (0.62 + 0.38 * n.z) * room + uKey * max(dot(n, l), 0.0) * key; float k = uKey * 2.5;
+  vec3 d1 = dFdx(n), d2 = dFdy(n); float wide = min(2.0 * (dot(d1, d1) + dot(d2, d2)), 0.18);
   float nv = max(dot(n, v), 1e-3), hv = max(dot(normalize(l + v), v), 0.0);
   vec3 metalF = METAL + (1.0 - METAL) * pow(1.0 - hv, 5.0);
-  vec3 top = metalF * (studio(r, 5.0, room) + 0.3 * min(ggx(b, l, v, 0.007 + wide) * k, 2.0)) + 0.07 * lit;
+  vec3 top = metalF * (studio(r, 5.0, key, room) + 0.3 * soft(ggx(b, l, v, 0.007 + wide) * k, 2.0) * key) + 0.07 * lit;
   float filmF = 0.059 + 0.941 * pow(1.0 - hv, 5.0);
-  vec3 sheen = vec3(min(filmF * ggx(b, l, v, 0.0016 + wide) * k, 0.2) + (0.059 + 0.941 * pow(1.0 - nv, 5.0)) * studio(r, 40.0, room) * 0.3);
-  vec3 mirror = metalF * (studio(r, 14.0, room) + 0.3 * min(ggx(b, l, v, 0.004 + wide) * k, 1.6)) + 0.05 * lit;
+  vec3 sheen = (soft(filmF * ggx(b, l, v, 0.0016 + wide) * k, mix(0.2, 0.08, uAirborne)) * key + (0.059 + 0.941 * pow(1.0 - nv, 5.0)) * studio(r, 40.0, key, room) * 0.3);
+  vec3 mirror = metalF * (studio(r, 14.0, key, room) + 0.3 * soft(ggx(b, l, v, 0.004 + wide) * k, 1.6) * key) + 0.05 * lit;
   vec3 open = vec3(0.36) * lit, book = T2 * T2 * 0.5 * lit;
-  vec3 through = T2 * mix(mix(open, book, uClosed), T2 * mirror, under);
-  through += max(-dot(n, l), 0.0) * uKey * T * (1.0 - under) * (1.0 - 0.6 * uClosed) * 0.6 * room;
+  // (Behind a closed leaf's film silver may shine a little brighter than the bare film round it, or the
+  // words on the other side flare up as the cover comes down. Up to there nothing is taken off: darker
+  // than the film they would stand out as well.)
+  vec3 shines = T2 * mirror; shines -= 0.75 * uClosed * max(shines - 1.3 * book, 0.0);
+  vec3 through = T2 * mix(mix(open, book, uClosed), shines, under);
+  through += max(-dot(n, l), 0.0) * uKey * T * (1.0 - under) * (1.0 - 0.6 * uClosed) * 0.6 * key * room;
   top = 1.0 - exp(-1.5 * top); // the highlight rolls off long before it is white: it stays a metal
   return front ? mix(sheen + through, top, silver) : sheen + mix(through, T2 * mirror, silver);
 }
@@ -135,45 +87,71 @@ vec3 bookShade(float silver, float under, vec3 n, float s) {
   return mix(sheen + T2 * mix(T2 * T2 * 0.5 * lit, mirror, under), top, silver);
 }
 `
-const SHEET = `${HEAD}
-in vec3 vP; in vec3 vN; in vec2 vS; out vec4 o;
-uniform sampler2D uL, uR; uniform float uLive;
-${COLOR}${LIGHTING}${FILM}
+const sheet = (light) => `${HEAD}
+in vec3 vP; in vec3 vN; in vec2 vS; centroid in vec2 vPrint; flat in vec3 vSide; out vec4 o;
+uniform sampler2D uL, uR; uniform float uLive, uThick, uTight;
+${COLOR}${lighting}${FILM}
+// The film's own edge, red whatever is printed there: how much of it one pixel shows, seen aslant.
+// (uThick: how many pixels it is thick, seen from the side.)
+float edge(vec3 n) {
+  vec2 in_ = vec2(1.0 - abs(vS.x), 2.0 * min(vS.y, 1.0 - vS.y)), d = in_ / max(fwidth(in_), 1e-6); float v = dot(n, normalize(uEye - vP));
+  vec2 a = clamp(min(d + 0.5, uThick * sqrt(max(1.0 - v * v, 0.0))) - max(d - 0.5, 0.0), 0.0, 1.0);
+  return max(a.x, a.y);
+}
 float art(float s, float v, vec2 g1, vec2 g2) {
   return s < 0.0 ? textureGrad(uL, vec2(clamp(1.0 + s, 0.0005, 0.9995), 1.0 - v), g1, g2).r : textureGrad(uR, vec2(clamp(s, 0.0005, 0.9995), 1.0 - v), g1, g2).r;
 }
+// The closed brochure is read as the live book reads its pages (print-paper-shaders.js, seenAs): type
+// must not turn crisp in the frame in which that takes over.
+float seen(vec2 p, vec2 dx, vec2 dy) {
+  vec2 texels = vec2(textureSize(uL, 0)); float scale = sqrt(max(dot(dx * texels, dx * texels), dot(dy * texels, dy * texels))), reach = clamp(2.0 * scale - 1.0, 0.0, 1.0), rim = mix(0.35, 0.2, clamp(2.0 * scale - 2.4, 0.0, 1.0)) * reach, c = 0.0, dark = 1.0, light = 0.0;
+  vec2 to = vec2(0.125, 0.375) * reach;
+  for (int i = 0; i < 4; i++) { vec2 q = p + dx * to.x + dy * to.y; float one = art(q.x, q.y, dx * 0.65, dy * 0.65); c += one; dark = min(dark, one); light = max(light, one); to = vec2(-to.y, to.x); }
+  return clamp(c * 0.25 * (1.0 + rim) - art(p.x, p.y, dx * 2.0, dy * 2.0) * rim, dark, light);
+}
 void main() {
-  bool front = gl_FrontFacing; vec3 n = normalize(vN) * (front ? 1.0 : -1.0);
+  // (In the middle of a closed fold the one side's normal turns into the other's, and between them it
+  // points anywhere: now and then into a light, a row of bright dots along the page.)
+  bool front = gl_FrontFacing; vec3 own = dot(vN, vN) < 0.5 ? vSide : vN, n = normalize(own) * (front ? 1.0 : -1.0);
+  // And the print goes round it with the page one looks at: a hair of the other page's, less than a
+  // pixel wide, would be a dotted line. (vPrint: read within the paper also where it covers a pixel only
+  // in part; beside it lies the other page.)
+  vec2 at = vS; if (uClosed > 0.99 && abs(vPrint.x) < 0.004) at = vec2((vPrint.x < 0.0) == (dot(own, uEye - vP) > 0.0) ? -abs(vPrint.x) : abs(vPrint.x), vPrint.y);
+  if (uClosed > 0.99 && dot(n, uEye - vP) < 0.0) n = -n; // round the fold (print-fold-model.js, leafSheet)
   vec2 g1 = vec2(dFdx(vS.x), dFdx(vS.y)) * 0.8, g2 = vec2(dFdy(vS.x), dFdy(vS.y)) * 0.8;
-  float silver = art(vS.x, vS.y, g1, g2), behind = uClosed > 0.001 ? art(-vS.x, vS.y, 3.0 * vec2(-g1.x, g1.y), 3.0 * vec2(-g2.x, g2.y)) * uClosed : 0.0;
+  float silver = art(at.x, at.y, g1, g2), behind = uClosed > 0.001 ? art(-at.x, at.y, 3.0 * vec2(-g1.x, g1.y), 3.0 * vec2(-g2.x, g2.y)) * uClosed : 0.0;
   if (!front && uClosed > 0.5) silver = art(vS.x, vS.y, g1 * 40.0, g2 * 40.0);
+  if (uLive > 0.0 && front) silver = mix(silver, seen(at, dFdx(vS), dFdy(vS)), uLive);
+  // What looks out at the foot of a pack is less than a pixel of each page. Bright, those lines would
+  // weave with every pixel the pack moves: they stay nearly as red as what is between them.
+  if (uTight > 0.0) silver *= 1.0 - 0.85 * uTight * (1.0 - smoothstep(0.004, 0.007, 2.0 * min(vS.y, 1.0 - vS.y)));
   vec3 c = vec3(0.0);
-  if (uLive < 1.0) c = filmShade(silver, behind, n, front, dot(n, uLight) > 0.0 ? 1.0 - keyShadow(vP, n) : 0.0, 1.0 - 0.8 * pow(roomShadow(vP, n), 1.5));
+  if (uLive < 1.0) {
+    // Red, and the rest of the light: under another sheet of film only red is left.
+    vec4 light = ${light}; c = filmShade(silver, behind, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);
+    if (uThick > 0.0) c = mix(c, uPass * uPass * 0.3, edge(n));
+  }
   if (uLive > 0.0 && front) c = mix(c, bookShade(silver, art(-vS.x, vS.y, vec2(-g1.x, g1.y), vec2(-g2.x, g2.y)), n, 1.0 - abs(vS.x)), uLive);
   o = vec4(srgb(shoulder(c)), 1.0);
 }`
-const TABLE = `${HEAD}
-in vec3 vP; in vec3 vN; in vec2 vS; out vec4 o; uniform float uDense;
-${COLOR}${LIGHTING}
-void main() {
-  vec3 n = vec3(0.0, 0.0, 1.0);
-  float light = 0.45 * (1.0 - 0.9 * roomShadow(vP, n)) + 0.55 * (1.0 - keyShadow(vP, n));
-  float a = (1.0 - pow(clamp(light, 0.0, 1.0), 1.0 / 2.2)) * uDense;
-  o = vec4(vec3(0.13, 0.07, 0.078) * a, a); // some red comes through the film
-}`
+// A sheet that nothing stands over in the key light has a program of its own, a shorter one; so
+// has the poster while it is whole.
+const SHEET = sheet("vec4(keyLight(vAt, uKeyFrom, uSelf, piece(vS.x, uClosed)), roomHere(vS, front, uClosed))")
+const BARE = sheet("uBits.w == 1 ? poster(vS, n) : vec4(1.0, 1.0, roomHere(vS, front, uClosed))")
 // The closed brochure's shadow is the mockup's own, by its own program; uShare: how much of it.
 const FLOOR = `${floorFragment.replace("void main()", "void floorShadow()")}
 uniform float uShare;
 void main() { floorShadow(); outColor *= uShare; }`
 const STEEL = `${HEAD}
-in vec3 vP; in vec3 vN; in vec2 vS; out vec4 o; uniform float uAir, uLive;
-${COLOR}${LIGHTING}${steel}
+in vec3 vP; in vec3 vN; in vec2 vS; out vec4 o; uniform float uAir, uLit; uniform vec3 uEye, uLight;
+${COLOR}${steel}
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vP);
-  // In the air it is dark against the light ground, but for one bright side.
-  float lit = smoothstep(0.0, 0.8, dot(n, vec3(-0.62, 0.31, 0.72)));
-  float key = uLive < 1.0 ? 1.0 - 0.8 * (1.0 - uLive) * keyShadow(vP + vec3(0.0, 0.0, 0.004), vec3(0.0, 0.0, 1.0)) : 1.0;
-  vec3 c = mix(steelShade(n, v, uLight, key), mix(vec3(0.006, 0.013, 0.026), vec3(0.72, 0.74, 0.79), lit * lit), uAir);
+  // In the air it stands against the light ground: grey steel, dark where it turns from the light,
+  // with one bright line along the wire and a fainter one down each leg.
+  float up = dot(n, vec3(-0.45, 0.25, 0.857)), side = max(dot(n, vec3(-0.92, -0.37, 0.13)), 0.0);
+  vec3 air = mix(vec3(0.01, 0.018, 0.032), vec3(0.17, 0.18, 0.2), smoothstep(-0.35, 0.95, up)) + 0.6 * pow(max(up, 0.0), 18.0) + 0.22 * pow(side, 9.0);
+  vec3 c = mix(steelShade(n, v, uLight, uLit), air, uAir);
   o = vec4(srgb(shoulder(c)), 1.0);
 }`
 
@@ -195,7 +173,7 @@ void main() {
   o = vec4(vec3(0.0, 17.0, 34.0) / 255.0 * a, a);
 }`
 
-const PROGRAMS = { sheet: [VERTEX, SHEET], table: [VERTEX, TABLE], steel: [WIRE, STEEL], map: [MAPV, MAPF], track: [TRACKV, TRACKF], floor: [surfaceVertex, FLOOR] }
+const PROGRAMS = { sheet: [VERTEX, SHEET], bare: [VERTEX, BARE], steel: [WIRE, STEEL], track: [TRACKV, TRACKF], floor: [surfaceVertex, FLOOR], ...lightPrograms }
 // The compiler gets them while the page is still at rest (print-gl-prepare.js), and with them
 // the one the live book draws its staples with.
 const PLACES = ["aPosition", "aNormal", "aUV"] // of the mockup's own vertex shader; ours say it themselves
@@ -204,8 +182,9 @@ export const prepareFold = () => (prepared ||= prepareShaders([...Object.values(
 
 const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 // The mockup's studio as it opens (print-mockup.js, defaults).
-const STUDIO = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]), SOFT = 0.6, L = STUDIO.direction, SPREAD = 0.31
-const FLOOR_Z = -0.018, MAP = 512
+const STUDIO = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]), SOFT = 0.6, L = STUDIO.direction
+const GROUND = 218 / 255 // the page's own grey
+const FILM_EDGE = 0.0014 // how thick the film is drawn, in page widths (it is half that)
 const SHEET_BYTES = (COLUMNS + 1) * (ROWS + 1) * 32
 
 export class FoldRenderer {
@@ -217,44 +196,61 @@ export class FoldRenderer {
     if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) throw new Error("no float targets")
     gl.getExtension("OES_texture_float_linear")
     this.aniso = gl.getExtension("EXT_texture_filter_anisotropic")
-    for (const [name, sources] of Object.entries(PROGRAMS)) this[name] = this.program(...sources)
+    // They are only started here: to ask how they are doing waits for the compiler (compiled).
+    this.parallel = gl.getExtension("KHR_parallel_shader_compile")
+    this.starting = Object.entries(PROGRAMS).map(([name, sources]) => [name, this.program(...sources)])
     this.none = gl.createVertexArray()
     this.idx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, sheetIndices()); this.count = COLUMNS * ROWS * 6
     this.vbo = Array.from({ length: 6 }, () => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, SHEET_BYTES, gl.DYNAMIC_DRAW); return b })
     const st = stapleMesh(); this.stVbo = this.buffer(gl.ARRAY_BUFFER, st.v); this.stIdx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, st.idx); this.stCount = st.idx.length
     const plane = (T, z) => this.buffer(gl.ARRAY_BUFFER, new Float32Array([-T, -T, z, 0, 0, 1, 0, 0, T, -T, z, 0, 0, 1, 1, 0, -T, T, z, 0, 0, 1, 0, 1, T, T, z, 0, 0, 1, 1, 1]))
-    this.tbVbo = plane(40, FLOOR_Z); this.flVbo = plane(3, 0); this.tbIdx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 1, 3, 2]))
-    this.keyMap = this.target(MAP); this.skyMap = this.target(MAP)
+    this.flVbo = plane(3, 0); this.flIdx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 1, 3, 2]))
+    this.samples = gl.getParameter(gl.SAMPLES)
+    this.light = new FoldLight(gl, { direction: L, ambient: STUDIO.ambient, pass: this.pass, ground: GROUND })
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL)
   }
   buffer(kind, data) { const gl = this.gl, b = gl.createBuffer(); gl.bindBuffer(kind, b); gl.bufferData(kind, data, gl.STATIC_DRAW); return b }
-  program(v, f) {
-    const gl = this.gl, p = gl.createProgram()
-    for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
-      const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h)
-      if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(h))
-      gl.attachShader(p, h); gl.deleteShader(h)
-    }
+  program(...sources) {
+    const gl = this.gl, p = gl.createProgram(), shaders = [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].map((kind, i) => { const h = gl.createShader(kind); gl.shaderSource(h, sources[i]); gl.compileShader(h); gl.attachShader(p, h); return h })
     PLACES.forEach((name, i) => gl.bindAttribLocation(p, i, name))
     gl.linkProgram(p)
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || "context lost")
-    const u = {}
-    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name.replace("[0]", "")] = gl.getUniformLocation(p, a.name) }
-    return { p, u }
+    return { p, shaders }
   }
-  target(size) {
-    const gl = this.gl, tex = gl.createTexture(), levels = Math.floor(Math.log2(size)) + 1, fb = [], kind = gl.TEXTURE_2D_ARRAY
-    gl.bindTexture(kind, tex); gl.texStorage3D(kind, levels, gl.RG16F, size, size, 6)
-    gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.texParameteri(kind, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(kind, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    this.depth ||= (() => { const rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, size, size); return rb })()
-    for (let k = 0; k < 6; k++) {
-      fb[k] = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb[k])
-      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, k); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depth)
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("map target")
+  // Whether they can be used; asked now and then until it is so.
+  compiled() {
+    if (!this.starting) return true
+    const gl = this.gl
+    if (this.parallel && !gl.isContextLost() && !this.starting.every(([, { p }]) => gl.getProgramParameter(p, this.parallel.COMPLETION_STATUS_KHR))) return false
+    for (const [name, { p, shaders }] of this.starting) {
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(shaders.map((h) => gl.getShaderInfoLog(h)).find(Boolean) || gl.getProgramInfoLog(p) || "context lost")
+      const u = {}; shaders.forEach((h) => gl.deleteShader(h))
+      for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name.replace("[0]", "")] = gl.getUniformLocation(p, a.name) }
+      this[name] = { p, u }; if (name !== "floor") this.light.adopt(this[name])
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    return { tex, fb }
+    this.starting = null
+    return true
+  }
+  // Metal builds a program's pipeline when it is first drawn with: up to 200 ms the first time a
+  // machine meets it, in the middle of the scroll. So each is drawn with once while the page
+  // stands still, one triangle of no size, on a scrap that is made as the canvas is; and the next
+  // one only when the card is done with it (fence: false, the caller gives it the time instead: in
+  // WebKit the fence itself waits). True as long as some are left.
+  prime(fence = true) {
+    const gl = this.gl; if (gl.isContextLost()) return false
+    if (this.built) { if (fence && gl.getSyncParameter(this.built, gl.SYNC_STATUS) !== gl.SIGNALED) return true; gl.deleteSync(this.built); this.built = null }
+    if (!this.toPrime) { this.toPrime = Object.keys(PROGRAMS); this.built = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); return true } // the first picture comes first
+    const name = this.toPrime.shift()
+    if (!name) { if (this.scrap) { gl.deleteFramebuffer(this.scrap.fb); this.scrap.parts.forEach((b) => gl.deleteRenderbuffer(b)); this.scrap = null } return false }
+    if (!this.scrap) {
+      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+      const parts = [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL_ATTACHMENT]].map(([format, at]) => { const b = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, b); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, format, 4, 4); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, b); return b })
+      this.scrap = { fb, parts }
+    }
+    const blends = ["floor", "track", "table"].includes(name)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scrap.fb); gl.viewport(0, 0, 4, 4); gl.useProgram(this[name].p); this.light.lend(); gl[blends ? "enable" : "disable"](gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    if (name === "track") { gl.bindVertexArray(this.none); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 3); gl.bindVertexArray(null) }
+    else if (!this.light.prime(name)) { this.bind(...({ steel: [this.stVbo, this.stIdx], floor: [this.flVbo, this.flIdx] }[name] || [this.vbo[0], this.idx])); gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0) }
+    gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); if (fence) this.built = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); return true
   }
   // Page k of twelve: a picture of its silver alone, one byte a point.
   page(k, picture) {
@@ -264,9 +260,10 @@ export class FoldRenderer {
     if (this.aniso) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, 16)
     this.pages[k] = tex
   }
-  // ratio: device pixels of the canvas for one CSS pixel (the hairlines are one wide).
-  resize(width, height, ratio) {
-    this.ratio = ratio
+  // ratio: device pixels of the canvas for one CSS pixel (the hairlines are one wide). from, across: it
+  // may show a part of the picture only: where that begins, and how wide the whole is.
+  resize(width, height, ratio, from = 0, across = width) {
+    this.ratio = ratio; this.from = from; this.across = across
     if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height }
   }
   bind(vbo, idx) {
@@ -274,78 +271,60 @@ export class FoldRenderer {
     for (const [i, n, o] of [[0, 3, 0], [1, 3, 12], [2, 2, 24]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 32, o) }
   }
   // frame: what the play says (print-fold-play.js, at), rush: how far the dashes have moved
-  // since the last one, land: view.land (what the closed brochure lies like in the mockup).
-  render(frame, { rush = 0, land = null } = {}) {
+  // since the last one, land: view.land (what the closed brochure lies like in the mockup), rim:
+  // how far under the top of the canvas a line one pixel high stays bare. The site draws the line
+  // under its bar there, in the opposite of whatever lies below (styles.css,
+  // project-detail-invert-rule): turquoise on red film.
+  render(frame, { rush = 0, land = null, rim = null } = {}) {
     const gl = this.gl; if (gl.isContextLost()) return
-    const { width: W, height: H } = this.canvas, { sheets, staples, live = 0, whole = false } = frame, slope = [L[0] / L[2], L[1] / L[2]]
-    let top = 0.04
-    sheets.forEach((s, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo[k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, s.v); top = Math.max(top, s.box[5] + 0.02) })
-    for (const s of staples) if (s.z < 0.19) top = Math.max(top, s.z + 0.07)
+    const { width: W, height: H } = this.canvas, { sheets, staples, live = 0 } = frame, shadows = live < 1, { vp } = frame.camera
+    sheets.forEach((s, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo[k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, s.v) })
+    gl.disable(gl.CULL_FACE); this.light.lend(); if (shadows) this.light.see(frame, this, this.pages)
 
-    // The maps: a window round each sheet, as wide on each side as its shadow can grow soft.
-    const keyRect = new Float32Array(24), skyRect = new Float32Array(24), high = new Float32Array(6)
-    const rect = ({ box: q }, sl) => {
-      const xs = [q[0] - sl[0] * q[2], q[0] - sl[0] * q[5], q[3] - sl[0] * q[2], q[3] - sl[0] * q[5]], ys = [q[1] - sl[1] * q[2], q[1] - sl[1] * q[5], q[4] - sl[1] * q[2], q[4] - sl[1] * q[5]]
-      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), s = Math.max(x1 - x0, y1 - y0) + 2 * (0.35 + q[5] * (sl[0] ? SPREAD * 1.5 : 0.8))
-      return [(x0 + x1 - s) / 2, (y0 + y1 - s) / 2, 1 / s, 1 / s]
-    }
-    const casts = whole ? [{ box: [0, 1, 2, 3, 4, 5].map((i) => (i < 3 ? Math.min : Math.max)(...sheets.map((s) => s.box[i]))) }] : sheets
-    high.fill(-1e6); casts.forEach((s, k) => { keyRect.set(rect(s, slope), k * 4); skyRect.set(rect(s, [0, 0]), k * 4); high[k] = s.box[5] })
-    gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true)
-    if (live < 1) {
-      gl.useProgram(this.map.p); gl.viewport(0, 0, MAP, MAP); gl.clearColor(0, 0, 0, 0); gl.uniform1f(this.map.u.uTop, top)
-      for (const [t, sl, r] of [[this.keyMap, slope, keyRect], [this.skyMap, [0, 0], skyRect]]) {
-        gl.uniform2fv(this.map.u.uSlope, sl)
-        for (let k = 0; k < 6; k++) {
-          if (casts[k]) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb[k]); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.uniform4fv(this.map.u.uRect, r.subarray(k * 4, k * 4 + 4)) }
-          this.bind(this.vbo[k], this.idx); gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0)
-        }
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t.tex); gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
-      }
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    const light = (p) => {
-      gl.useProgram(p.p); const u = p.u
-      gl.uniformMatrix4fv(u.uVP, false, frame.camera.vp)
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.keyMap.tex); gl.uniform1i(u.uKeyMap, 2)
-      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.skyMap.tex); gl.uniform1i(u.uSkyMap, 3)
-      gl.uniform4fv(u.uKeyRect, keyRect); gl.uniform4fv(u.uSkyRect, skyRect); gl.uniform1fv(u.uHigh, high); gl.uniform1i(u.uSelf, -1); gl.uniform1f(u.uWhole, whole ? 1 : 0)
-      gl.uniform3fv(u.uLight, L); gl.uniform3fv(u.uEye, frame.eye)
-      gl.uniform1f(u.uMapSize, MAP); gl.uniform1f(u.uSpread, SPREAD); gl.uniform1f(u.uAmbient, STUDIO.ambient); gl.uniform1f(u.uKey, STUDIO.key); gl.uniform1f(u.uShade, p === this.table ? 1 : frame.shade)
-      return u
-    }
-
-    // The table: shadows only.
-    gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-    if (live < 1) { const u = light(this.table); this.bind(this.tbVbo, this.tbIdx); gl.uniform1f(u.uDense, 1 - live); gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0) }
-    if (live > 0) this.lying(frame.camera, live, land)
-    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST)
+    gl.depthMask(true); gl.viewport(-this.from, 0, this.across, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, W, rim === 0 ? H - Math.ceil(this.ratio) : H)
+    // The closed brochure's shadow, as the mockup draws it, lies under everything.
+    if (live > 0) { gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.lying(frame.camera, live, frame.pile); gl.disable(gl.BLEND) }
+    gl.enable(gl.DEPTH_TEST)
+    const begin = ({ p, u }) => { gl.useProgram(p); gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform3fv(u.uLight, L); gl.uniform3fv(u.uEye, frame.eye); gl.uniform1f(u.uAmbient, STUDIO.ambient); gl.uniform1f(u.uKey, STUDIO.key); gl.uniform1f(u.uShade, frame.shade); gl.uniform1f(u.uLive, live); return u }
 
     // The film.
-    const u = light(this.sheet)
-    gl.uniform1i(u.uL, 0); gl.uniform1i(u.uR, 1); gl.uniform3fv(u.uPass, this.pass); gl.uniform1f(u.uLive, live); gl.uniform1f(u.uSpine, land?.spine ?? 1)
-    sheets.forEach((s, k) => {
+    const begun = new Set(), film = (program) => {
+      const { p, u } = program; if (begun.has(program)) { gl.useProgram(p); return u }
+      begun.add(program); begin(program); gl.uniform3fv(u.uPass, this.pass); gl.uniform1f(u.uSpine, land?.spine ?? 1); return u
+    }
+    for (const k of shadows ? this.light.nearest(frame.camera.eye) : [0, 1, 2, 3, 4, 5]) {
+      const s = sheets[k], on = shadows ? this.light.on(k) : { self: k }, u = film(on.key || on.wires ? this.sheet : this.bare)
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.pages[k * 2]); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.pages[k * 2 + 1])
-      gl.uniform1f(u.uClosed, s.closed ?? 0); gl.uniform1i(u.uSelf, k); gl.uniform3fv(u.uCentre, s.centre || [0, 1, 2].map((i) => (s.box[i] + s.box[3 + i]) / 2))
+      gl.uniform1f(u.uClosed, s.closed ?? 0);
+      // (of the lowest, which lies against the light table, both plies are seen)
+      gl.uniform1f(u.uThick, frame.whole ? 0 : FILM_EDGE * frame.camera.px * this.ratio * (k === 5 ? 1 + (s.closed ?? 0) : 1)); gl.uniform1f(u.uTight, (s.tight ?? 0) * (1 - smooth((frame.camera.px * this.ratio * 0.0026 - 1.2) / 1.8))); gl.uniform1f(u.uAirborne, s.air ?? 0); gl.uniform3fv(u.uCentre, s.centre || [0, 1, 2].map((i) => (s.box[i] + s.box[3 + i]) / 2))
+      gl.uniform1i(u.uSelf, on.self); if (on.key || on.wires) { gl.uniform1i(u.uKeyFrom, on.key); gl.uniform1i(u.uWires, on.wires); gl.uniform1f(u.uTurn, on.turn) }
       this.bind(this.vbo[k], this.idx); gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0)
-    })
+    }
 
     // The staples and their tracks, over everything that is drawn, behind whatever is in front of them.
     if (staples.length) {
-      const u = light(this.steel); this.bind(this.stVbo, this.stIdx); gl.uniform1f(u.uLive, live)
-      for (const s of staples) { gl.uniform3f(u.uAt, s.x, s.y, s.z); gl.uniform2f(u.uLean, Math.cos(s.lean), Math.sin(s.lean)); gl.uniform1f(u.uAir, s.air); gl.uniform1f(u.uFat, 0.0042 * s.air); gl.drawElements(gl.TRIANGLES, this.stCount, gl.UNSIGNED_SHORT, 0) }
+      const u = begin(this.steel); this.bind(this.stVbo, this.stIdx); gl.uniform1f(u.uLit, shadows ? mix(1 - 0.8 * this.light.shut, 1, live) : 1)
+      // seen from afar the wire is thinner than a pixel: it is drawn as wide as one, or it falls into dots
+      const { px } = frame.camera, thin = Math.max(0, 0.64 / (px * this.ratio) - 0.0035), fat = clamp(1.4 / px - 0.0035, 0, 0.0042)
+      for (const s of staples) { gl.uniform3f(u.uAt, s.x, s.y, s.z); gl.uniform2f(u.uLean, Math.cos(s.lean), Math.sin(s.lean)); gl.uniform1f(u.uAir, s.air); gl.uniform1f(u.uFat, Math.max(fat * s.air, thin)); gl.drawElements(gl.TRIANGLES, this.stCount, gl.UNSIGNED_SHORT, 0) }
     }
-    this.lines(frame.tracks, frame.camera.vp, rush)
+    if (shadows) this.light.table(this.table, vp, 1 - live)
+    this.lines(frame.tracks, vp, rush)
+    // (a point more on either side: the canvas need not lie on whole ones)
+    if (rim > 0) { gl.scissor(0, H - Math.round(rim * this.ratio) - Math.ceil(this.ratio) - 1, W, Math.ceil(this.ratio) + 2); gl.clear(gl.COLOR_BUFFER_BIT) }
+    gl.disable(gl.SCISSOR_TEST)
   }
-  // The closed brochure's shadow, as the mockup draws it for a book with nothing on its left
-  // (print-paper-renderer.js, "Table: shadows only"). Its spine lies at 0, ours at -STRIP.
-  lying(camera, share, land) {
+  // The shadow of the brochure lying there, as the mockup draws it (print-paper-renderer.js,
+  // "Table: shadows only"). Its spine lies at 0, ours at -STRIP. pile: print-fold-play.js.
+  lying(camera, share, pile) {
     const gl = this.gl, { p, u } = this.floor, vp = new Float32Array(camera.vp)
     for (let r = 0; r < 4; r++) vp[12 + r] -= STRIP * vp[r]
     gl.useProgram(p); gl.uniformMatrix4fv(u.uViewProjection, false, vp); gl.uniform3fv(u.uLight, L)
-    gl.uniform2f(u.uSides, 0, 1); gl.uniform2f(u.uBlock, land.rest[0].base, land.rest[0].rise); gl.uniform1f(u.uAspect, 2); gl.uniform1f(u.uSoftBox, softBox(SOFT))
+    gl.uniform2f(u.uSides, pile.left, 1); gl.uniform2f(u.uBlock, pile.base, pile.rise); gl.uniform1f(u.uAspect, 2); gl.uniform1f(u.uSoftBox, softBox(SOFT))
     const key = STUDIO.key * L[2]; gl.uniform1f(u.uKeyShare, key / (key + STUDIO.ambient)); gl.uniform1f(u.uShare, share)
-    this.bind(this.flVbo, this.tbIdx); gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0)
+    this.bind(this.flVbo, this.flIdx); gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0)
   }
   lines(list, vp, rush) {
     if (!list.length) return

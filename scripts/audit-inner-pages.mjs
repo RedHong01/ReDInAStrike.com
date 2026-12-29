@@ -28,7 +28,8 @@ const words = (text) => text.split(/\s+/).filter(Boolean).length
 const traditional = /[這個們為時會說過後來對開關與還沒讓樣戲遊點東車馬長門間書買賣見聽說話語讀寫畫圖國學實現發電動機錢鐘聲體頭顏應該從無]/
 
 for (const [path, page] of pages) {
-  const pairs = [page.intro, page.play, page.lead?.caption, ...page.sections.flatMap((section) => [section.title, section.text])].filter(Boolean)
+  // book.fold: a book that is shown being made first (print-fold.js), its steps and its hint.
+  const pairs = [page.intro, page.play, page.lead?.caption, ...(page.book?.fold ? [...page.book.fold.steps, page.book.fold.hint] : []), ...page.sections.flatMap((section) => [section.title, section.text])].filter(Boolean)
   const captions = page.sections.flatMap((section) => (section.media || []).flatMap((block) =>
     [block, ...(block.items || []), ...(block.people || []), ...(block.scenes || [])].flatMap((item) => [item.caption, item.line, item.label, item.note]))).filter(Array.isArray)
   const total = [...pairs, ...captions].reduce((sum, [english]) => sum + words(english), 0)
@@ -72,8 +73,8 @@ const failures = []
   }
   await page.close()
 }
-async function look(path, width) {
-  const page = await browser.newPage({ viewport: { width, height: width < 700 ? 844 : 1000 }, reducedMotion: "reduce" })
+async function look(path, width, motion = false) {
+  const page = await browser.newPage({ viewport: { width, height: width < 700 ? 844 : 1000 }, reducedMotion: motion ? "no-preference" : "reduce" })
   const errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   // Games, prototypes and films are other audits' business.
@@ -115,7 +116,7 @@ async function look(path, width) {
         middle: document.documentElement.clientWidth / 2,
       }
     })
-    const at = `${path} at ${width}`
+    const at = `${path} at ${width}${motion ? ", with motion" : ""}`
     assert(found.sizes.length <= 6, `${at}: ${found.sizes.length} type sizes (${found.sizes})`)
     assert.equal(found.english.length, 1, `${at}: one left edge (${found.english})`)
     if (width > 700) assert(found.chinese.length === 1 && Math.abs(found.chinese[0] - found.middle) < 16, `${at}: Chinese on the middle line (${found.chinese})`)
@@ -134,6 +135,8 @@ async function look(path, width) {
   await page.close()
 }
 const queue = widths.flatMap((width) => pages.map(([path]) => [path, width]))
+// With motion such a page has another beginning.
+queue.push(...widths.flatMap((width) => pages.filter(([, page]) => page.book?.fold).map(([path]) => [path, width, true])))
 await Promise.all(Array.from({ length: 4 }, async () => { for (let job = queue.shift(); job; job = queue.shift()) await look(...job) }))
 await browser.close()
 

@@ -21,7 +21,11 @@
 //   widths  the header itself glides to its height at the new width, and ends as a
 //           page opened at that width shows it.
 //
-//   node scripts/audit-scroll-fold.mjs [origin] [--only=bars,header,page,resize,widths]
+//   coast   a page that still coasts after a flick when the window takes another
+//           width, or a phone is turned, stays about where the reader is, and does
+//           not go back to where the reader was before the flick.
+//
+//   node scripts/audit-scroll-fold.mjs [origin] [--only=bars,header,page,resize,widths,coast]
 //     [--sizes=1440x900,390x844] [--projects=0,1,2]
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
@@ -36,7 +40,7 @@ try { playwright = require("playwright") } catch {
 const args = process.argv.slice(2)
 const option = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3).split(",") || fallback
 const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5173"
-const only = option("only", ["bars", "header", "page", "resize", "widths"])
+const only = option("only", ["bars", "header", "page", "resize", "widths", "coast"])
 const sizes = option("sizes", ["1440x900", "1180x820", "834x1194", "390x844"])
 const projects = option("projects", null)
 // Per step of the scroll, while the arrangement stays the same.
@@ -448,6 +452,13 @@ async function header(size) {
           })
           before = now
         }
+        // At rest means at rest: the page's own scroll runs in real frames, and the words glide aside for a chosen
+        // word's line in real time. On a busy machine both can take longer than the frames counted above.
+        for (let i = 0; own && i < 180 && window.__RED_HEADER_MOTION__?.isMoving(); i += 1) {
+          tick(1000 / 30)
+          await frame()
+        }
+        for (const glide of document.getAnimations()) if (glide instanceof CSSTransition && glide.effect.target?.closest?.(".nav-list")) glide.finish()
         layouts.push(window.__menu().layout)
       }
       Object.assign(window, { requestAnimationFrame, cancelAnimationFrame })
@@ -587,10 +598,49 @@ async function headerResize([from, to]) {
   }
 }
 
+const COASTS = [["", "390x844", "844x390"], ["service-game-ui/", "390x844", "844x390"], ["", "1440x900", "1000x900"], ["service-game-ui/", "1440x900", "900x900"]]
+async function coast([path, from, to]) {
+  const [size, next] = [from, to].map((value) => value.split("x").map(Number))
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } })
+  page.on("pageerror", (error) => say(false, `/${path} ${from}: ${error.message}`))
+  await page.goto(`${origin}/${path}`, { waitUntil: "load" })
+  await page.waitForTimeout(path ? 2600 : 900)
+  await page.evaluate(() => window.scrollTo({ top: 1800, behavior: "instant" }))
+  await page.waitForTimeout(900)
+  // The flick: 4px a millisecond, slowing down, until the width changes. The line in view is the first one under
+  // the header, or under the open bar.
+  await page.evaluate(() => {
+    const lines = [...document.querySelectorAll(document.querySelector(".project-detail-drawer") ? ".project-detail-drawer :is(h1, h2, h3, p, li, figure)" : "[data-project-card]")]
+    const seen = () => {
+      const header = document.querySelector(".site-header").getBoundingClientRect().bottom, bar = document.querySelector(".is-project-preview")?.getBoundingClientRect()
+      const edge = Math.max(header, bar && bar.top < innerHeight && bar.bottom > 0 ? bar.bottom : 0)
+      return lines.find((line) => { const box = line.getClientRects()[0]; return box?.height > 4 && box.bottom > edge + 2 })
+    }
+    let speed = 4, y = scrollY, last = performance.now(), on = true
+    addEventListener("resize", () => { on = false }, { capture: true, once: true })
+    const step = (now) => {
+      if (!on) return
+      window.scrollTo({ top: y += speed * Math.min(40, now - last), behavior: "instant" })
+      speed *= 0.985
+      last = now
+      window.__line = seen() || window.__line
+      requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  })
+  await page.waitForTimeout(620)
+  await page.setViewportSize({ width: next[0], height: next[1] })
+  await page.waitForTimeout(1900)
+  const off = await page.evaluate(() => window.__line.getClientRects()[0].top / innerHeight)
+  say(Math.abs(off) < 1.2, `/${path} ${from} to ${to} while it coasts: the line in view ends ${Math.abs(off).toFixed(1)} screens from the top`)
+  await page.close()
+}
+
 const checks = { bars, header, page: still }
 for (const name of only) {
   if (name === "resize") await Promise.all(TURNS.map(resize))
   else if (name === "widths") await Promise.all(WIDTHS.map(headerResize))
+  else if (name === "coast") for (const turn of COASTS) await coast(turn)
   else await Promise.all(sizes.map((size) => checks[name](size)))
 }
 await browser.close()

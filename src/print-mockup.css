@@ -61,6 +61,9 @@
 .pm-lift-hit { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; clip-path: inset(50%); }
 .pm-lift-hit[data-zoomed] { pointer-events: auto; touch-action: none; cursor: grab; }
 .pm-lift-hit[data-zoomed]:active { cursor: grabbing; }
+/* A phone that is turned upright again lays the page out once with the canvas still as wide as
+   it was: with anything wider than the window it would show the whole page smaller, and stay so. */
+@media (hover: none) and (pointer: coarse) { .pm-lift > .pm-canvas, .pm-lift-hit { max-width: calc(100vw + .25px); } }
 .pm-fallback { position: absolute; inset: 8% 10%; display: flex; align-items: center; justify-content: center; gap: 0; pointer-events: none; z-index: 1; }
 .pm-fallback img { display: block; width: 50%; height: 100%; object-fit: contain; object-position: right center; }
 .pm-fallback img + img { object-position: left center; }
@@ -143,11 +146,13 @@
 .pm-head .pm-versions { margin-left: 10px; }
 .print-mockup--embed .pm-versions { gap: 0; margin: 0 6px 0 0; }
 .print-mockup--embed [data-step] { font-size: 15px; line-height: 1; }
-@media (max-width: 640px) {
+/* Where the article takes its narrow layout (project-article.css), and well before
+   the book folds (640px): the caption stands still while it does. */
+@media (max-width: 700px) {
   .pm-caption { gap: 2px 12px; }
   .pm-caption .pm-counter { order: 1; }
   .pm-caption-actions { order: 2; margin-right: -9px; }
-  .pm-caption .pm-meta { order: 3; flex-basis: 100%; }
+  .pm-caption .pm-meta { order: 3; flex-basis: 100%; text-align: center; }
 }
 @media print {
   .print-mockup { display: none; }

@@ -6,7 +6,7 @@ import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
-  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, rollReach, rollFrame, rollOutline, sheetRoll, sheetLies, fanShares, fanOutline, hitFan, fanStrip, FAN_STRIP, FOLD_GRID, stackFoldAt, fillFold, glide, glideAt, smoothstep,
+  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, rollReach, rollFrame, rollOutline, sheetRoll, sheetLies, fanShares, fanOutline, hitFan, fanStrip, FAN_STRIP, FOLD_GRID, stackFoldAt, fillFold, freeFold, glide, glideAt, smoothstep,
   landingAngle, landingBrake, stepLeaf, liftGoal, LIFT_SECONDS,
 } from "../src/print-paper-model.js"
 import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
@@ -419,8 +419,10 @@ console.log("PASS native-pixel framebuffer within budget (no fractional resample
             const ray = (point) => { const [x, y] = seen(point); return cameraRay(camera, x, y, w, h) }
             for (const sheet of fan) assert(hitFan(ray(foldPoint(sheet.roll, 1, sheet.z0, 0.97, a / 2 - 0.02, [0, 0, 0])), fan), `${id} ${s}: a press on a page that shows behind meets it`)
             assert(hitFan(ray([-rollReach(fan.at(-1).roll, 0) * 0.5, 0, 0]), fan) && !hitFan(ray([0.99, a / 2 + 0.1, 0]), fan) && fanOutline(fan).every((v) => v.every(Number.isFinite)), `${id} ${s}: so does one on the roll, and none beside them`)
+            for (const y of [-0.4, 0, 0.4]) assert(!hitFan(ray([-rollReach(fan.at(-1).roll, y * a) - 0.1, y * a, 0]), fan), `${id} ${s}: the bare table left of the roll is no page`)
           }
         }
+        L.fan(s, 0.001).forEach((sheet, i) => assert(Math.abs(sheet.share - fan[i].share) < 0.002 && Math.abs(sheet.drop - fan[i].drop) < 1e-5 && Math.abs(sheet.roll.taken - fan[i].roll.taken) < 0.002, `${id} ${s}: they close up from where they lie as one more comes round`))
         sheets += fan.length
       }
       if (s < max) {
@@ -436,6 +438,16 @@ console.log("PASS native-pixel framebuffer within budget (no fractional resample
     }
     const mesh = fillFold(createGrid(...FOLD_GRID), { ...L.fan(2)[1], fold: 1, z0, from: FAN_STRIP.head })
     assert(mesh.vertices.every(Number.isFinite) && Math.abs(Math.min(...Array.from({ length: mesh.vertices.length / 8 }, (_, i) => mesh.vertices[i * 8 + 7])) - (1 - FAN_STRIP.head / a)) < 1e-6, `${id}: a strip's mesh is the head of its sheet`)
+    // What is drawn is what all this was asked of: each corner of the mesh lies where
+    // foldPoint has it (but for the hair beyond the spine), and one that is a turning
+    // leaf in part goes all the way from the one to the other.
+    for (const fold of [0, 0.4, 1]) for (const lift of [0, 0.3]) {
+      const one = { ...L.fan(2)[1], fold, lift, z0 }, grid = fillFold(createGrid(...FOLD_GRID), one), was = Float32Array.from(grid.vertices), q = [0, 0, 0], m = [0, 0, 0]
+      const pose = leafPose({ theta: PI - lift, bend: 0.2, tilt: 0.1, aspect: a, mech: L.inner, side: 1, rise0: 0, rise1: 0, base0: z0, base1: z0 })
+      const off = (vertices, at, sign) => { let most = 0; for (let i = 0; i < vertices.length; i += 8) { const s = vertices[i + 6]; if (s < 0) continue; at(s, (vertices[i + 7] - 0.5) * a); most = Math.max(most, Math.hypot(vertices[i] - q[0], vertices[i + 1] - q[1], vertices[i + 2] - q[2]), Math.hypot(...m.map((v, k) => vertices[i + 3 + k] - sign * v))) } return most }
+      assert(off(was, (s, y) => foldPoint(one.roll, fold, z0, s, y, q, m, lift), 1) < 1e-5, `${id}: the sheet that is drawn is the one that was worked out (fold ${fold}, lift ${lift})`)
+      assert(off(freeFold(grid, pose, 1).vertices, (s, y) => leafPoint(pose, s, y, q, m), -1) < 1e-5, `${id}: a leaf that begins to go round is drawn as it hangs in the air`)
+    }
     const cells = pages.map((_, i) => fanStrip(i, pages.length)), [sw, sh] = cells[0].sheet
     assert(cells.every((v, i) => v.x >= v.pad && v.y >= v.pad && v.x + v.width + v.pad <= sw && v.y + v.height + v.pad <= sh && cells.every((o, j) => i === j || Math.abs(o.x - v.x) >= v.width + v.pad * 2 || Math.abs(o.y - v.y) >= v.height + v.pad * 2)) && sw * sh * 16 / 3 <= 112 / 10 * 1024 * 1024, `${id}: every page's head has its place in the picture, and that takes one page's memory`)
   }

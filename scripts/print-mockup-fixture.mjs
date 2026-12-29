@@ -106,24 +106,32 @@ window.runPrintVerification=async function(){
   {const c=host.querySelector('canvas').getBoundingClientRect(),l=lead.getBoundingClientRect(),st=host.querySelector('.pm-stage').getBoundingClientRect(),o=engine.test.canvas().overscan;
    check(Math.abs(c.left-l.left)<=1&&Math.abs(c.right-l.right)<=1&&getComputedStyle(lead).overflowX==='clip','Embedded canvas runs the full width of its bleed element, which clips sideways');
    check(Math.abs(st.top-c.top-0.3*st.height)<=1&&Math.abs(c.bottom-st.bottom-0.7*st.height)<=1&&Math.abs(o.top-0.3)<0.01&&Math.abs(o.bottom-0.7)<0.01,'Embedded canvas has room above the book and its shadow below');
-   const aim=engine.test.camera().center,tip=engine.test.project([aim,0,0]);check(Math.abs(tip[0]-st.width/2)<0.5&&Math.abs(tip[1]-st.height/2)<0.5,'Off-centre canvas keeps the book framed to the stage');}
+   const aim=engine.test.camera().target,tip=engine.test.project(aim);check(Math.abs(tip[0]-st.width/2)<0.5&&Math.abs(tip[1]-st.height/2)<0.5,'Off-centre canvas keeps the book framed to the stage');}
   {// Folded on a narrow, tall stage (a phone; bookLayout's fold): one page faces the viewer, the pages before it are rolled back round the spine behind it, their heads showing above it.
    const was=engine.getState().spread,counter=host.querySelector('.pm-counter'),settle=async()=>{for(let i=0;i<200;i++){if(engine.getDiagnostics()?.pendingTextures===0)return;await delay(20)}};
    const phasesOf=(go)=>{const seen=new Set();go();for(let i=0;i<600&&engine.getState().turning;i++){engine.test.advance(1/60);seen.add(engine.getState().phase)}return seen};
    host.style.maxWidth='300px';lead.style.setProperty('--pm-lead-height','420px');await delay(120);
    const s=engine.getState();
    const spine=engine.test.project([0,0,0])[0],fore=engine.test.project([1,0,0])[0],half=engine.test.stage().width/2;
-   check(s.fold&&s.spread===was&&spine>0&&spine<half&&fore>half&&fore<half*2&&counter.textContent.startsWith('Page '+(was*2+1)+' /'),'A narrow, tall stage folds the book on its spread: one page, framed with the roll beside it');
+   check(s.fold&&s.spread===was&&spine>0&&spine<half&&fore>half&&fore<half*2&&/^Page [0-9IV]+$/.test(counter.textContent),'A narrow, tall stage folds the book on its spread: one page, framed with the roll beside it');
    {const f=engine.test.fan(),top=engine.test.project([0.5,PrintMockup.printPublications.pitchfork.aspect/2,0])[1],crest=Math.min(...f.outline.map(o=>o[1])),stage=host.querySelector('.pm-stage').getBoundingClientRect();
     check(f.sheets===was&&f.strips===was-1&&f.shares.every((v,i)=>!i||v>f.shares[i-1])&&crest>0&&crest<top-12,'Every page before it shows behind it, each turned a little further than the one inside it ('+f.sheets+' sheets, '+Math.round(top-crest)+' px above the head)');
     const hit=host.querySelector('.pm-hit'),press=(x,y)=>{for(const type of ['pointerdown','pointerup'])hit.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:7,button:0,pointerType:'mouse',clientX:x,clientY:y}))};
     await settle();press(...f.crest);const back=engine.getState().phase;engine.test.advance(4);check(back==='unwrap'&&engine.getState().spread===was-1,'A press on a page that shows behind brings it back');
     await settle();engine.next();engine.test.advance(4);await settle();check(engine.getState().spread===was,'and forward again');
     check(engine.getDiagnostics().textureBytes<=112*1024*1024,'The pages behind keep inside the texture budget ('+Math.round(engine.getDiagnostics().textureBytes/1048576)+' MB)');}
+   {// Held up on its roll, the book would take a faint grey of light from the table a long way off: over the bar above the stage, and as far as the table is drawn, where it stopped in a straight line. It ends before.
+    engine.test.clear();const {width,overscan}=engine.test.canvas(),cv=host.querySelector('canvas'),cw=cv.width,ch=cv.height,top=Math.round(overscan.top*engine.test.stage().height*cw/width)-2,px=engine.test.probe(0,ch-top,cw,top);let over=0;
+    for(let y=0;y<top;y++)for(let x=0;x+60<=cw;x+=30){let sum=0;for(let i=0;i<60;i++)sum+=px[(y*cw+x+i)*4+3];over=Math.max(over,sum/60)}
+    check(over<0.8,'Folded, its shade ends below what stands above the stage ('+over.toFixed(1)+' of 255 at most)')}
    await settle();let seen=phasesOf(()=>engine.next());
    check(engine.getState().spread===was+1&&seen.has('turn')&&seen.has('wrap')&&!seen.has('unwrap'),'Folded, a leaf that comes down beside the page goes on round behind it');
    await settle();seen=phasesOf(()=>engine.previous());
    check(engine.getState().spread===was&&seen.has('unwrap')&&seen.has('turn')&&!seen.has('wrap'),'Folded, a turn back first brings the leaf round from behind');
+   {// In the enlarged book a hand can take hold of the roll. A leaf let go while it still comes round turns back from where it is, without a jump.
+    await settle();const p=engine.test.project([-0.07,0,0]);engine.test.drag(Array.from({length:9},(_,i)=>[p[0]-i*3,p[1]]));engine.test.release();
+    let last=engine.getState().folding,least=last,most=0;for(let i=0;i<200;i++){engine.test.advance(1/60,1/60);const s=engine.getState();if(!s.turning)break;most=Math.max(most,Math.abs(s.folding-last));last=s.folding;least=Math.min(least,last)}
+    engine.test.advance(3);check(least<0.9&&least>0.5&&most<0.06&&last>0.99&&engine.getState().spread===was,'Folded, a leaf let go while it still comes round goes back from where it is ('+[least,most,last].map(v=>v.toFixed(2))+')')}
    {// The turn onto the back cover takes the whole book along. It asks for a page's drag: not for a touch, nor for the width of the phone.
     const last=PrintMockup.printPublications.pitchfork.pages.length/2-1,go=async n=>{for(let i=0;i<30&&engine.getState().spread!==n;i++){engine.getState().spread<n?engine.next():engine.previous();engine.test.advance(4);await settle()}};
     const swipe=async(far,seconds)=>{await go(last);const one=engine.test.project([1,0,0])[0]-engine.test.project([0,0,0])[0],p0=engine.test.project([0.93,-0.2,0.01]),n=Math.round(seconds*60),points=[p0];

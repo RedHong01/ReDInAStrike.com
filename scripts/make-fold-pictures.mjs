@@ -8,7 +8,8 @@
 // pages: from the film version's pages (assets/booklets/hd/offscreen-film-*.jpg), whose green
 // runs from bare film (20) to full silver (198), as print-paper-shaders.js reads them. One
 // byte a point goes to the graphics card instead of four. The middle row of the poster (5 to
-// 8) is seen closest, the others a third smaller. Run it after replacing those pages.
+// 8) is seen closest, and the cover (1) lies there last, where the site's own book takes over; the
+// others are a third smaller. Run it after replacing those pages.
 // still: from the running site, with a real GPU; it holds the poster's place until the first
 // frame. Run it, with the dev server up, after a change to the film's look or its light.
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -45,7 +46,7 @@ const webp = (data, type, { width, height, quality, silver }) => page.evaluate(a
 if (what !== "still") {
   let total = 0
   for (let n = 1; n <= 12; n++) {
-    const name = String(n).padStart(2, "0"), data = (await readFile(new URL(`booklets/hd/offscreen-film-${name}.jpg`, root))).toString("base64"), width = n >= 5 && n <= 8 ? 1152 : 800
+    const name = String(n).padStart(2, "0"), data = (await readFile(new URL(`booklets/hd/offscreen-film-${name}.jpg`, root))).toString("base64"), width = n === 1 || (n >= 5 && n <= 8) ? 1152 : 800
     const made = Buffer.from(await webp(data, "image/jpeg", { width, height: width * 2, quality: 0.8, silver: true }), "base64")
     await writeFile(new URL(`offscreen-silver-${name}.webp`, folder), made); total += made.length
   }

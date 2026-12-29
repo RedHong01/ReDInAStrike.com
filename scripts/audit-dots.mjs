@@ -11,7 +11,8 @@
 //
 //   npm run audit:dots                      both engines, phone to desktop
 //   npm run audit:dots -- --engines=webkit --sizes=1512x850 --only=scroll,return
-//   npm run audit:dots -- http://127.0.0.1:5198      another copy of the site
+//   (The site has one local server, 5173. To check another version, answer its files
+//   with page.route() from `git show <commit>:<path>`, as `--self-test` does with its own.)
 //   npm run audit:dots -- --trace=myfridge  what one card (or `all`) goes through
 //   npm run audit:dots -- --self-test       breaks the rules on purpose, one by
 //                                           one, and has to find every one of them
@@ -151,7 +152,7 @@ async function eyes() {
     const plate = media.querySelector('.dither-preview-canvas[data-active="true"]')
     const picture = media.querySelector(":scope > img")
     const box = media.getBoundingClientRect()
-    if (!box.width || box.bottom < 0 || box.top > innerHeight || !seen(card)) { last.delete(card); return null }
+    if (!box.width || box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth || !seen(card)) { last.delete(card); return null }
     const muted = card.classList.contains("is-filter-muted")
     const dots = plate?.width > 1
     // In the cells its dots have, or had: so that one look can be laid on the next.
@@ -181,16 +182,18 @@ async function eyes() {
     for (const { canvas, alpha } of layers) { pen.globalAlpha = alpha; pen.drawImage(canvas, 0, 0, cols, rows) }
     const shown = pen.getImageData(0, 0, cols, rows).data
     const before = last.get(card)
+    const since = before?.tick === tick - 1 ? before.since : tick
     let change = null
-    // (Moved a long way in one frame, its dots thin out elsewhere: that is no jump.)
-    if (before?.tick === tick - 1 && before.shown.length === shown.length && Math.abs(before.top - box.top) < 40) {
+    // (Moved a long way in one frame, its dots thin out elsewhere: that is no jump.
+    // Nor is what happens as it comes into sight: Safari decodes its picture then.)
+    if (tick - since > 2 && before.shown.length === shown.length && Math.abs(before.top - box.top) < 40) {
       change = 0
       for (let at = 0; at < shown.length; at += 4) {
         change += Math.abs(shown[at] - before.shown[at]) + Math.abs(shown[at + 1] - before.shown[at + 1]) + Math.abs(shown[at + 2] - before.shown[at + 2])
       }
       change /= (shown.length / 4) * 765
     }
-    last.set(card, { tick: loading ? -1 : tick, shown, width: cols, height: rows, top: box.top })
+    last.set(card, { tick: loading ? -1 : tick, since, shown, width: cols, height: rows, top: box.top })
     if (loading) change = null
     const place = placeOf(card)
     const whole = card.getBoundingClientRect()
@@ -743,7 +746,14 @@ const checks = {
     await page.mouse.move(on.x + 8, on.y)
     home.push(...await film(page, 110))
     noJumps(home.map((cards) => cards.filter((card) => card.name === name)), fail, "its project closed under the hand")
-    if (!isLit(home.at(-1).find((card) => card.name === name))) fail(`${name}: the hand has moved on it since it came home, and it stays dots`)
+    // (It slid home from the side, and may have come to lie beside the hand.)
+    const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".project-card") === window.__target, [on.x + 8, on.y])
+    if (!under) {
+      on = await middle()
+      await page.mouse.move(on.x, on.y)
+      home.push(...await film(page, 60))
+    }
+    if (!isLit(home.at(-1).find((card) => card.name === name))) fail(`${name}: the hand has moved on it since it came home, and it stays dots (${under ? "it lay under it" : "it has gone on to it"})`)
   },
   async focus({ page, x, fail }) {
     await page.mouse.move(x, 3)
@@ -882,7 +892,7 @@ const checks = {
     await page.waitForTimeout(1500)
     if (!await page.locator('.gdd-plate[data-plate-halftone="true"]').count()) return
     await hold(page)
-    await film(page, 2, 0, ".gdd-plate")
+    await film(page, 5, 0, ".gdd-plate")
     await page.keyboard.press("Escape")
     const frames = await film(page, 80, 0, ".gdd-plate")
     noJumps(frames, fail, "the page in front was closed")

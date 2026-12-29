@@ -1,8 +1,9 @@
 import { printPublications, paperStocks } from "./print-mockup-data.js"
+import { sayPages } from "./booklet-folios.js"
 import { PaperRenderer, pageTextureFit, primeFibre } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  heldPose, turnCenter, glide, glideAt, stepLeaf, landingAngle, landingBrake, liftGoal, LIFT_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, mix, smoothstep, wrapperFaces, stackFoldAt, foldPoint, fanOutline, hitFan, shareRoll, FAN_STRIP, FOLD_LOWER,
+  heldPose, turnCenter, glide, glideAt, stageReach, stackPose, pageLies, stepLeaf, landingAngle, landingBrake, liftGoal, LIFT_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, mix, smoothstep, wrapperFaces, stackFoldAt, foldPoint, fanOutline, hitFan, shareRoll, FAN_STRIP, FOLD_LOWER,
 } from "./print-paper-model.js"
 export { printPublications }
 
@@ -38,6 +39,14 @@ const GLIDE_SECONDS = { auto: 1.1, held: 0.8, free: 0.95 }
 const FOLDED_GLIDE_SECONDS = { auto: 0.8, held: 0.35, free: 0.7 }
 // How fast a page sinks while it waits for the book to clear its place (rad/s).
 const SINK = 0.3
+// A window that becomes narrow folds the book, one that becomes wide opens it
+// (see "from wide to narrow"): how long that takes, and the share of it that the
+// pages take to go round, the innermost and the outermost, and the book to come to
+// its new size. The pages lead, and the book grows into the room they leave. The
+// inside ones have to stay ahead of the outermost: only their heads are printed
+// (FAN_STRIP), and behind it the blank rest of them would come into sight.
+// Meanwhile a hand has it off the table, by so much of a page width.
+const REFIT_SECONDS = 1.25, REFIT_ROUND = [0.62, 0.74], REFIT_FIT = [0.14, 1], REFIT_RAISED = 0.2
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
 const stockKeys = ["grain", "curl", "roughness", "inkGloss", "showThrough", "caliper", "gsm"]
@@ -63,6 +72,11 @@ export function preloadPrintPublication(id) {
 // until the first complete frame, as long as the book lies as it opened.
 // options.hold: leave the renderer, which takes the main thread and the GPU,
 // until start() is called; the object is on the page before that.
+// options.frame (embed): the element whose custom properties give the stage its
+// height (.case-print-lead in styles.css): --pm-lead-open for a book lying open,
+// --pm-lead-tall for a folded one, --pm-upright (1: this window calls for the tall
+// one) and --pm-fit, which of the two the stage has, 0 to 1. That last one is the
+// controller's: the frame takes its new height as the book folds or opens.
 // options.bleed (embed): an element the canvas may run to the full width of,
 // ignoring its padding, so the shadow is never cut at the stage's sides. It
 // clips sideways, so the page never scrolls; it is restored on destroy.
@@ -97,12 +111,15 @@ export function mountPrintMockup(host, publication, options = {}) {
   const defaults = { stock: stockId, ...stockSettings(stockId), light: -0.52, lightElevation: 55, softness: 0.6, exposure: 1, tilt: 0, background: "stone", quality: "auto" }
   // It opens on its version's stock.
   let settings = { ...defaults, stock: versionStock(variant), ...stockSettings(versionStock(variant)) }
-  let layout = bookLayout(book, settings, paperStocks[settings.stock])
+  let layout = bookLayout(book, settings, paperStocks[settings.stock]), openLayout = layout
   let view = "book", spread = 0, sheet = 0, turn = null, pointer = null
   // Where the book lies: the place the camera looks at, in page widths from the
   // spine. It moves on its own (stepPlace), during a turn and for a moment after
   // it, so what is drawn and what lies under the pointer both ask here.
   const place = glideAt(0)
+  // Which layout it has: 0 it lies open in a wide stage, 1 it is folded in a tall
+  // one, between them on its way (see "from wide to narrow").
+  const refit = { x: 0, v: 0, goal: 0, from: 0, high: 0, page: 0, most: 0, odd: 0, ends: null, waited: 0, near: false, faced: false, still: false }
   let zoom = { s: 1, x: 0, y: 0 }, zoomGoal = null, pinch = null, gesture = null, zoomSettle = 0, lastClip = ""
   const touches = new Map()
   let frame = 0, lastTime = 0, visible = true, destroyed = false, renderer = null, renderCount = 0, stage = { width: 0, height: 0 }
@@ -138,6 +155,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   const root = host.firstElementChild, canvas = root.querySelector("canvas"), stageEl = root.querySelector(".pm-stage"), hitEl = root.querySelector(".pm-hit")
   const bleed = embed && options.bleed instanceof Element && options.bleed.contains(host) ? options.bleed : null
   const bleedClip = bleed?.style.overflowX
+  const frameEl = embed && options.frame instanceof Element && options.frame.contains(host) && getComputedStyle(options.frame).getPropertyValue("--pm-upright").trim() ? options.frame : null
+  // The two heights of its stage, laid out with it and never seen.
+  const ends = frameEl ? ["--pm-lead-open", "--pm-lead-tall"].map((height) => { const end = document.createElement("i"); end.style.cssText = `position:absolute;left:0;top:0;width:0;height:var(${height});visibility:hidden;pointer-events:none`; stageEl.append(end); return end }) : null
   if (bleed) { bleed.style.overflowX = "clip"; root.style.overflowX = "visible" }
   let overscan = { left: 0, right: 0, top: 0, bottom: 0 }, canvasSize = { width: 0, height: 0 }, layoutRatio = 0
   // options.lift (embedded): the magazine is drawn above the page's sticky
@@ -192,9 +212,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   // (layout.centerFor). Where the stage is too narrow for the flap beside the
   // still cover, the book moves over just enough to keep the flap on it.
   const fittedCenters = new Map()
-  function centerOf(index) {
-    const c = layout.centerFor(index)
-    const side = wrapper && view === "book" && !layout.fold ? (index === 1 ? -1 : index === layout.maxSpread - 1 ? 1 : 0) : 0
+  function centerOf(index, of = layout) {
+    const c = of.centerFor(index)
+    const side = wrapper && view === "book" && !of.fold ? (index === 1 ? -1 : index === of.maxSpread - 1 ? 1 : 0) : 0
     if (!side || !stage.width || !stage.height) return c
     const key = [index, c, stage.width, stage.height, settings.tilt].join("/")
     if (!fittedCenters.has(key)) {
@@ -209,12 +229,13 @@ export function mountPrintMockup(host, publication, options = {}) {
     return fittedCenters.get(key)
   }
   // The turn onto a closed back cover, or from it, lets the front cover be seen
-  // whole for a moment, behind the last page.
+  // whole for a moment, behind the last page. (Its inside only shines through a
+  // little: no turn waits for that, or a quick reader would see none.)
   const closing = (scene) => layout.fold && scene.stacks.some((s) => s.fold !== s.foldTo)
-  const pagesOf = (scene) => [...scene.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(scene.leaf ? [scene.leaf.up, scene.leaf.down] : []), ...(closing(scene) ? [pages[0], pages[1]] : [])].filter(Boolean)
+  const pagesOf = (scene) => [...scene.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(scene.leaf ? [scene.leaf.up, scene.leaf.down] : []), ...(closing(scene) ? [pages[0]] : [])].filter(Boolean)
   // The picture of all the pages' heads that the sheets behind are printed from
   // (publication.fan, a version's own; FAN_STRIP).
-  const fanArt = (id = variant) => { const src = versionOf(id)?.fan ?? publication.fan; return src ? { page: { src }, count: pages.length } : null }
+  const fanArt = (id = variant) => { const src = versionOf(id)?.fan ?? publication.fan; return src ? { page: { src, spare: true }, count: pages.length } : null }
   // Folded: the sheets behind the page now, from the inside out (layout.fan).
   // While a leaf goes round to them or comes from them it is the outermost one,
   // and the others close up or open out again as it goes.
@@ -228,31 +249,38 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (rounding) {
       const { leaf, foldTop } = turn.scene, on = leaf.side > 0, inside = on ? spread : spread - 1
       const sheets = layout.fan(inside, turn.fold).map((sheet, i) => strip({ ...sheet, fold: 1, z0: foldTop - sheet.drop, over: foldTop }, i < inside - 1 || turn.fold >= 0.5))
-      return [...sheets, { leafIndex: leaf.leafIndex, up: on ? leaf.down : leaf.up, down: on ? leaf.up : leaf.down, cover: leaf.cover, share: 1, roll: shareRoll(layout.rolled, 1, aspect), fold: turn.fold, lift: turn.lift, z0: foldTop, over: foldTop }]
+      return [...sheets, { leafIndex: leaf.leafIndex, up: on ? leaf.down : leaf.up, down: on ? leaf.up : leaf.down, cover: leaf.cover, share: inside ? 1 : layout.lone, roll: shareRoll(layout.rolled, inside ? 1 : layout.lone, aspect), fold: turn.fold, lift: turn.lift, free: turn.free, z0: foldTop, over: foldTop }]
     }
     if (!left) return null
+    if (between()) {
+      // At the spine they are one: there the inside ones, a little further round,
+      // must not come up through the outermost.
+      const held = roundAt(1), z0 = mix(left.top, left.foldTop, held), share = 1 - smoothstep(0, 0.3, held)
+      const pose = share > 0 ? stackPose({ side: -1, aspect, mech: layout.inner, ...pageLies(left.top) }) : null
+      return layout.fan(left.leaves).map((sheet, i, { length }) => strip({
+        ...sheet, fold: roundAt(length > 1 ? i / (length - 1) : 1), z0: z0 - sheet.drop, over: left.foldTop,
+        // (Each bends at other places: a hair apart, one would cut through the other.)
+        lies: pose && { pose, share, drop: sheet.drop + (i < length - 1 ? 0.0015 : 0), key: left.top },
+      }, i < length - 1))
+    }
     const whole = left.fold !== left.foldTo || left.fold < 1
     return layout.fan(left.leaves).map((sheet, i) => strip({ ...sheet, fold: left.fold, z0: mix(left.top, left.foldTop, left.fold) - sheet.drop, over: left.foldTop }, i < left.leaves - 1 && !(whole && i === 0)))
   }
-  // The booklet's own page number of a face (null on the wrapper) and count.
-  const folio = (index) => (pages[index] && !pages[index].wrapper ? index - lead + 1 : null)
-  const pageCount = () => pages.length - lead * 2
+  // The booklet's own page number of a face, as it prints them (publication.folios,
+  // booklet-folios.js), or its place in the pile; null on the wrapper.
+  const folio = (index) => (pages[index] && !pages[index].wrapper ? publication.folios?.[index - lead] ?? String(index - lead + 1) : null)
   const canTurn = (direction) => view === "book" && spread + direction >= 0 && spread + direction <= layout.maxSpread
-  const turnReady = (direction) => !renderer || renderer.areReady(pagesOf(sceneFor(spread, direction)))
+  // (A turn that can wait for its pages waits for the heads of those behind, too.)
+  const turnReady = (direction) => !renderer || renderer.areReady([...pagesOf(sceneFor(spread, direction)), options.hold && layout.fold ? fanArt()?.page : null])
 
   function announce() {
+    refit.faced = roundAt(1) >= 0.5
     const [index, max] = bounds()
     root.querySelectorAll("[data-step]").forEach((button) => { button.disabled = Number(button.dataset.step) < 0 ? index === 0 : index === max })
-    let label
-    const count = pageCount()
-    if (view === "sheet") label = pages[sheet].wrapper ? `Wrapper / ${count}` : `Page ${folio(sheet)} / ${count}`
-    else if (spread === 0) label = `Cover / ${count}`
-    else {
-      // Folded, only the right-hand page faces the viewer.
-      const faces = layout.fold && pages[spread * 2] ? [spread * 2] : [spread * 2 - 1, spread * 2]
-      const shown = faces.map(folio).filter(Boolean)
-      label = `${!shown.length ? (layout.fold && pages[spread * 2]?.wrapper ? "Wrapper" : "Back cover") : shown.length === 1 ? `Page ${shown[0]}` : `Pages ${shown[0]}–${shown[1]}`} / ${count}`
-    }
+    // Folded, only the right-hand page faces the viewer.
+    const faces = view === "sheet" ? [sheet] : refit.faced && pages[spread * 2] ? [spread * 2] : [spread * 2 - 1, spread * 2]
+    const shown = faces.map(folio).filter(Boolean)
+    const label = view === "book" && spread === 0 ? "Front cover" : shown.length ? sayPages(shown) : faces.some((index) => pages[index]) && (view === "sheet" || spread < layout.maxSpread) ? "Wrapper" : "Back cover"
     counter.textContent = label
     hitEl.setAttribute("aria-label", `${publication.title}. ${label}. ${pages[currentPage()].alt || "Print preview"}`)
     root.dataset.page = String(currentPage() + 1)
@@ -313,7 +341,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     let fit
     if (loupe.on) fit = loupeLayout()
     else {
-      const want = embed ? { left: 0, right: 0, top: stage.height * EMBED_OVERSCAN.top, bottom: stage.height * EMBED_OVERSCAN.bottom }
+      // While the stage takes another height the canvas has room for the taller of
+      // the two, and keeps its size: a new one for every frame would cost too much.
+      const high = frameEl && refitting() ? Math.max(refit.most, refit.ends[refit.goal]) : stage.height
+      const want = embed ? { left: 0, right: 0, top: high * EMBED_OVERSCAN.top, bottom: high * EMBED_OVERSCAN.bottom }
         : { left: stage.width * STUDIO_OVERSCAN.left, right: stage.width * STUDIO_OVERSCAN.right, top: stage.height * STUDIO_OVERSCAN.top, bottom: stage.height * STUDIO_OVERSCAN.bottom }
       if (bleed) {
         // Client rects carry transforms (a drawer opening); the stage's layout
@@ -322,7 +353,8 @@ export function mountPrintMockup(host, publication, options = {}) {
         want.left = Math.max(0, (s.left - b.left) / k)
         want.right = Math.max(0, (b.right - s.right) / k)
       }
-      fit = fitOverscan(stage.width, stage.height, want, layoutRatio, settings.quality)
+      fit = fitOverscan(stage.width, high, want, layoutRatio, settings.quality)
+      fit.bottom += high - stage.height
     }
     // Lifted, the canvas's top-left corner sits on the device pixel grid (the
     // stage itself may sit between pixels): the compositor never resamples
@@ -410,12 +442,17 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (!liftHit) return
     let x0 = Infinity, x1 = -Infinity, z = 0
     for (const stack of stacks) { x0 = Math.min(x0, stack.side < 0 ? -1.02 : 0); x1 = Math.max(x1, stack.side < 0 ? 0 : 1.02); z = Math.max(z, stack.top || 0) }
+    // While a page turns: all the room it turns in. A cover that turns leaves no page
+    // on its side, and the very tap that asked for it would go through to the page
+    // under the enlarged book, and to a link there.
+    const turning = turn && turn.mode !== "hover"
+    if (turning) { x0 = -1.02; x1 = 1.02 }
     let outline = ""
     if (loupe.on && x1 > x0) {
       const h = aspect / 2 + 0.02
       // Folded, the pages behind take part: their roll beside the page, their
       // heads above it.
-      const around = fan ? fanOutline(fan) : [[x0, h, z]]
+      const around = turning ? [[x1, h + 0.16, z], [x0, h + 0.16, z]] : fan ? fanOutline(fan) : [[x0, h, z]]
       outline = `polygon(${[[x0, -h, z], [x1, -h, z], [x1, h, z], ...around].map((point) => {
         const [x, y] = projectToStage(camera, point, stage.width, stage.height)
         return `${(x + canvasOffset.left).toFixed(1)}px ${(y + canvasOffset.top).toFixed(1)}px`
@@ -515,7 +552,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // containing block may not start at the document origin, so move it by the
   // measured difference.
   function placeLift() {
-    if (!lift.active) return
+    if (!lift.active || lift.pinned) return
     const s = stageEl.getBoundingClientRect(), c = lift.layer.getBoundingClientRect()
     const dx = s.left - canvasOffset.left - c.left, dy = s.top - canvasOffset.top - c.top
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return
@@ -556,11 +593,12 @@ export function mountPrintMockup(host, publication, options = {}) {
   // How far below the canvas's top edge the paper starts: above it the canvas
   // is only room for a lifted page.
   function paperTop() {
-    if (turn || !(stage.height > 0)) return 0
+    if (turn || refitting() || !(stage.height > 0)) return 0
     const page = Math.min(stage.height / (1.1 * aspect + 0.04), stage.width / (view === "sheet" ? 1.36 : layout.fold ? 1.2 : 2.24))
     // Folded, the heads of the pages behind stand out above the page, and the whole
     // lies a little lower (bookLayout's riseFor: half their height and FOLD_LOWER).
-    const above = layout.fold && view === "book" ? layout.riseFor(place.x) - 2 * FOLD_LOWER : 0
+    // (A hair more: never say that the paper starts lower than it does.)
+    const above = layout.fold && view === "book" ? layout.riseFor(place.x) - 2 * FOLD_LOWER + 0.012 : 0
     return canvasOffset.top + Math.max(0, stage.height / 2 - page * (aspect / 2 + above) - 6)
   }
   // While its drawer closes, the book also meets the bar the sheet goes back
@@ -682,17 +720,127 @@ export function mountPrintMockup(host, publication, options = {}) {
   // phone): embedded where the stage is about as tall as it is wide or more
   // (a phone's drawer gives it a portrait stage), one page faces the viewer at
   // about twice the size it would have in an open spread; wider, it lies open.
-  const foldWanted = () => embed && stage.width > 0 && stage.height >= stage.width * 0.9
+  function foldWanted() {
+    if (!embed) return false
+    const width = frameEl ? Number.parseFloat(getComputedStyle(stageEl).width) : stage.width
+    if (!(width > 0)) return false
+    return frameEl ? getComputedStyle(frameEl).getPropertyValue("--pm-upright").trim() === "1" && endHeights()[1] >= width * 0.9 : stage.height >= width * 0.9
+  }
   function rebuildLayout() {
-    layout = bookLayout(book, settings, stock(), { fold: foldWanted() })
+    openLayout = bookLayout(book, settings, stock())
+    layout = refit.x > 0 ? bookLayout(book, settings, stock(), { fold: true, dips: 1 - smoothstep(0, 0.45, roundAt(1)) }) : openLayout
     if (turn) turn = null
     spread = Math.min(spread, layout.maxSpread)
   }
 
+  /* ---------------- from wide to narrow ---------------- */
+  // A window that becomes narrow gives the book a tall stage, and the book folds;
+  // one that becomes wide opens it (foldWanted). It does so as a booklet does in
+  // the hand: its left-hand pages go round the spine behind the page, and in the
+  // room they leave the page comes nearer, until it fits its new frame. That frame
+  // takes its height in the same motion and carries along what follows it on the
+  // page. Back, all of it the other way round. One clock has it (refit.x, at an
+  // even pace; roundAt, fitAt), so it may turn round at any moment.
+  const between = () => refit.x > 0 && refit.x < 1
+  const refitting = () => refit.x !== refit.goal || between()
+  // It stands still for a drawer that closes: that takes it along as it is.
+  const drawerCloses = () => liftContainer?.dataset.drawerState === "closing"
+  // How far the pages are round, the outermost (order 1) a little behind those
+  // inside it, and how far the frame, the book's size and its place are.
+  const roundAt = (order) => smoothstep(0, mix(...REFIT_ROUND, order), refit.x)
+  const fitAt = (x = refit.x) => smoothstep(...REFIT_FIT, x)
+  const endHeights = () => ends.map((end) => Number.parseFloat(getComputedStyle(end).height))
+  // A window may take another width at one stroke. The book sets out from what was
+  // seen before it: refit.high, by how much its stage was taller than this window's
+  // would be there, and refit.page, how many times larger its page (a logarithm).
+  // Both go as the new size comes, so that it goes straight from the one to the other;
+  // (turned round before that had begun to come, on a pace of their own).
+  function leftOver() {
+    const { x, from, goal } = refit, way = fitAt(goal) - fitAt(from)
+    if (goal === from) return 0
+    return Math.abs(way) > 0.25 ? clamp((fitAt(goal) - fitAt()) / way) : 1 - smoothstep(0, 1, (x - from) / (goal - from))
+  }
+  // One page of the book on the stage (px), in either layout and between them.
+  function pageSize(stageWidth = stage.width) {
+    const [open, tall] = refit.ends.map((height, i) => height / 2 / stageReach({ stageWidth, stageHeight: height, aspect, single: view === "sheet", fold: i > 0 }))
+    return open * (tall / open) ** fitAt() * Math.exp(refit.page * leftOver())
+  }
+  function noteFrame() {
+    if (!frameEl || destroyed) return
+    const was = stage
+    const goal = foldWanted() ? 1 : 0
+    if (goal === refit.goal) return
+    const r = stageEl.getBoundingClientRect(), seen = r.bottom > 0 && r.top < innerHeight && !document.hidden && [stageEl, canvas].every((el) => getComputedStyle(el).visibility !== "hidden")
+    const page = refitting() ? pageSize() : was.height / 2 / stageReach({ stageWidth: was.width, stageHeight: was.height, aspect, single: view === "sheet", fold: layout.fold })
+    Object.assign(refit, { goal, from: refit.x, waited: 0, high: 0, page: 0, most: was.height })
+    if (!seen || reduced.matches || !renderer || root.dataset.ready !== "true" || (liftEnabled && (!lift.active || lift.wipe?.sink))) { seatRefit(); return }
+    refit.ends = endHeights()
+    refit.high = was.height - mix(...refit.ends, fitAt())
+    refit.page = Math.log(page / pageSize(Number.parseFloat(getComputedStyle(stageEl).width)))
+    if (zoomed()) setZoom(identityZoom, false)
+    applyRefit()
+    invalidate()
+  }
+  // At once, where nobody sees it or less motion is asked for.
+  function seatRefit() {
+    Object.assign(refit, { x: refit.goal, v: 0, from: refit.goal, high: 0, page: 0 })
+    turn = null; pointer = null
+    applyRefit()
+    announce()
+    invalidate()
+  }
+  function stepRefit(dt) {
+    if (refit.still || drawerCloses()) return
+    if (!between()) {
+      // It starts from a book that lies still: a page in the air comes down first,
+      // the loupe closes, and the picture of the pages behind is there.
+      if (turn?.mode === "hover") { turn.goal = 0; turn.resting = false }
+      if (turn || gliding() || loupe.on || zoomGoal) return
+      refit.waited += dt
+      if (refit.goal > refit.x && refit.waited < 1.5 && !renderer.areReady([fanArt()?.page])) return
+      // A press that has not become a drag was meant for the book as it lay.
+      pointer = null
+    }
+    const way = refit.goal > refit.x ? 1 : -1
+    refit.v += (way / REFIT_SECONDS - refit.v) * (1 - Math.exp(-dt / 0.07))
+    refit.x = clamp(refit.x + refit.v * dt)
+    if ((refit.x - refit.goal) * way >= 0) refit.x = refit.goal
+    if (!between()) refit.v = 0
+    if (refit.x === refit.goal) refit.from = refit.goal
+    applyRefit()
+    if (roundAt(1) >= 0.5 !== refit.faced) announce()
+  }
+  // The stage's height, for where the book is on the way: by whole pixels, or lines
+  // that the page keeps in place would tremble. The book itself is not to be moved
+  // by that (refit.odd, cameraFor).
+  function layFrame() {
+    if (!frameEl) return
+    refit.ends = endHeights()
+    let rest = refit.high * leftOver()
+    const high = mix(...refit.ends, fitAt()) + rest
+    refit.odd = refitting() ? Math.round(high) - high : 0
+    rest += refit.odd
+    frameEl.style.setProperty("--pm-fit", fitAt().toFixed(5))
+    if (Math.abs(rest) > 0.01) frameEl.style.setProperty("--pm-rest", `${rest.toFixed(2)}px`)
+    else frameEl.style.removeProperty("--pm-rest")
+    const box = getComputedStyle(stageEl), was = stage.height
+    stage = { width: Number.parseFloat(box.width), height: Number.parseFloat(box.height) }
+    // By so much has moved what follows the book. The page may keep it in its place
+    // (main.js), before this is painted.
+    host.dispatchEvent(new CustomEvent("print-mockup:refit", { bubbles: true, detail: { by: stage.height - was } }))
+  }
+  function applyRefit() {
+    root.toggleAttribute("data-refit", refitting())
+    layFrame()
+    if (turn) Object.assign(turn.scene, { center: centerOf(spread), centerTo: centerOf(spread + turn.direction) })
+    else { rebuildLayout(); seatPlace() }
+    layoutCanvas()
+  }
+
   /* ---------------- camera & lighting ---------------- */
   function cameraFor() {
-    const center = view === "sheet" ? 0.5 : place.x
-    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, rise: view === "sheet" ? 0 : layout.riseFor(center), tilt: settings.tilt, overscan, single: view === "sheet", fold: view === "book" && layout.fold, zoom })
+    const center = view === "sheet" ? 0.5 : place.x, rise = view === "sheet" ? 0 : layout.riseFor(center)
+    return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, ...(frameEl && refitting() ? { rise: rise * (between() ? fitAt() : 1) - refit.odd / 2 / pageSize(), reach: stage.height / 2 / pageSize() } : { rise }), tilt: settings.tilt, overscan, single: view === "sheet", fold: view === "book" && layout.fold, zoom })
   }
   const lighting = () => studioLight(settings, stock().tint)
   /* ---------------- zoom ---------------- */
@@ -718,7 +866,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   // In a drawer the loupe starts only on a lifted, settled book (loupeWanted);
   // zooming back out is always allowed.
-  const canZoom = () => !liftEnabled || loupe.on || (lift.active && !lift.wipe)
+  const canZoom = () => !refitting() && (!liftEnabled || loupe.on || (lift.active && !lift.wipe))
   // factor about a client point (the stage centre without one).
   function zoomAround(factor, clientX, clientY, immediate) {
     if (factor > 1 && !zoomed() && !canZoom()) return
@@ -732,6 +880,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   // its edge that way, so the page may scroll on instead. panRest: the
   // vertical px its edge held back.
   let panRest = 0
+  // The page is about to scroll on by `top` px, at the enlarged book's edge. Whoever has it may
+  // say no (print-fold.js). panned: the same pull or scroll has moved the book before.
+  const wheeled = { at: 0, panned: false }
+  const goesOn = (top, panned = false) => root.dispatchEvent(new CustomEvent("pm-goes-on", { bubbles: true, cancelable: true, detail: { top, panned } }))
   function panBy(dx, dy) {
     const from = zoomGoal || zoom
     const next = clampZoom({ s: from.s, x: from.x + dx * 2 / stage.width, y: from.y - dy * 2 / stage.height })
@@ -769,7 +921,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // where it will lie (or, falling back, to where it lay); a page in the hand
   // takes it along.
   function placeGoal() {
-    if (!turn) return centerOf(spread)
+    if (!turn) return between() ? mix(centerOf(spread, openLayout), centerOf(spread), fitAt()) : centerOf(spread)
     const bound = turn.mode === "auto" ? 1 : turn.mode === "free" ? (turn.target === PI ? 1 : -1) : 0
     return turnCenter(turn.scene, turn.theta, bound)
   }
@@ -800,7 +952,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     const scene = sceneFor(spread, direction)
     turn = { direction, scene, leaf: scene.leaf, grip, mode, theta: 0, thetaVel: 0, bend: 0, bendVel: 0, tilt: 0, tiltVel: 0, goal: 0, target: 0, clock: 0, drag: null, screen: null, resting: false,
       // Folded: a turn back starts behind the page (stepRound).
-      phase: scene.unwrap ? "unwrap" : "turn", fold: scene.unwrap ? 1 : 0, foldClock: 0, lift: scene.unwrap ? 0 : PI, settle: null,
+      phase: scene.unwrap ? "unwrap" : "turn", fold: scene.unwrap ? 1 : 0, foldClock: 0, lift: scene.unwrap ? 0 : PI, settle: null, free: scene.unwrap ? 0 : 1,
       // How far the pages behind are folded, where the turn folds or unfolds them.
       pack: closing(scene) ? glideAt(scene.stacks.find((s) => s.fold !== s.foldTo).fold) : null }
     const mech = layout.mechanicsFor(turn.leaf.leafIndex)
@@ -849,9 +1001,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     const { alpha, lever } = poseOf(t), lift = t.leaf.side > 0 ? PI - alpha : alpha, speed = (lift - t.lift) / dt
     t.lift = lift
     if (t.mode === "free" && lift < ROUND_FROM && speed <= 0 && (t.scene.wrap ? t.target === PI : t.scene.unwrap && t.target === 0)) {
-      Object.assign(t, { phase: "wrap", foldClock: 0, lever })
-      // What is left of its fall it goes on with, down to nothing, without a jolt.
-      t.settle = { x: lift, v: speed, a: 0, goal: 0, left: clamp(2.2 * lift / Math.max(0.01, -speed), 0.12, 0.4) }
+      goRound(t, lift, speed, lever)
     } else if (t.mode === "free" && settled && goal === t.target && !(t.pack?.left > 0)) finishTurn()
     else if (t.mode === "hover" && t.goal === 0 && t.theta < 2e-4 && Math.abs(t.bend) < 1.5e-4 && Math.abs(t.bendVel) < 0.01) { turn = null }
   }
@@ -868,24 +1018,35 @@ export function mountPrintMockup(host, publication, options = {}) {
     // Where it lies lower than that already, it waits there.
     return on ? Math.min(PI, Math.max(angle, t.laid ?? 0, PI * ((centerSpan?.[0] ?? 0) + 0.05))) : Math.max(0, Math.min(angle, t.laid ?? PI))
   }
+  // Sends a leaf round behind the page. What is left of its fall it goes on with,
+  // down to nothing, without a jolt; and one let go while it was still coming
+  // round (a hand on the enlarged book) turns back from where it is.
+  function goRound(t, lift, speed, lever) {
+    const u = clamp(t.foldClock / UNWRAP_SECONDS)
+    t.round = t.phase === "unwrap" && t.fold > 0 ? { x: t.fold, v: -6 * u * (1 - u) / UNWRAP_SECONDS, a: 0, goal: 1, left: WRAP_SECONDS * (1 - t.fold / 2) } : null
+    t.settle = { x: lift, v: speed, a: 0, goal: 0, left: clamp(2.2 * lift / Math.max(0.01, -speed), 0.12, 0.4) }
+    Object.assign(t, { phase: "wrap", foldClock: 0, lever, freed: t.free })
+  }
   // Folded (layout.fold), a leaf goes round behind the page at the end of its
   // turn, and comes round from there at the start of a turn back (t.fold 0 flat
-  // beside the page, 1 behind it; t.lift, how far it stands off the left side).
+  // beside the page, 1 behind it; t.lift, how far it stands off the left side;
+  // t.free, how much of a leaf in the air it is, bent as such: freeFold).
   // True while that is all it does.
   function stepRound(t, dt) {
     t.foldClock += dt
     if (t.phase === "wrap") {
-      const u = clamp(t.foldClock / WRAP_SECONDS), side = t.leaf.side
+      const u = clamp(t.foldClock / WRAP_SECONDS), side = t.leaf.side, going = t.round ? glide(t.round, 1, dt) : u < 1
       glide(t.settle, 0, dt)
-      t.fold = smoothstep(0, 1, u); t.lift = t.settle.x
-      t.bend *= Math.exp(-dt * 14); t.tilt *= Math.exp(-dt * 14)
+      t.fold = t.round ? clamp(t.round.x) : smoothstep(0, 1, u); t.lift = t.settle.x
+      t.bend *= Math.exp(-dt * 14); t.tilt *= Math.exp(-dt * 14); t.free = t.freed * (1 - smoothstep(0, 0.4, u))
       t.theta = side > 0 ? PI - t.lift + t.bend * t.lever : t.lift + t.bend * t.lever
-      if (u === 1) finishTurn()
+      if (!going) finishTurn()
       return true
     }
     const u = clamp(t.foldClock / UNWRAP_SECONDS)
-    t.fold = 1 - smoothstep(0, 1, u)
+    t.fold = 1 - smoothstep(0, 1, u); t.free = smoothstep(UNWRAP_LIFTS, 1, u)
     if (u === 1) t.phase = "turn"
+    else if (u < UNWRAP_LIFTS && t.mode === "free" && t.target === 0) goRound(t, 0, 0, poseOf(t).lever)
     return u < UNWRAP_LIFTS
   }
   function stepPack(t, dt) {
@@ -959,14 +1120,21 @@ export function mountPrintMockup(host, publication, options = {}) {
     lastTime = time
     advance(dt)
     render()
-    if ((turn && !turn.resting) || gliding() || astray() || zoomGoal) invalidate()
+    // Out of the window nobody sees it go on: it is there at once.
+    if (frameEl && refitting() && !visible && !loupe.on && !drawerCloses()) seatRefit()
+    if ((turn && !turn.resting) || gliding() || astray() || zoomGoal || refitting()) invalidate()
     else lastTime = 0
   }
-  function advance(dt) { stepPlace(dt); if (turn) stepTurn(dt); stepZoom(dt) }
+  function advance(dt) { if (refitting()) stepRefit(dt); stepPlace(dt); if (turn) stepTurn(dt); stepZoom(dt) }
   function preloadList() {
     if (!calm) return variantWanted()
     const base = view === "sheet" ? sheet : spread * 2
-    const behind = layout.fold && view === "book" ? [fanArt()?.page, ...(spread >= layout.maxSpread - 1 ? [pages[0], pages[1]] : [])] : []
+    // Folded: the heads of the pages behind (for the way back from Sheet, too; for a
+    // window that may become narrow see render's aside), and for the turn onto the back cover the
+    // front cover, which shows as they swing back (closing). One spread earlier there
+    // is room for its outside only: with both, a turn back from there would miss a page.
+    const last = layout.fold && view === "book" ? layout.maxSpread - spread : 9, cover = last < 2 ? [pages[0], pages[1]] : last === 2 ? [pages[0]] : []
+    const behind = layout.fold ? [fanArt()?.page, ...cover] : []
     return [...variantWanted(), ...behind, ...[1, 2, 3, -2, -3, -4, 4, 5, -1, -5, -6, 6, 7].map((offset) => pages[base + offset])].filter(Boolean)
   }
   /* ---------------- printed on (versions) ---------------- */
@@ -1021,11 +1189,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     // How many device px one page spans as drawn: past its base image (a
     // large window), or zoomed in, the renderer swaps in the page's detail.
     const [p0, p1] = [[0, 0, 0], [1, 0, 0]].map((point) => projectToStage(camera, point, stage.width, stage.height))
-    const detail = calm ? { zoomed: zoom.s > 1.02, pagePixels: Math.abs(p1[0] - p0[0]) * (globalThis.devicePixelRatio || 1) } : null
+    const detail = calm && !refitting() ? { zoomed: zoom.s > 1.02, pagePixels: Math.abs(p1[0] - p0[0]) * (globalThis.devicePixelRatio || 1) } : null
     let ready
     try {
       ready = renderer.render({
-        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: view === "book" && layout.fold, mech: layout.inner, detail, loupe: loupe.on,
+        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: view === "book" && layout.fold, aside: refit.near && !layout.fold ? fanArt()?.page : null, dips: layout.dips, raised: between() ? REFIT_RAISED * Math.sin(PI * clamp(refit.x / 0.92)) ** 2 : 0, mech: layout.inner, detail, loupe: loupe.on,
         settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
         staples: Boolean(publication.staples) && view === "book", lastPage: pages.length - 1,
       })
@@ -1041,6 +1209,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     placeLift()
     clipLift()
     outlineLiftHit(camera, stacks, fan)
+    whole = Boolean(ready)
     if (ready && root.dataset.ready !== "true") {
       root.dataset.ready = "true"
       priming = false
@@ -1056,7 +1225,7 @@ export function mountPrintMockup(host, publication, options = {}) {
         requestAnimationFrame(() => requestAnimationFrame(dropStill))
       }
     }
-    if (queued && root.dataset.ready === "true" && turnReady(queued)) {
+    if (queued && root.dataset.ready === "true" && !refitting() && turnReady(queued)) {
       const direction = queued
       queued = 0
       requestAnimationFrame(() => { if (!destroyed) step(direction) })
@@ -1068,7 +1237,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // In a drawer the book's picture is there before the book, and its buttons
   // work. A step asked for before the book, or the pages it leads to, have
   // arrived is made when they have.
-  let queued = 0, veilTimer = 0, priming = false
+  let queued = 0, veilTimer = 0, priming = false, whole = false
   function notYet(direction) {
     if (!options.hold || root.dataset.renderer === "flat" || (root.dataset.ready === "true" && turnReady(direction))) return false
     queued = direction
@@ -1081,6 +1250,8 @@ export function mountPrintMockup(host, publication, options = {}) {
     const [index, max] = bounds()
     if (index + direction < 0 || index + direction > max) return
     if (view !== "sheet" && notYet(direction)) return
+    // A book that is folding or opening turns its page when it has.
+    if (view !== "sheet" && refitting()) { queued = direction; return }
     // The sheet view passes over blank faces (a wrapper's insides).
     if (view === "sheet") { sheet += direction; while (pages[sheet]?.blank) sheet += direction; announce(); invalidate(); return }
     if (reduced.matches || !renderer || !turnReady(direction)) { turn = null; spread += direction; seatPlace(); announce(); invalidate(); return }
@@ -1107,13 +1278,16 @@ export function mountPrintMockup(host, publication, options = {}) {
 
   /* ---------------- input ---------------- */
   function hitAt(x, y) {
-    if (!renderer || root.dataset.ready !== "true" || view !== "book") return null
+    if (!renderer || root.dataset.ready !== "true" || view !== "book" || between()) return null
     const ray = rayAt(x, y), stacks = sceneFor(spread).stacks
     // Folded, the pages behind the page are out of reach: where they show, their
     // roll beside it or their heads above it, a press is a turn back (hit.curl);
     // on the page it is a turn on.
+    // (The page answers for a hair more than its paper. Beyond its own edge they come
+    // first, or the lowest strip of their heads would turn the page on.)
     const hit = hitStack(ray, stacks.filter((s) => !(s.fold > 0)), aspect, layout.inner)
-    const behind = !hit && layout.fold && stacks.find((s) => s.fold > 0), point = behind && hitFan(ray, layout.fan(behind.leaves).map((sheet) => ({ ...sheet, fold: 1, z0: behind.foldTop - sheet.drop })))
+    const right = layout.fold && stacks.find((s) => s.side > 0), at = right && rayAtHeight(ray, right.top), beyond = at && (at[0] < 0 || at[1] > aspect / 2)
+    const behind = (!hit || beyond) && layout.fold && stacks.find((s) => s.fold > 0), point = behind && hitFan(ray, layout.fan(behind.leaves).map((sheet) => ({ ...sheet, fold: 1, z0: behind.foldTop - sheet.drop })))
     if (!point) return hit
     return { side: -1, s: 0.95, y: clamp(point[1], -aspect / 2, aspect / 2), z: point[2], stack: behind, curl: true }
   }
@@ -1193,12 +1367,14 @@ export function mountPrintMockup(host, publication, options = {}) {
   // The enlarged book has two surfaces that take the pointer, and they move with
   // it. A press on the one and a release on the other is a click on neither: the
   // browser gives it to what holds both, the page, and that would be a click
-  // beside the project, which closes it.
+  // beside the project, which closes it. So it is with a press beside the book that
+  // is let go over it.
   if (liftHit) {
-    let pressed = false
+    let touched = false
     const own = (event) => event.target === liftHit || event.target === hitEl
-    on(window, "pointerdown", (event) => { pressed = own(event) }, { capture: true })
-    on(window, "click", (event) => { if (pressed && event.detail && !own(event)) event.stopPropagation(); pressed = false }, { capture: true })
+    on(window, "pointerdown", (event) => { touched = own(event) }, { capture: true })
+    on(window, "pointerup", (event) => { touched ||= own(event) }, { capture: true })
+    on(window, "click", (event) => { if (touched && event.detail && !own(event)) event.stopPropagation(); touched = false }, { capture: true })
   }
   // Nor does it take the focus from the stage (a press on a surface that
   // cannot take focus would hand it to the page), so the keys still reach it.
@@ -1257,10 +1433,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
     if (pointer?.pan) {
       if (pointer.id !== event.pointerId) return
-      panBy(event.clientX - pointer.x, event.clientY - pointer.y)
+      if (panBy(event.clientX - pointer.x, event.clientY - pointer.y)) pointer.panned = true
       // A finger that drags the book on past its edge carries the page with
       // it, so a book that fills a phone's screen never traps the scroll.
-      if (pointer.type === "touch" && Math.abs(panRest) > 0.5) scrollBy({ top: -panRest, behavior: "instant" })
+      if (pointer.type === "touch" && Math.abs(panRest) > 0.5 && goesOn(-panRest, pointer.panned)) scrollBy({ top: -panRest, behavior: "instant" })
       pointer.x = event.clientX; pointer.y = event.clientY
       return
     }
@@ -1271,7 +1447,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       // over paper; the stage around the book is just the page.
       const over = view === "sheet" || !renderer || root.dataset.ready !== "true" ? "paper" : hitAt(x, y) ? "paper" : ""
       if (hitEl.dataset.over !== over) hitEl.dataset.over = over
-      if (!renderer || reduced.matches || view !== "book" || event.pointerType !== "mouse") return
+      if (!renderer || reduced.matches || view !== "book" || event.pointerType !== "mouse" || refitting()) return
       if (turn && turn.mode !== "hover") return
       const hit = hitAt(x, y)
       const band = hit ? smoothstep(0.7, 0.97, hit.s) : 0
@@ -1353,7 +1529,10 @@ export function mountPrintMockup(host, publication, options = {}) {
       zoomSettle = setTimeout(settleZoom, 220)
       return
     }
-    if (zoomed() && !pointer && panBy(-dx, -dy)) event.preventDefault()
+    if (!zoomed() || pointer) return
+    if (event.timeStamp - wheeled.at > 160) wheeled.panned = false // a new one, not the last one's run-out
+    wheeled.at = event.timeStamp
+    if (panBy(-dx, -dy)) { wheeled.panned = true; event.preventDefault() } else if (!goesOn(dy, wheeled.panned)) event.preventDefault()
   }, { passive: false })
   onHit("gesturestart", (event) => { event.preventDefault(); gesture = { scale: 1 } })
   onHit("gesturechange", (event) => {
@@ -1375,6 +1554,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (lift.active) dropCanvas()
     turn = null
     pointer = null
+    if (refitting()) seatRefit()
     announce()
     showError("3D preview paused. The flat pages remain available.")
   })
@@ -1384,6 +1564,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (turn && turn.mode !== "hover" && turn.theta > PI / 2) spread += turn.direction
     turn = null
     pointer = null
+    if (refitting()) seatRefit()
     seatPlace()
     announce()
     invalidate()
@@ -1391,17 +1572,34 @@ export function mountPrintMockup(host, publication, options = {}) {
   on(document, "visibilitychange", () => {
     if (document.hidden) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
   })
+  let bleedWidth = 0
   const resize = new ResizeObserver((entries) => {
-    for (const entry of entries) if (entry.target === stageEl) stage = { width: entry.contentRect.width, height: entry.contentRect.height }
+    let same = canvasSize.width > 0
+    for (const { target, contentRect: { width, height } } of entries) {
+      if (target === stageEl) { same &&= Math.abs(width - stage.width) < 0.02 && Math.abs(height - stage.height) < 0.02; stage = { width, height } }
+      else { same &&= width === bleedWidth; bleedWidth = width }
+    }
+    // The controller has given the stage this height itself (applyRefit).
+    if (same) return
     // A stage turning narrow or wide folds the book or opens it, on its spread.
-    if (foldWanted() !== layout.fold) { rebuildLayout(); pointer = null; announce(); seatPlace() }
-    else if (turn) Object.assign(turn.scene, { center: centerOf(spread), centerTo: centerOf(spread + turn.direction) })
+    if (frameEl) { if ((foldWanted() ? 1 : 0) !== refit.goal) requestAnimationFrame(noteFrame) }
+    else if (foldWanted() !== layout.fold) { refit.goal = foldWanted() ? 1 : 0; seatRefit() }
+    // (On its way the stage gets its height from the clock, never from here: a size
+    // that is changed while sizes are observed is an error in every browser.)
+    if (turn) Object.assign(turn.scene, { center: centerOf(spread), centerTo: centerOf(spread + turn.direction) })
     else if (!gliding()) seatPlace()
     layoutCanvas()
+    // Drawn now, before this layout is painted: a frame later the old picture would
+    // have been seen stretched to the new size.
+    if (renderer && root.dataset.ready === "true" && visible && !document.hidden) render()
     invalidate()
   })
   resize.observe(stageEl)
   if (bleed) resize.observe(bleed)
+  // Before the new layout is seen, or its frame would jump to the other height. The
+  // pages behind are printed from a picture of their own, which is fetched as soon
+  // as the window is moved at all.
+  if (frameEl) on(window, "resize", () => { if (!refit.near) { refit.near = true; invalidate() } noteFrame(); if (refitting()) applyRefit() })
   // Lifted: follow the drawer's state, and keep the canvas on its stage when
   // the layout around it shifts (a header that changes height on scroll, late
   // images above). Scrolling itself moves the layer with the page.
@@ -1413,9 +1611,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     on(window, "scroll", () => { placeLift(); requestAnimationFrame(placeLift); if (loupeShort()) invalidate() }, { passive: true })
     on(window, "resize", () => { placeLift(); if (loupe.on) invalidate() })
   }
-  const intersection = new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting
-    if (!visible && !loupe.on) { cancelAnimationFrame(frame); frame = 0 } else { lastTime = 0; invalidate() }
+  const intersection = new IntersectionObserver((entries) => {
+    // Gone and back again while the page was busy, both arrive at once: the last counts.
+    visible = entries.at(-1).isIntersecting
+    if (!visible && !loupe.on) { cancelAnimationFrame(frame); frame = 0; if (frameEl && refitting() && !drawerCloses()) seatRefit() } else { lastTime = 0; invalidate() }
   }, { rootMargin: "120px" })
   intersection.observe(stageEl)
 
@@ -1447,21 +1646,23 @@ export function mountPrintMockup(host, publication, options = {}) {
       invalidate()
     },
     start() { if (!destroyed && !renderer && root.dataset.renderer === "held") { createRenderer(); invalidate() } },
-    // Out of sight while something else shows this book in its place, closed as it lies there
-    // (print-fold.js). Its frames go on, so that it is there when it is asked for. fade: how
-    // long it takes to go (ms), as it lies now.
+    // Out of sight while something else shows this book in its place (print-fold.js). Its frames
+    // go on, so that it is there when it is asked for. fade: how long it takes to go (ms); it
+    // goes from where it is seen now, whatever the page does meanwhile.
     veil(on, fade = 0) {
       clearTimeout(veilTimer)
-      Object.assign(canvas.style, { transition: on && fade ? `opacity ${fade}ms linear` : "", opacity: on && fade ? "0" : "" })
-      if (on && fade) { veilTimer = setTimeout(() => { if (!destroyed) api.veil(true) }, fade); return }
-      if (on) {
-        turn = null; pointer = null; zoom = { ...identityZoom }; zoomGoal = null; syncZoom()
-        if (view !== "book") setView("book")
-        spread = 0; seatPlace(); announce()
-        if (versions) setVariant((versionOf(publication.defaultVersion) || versions[0]).id, true)
+      const slowly = Boolean(on && fade && lift.active)
+      if (slowly && !lift.pinned) {
+        const { left, top } = lift.layer.getBoundingClientRect()
+        Object.assign(lift.layer.style, { position: "fixed", left: `${left}px`, top: `${top}px` })
+      } else if (!slowly && lift.pinned) {
+        Object.assign(lift.layer.style, { position: "", left: "0px", top: "0px" }); lift.left = lift.top = 0
       }
-      canvas.style.visibility = on ? "hidden" : ""
+      lift.pinned = slowly
+      placeLift()
+      Object.assign(canvas.style, { transition: slowly ? `opacity ${fade}ms linear` : "", opacity: slowly ? "0" : "", visibility: on && !slowly ? "hidden" : "" })
       if (liftHit) liftHit.style.visibility = on ? "hidden" : ""
+      if (slowly) { veilTimer = setTimeout(() => { if (!destroyed) api.veil(true) }, fade); return }
       // What was seen in its place stood under the page's chrome: it rises over that as after a lift.
       if (!on && lift.active && !lift.wipe?.sink) {
         const bars = findChrome(), covered = coveredBy(bars)
@@ -1472,21 +1673,39 @@ export function mountPrintMockup(host, publication, options = {}) {
       }
       invalidate()
     },
+    // As the article has it: on the spread it opened on, printed on what it opened with.
+    rest() {
+      turn = null; pointer = null; zoom = { ...identityZoom }; zoomGoal = null; whole = false; syncZoom()
+      if (view !== "book") setView("book")
+      spread = clamp(Math.round(Number(options.start) || 0), 0, layout.maxSpread); seatPlace(); announce()
+      if (versions) setVariant((versionOf(publication.defaultVersion) || versions[0]).id)
+      invalidate()
+    },
     // Gets everything ready for its first frame long before it is seen, a little in each frame.
     prime() { if (root.dataset.ready !== "true") { priming = true; invalidate() } },
     getConfig: () => ({ version: 2, ...settings, view, ...(variant ? { variant } : {}) }),
     getState: () => ({
       view, variant, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
+      whole: whole && !pendingVariant, // its last frame had all its pages
       mode: turn?.mode ?? null, direction: turn?.direction ?? 0, edge: turn ? leafEdge() : null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
       center: place.x, gliding: gliding(),
       zoom: { ...zoom }, zooming: !!zoomGoal,
-      fold: layout.fold, phase: turn?.phase ?? null, folding: turn?.fold ?? 0,
+      // folded: how far the left-hand pages are round behind the page; fitted: how far
+      // the book is on the way from the wide frame to the tall one.
+      fold: layout.fold, phase: turn?.phase ?? null, folding: turn?.fold ?? 0, folded: roundAt(1), fitted: fitAt(), refitting: refitting(),
     }),
     getDiagnostics: () => renderer?.getStats() || null,
     // Deterministic hooks for audits and for driving the engine when the
     // page is in a background tab, where animation frames are throttled.
     test: {
-      advance(seconds, stepSize = 1 / 120) { for (let t = 0; t < seconds && (turn || gliding() || astray()); t += stepSize) advance(stepSize); render(); return api.getState() },
+      advance(seconds, stepSize = 1 / 120) { for (let t = 0; t < seconds && (turn || gliding() || astray() || refitting()); t += stepSize) advance(stepSize); render(); return api.getState() },
+      // From wide (0) to narrow (1): as far as said, and it stays there; without a
+      // number it goes on by itself.
+      refit(x) {
+        refit.still = x !== undefined
+        if (refit.still) { Object.assign(refit, { x: clamp(x), v: 0, high: 0, page: 0 }); turn = null; applyRefit(); announce(); render() } else invalidate()
+        return api.getState()
+      },
       renderNow() { render(); return renderer?.getStats() || null },
       snapshot(type = "image/png") { render(); return canvas.toDataURL(type) },
       probe(x, y, width, height) { render(); return renderer?.readPixels(x, y, width, height) || null },
@@ -1496,7 +1715,7 @@ export function mountPrintMockup(host, publication, options = {}) {
         Object.assign(t, { theta: state.theta ?? 0, bend: state.bend ?? restingBend(state.theta ?? 0, layout.mechanicsFor(t.leaf.leafIndex)), tilt: state.tilt ?? t.tilt, resting: true })
         if (t.pack) Object.assign(t.pack, glideAt(stackFoldAt(t.scene.stacks.find((s) => s.fold !== s.foldTo), t.theta)))
         // Folded: { phase: "wrap" | "unwrap", fold, lift } poses a leaf going round.
-        if (state.phase) Object.assign(t, { phase: state.phase, fold: state.fold ?? (state.phase === "unwrap" ? 1 : 0), lift: state.lift ?? 0 })
+        if (state.phase) Object.assign(t, { phase: state.phase, fold: state.fold ?? (state.phase === "unwrap" ? 1 : 0), lift: state.lift ?? 0, free: state.free ?? 0 })
         seatPlace()
         render()
         return api.getState()
@@ -1527,8 +1746,19 @@ export function mountPrintMockup(host, publication, options = {}) {
         if (!fan) return null
         const { roll, z0 } = fan.at(-1), r = stageEl.getBoundingClientRect(), camera = cameraFor(), at = (point) => projectToStage(camera, point, stage.width, stage.height)
         const [x, y] = at(foldPoint(roll, 1, z0, 0.96, aspect / 2 - 0.03, [0, 0, 0])), h = aspect / 2
-        // outline: the paper as it is seen, stage px (page, heads, roll).
-        return { sheets: fan.length, strips: fan.filter((sheet) => sheet.strip).length, shares: fan.map((sheet) => sheet.share), crest: [r.left + x, r.top + y], outline: [[0, -h, 0], [1, -h, 0], [1, h, 0], ...fanOutline(fan)].map(at) }
+        const point = (sheet, s, v) => at(foldPoint(sheet.roll, 1, sheet.z0, s, v, [0, 0, 0]))
+        // From the page's upper corner to the outermost sheet's: down each one's
+        // fore-edge to the head of the one inside it (at first the page's), and out.
+        const heads = [[at([1, h, 0]), at([0.4, h, 0])], ...fan.map((sheet) => [point(sheet, 1, h), point(sheet, 0.85, h), point(sheet, 1, h - 0.3)])]
+        const meet = ([a, b], [c, d], [e, f], [g, i]) => { const p = c - a, q = d - b, r = g - e, s = i - f, t = ((e - a) * s - (f - b) * r) / (p * s - q * r); return [a + p * t, b + q * t] }
+        const steps = heads.slice(1).flatMap(([corner, , down], i) => [meet(corner, down, heads[i][0], heads[i][1]), corner])
+        // Round the roll: out along its head to where it turns away from the eye, and
+        // back along its foot.
+        const curl = (v) => { const out = [point(fan.at(-1), 0, v)]; for (let s = 0.02; s < 0.8; s += 0.02) { const next = point(fan.at(-1), s, v); if (next[0] > out.at(-1)[0]) break; out.push(next) } return out }
+        const outline = [at([0, -h, 0]), at([1, -h, 0]), heads[0][0], ...steps, meet(heads.at(-1)[0], heads.at(-1)[1], heads[0][0], heads[0][1]), ...curl(h).slice(1), ...curl(-h).slice(1).reverse()]
+        // outline: the paper as it is seen, stage px (page, heads, roll); rise: how
+        // much lower than the stage's middle the page would lie, given the room.
+        return { rise: layout.riseFor(place.x), sheets: fan.length, strips: fan.filter((sheet) => sheet.strip).length, shares: fan.map((sheet) => sheet.share), crest: [r.left + x, r.top + y], outline }
       },
       canvas: () => ({ ...canvasSize, overscan: { ...overscan } }),
       lifted: () => lift.active,
@@ -1561,7 +1791,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   host.printMockup = api
   const rect = stageEl.getBoundingClientRect()
   stage = { width: rect.width, height: rect.height }
-  if (foldWanted() !== layout.fold) rebuildLayout()
+  refit.x = refit.goal = refit.from = foldWanted() ? 1 : 0
+  layFrame()
+  if (refit.x) rebuildLayout()
   if (options.config) api.configure(options.config)
   const start = Math.round(Number(options.start) || 0)
   if (view === "sheet") sheet = clamp(Number(options.sheet ?? start * 2), 0, pages.length - 1)

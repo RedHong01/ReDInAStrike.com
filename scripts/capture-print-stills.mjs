@@ -27,11 +27,12 @@ const leads = { pitchfork: 2, specimen: 1, enlargements: 2, offscreen: 1, hohhot
 const folder = new URL("../public/assets/print-stills/", import.meta.url)
 await mkdir(folder, { recursive: true })
 
-// Page widths from the stage's centre to the picture's edges, and how many
-// page widths bookCamera fits across the stage.
+// Page widths from the middle of the book to the picture's edges, and how many
+// page widths bookCamera fits across the stage. (Sideways, folded, from the
+// stage's middle, where the page and its roll are centred together.)
 const kinds = {
   open: { window: { width: 1920, height: 1080 }, scale: 2, side: 1.36, above: 0.12, below: 0.36, across: 2.24, quality: 0.9 },
-  folded: { window: { width: 430, height: 932 }, scale: 3, side: 0.72, above: 0.12, below: 0.28, across: 1.2, quality: 0.84 },
+  folded: { window: { width: 430, height: 932 }, scale: 3, side: 0.72, above: 0.22, below: 0.18, across: 1.2, quality: 0.84 },
 }
 const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
 const stills = { ...printStills }
@@ -67,7 +68,9 @@ for (const [kind, box] of Object.entries(kinds)) {
       const k = canvas.width / width
       const unit = Math.min(stage.height / (1.1 * aspect + 0.04), stage.width / across) * k
       const x = (overscan.left * stage.width + stage.width / 2) * k - side * unit
-      const y = (overscan.top * stage.height + stage.height / 2) * k - (aspect / 2 + above) * unit
+      // A folded book lies lower than the stage's middle, how much depends on the
+      // stage: the style sheet works it out again from `rise`.
+      const y = (overscan.top * stage.height + stage.height / 2) * k + (test.camera().target[1] - aspect / 2 - above) * unit
       const out = document.createElement("canvas")
       out.width = Math.round(2 * side * unit)
       out.height = Math.round((aspect + above + below) * unit)
@@ -77,19 +80,25 @@ for (const [kind, box] of Object.entries(kinds)) {
       let text = ""
       for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
       // Folded: the outline of the paper within the picture (it is no rectangle).
-      const paper = test.fan()?.outline.map(([px, py]) => `${(((overscan.left * stage.width + px) * k - x) / out.width * 100).toFixed(1)}% ${(((overscan.top * stage.height + py) * k - y) / out.height * 100).toFixed(1)}%`)
-      return { paper: paper ? `polygon(${paper.join(",")})` : null, data: btoa(text), size: [out.width, out.height], folded: window.__book.getState().fold, renderer: window.__book.getState().renderer, label: document.querySelector(".pm-hit").getAttribute("aria-label") }
+      const fan = test.fan(), paper = fan?.outline.map(([px, py]) => `${(((overscan.left * stage.width + px) * k - x) / out.width * 100).toFixed(1)}% ${(((overscan.top * stage.height + py) * k - y) / out.height * 100).toFixed(1)}%`)
+      return { paper: paper ? `polygon(${paper.join(",")})` : null, rise: fan ? Number(fan.rise.toFixed(4)) : null, data: btoa(text), size: [out.width, out.height], folded: window.__book.getState().fold, renderer: window.__book.getState().renderer, label: document.querySelector(".pm-hit").getAttribute("aria-label") }
     }, { aspect, ...box })
     if (shot.renderer !== "webgl" || Boolean(shot.folded) !== (kind === "folded")) throw new Error(`${id} ${kind}: not the picture asked for`)
     const name = `${id}-${kind}.webp`
     const file = Buffer.from(shot.data, "base64")
     await writeFile(new URL(name, folder), file)
-    stills[id] = { ...stills[id], start, aspect: Number(aspect.toFixed(5)), ...(kind === "open" ? { alt: shot.label } : {}), [kind]: `assets/print-stills/${name}`, ...(shot.paper ? { paper: shot.paper } : {}) }
+    stills[id] = { ...stills[id], start, aspect: Number(aspect.toFixed(5)), ...(kind === "open" ? { alt: shot.label } : {}), [kind]: `assets/print-stills/${name}`, ...(shot.paper ? { paper: shot.paper, rise: shot.rise } : {}) }
     console.log(name, shot.size.join(" × "), `${Math.round(file.length / 1024)} KB`)
   }
   await page.close()
 }
 await browser.close()
 
-const header = (await readFile(module, "utf8")).split("export const")[0]
+const header = `// Written by scripts/capture-print-stills.mjs. Do not edit by hand.
+// The print engine's own first frame of the spread each case study opens on,
+// with its shadow (WebP with alpha). It lies in the drawer until the live book
+// is ready, so it has to be captured again when an artwork, a stock, the light
+// or the camera changes. paper: the outline of the folded book in its picture;
+// rise: how much lower than the middle of its stage it lies, in page widths.
+`
 await writeFile(module, `${header}export const printStills = ${JSON.stringify(stills, null, 2).replace(/"([a-z]+)":/g, "$1:")}\n`)

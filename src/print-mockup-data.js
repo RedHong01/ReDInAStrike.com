@@ -1,3 +1,5 @@
+import { bookletFolios, sayPage } from "./booklet-folios.js"
+
 // Pages are in reading order, not printer's imposition order. UV crops reuse
 // the original spread files without recompressing the artwork.
 const image = (book, index) => `assets/booklets/${book}-${String(index).padStart(2, "0")}.jpg`
@@ -13,6 +15,8 @@ const detail = (book, index) => `assets/booklets/hd/${book}-${String(index).padS
 // fan: one picture of the heads of all its pages, for the pages that show behind
 // the one facing the viewer when it is folded, on a phone (fanStrip); a version
 // with pages of its own has its own.
+// folios: the page numbers as the booklet prints them, first cover to last
+// (booklet-folios.js): what the caption under the live book says.
 // After changing a page or a preview, run scripts/make-card-pages.mjs, which
 // makes the small pages and the heads again.
 const heads = (book) => `assets/booklets/fan/${book}.jpg`
@@ -21,7 +25,11 @@ export const printPublications = {
     // The contents, Beyoncé, brat.
     preview: { spreads: [2, 3, 4] },
     fan: heads("pitchfork"),
+    // Folded on a phone, the cover lies alone behind pages 2 and 3: turned a little
+    // less, or the tip of the masthead's k stands on it like a speck.
+    lone: 0.82,
     title: "Pitchfork",
+    folios: bookletFolios.pitchfork,
     subtitle: "Magazine · 20 pages",
     aspect: 1700 / 1313,
     pageWidthMm: 215.9,
@@ -30,8 +38,8 @@ export const printPublications = {
     pages: [
       { src: image("pitchfork", 1), alt: "Pitchfork front cover" },
       ...Array.from({ length: 9 }, (_, i) => [
-        { src: image("pitchfork", i + 2), hd: detail("pitchfork", i + 2), crop: [0, 0.5], alt: `Pitchfork page ${i * 2 + 2}` },
-        { src: image("pitchfork", i + 2), hd: detail("pitchfork", i + 2), crop: [0.5, 0.5], alt: `Pitchfork page ${i * 2 + 3}` },
+        { src: image("pitchfork", i + 2), hd: detail("pitchfork", i + 2), crop: [0, 0.5], alt: `Pitchfork ${sayPage(bookletFolios.pitchfork[i * 2 + 1])}` },
+        { src: image("pitchfork", i + 2), hd: detail("pitchfork", i + 2), crop: [0.5, 0.5], alt: `Pitchfork ${sayPage(bookletFolios.pitchfork[i * 2 + 2])}` },
       ]).flat(),
       { src: image("pitchfork", 11), alt: "Pitchfork back cover" },
     ],
@@ -40,6 +48,7 @@ export const printPublications = {
     preview: { spreads: [1, 2, 3] },
     fan: heads("specimen"),
     title: "Untitled Sans",
+    folios: bookletFolios.specimen,
     subtitle: "Type specimen · 16 pages",
     // The pages at their trim size, 666 × 873 pt, exported from the design file
     // without marks (Red, 2026-12-22). The images before them were whole press
@@ -49,7 +58,7 @@ export const printPublications = {
     // Printed like Pitchfork: colour laser on bond, every black as rich black.
     stock: "laserBond",
     pages: Array.from({ length: 16 }, (_, i) => ({
-      src: image("specimen", i + 1), hd: detail("specimen", i + 1), alt: `Untitled Sans specimen page ${i + 1}`,
+      src: image("specimen", i + 1), hd: detail("specimen", i + 1), alt: `Untitled Sans specimen ${sayPage(bookletFolios.specimen[i])}`,
     })),
   },
   // The three Type 3 booklets (src/type3-cases.js). One image per page,
@@ -61,6 +70,7 @@ export const printPublications = {
     preview: { spreads: [1, 2, 3, 4], cover: "assets/booklets/card/enlargements-cover.webp" },
     fan: heads("enlargements"),
     title: "Enlargements",
+    folios: bookletFolios.enlargements,
     subtitle: "Brochure · 16 pages",
     aspect: 1688 / 1304,
     pageWidthMm: 215.9,
@@ -79,7 +89,7 @@ export const printPublications = {
       back: { src: "assets/booklets/enlargements-wrap-back.jpg", hd: "assets/booklets/hd/enlargements-wrap-back.jpg", fallback: image("enlargements", 16), alt: "Enlargements back cover: lifted phrases on the rice paper wrapper over the newsprint back cover" },
       insideAlt: "Inside of the rice paper wrapper, unprinted",
     },
-    pages: ["front cover", "C2", ...Array.from({ length: 12 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => {
+    pages: bookletFolios.enlargements.map(sayPage).map((label, i) => {
       // The covers under the wrapper: the newsprint sheet on its own.
       const cover = i === 0 ? "enlargements-c1" : i === 15 ? "enlargements-c4" : null
       return cover
@@ -93,6 +103,7 @@ export const printPublications = {
     preview: { spreads: [1, 2, 3], version: "paper" },
     fan: heads("offscreen"),
     title: "OFF SCREEN",
+    folios: bookletFolios.offscreen,
     subtitle: "Brochure · 12 pages",
     aspect: 2096 / 1048,
     pageWidthMm: 139.7,
@@ -102,7 +113,7 @@ export const printPublications = {
     plies: 2,
     // Held by four staples through the pile, seen on its covers (print-staples.js).
     staples: true,
-    pages: ["front cover", "C2", ...Array.from({ length: 8 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
+    pages: bookletFolios.offscreen.map(sayPage).map((label, i) => ({
       src: image("offscreen", i + 1), hd: detail("offscreen", i + 1), alt: `OFF SCREEN brochure ${label}`,
     })),
     // The silver version (Red's idea of 26 Oct): the same sheets on red PET
@@ -118,7 +129,7 @@ export const printPublications = {
       { id: "paper", label: "Paper" },
       {
         id: "film", label: "Red film", stock: "redPetSilver", fan: heads("offscreen-film"),
-        pages: ["front cover", "C2", ...Array.from({ length: 8 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
+        pages: bookletFolios.offscreen.map(sayPage).map((label, i) => ({
           src: image("offscreen-film", i + 1), hd: detail("offscreen-film", i + 1), alt: `OFF SCREEN brochure ${label}, silver on red film`,
         })),
       },
@@ -129,12 +140,13 @@ export const printPublications = {
     preview: { spreads: [1, 2, 4] },
     fan: heads("hohhot"),
     title: "Hohhot",
+    folios: bookletFolios.hohhot,
     subtitle: "Type specimen and city guide · 16 pages",
     aspect: 1842 / 1192,
     pageWidthMm: 139.7,
     stock: "uncoated",
     pages: Array.from({ length: 16 }, (_, i) => ({
-      src: image("hohhot", i + 1), hd: detail("hohhot", i + 1), alt: `Hohhot specimen page ${i + 1}`,
+      src: image("hohhot", i + 1), hd: detail("hohhot", i + 1), alt: `Hohhot specimen ${sayPage(bookletFolios.hohhot[i])}`,
     })),
   },
 }

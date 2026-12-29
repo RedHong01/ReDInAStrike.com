@@ -223,11 +223,13 @@
 /* ---------- The strip under the live book ---------- */
 
 /* As wide as the live book lies open: twice a page of it, as bookCamera fits
-   it to its stage (.case-print-lead and .print-lead-still in styles.css). On a
-   phone the book is folded, and the strip takes the page's width. */
+   it to its stage (.case-print-lead and .print-lead-still in styles.css). In a
+   narrow window the book folds, and the strip takes the width of the page in the
+   same motion (--pm-fit, 0 open to 1 folded: print-mockup.js). */
 page-strip.page-map {
   --map-gap: clamp(5px, 0.7vw, 12px);
-  width: calc(2 * min(calc(max(240px, var(--pm-lead-height)) / (2.2 / var(--map-sheet) + 0.04)), calc(var(--pm-lead-width) / 2.24)));
+  --map-open: calc(2 * min(calc(max(240px, var(--pm-lead-open)) / (2.2 / var(--map-sheet) + 0.04)), calc(var(--pm-lead-width) / 2.24)));
+  width: calc(var(--map-open) + (100% - var(--map-open)) * var(--pm-fit));
   max-width: 100%;
   margin: 16px auto 0;
   padding-inline: 0;
@@ -236,9 +238,6 @@ page-strip.page-map {
 page-strip[hidden] { display: none; }
 page-strip .page-map-sheets { grid-template-columns: repeat(var(--map-across), minmax(0, 1fr)); }
 page-strip .is-lines > .page-map-half { font-size: clamp(9px, 0.8vw, 13px); }
-@media (max-width: 700px) {
-  page-strip.page-map { width: 100%; }
-}
 
 /* ---------- To choose by (page-map-try.js), to be deleted afterwards ---------- */
 

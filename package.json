@@ -29,10 +29,14 @@
     "audit:print-assets": "node scripts/audit-print-assets.mjs",
     "audit:print-cards": "node scripts/audit-print-cards.mjs",
     "audit:print-physics": "node scripts/audit-print-physics.mjs",
+    "audit:print-refit": "node scripts/audit-print-refit.mjs",
     "audit:print-render-budget": "node scripts/audit-print-render-budget.mjs",
     "audit:print-hang": "node scripts/audit-print-hang.mjs",
     "audit:print-shadows": "node scripts/audit-print-shadows.mjs",
-    "audit:rules": "node scripts/audit-rules.mjs"
+    "audit:print-fold": "node scripts/audit-print-fold.mjs",
+    "audit:print-fold-light": "node scripts/audit-print-fold-light.mjs",
+    "audit:rules": "node scripts/audit-rules.mjs",
+    "audit:opening": "node scripts/audit-opening.mjs"
   },
   "engines": {
     "node": ">=24"

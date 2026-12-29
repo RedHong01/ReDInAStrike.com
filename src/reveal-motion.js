@@ -1,6 +1,16 @@
-import { PUBLISHED_MOTION_CONFIG, sanitizeMotionConfig } from "./motion-default.js?v=20260905-perf1"
+// The dissolve. Where a card of dots comes near the header, the lower edge of a
+// pinned project bar or the lower edge of the window, its dots thin out.
+//
+// One rule (Red, 2026-12-28: 「depends on its location and rules」): how much of a
+// row is gone is worked out from where the row is on the screen, now. There is
+// no clock in it and no memory of where the card was, so it is right in the
+// first frame a card shows its dots, it moves with the page and it lies still
+// when the page does. Only the noise breathes.
+//
+// `dotsAtPlace()` is what a card of dots looks like at its place, for whoever
+// turns a card into dots or out of them (active-color-snow.js).
+import { PUBLISHED_MOTION_CONFIG, boundaryRevealMotionConfig, sanitizeMotionConfig } from "./motion-default.js?v=20260905-perf1"
 import {
-  BINARY_MOTION_DEFAULTS,
   constrainBinaryGridSize,
   logicalGridFromCanvas,
 } from "./binary-surface-core.js?v=20260905-perf1"
@@ -11,26 +21,29 @@ import {
   boundaryStrength,
   readViewportBoundaryContext,
   viewportBoundsForCard,
-} from "./viewport-boundary-core.js?v=20260905-perf1"
+} from "./viewport-boundary-core.js?v=20261228-place1"
 
 const STYLE_ID = "red-dither-reveal-motion-style"
 const CANVAS_CLASS = "dither-reveal-canvas"
 const ACTIVE_COLOR_MOTION_ATTRIBUTE = "data-active-color-motion"
-const ACTIVE_COLOR_COOLDOWN_ATTRIBUTE = "data-active-color-boundary-cooldown"
-const DITHER_RESIZE_MOTION_ATTRIBUTE = "data-dither-resize-motion"
+const ACTIVE_COLOR_RETURN_ATTRIBUTE = "data-active-color-return"
 const TARGET_FRAME_MS = 1000 / 60
+// A 60 Hz screen does not tick at exactly 16.67 ms.
+const FRAME_SLACK_MS = 4
 const IDLE_FLICKER_FRAME_MS = 1000 / 30
+// The noise takes a step this often, also while the page moves.
+const NOISE_STEP_MS = 1000 / 30
 const VIEWPORT_LINGER_MS = 220
 const VIEWPORT_PROGRESS_EPSILON = 0.0025
 const MAX_GRID_CACHE_PER_CANVAS = 6
 const MAX_MOTION_FIELD_CACHE = 12
-const BOUNDARY_FIELD_REVEAL_RATIO = 0.76
-const BOUNDARY_FIELD_MIN_MS = 240
-const BOUNDARY_FIELD_MAX_MS = 760
 const BOUNDARY_STRENGTH_EPSILON = 0.0005
-const BOUNDARY_FIELD_SETTLE_EPSILON = 0.0025
-const BOUNDARY_FIELD_COMPARE_EPSILON = 0.015
-const BOUNDARY_FIELD_RANGE_TOLERANCE = 1
+// The one thing that is not a place: a project's bar opens, closes or is
+// changed for another one, and with it the edge a card goes under. The dots go
+// from the one edge's to the other's in this time.
+const EDGE_CHANGE_MS = 260
+// Ink on the plate, by how dark a cell is (paper 0.03, ink 0.73).
+const PLATE_INK = 0.38
 const BOUNDARY_ROW_CLEAR = 0
 const BOUNDARY_ROW_PAPER = 1
 const BOUNDARY_ROW_TRANSITION = 2
@@ -55,6 +68,8 @@ let viewportFrame = 0
 let viewportActiveUntil = 0
 let viewportTimer = 0
 let viewportObserver = null
+let layoutObserver = null
+let observedCatalog = null
 let replayFrame = 0
 let lastRevealConfigKey = ""
 
@@ -108,7 +123,7 @@ function ensureStyles() {
     .${CANVAS_CLASS} {
       position: absolute;
       inset: 0;
-      z-index: 7 !important;
+      z-index: 8 !important;
       display: block;
       width: 100% !important;
       height: 100% !important;
@@ -127,9 +142,7 @@ function ensureStyles() {
       opacity: 0 !important;
       visibility: hidden !important;
     }
-    .project-card[${ACTIVE_COLOR_MOTION_ATTRIBUTE}="true"] .${CANVAS_CLASS},
-    .project-card[${ACTIVE_COLOR_COOLDOWN_ATTRIBUTE}="true"] .${CANVAS_CLASS},
-    .project-card[${DITHER_RESIZE_MOTION_ATTRIBUTE}="true"] .${CANVAS_CLASS} {
+    .project-card[${ACTIVE_COLOR_MOTION_ATTRIBUTE}="true"]:not([${ACTIVE_COLOR_RETURN_ATTRIBUTE}="true"]) .${CANVAS_CLASS} {
       opacity: 0 !important;
       visibility: hidden !important;
     }
@@ -175,14 +188,11 @@ function isRectNearViewport(rect) {
   )
 }
 
-function resetBoundaryField(state, { initialized = false } = {}) {
+function resetBoundaryField(state) {
   state.boundaryStrengths?.fill(0)
-  state.boundaryTargetStrengths?.fill(0)
   state.boundaryRowKinds?.fill(BOUNDARY_ROW_CLEAR)
   state.boundaryUploadRanges && (state.boundaryUploadRanges.length = 0)
   state.framePixels?.fill(0)
-  state.boundaryRowsInitialized = initialized
-  state.lastBoundaryFieldAt = 0
 }
 
 function hideViewportOverlay(state, { resetField = true } = {}) {
@@ -193,10 +203,15 @@ function hideViewportOverlay(state, { resetField = true } = {}) {
     state.canvas.style.visibility = "hidden"
   }
   if (resetField) resetBoundaryField(state)
-  state.viewportRect = null
   state.boundaryVisible = false
   state.hasBoundaryTransition = false
   state.lastBoundaryStrength = 0
+}
+
+// What the edges were when a card was last seen says nothing when it comes back.
+function forgetEdge(state) {
+  state.bounds = null
+  state.edgeChange = null
 }
 
 function handleViewportObserverEntries(entries) {
@@ -215,6 +230,7 @@ function handleViewportObserverEntries(entries) {
     } else {
       viewportVisibleStates.delete(state)
       hideViewportOverlay(state)
+      forgetEdge(state)
     }
   }
 
@@ -232,7 +248,19 @@ function ensureViewportObserver() {
   return viewportObserver
 }
 
+// A bar that opens where cards stack is not as tall as its card was: what comes
+// after it lies elsewhere, and nobody has scrolled.
+function watchLayout(card) {
+  const catalog = card.closest?.(".catalog")
+  if (!catalog || catalog === observedCatalog || !("ResizeObserver" in window)) return
+  observedCatalog = catalog
+  layoutObserver?.disconnect()
+  layoutObserver = new ResizeObserver(() => refreshViewportDitherReveals())
+  layoutObserver.observe(catalog)
+}
+
 function trackViewportVisibility(state) {
+  watchLayout(state.card)
   const observer = ensureViewportObserver()
   if (!observer) {
     viewportVisibleStates.add(state)
@@ -275,12 +303,18 @@ export function cancelReveal(card, { remove = false } = {}) {
   if (remove) canvas.remove()
 }
 
-function activeColorOwnsCard(card) {
+// The pointer's colour lies over the dots, and they are kept as they are under
+// it: it goes back to them (active-color-snow.js).
+export function colourHoldsCard(card) {
   return (
-    card?.getAttribute?.(ACTIVE_COLOR_MOTION_ATTRIBUTE) === "true" ||
-    card?.getAttribute?.(ACTIVE_COLOR_COOLDOWN_ATTRIBUTE) === "true" ||
-    card?.getAttribute?.(DITHER_RESIZE_MOTION_ATTRIBUTE) === "true"
+    card?.classList?.contains("is-muted-restore-intent") === true ||
+    card?.getAttribute?.(ACTIVE_COLOR_RETURN_ATTRIBUTE) === "true"
   )
+}
+
+// A category's snow paints the card itself; the field starts anew after it.
+function otherMotionOwnsCard(card) {
+  return !colourHoldsCard(card) && card?.getAttribute?.(ACTIVE_COLOR_MOTION_ATTRIBUTE) === "true"
 }
 
 function activeFinalCanvas(card) {
@@ -308,26 +342,8 @@ function viewportStateMatches(state, finalCanvas, config = null) {
   )
 }
 
-function copyBoundaryRows(source, target) {
-  if (!source?.length || !target?.length) return
-  if (source.length === target.length) {
-    target.set(source)
-    return
-  }
-  for (let row = 0; row < target.length; row += 1) {
-    const sourceRow = Math.min(
-      source.length - 1,
-      Math.max(0, Math.round(((row + 0.5) / target.length) * source.length - 0.5)),
-    )
-    target[row] = source[sourceRow]
-  }
-}
-
 function retargetViewportState(state, finalCanvas, config) {
   if (!state || state.mode !== "viewport") return false
-  const previousStrengths = state.boundaryStrengths
-  const previousTargetStrengths = state.boundaryTargetStrengths
-  const previousRowsInitialized = state.boundaryRowsInitialized === true
   const grid = buildGrid(finalCanvas, config)
   if (!grid) return false
   const canvas = ensureRevealCanvas(state.card, grid.cols, grid.rows)
@@ -351,10 +367,10 @@ function retargetViewportState(state, finalCanvas, config) {
   state.config = config
   state.colors = readColors()
   state.framePixels = new Uint8ClampedArray(grid.count * 4)
+  state.frameWords = new Uint32Array(state.framePixels.buffer)
   state.imageData = new ImageData(state.framePixels, grid.cols, grid.rows)
   state.sourceSignature = finalCanvasSignature(finalCanvas)
   state.configKey = revealConfigKey(config)
-  state.viewportRect = null
   state.boundaryRowKinds = new Uint8Array(grid.rows)
   state.boundaryUploadRanges = []
   state.boundaryVisible = null
@@ -362,11 +378,7 @@ function retargetViewportState(state, finalCanvas, config) {
   state.lastBoundaryStrength = 0
   state.lastViewportDraw = 0
   state.boundaryStrengths = new Float32Array(grid.rows)
-  state.boundaryTargetStrengths = new Float32Array(grid.rows)
-  copyBoundaryRows(previousStrengths, state.boundaryStrengths)
-  copyBoundaryRows(previousTargetStrengths, state.boundaryTargetStrengths)
-  state.boundaryRowsInitialized = previousRowsInitialized
-  state.lastBoundaryFieldAt = performance.now()
+  state.edgeChange = null
   return true
 }
 
@@ -483,7 +495,12 @@ function motionFields(cols, rows, config) {
     }
   }
 
-  const fields = { pixelOrder, clusterOrder, scanOrder, flickerPhase, breathRate }
+  const fields = {
+    pixelOrder, clusterOrder, scanOrder, flickerPhase, breathRate,
+    // How each cell breathes at the present step of the noise. Cards with the
+    // same grid breathe alike, so it is worked out once for all of them.
+    noise: { wave: new Float64Array(count), stamp: new Uint32Array(count), step: -1, epoch: 0 },
+  }
   motionFieldCache.set(key, fields)
   while (motionFieldCache.size > MAX_MOTION_FIELD_CACHE) {
     motionFieldCache.delete(motionFieldCache.keys().next().value)
@@ -507,7 +524,7 @@ function buildGrid(finalCanvas, config) {
   const sampled = sampleCtx.getImageData(0, 0, cols, rows).data
 
   const count = cols * rows
-  const { pixelOrder, clusterOrder, scanOrder, flickerPhase, breathRate } = motionFields(cols, rows, config)
+  const { pixelOrder, clusterOrder, scanOrder, flickerPhase, breathRate, noise } = motionFields(cols, rows, config)
   const darkness = new Float32Array(count)
   const thresholdOrder = new Float32Array(count)
   for (let row = 0; row < rows; row += 1) {
@@ -527,7 +544,7 @@ function buildGrid(finalCanvas, config) {
   const grid = {
     cols, rows, count,
     darkness, pixelOrder, thresholdOrder, clusterOrder, scanOrder,
-    flickerPhase, breathRate,
+    flickerPhase, breathRate, noise,
   }
   if (!perCanvas) {
     perCanvas = new Map()
@@ -667,7 +684,7 @@ function finishReveal(state) {
 
 function drawState(state, now) {
   const { card, finalCanvas, canvas, config, startTime } = state
-  if (activeColorOwnsCard(card)) {
+  if (colourHoldsCard(card) || otherMotionOwnsCard(card)) {
     cancelReveal(card, { remove: true })
     return
   }
@@ -676,7 +693,7 @@ function drawState(state, now) {
     return
   }
   const quality = Math.max(0.55, Math.min(1, window.__RED_RENDER_KERNEL__?.quality || 1))
-  if (state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality) return
+  if (state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality - FRAME_SLACK_MS) return
   state.lastDraw = now
   const elapsed = now - startTime
   const raw = clamp((elapsed - config.revealDelayMs) / Math.max(1, config.revealDurationMs))
@@ -718,26 +735,6 @@ function scheduleViewportLoop(delay = 0) {
   viewportFrame = requestAnimationFrame(viewportLoop)
 }
 
-function headerMotionActive() {
-  return (
-    document.documentElement.dataset.headerMotion === "moving" ||
-    Boolean(document.documentElement.dataset.homeReturnTransition)
-  )
-}
-
-function viewportRectForState(state, forceMeasure = false) {
-  if (!forceMeasure && !headerMotionActive() && state.viewportRect) return state.viewportRect
-
-  const rect = state.canvas.getBoundingClientRect()
-  state.viewportRect = {
-    top: rect.top,
-    bottom: rect.bottom,
-    width: rect.width,
-    height: rect.height,
-  }
-  return state.viewportRect
-}
-
 function appendBoundaryUploadRow(ranges, row) {
   const last = ranges.length - 2
   if (last >= 0 && ranges[last + 1] === row) {
@@ -747,296 +744,92 @@ function appendBoundaryUploadRow(ranges, row) {
   ranges.push(row, row + 1)
 }
 
-function boundaryFieldDuration(config) {
-  const revealDuration = Number(config?.revealDurationMs)
-  const base = Number.isFinite(revealDuration) && revealDuration > 0
-    ? revealDuration * BOUNDARY_FIELD_REVEAL_RATIO
-    : BINARY_MOTION_DEFAULTS.durationMs
-  return clamp(base, BOUNDARY_FIELD_MIN_MS, BOUNDARY_FIELD_MAX_MS)
-}
-
 function ensureBoundaryBuffers(state) {
   const rows = state.grid.rows
-  if (
-    state.boundaryStrengths?.length === rows &&
-    state.boundaryTargetStrengths?.length === rows &&
-    state.boundaryRowKinds?.length === rows
-  ) {
-    return
-  }
+  if (state.boundaryStrengths?.length === rows && state.boundaryRowKinds?.length === rows) return
   state.boundaryStrengths = new Float32Array(rows)
-  state.boundaryTargetStrengths = new Float32Array(rows)
   state.boundaryRowKinds = new Uint8Array(rows)
   state.boundaryUploadRanges = []
-  state.boundaryRowsInitialized = false
-  state.lastBoundaryFieldAt = 0
 }
 
-function fillBoundaryTargetArray(grid, target, rect, bounds, metrics) {
+// What the card's place asks of every row.
+function strengthsAtPlace(target, rect, bounds) {
+  const metrics = boundaryMetrics(bounds)
   target.fill(0)
-
-  let hasTarget = false
-  let maxTarget = 0
-  const topInfluenceBottom = bounds.top + metrics.hold + metrics.depth
-  const bottomInfluenceTop = bounds.bottom - metrics.hold - metrics.depth
-  if (rect.top >= topInfluenceBottom && rect.bottom <= bottomInfluenceTop) {
-    return { hasTarget, maxTarget }
-  }
-
-  for (let row = 0; row < grid.rows; row += 1) {
-    const viewportY = rect.top + ((row + 0.5) / grid.rows) * rect.height
-    const strength = boundaryStrength(viewportY, bounds, metrics, smooth01)
-    if (strength <= BOUNDARY_STRENGTH_EPSILON) continue
-    target[row] = strength
-    hasTarget = true
-    maxTarget = Math.max(maxTarget, strength)
-  }
-
-  return { hasTarget, maxTarget }
-}
-
-function fillBoundaryTargets(state, rect, bounds, metrics) {
-  return fillBoundaryTargetArray(
-    state.grid,
-    state.boundaryTargetStrengths,
-    rect,
-    bounds,
-    metrics,
-  )
-}
-
-function boundarySpreadProgress(state, now) {
-  const spread = state.boundarySpread
-  if (!spread) return 1
-
-  const raw = clamp((now - spread.startAt) / Math.max(1, spread.duration))
-  const progress = smooth01(raw)
-  if (raw >= 1) state.boundarySpread = null
-  return progress
-}
-
-function boundaryFieldRange(strengths) {
-  let first = -1
-  let last = -1
-  let max = 0
-  if (!strengths?.length) return { first, last, max }
-
-  for (let row = 0; row < strengths.length; row += 1) {
-    const strength = strengths[row]
-    if (strength <= BOUNDARY_STRENGTH_EPSILON) continue
-    if (first < 0) first = row
-    last = row
-    max = Math.max(max, strength)
-  }
-  return { first, last, max }
-}
-
-function boundaryFieldsDiffer(previous, next) {
-  if (!previous?.length || !next?.length) return true
-  const comparable = new Float32Array(next.length)
-  copyBoundaryRows(previous, comparable)
-  const previousRange = boundaryFieldRange(comparable)
-  const nextRange = boundaryFieldRange(next)
-  if (
-    Math.abs(previousRange.first - nextRange.first) > BOUNDARY_FIELD_RANGE_TOLERANCE ||
-    Math.abs(previousRange.last - nextRange.last) > BOUNDARY_FIELD_RANGE_TOLERANCE ||
-    Math.abs(previousRange.max - nextRange.max) > BOUNDARY_FIELD_COMPARE_EPSILON
-  ) {
-    return true
-  }
-
-  for (let row = 0; row < next.length; row += 1) {
-    if (Math.abs(comparable[row] - next[row]) > BOUNDARY_FIELD_COMPARE_EPSILON) return true
-  }
-  return false
-}
-
-function currentBoundaryTarget(state) {
-  const now = performance.now()
-  const rect = viewportRectForState(state, true)
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null
-  const bounds = viewportBoundsForCard(state.card, readViewportBoundaryContext(now))
-  const strengths = new Float32Array(state.grid.rows)
-  fillBoundaryTargetArray(state.grid, strengths, rect, bounds, boundaryMetrics(bounds))
-  return { now, rect, bounds, strengths }
-}
-
-export function captureViewportDitherBoundaryField(card) {
-  const state = animationStates.get(card)
-  if (!state || state.mode !== "viewport" || !viewportStates.has(state)) return null
-
-  ensureBoundaryBuffers(state)
-  const target = currentBoundaryTarget(state)
-  if (!target) return null
-  const current = state.boundaryRowsInitialized
-    ? Float32Array.from(state.boundaryStrengths)
-    : Float32Array.from(target.strengths)
-
-  return {
-    cols: state.grid.cols,
-    rows: state.grid.rows,
-    currentStrengths: current,
-    targetStrengths: target.strengths,
-    range: boundaryFieldRange(target.strengths),
-    noiseTime: state.lastBoundaryNoiseTime ??
-      (target.now / 1000 - (state.boundaryTimeOffset || 0)),
-    configKey: state.configKey,
-    sourceSignature: state.sourceSignature,
+  if (rect.top >= metrics.clearFrom && rect.bottom <= metrics.clearTo) return
+  const rows = target.length
+  for (let row = 0; row < rows; row += 1) {
+    const strength = boundaryStrength(rect.top + ((row + 0.5) / rows) * rect.height, bounds, metrics, smooth01)
+    if (strength > BOUNDARY_STRENGTH_EPSILON) target[row] = strength
   }
 }
 
-export function handoffViewportDitherBoundaryField(
-  card,
-  snapshot,
-  { allowBoundaryUpdate = false } = {},
-) {
-  const state = animationStates.get(card)
-  if (!state || state.mode !== "viewport" || !viewportStates.has(state)) {
-    return { ready: false, reason: "state-missing" }
-  }
-
-  ensureBoundaryBuffers(state)
-  const target = currentBoundaryTarget(state)
-  if (!target) return { ready: false, reason: "geometry-missing" }
-
-  const previousTarget = new Float32Array(state.grid.rows)
-  const previousCurrent = new Float32Array(state.grid.rows)
-  copyBoundaryRows(snapshot?.targetStrengths, previousTarget)
-  copyBoundaryRows(snapshot?.currentStrengths, previousCurrent)
-  const hasSnapshot = Boolean(snapshot?.targetStrengths?.length && snapshot?.currentStrengths?.length)
-  const changed = hasSnapshot
-    ? boundaryFieldsDiffer(previousTarget, target.strengths)
-    : true
-  const continuesProgress = hasSnapshot && (!changed || allowBoundaryUpdate)
-
-  if (continuesProgress) {
-    state.boundaryStrengths.set(previousCurrent)
-    state.boundaryTargetStrengths.set(target.strengths)
-  } else {
-    // A non-scroll layout correction is not a new boundary motion. Synchronize
-    // it atomically while the snapshot guard still owns the visible pixels.
-    state.boundaryStrengths.set(target.strengths)
-    state.boundaryTargetStrengths.set(target.strengths)
-  }
-  state.boundaryRowsInitialized = true
-  // This field already exists in the visible hover-return snapshot. A newly
-  // tracked canvas must not replay its first-reveal depth growth on handoff.
-  state.boundarySpread = null
-  if (Number.isFinite(snapshot?.noiseTime)) {
-    state.boundaryTimeOffset = target.now / 1000 - snapshot.noiseTime
-  }
-  state.lastBoundaryFieldAt = target.now
-  state.boundaryRowKinds.fill(255)
-  state.boundaryUploadRanges.length = 0
-  state.framePixels.fill(0)
-  state.boundaryVisible = null
-  state.viewportRect = target.rect
-
-  const hasTransition = renderBoundaryField(
-    state,
-    target.now,
-    target.bounds,
-    true,
-    { immediate: false },
-  )
-  state.lastViewportDraw = target.now
-  state.hasBoundaryTransition = hasTransition
-
-  return {
-    ready: true,
-    changed,
-    continued: continuesProgress,
-    updateAllowed: allowBoundaryUpdate,
-    range: boundaryFieldRange(target.strengths),
-  }
-}
-
-function advanceBoundaryField(state, now, immediate = false) {
-  const { boundaryStrengths: current, boundaryTargetStrengths: target, config } = state
-  if (!current || !target) return { moving: false, maxStrength: 0, minActiveStrength: 1 }
-
-  if (!state.boundaryRowsInitialized || immediate || prefersReducedMotion()) {
-    current.set(target)
-    state.boundaryRowsInitialized = true
-    state.lastBoundaryFieldAt = now
-    let maxStrength = 0
-    let minActiveStrength = 1
-    for (let row = 0; row < current.length; row += 1) {
-      const value = current[row]
-      if (value <= BOUNDARY_STRENGTH_EPSILON) continue
-      maxStrength = Math.max(maxStrength, value)
-      minActiveStrength = Math.min(minActiveStrength, value)
+// A project's bar comes, goes or is changed for another one between two frames,
+// and the dots take a moment for it (EDGE_CHANGE_MS): from what the card's place
+// would ask with the old edge to what it asks with the new one. Both are worked
+// out for where the card is now, so nothing of it trails the page; and where the
+// two agree (a bar that merely pins) there is nothing to do.
+function updateStrengths(state, now, rect, bounds) {
+  const strengths = state.boundaryStrengths
+  if (state.bounds && state.bounds.edge !== bounds.edge) state.edgeChange = { from: state.bounds, at: now }
+  state.bounds = bounds
+  strengthsAtPlace(strengths, rect, bounds)
+  const change = state.edgeChange
+  if (!change) return false
+  const share = smooth01((now - change.at) / EDGE_CHANGE_MS)
+  let differs = false
+  if (share < 1) {
+    if (state.edgeStrengths?.length !== strengths.length) state.edgeStrengths = new Float32Array(strengths.length)
+    const before = state.edgeStrengths
+    strengthsAtPlace(before, rect, change.from)
+    for (let row = 0; row < strengths.length; row += 1) {
+      const missing = before[row] - strengths[row]
+      if (Math.abs(missing) <= BOUNDARY_STRENGTH_EPSILON) continue
+      differs = true
+      strengths[row] += missing * (1 - share)
     }
-    return { moving: false, maxStrength, minActiveStrength }
   }
-
-  const elapsed = Math.min(
-    IDLE_FLICKER_FRAME_MS,
-    Math.max(0, now - (state.lastBoundaryFieldAt || now)),
-  )
-  state.lastBoundaryFieldAt = now
-  const duration = boundaryFieldDuration(config)
-  const amount = elapsed <= 0 ? 0 : 1 - Math.pow(0.04, elapsed / duration)
-  let moving = false
-  let maxStrength = 0
-  let minActiveStrength = 1
-
-  for (let row = 0; row < current.length; row += 1) {
-    const next = target[row]
-    const before = current[row]
-    const delta = next - before
-    let value = before
-
-    if (Math.abs(delta) <= BOUNDARY_FIELD_SETTLE_EPSILON) {
-      value = next
-    } else {
-      value = clamp(before + delta * amount)
-      if (Math.abs(next - value) > BOUNDARY_FIELD_SETTLE_EPSILON) moving = true
-    }
-
-    current[row] = value
-    if (value <= BOUNDARY_STRENGTH_EPSILON && next <= BOUNDARY_STRENGTH_EPSILON) continue
-    maxStrength = Math.max(maxStrength, value)
-    minActiveStrength = Math.min(minActiveStrength, value)
-  }
-
-  return { moving, maxStrength, minActiveStrength }
+  if (!differs) state.edgeChange = null
+  return differs
 }
 
-function renderBoundaryField(state, now, bounds, forceMeasure = false, options = {}) {
+function renderBoundaryField(state, now, bounds) {
   const { card, finalCanvas, canvas, grid, config, colors } = state
-  if (activeColorOwnsCard(card)) {
-    hideViewportOverlay(state)
-    return false
-  }
   if (!card.isConnected || !finalCanvas.isConnected || !canvas.isConnected) {
     cancelReveal(card, { remove: true })
     return false
   }
 
-  const rect = viewportRectForState(state, forceMeasure)
+  const rect = canvas.getBoundingClientRect()
   if (rect.height <= 0 || rect.width <= 0) return false
-  if (forceMeasure && !isRectNearViewport(rect)) {
+  if (!isRectNearViewport(rect)) {
     hideViewportOverlay(state)
+    forgetEdge(state)
     return false
   }
 
   ensureBoundaryBuffers(state)
-  const baseMetrics = boundaryMetrics(bounds)
-  const spreadProgress = boundarySpreadProgress(state, now)
-  // Keep the edge hold as the seed and grow only the inward depth. Mutate the
-  // fresh metrics object instead of allocating a second object every frame.
-  if (spreadProgress < 1) {
-    baseMetrics.depth = Math.max(0.001, baseMetrics.depth * spreadProgress)
-  }
-  const metrics = baseMetrics
-  fillBoundaryTargets(state, rect, bounds, metrics)
-  const field = advanceBoundaryField(state, now, options.immediate === true)
+  const changing = updateStrengths(state, now, rect, bounds)
   const softness = pixelSoftness(config, "pixel-snow")
   const breathAmount = 0.07 + config.revealNoiseFlicker * 0.16
-  const timeSeconds = now / 1000 - (state.boundaryTimeOffset || 0)
-  state.lastBoundaryNoiseTime = timeSeconds
+  const { darkness, pixelOrder, flickerPhase, breathRate, noise } = grid
+  const step = Math.floor(now / NOISE_STEP_MS)
+  if (noise.step !== step) {
+    noise.step = step
+    noise.epoch = (noise.epoch + 1) >>> 0
+    if (!noise.epoch) {
+      noise.stamp.fill(0)
+      noise.epoch = 1
+    }
+  }
+  const timeSeconds = (step * NOISE_STEP_MS) / 1000
+  state.noiseTime = timeSeconds
+  const { wave, stamp, epoch } = noise
+  const { paper, ink } = colors
+  const paperWord = wordOf([paper[0], paper[1], paper[2]])
+  const breathInk = config.revealNoisePeak * 0.34
   const data = state.framePixels
+  const words = state.frameWords
   const rowKinds = state.boundaryRowKinds
   const uploadRanges = state.boundaryUploadRanges
   uploadRanges.length = 0
@@ -1044,22 +837,13 @@ function renderBoundaryField(state, now, bounds, forceMeasure = false, options =
   let hasInfluence = false
   let hasTransition = false
   let maxStrength = 0
-  let minStrength = 1
 
   for (let row = 0; row < grid.rows; row += 1) {
     const strength = state.boundaryStrengths[row]
-    const targetStrength = state.boundaryTargetStrengths[row]
-    const active =
-      strength > BOUNDARY_STRENGTH_EPSILON ||
-      targetStrength > BOUNDARY_STRENGTH_EPSILON
-    if (active) {
-      maxStrength = Math.max(maxStrength, strength)
-      minStrength = Math.min(minStrength, strength)
-    }
-
     let rowKind = BOUNDARY_ROW_CLEAR
     if (strength > BOUNDARY_STRENGTH_EPSILON) {
       hasInfluence = true
+      maxStrength = Math.max(maxStrength, strength)
       rowKind = strength >= 0.9995 ? BOUNDARY_ROW_PAPER : BOUNDARY_ROW_TRANSITION
     }
     if (rowKind === BOUNDARY_ROW_TRANSITION) hasTransition = true
@@ -1075,9 +859,7 @@ function renderBoundaryField(state, now, bounds, forceMeasure = false, options =
     data.fill(0, byteStart, byteEnd)
 
     if (rowKind === BOUNDARY_ROW_PAPER) {
-      for (let index = rowStart; index < rowEnd; index += 1) {
-        writePaperPixel(data, index * 4, colors.paper, 1)
-      }
+      words.fill(paperWord, rowStart, rowEnd)
     } else if (rowKind === BOUNDARY_ROW_TRANSITION) {
       const presence = transitionPresence(strength)
       const maxBreathShift = breathAmount * presence
@@ -1085,48 +867,44 @@ function renderBoundaryField(state, now, bounds, forceMeasure = false, options =
       const paperThreshold = strength - maxBreathShift - softness
 
       for (let index = rowStart; index < rowEnd; index += 1) {
-        const threshold = PIXEL_THRESHOLD_MIN + grid.pixelOrder[index] * PIXEL_THRESHOLD_SPAN
+        const threshold = PIXEL_THRESHOLD_MIN + pixelOrder[index] * PIXEL_THRESHOLD_SPAN
         // Outside the entire breathing envelope this pixel is always clear or
         // paper. Keep the exact waveform only for pixels that can transition.
         if (threshold >= clearThreshold) continue
         if (threshold <= paperThreshold) {
-          writeMixedPixel(data, index * 4, colors.paper, colors.ink, 0, 1)
+          words[index] = paperWord
           continue
         }
-        const breath = breathingWave(timeSeconds, grid.flickerPhase[index], grid.breathRate[index])
-        const breathShift = (breath - 0.5) * 2 * breathAmount * presence
-        let coverAlpha = smooth01((strength + breathShift - threshold + softness) / (softness * 2))
-        if (coverAlpha <= 0.001) continue
+        let breath
+        if (stamp[index] === epoch) breath = wave[index]
+        else {
+          breath = breathingWave(timeSeconds, flickerPhase[index], breathRate[index])
+          wave[index] = breath
+          stamp[index] = epoch
+        }
+        const swing = (breath - 0.5) * 2 * breathAmount
+        const reach = (strength + swing * presence - threshold + softness) / (softness * 2)
+        if (reach <= 0) continue
+        const cover = reach >= 1 ? 1 : reach * reach * (3 - 2 * reach)
+        if (cover <= 0.001) continue
 
-        const transitionBand = 4 * coverAlpha * (1 - coverAlpha)
-        coverAlpha = clamp(
-          coverAlpha + (breath - 0.5) * 2 * breathAmount * 0.58 * transitionBand,
-        )
-
-        const inkPulse = 0.25 + breath * 0.75
-        const inkMix = transitionBand *
-          inkPulse *
-          config.revealNoisePeak *
-          0.34 *
-          (0.32 + grid.darkness[index] * 0.46)
-
-        writeMixedPixel(
-          data,
-          index * 4,
-          colors.paper,
-          colors.ink,
-          inkMix,
-          coverAlpha,
-        )
+        const band = 4 * cover * (1 - cover)
+        const alpha = Math.min(1, Math.max(0, cover + swing * 0.58 * band))
+        const mix = Math.min(1, band * (0.25 + breath * 0.75) * breathInk * (0.32 + darkness[index] * 0.46))
+        const offset = index * 4
+        data[offset] = Math.round(paper[0] + (ink[0] - paper[0]) * mix)
+        data[offset + 1] = Math.round(paper[1] + (ink[1] - paper[1]) * mix)
+        data[offset + 2] = Math.round(paper[2] + (ink[2] - paper[2]) * mix)
+        data[offset + 3] = Math.round(alpha * 255)
       }
     }
     rowKinds[row] = rowKind
     appendBoundaryUploadRow(uploadRanges, row)
   }
 
-  if (!hasInfluence || maxStrength <= BOUNDARY_STRENGTH_EPSILON) {
+  if (!hasInfluence) {
     hideViewportOverlay(state, { resetField: false })
-    return false
+    return changing
   }
 
   canvas.style.transition = "none"
@@ -1140,11 +918,19 @@ function renderBoundaryField(state, now, bounds, forceMeasure = false, options =
   state.boundaryVisible = true
   state.lastBoundaryStrength = maxStrength
 
-  return field.moving || (hasTransition && minStrength < 0.9995)
+  return changing || hasTransition
 }
 
 function drawViewportState(state, now, forceScrollFrame, boundaryContext) {
-  if (!forceScrollFrame && state.lastViewportDraw && now - state.lastViewportDraw < IDLE_FLICKER_FRAME_MS) {
+  // In colour nobody sees it, and a card on its way back asks for it itself.
+  if (colourHoldsCard(state.card)) return false
+  if (otherMotionOwnsCard(state.card)) {
+    hideViewportOverlay(state)
+    return false
+  }
+  // In this frame somebody has asked for it already (dotsAtPlace).
+  if (state.lastViewportDraw === now) return state.hasBoundaryTransition === true
+  if (!forceScrollFrame && !state.edgeChange && state.lastViewportDraw && now - state.lastViewportDraw < IDLE_FLICKER_FRAME_MS) {
     return state.hasBoundaryTransition === true
   }
   state.lastViewportDraw = now
@@ -1152,19 +938,15 @@ function drawViewportState(state, now, forceScrollFrame, boundaryContext) {
     state,
     now,
     viewportBoundsForCard(state.card, boundaryContext),
-    forceScrollFrame,
   )
   return state.hasBoundaryTransition
 }
 
-function viewportLoop(now) {
-  viewportFrame = 0
-  if (!viewportStates.size || document.hidden) return
-
-  const boundaryContext = readViewportBoundaryContext(now)
-  const forceScrollFrame = now < viewportActiveUntil
-  let hasBoundaryTransition = false
-  const states = forceScrollFrame || !viewportObserver ? viewportStates : viewportVisibleStates
+// Every card's field, for this moment. Answers whether any of them still has
+// something to do by itself: 0 nothing, 1 it breathes, 2 its edge changes.
+function drawField(now, boundaryContext, force) {
+  let busy = 0
+  const states = force || !viewportObserver ? viewportStates : viewportVisibleStates
 
   // drawViewportState can remove the current state, but does not add new
   // states; direct Set iteration avoids another per-frame snapshot allocation.
@@ -1173,14 +955,34 @@ function viewportLoop(now) {
       viewportVisibleStates.delete(state)
       continue
     }
-    if (drawViewportState(state, now, forceScrollFrame, boundaryContext)) {
-      hasBoundaryTransition = true
+    if (drawViewportState(state, now, force, boundaryContext)) {
+      busy = Math.max(busy, state.edgeChange ? 2 : 1)
     }
   }
+  return busy
+}
 
-  if (forceScrollFrame || hasBoundaryTransition) {
-    scheduleViewportLoop(forceScrollFrame ? 0 : IDLE_FLICKER_FRAME_MS)
-  }
+function viewportLoop(now) {
+  viewportFrame = 0
+  // In a frame of a scroll everything is drawn once, after the header and the bar
+  // have moved (drawFieldWithScroll).
+  if (!viewportStates.size || document.hidden || window.__RED_SCROLL_FRAME__?.pending) return
+  const force = now < viewportActiveUntil
+  const busy = drawField(now, readViewportBoundaryContext(now), force)
+  if (force || busy) scheduleViewportLoop(force || busy === 2 ? 0 : IDLE_FLICKER_FRAME_MS)
+}
+
+// In the scroll's own frame, and after the header and the bar have taken their
+// places in it (main.js): the field lies where the edges are, not where they
+// were. When the page stops, it stops; only the noise goes on.
+function drawFieldWithScroll(snapshot) {
+  if (!viewportStates.size || document.hidden) return
+  if (viewportFrame) cancelAnimationFrame(viewportFrame)
+  viewportFrame = 0
+  clearViewportTimer()
+  const now = snapshot?.now ?? performance.now()
+  const busy = drawField(now, readViewportBoundaryContext(now), true)
+  if (busy || now < viewportActiveUntil) scheduleViewportLoop(busy === 1 && now >= viewportActiveUntil ? IDLE_FLICKER_FRAME_MS : 0)
 }
 
 export function resetViewportDitherRevealSequence() {
@@ -1221,9 +1023,10 @@ export function paintViewportDitherRevealNow(card, finalCanvas = null, inputConf
   ) {
     return { ...fallback, ready: true, reason: "disabled" }
   }
-  if (activeColorOwnsCard(card)) {
+  if (colourHoldsCard(card)) return { ...fallback, reason: "active-color" }
+  if (otherMotionOwnsCard(card)) {
     cancelReveal(card, { remove: true })
-    return { ...fallback, reason: "active-color" }
+    return { ...fallback, reason: "other-motion" }
   }
 
   let state = animationStates.get(card)
@@ -1250,8 +1053,6 @@ export function paintViewportDitherRevealNow(card, finalCanvas = null, inputConf
     state,
     now,
     viewportBoundsForCard(card, readViewportBoundaryContext()),
-    true,
-    { immediate: false },
   )
   if (animationStates.get(card) !== state) {
     return { ...fallback, reason: "state-cancelled" }
@@ -1279,25 +1080,25 @@ function createState(card, finalCanvas, config, grid, canvas, ctx, mode) {
     colors: readColors(),
     lastProgress: -1,
     framePixels,
+    frameWords: new Uint32Array(framePixels.buffer),
     imageData,
     settleTimer: 0,
     lastViewportDraw: 0,
     hasBoundaryTransition: false,
     boundaryVisible: null,
     boundaryStrengths: new Float32Array(grid.rows),
-    boundaryTargetStrengths: new Float32Array(grid.rows),
     boundaryRowKinds: new Uint8Array(grid.rows),
     boundaryUploadRanges: [],
-    boundaryRowsInitialized: false,
-    lastBoundaryFieldAt: 0,
-    boundarySpread: null,
+    bounds: null,
+    edgeChange: null,
+    edgeStrengths: null,
   }
 }
 
 export function trackViewportDitherReveal(card, finalCanvas, inputConfig = null) {
   ensureStyles()
   const config = sanitizeMotionConfig(inputConfig || window.__RED_MOTION_CONFIG__ || PUBLISHED_MOTION_CONFIG)
-  if (activeColorOwnsCard(card)) {
+  if (otherMotionOwnsCard(card)) {
     cancelReveal(card, { remove: true })
     return false
   }
@@ -1333,32 +1134,97 @@ export function trackViewportDitherReveal(card, finalCanvas, inputConfig = null)
   canvas.style.visibility = "visible"
 
   const state = createState(card, finalCanvas, config, grid, canvas, ctx, "viewport")
-  // Seed the viewport reveal at the two edge holds. The target depth grows
-  // inward over the normal field duration instead of being filled in one
-  // frame when the dither canvas first becomes visible.
-  state.boundaryRowsInitialized = true
-  state.boundaryStrengths.fill(0)
-  state.boundaryTargetStrengths.fill(0)
-  const spreadStart = performance.now()
-  state.lastBoundaryFieldAt = spreadStart - 16
-  state.boundarySpread = {
-    startAt: spreadStart,
-    duration: boundaryFieldDuration(config),
-  }
   animationStates.set(card, state)
   viewportStates.add(state)
   trackViewportVisibility(state)
+  // With the dots, not after them: the first frame they are seen in has it.
+  const now = performance.now()
+  state.lastViewportDraw = now
+  state.hasBoundaryTransition = renderBoundaryField(
+    state,
+    now,
+    viewportBoundsForCard(card, readViewportBoundaryContext()),
+  )
   refreshViewportDitherReveals({ linger: false })
   return true
+}
+
+/* ---------- a card of dots at its place ---------- */
+
+const wordOf = ([red, green, blue]) => (((255 << 24) | (blue << 16) | (green << 8) | red) >>> 0)
+
+function plateWords(grid, colors) {
+  const paper = wordOf(colors.paper)
+  const ink = wordOf(colors.ink)
+  if (grid.plate?.paper === paper && grid.plate.ink === ink) return grid.plate.words
+  const words = new Uint32Array(grid.count)
+  for (let index = 0; index < grid.count; index += 1) {
+    words[index] = grid.darkness[index] > PLATE_INK ? ink : paper
+  }
+  grid.plate = { paper, ink, words }
+  return words
+}
+
+function layFieldOver(dots, state) {
+  const { cols, rows } = dots
+  const over = state.framePixels
+  const paper = wordOf(state.colors.paper)
+  for (let row = 0; row < rows; row += 1) {
+    const kind = state.boundaryRowKinds[row]
+    if (kind === BOUNDARY_ROW_CLEAR) continue
+    const start = row * cols
+    if (kind === BOUNDARY_ROW_PAPER) {
+      dots.words.fill(paper, start, start + cols)
+      continue
+    }
+    for (let offset = start * 4, end = offset + cols * 4; offset < end; offset += 4) {
+      const share = over[offset + 3] / 255
+      if (!share) continue
+      dots.pixels[offset] = over[offset] * share + dots.pixels[offset] * (1 - share)
+      dots.pixels[offset + 1] = over[offset + 1] * share + dots.pixels[offset + 1] * (1 - share)
+      dots.pixels[offset + 2] = over[offset + 2] * share + dots.pixels[offset + 2] * (1 - share)
+    }
+  }
+}
+
+/**
+ * What a card looks like as dots, where it is on the screen at `now`: its plate
+ * with the dissolve over it, cell by cell. The card's own field is painted for
+ * the same moment, so whoever draws these pixels over the card may take them
+ * away again in that very frame: what lies under them is the same picture.
+ * The buffer belongs to the card and is written anew by the next call.
+ */
+export function dotsAtPlace(card, now = performance.now()) {
+  const plate = activeFinalCanvas(card)
+  if (!plate || plate.width < 2 || plate.height < 2) return null
+  const config = boundaryRevealMotionConfig()
+  let state = animationStates.get(card)
+  if (!viewportStateMatches(state, plate)) {
+    // A page of a booklet is dots too, without a place in the catalogue.
+    state = card.classList.contains("is-filter-muted") && trackViewportDitherReveal(card, plate, config)
+      ? animationStates.get(card)
+      : null
+  }
+  const grid = state?.grid || buildGrid(plate, config)
+  if (!grid) return null
+  let dots = grid.dots
+  if (!dots) {
+    const words = new Uint32Array(grid.count)
+    dots = grid.dots = { cols: grid.cols, rows: grid.rows, words, pixels: new Uint8ClampedArray(words.buffer) }
+  }
+  dots.words.set(plateWords(grid, state?.colors || readColors()))
+  if (state) {
+    state.hasBoundaryTransition = renderBoundaryField(state, now, viewportBoundsForCard(card, readViewportBoundaryContext(now)))
+    state.lastViewportDraw = now
+    if (state.boundaryVisible) layFieldOver(dots, state)
+  }
+  return dots
 }
 
 export function playDitherReveal(card, finalCanvas, inputConfig = null, options = {}) {
   ensureStyles()
   const config = sanitizeMotionConfig(inputConfig || window.__RED_MOTION_CONFIG__ || PUBLISHED_MOTION_CONFIG)
-  if (activeColorOwnsCard(card)) {
-    cancelReveal(card, { remove: true })
-    return false
-  }
+  if (colourHoldsCard(card) || otherMotionOwnsCard(card)) return false
   cancelReveal(card, { remove: true })
   if (
     !card || !finalCanvas || !config.revealEnabled || config.revealMode === "none" ||
@@ -1393,7 +1259,7 @@ export function replayAllDitherReveals(inputConfig = null) {
   const config = sanitizeMotionConfig(inputConfig || window.__RED_MOTION_CONFIG__ || PUBLISHED_MOTION_CONFIG)
   const cards = [...document.querySelectorAll(".catalog[data-active-filter] .project-card.is-filter-muted")]
   cards.forEach((card, index) => {
-    if (activeColorOwnsCard(card)) return
+    if (colourHoldsCard(card) || otherMotionOwnsCard(card)) return
     const finalCanvas = card.querySelector('.dither-preview-canvas[data-active="true"]')
     if (finalCanvas) playDitherReveal(card, finalCanvas, config, { index })
   })
@@ -1407,12 +1273,11 @@ function requestHubReplay(config) {
   })
 }
 
-const refreshRevealFromScrollFrame = () => refreshViewportDitherReveals()
 if (window.__RED_SCROLL_FRAME__?.subscribe) {
-  window.__RED_SCROLL_FRAME__.subscribe(refreshRevealFromScrollFrame, { priority: 30 })
+  window.__RED_SCROLL_FRAME__.subscribe(drawFieldWithScroll, { priority: 30 })
 } else {
-  window.addEventListener("scroll", refreshRevealFromScrollFrame, { passive: true })
-  window.visualViewport?.addEventListener?.("scroll", refreshRevealFromScrollFrame, { passive: true })
+  window.addEventListener("scroll", () => drawFieldWithScroll(), { passive: true })
+  window.visualViewport?.addEventListener?.("scroll", () => drawFieldWithScroll(), { passive: true })
 }
 window.addEventListener("resize", () => refreshViewportDitherReveals(), { passive: true })
 window.visualViewport?.addEventListener?.("resize", () => refreshViewportDitherReveals(), { passive: true })

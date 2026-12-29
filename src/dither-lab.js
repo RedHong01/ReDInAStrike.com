@@ -1,14 +1,13 @@
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
 import "./native-halftone-bypass.js?v=20260905-perf1"
-import { destroyPublicDitherRuntime } from "./dither-public-scheduler.js?v=20260905-perf1"
+import { destroyPublicDitherRuntime } from "./dither-public-scheduler.js?v=20261228-place1"
 // Register the preset before the motion listeners so the first category change
 // can use Fine Signal even when it happens immediately after page load.
 import "./fine-signal-preset-runtime.js?v=20260905-perf1"
-import "./active-color-snow.js?v=20260905-perf1"
-import "./hover-binary-return.js?v=20260905-perf1"
+import "./active-color-snow.js?v=20261228-place1"
 import "./active-color-replay-dedupe.js?v=20260905-perf1"
 import "./active-color-transition-bridge.js?v=20260905-perf1"
-import "./binary-pixel-handoff.js?v=20260905-perf1"
+import "./binary-pixel-handoff.js?v=20261228-place1"
 
 const params = new URLSearchParams(window.location.search)
 const autoOpen =

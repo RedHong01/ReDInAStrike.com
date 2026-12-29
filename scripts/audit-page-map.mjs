@@ -8,9 +8,10 @@
 // large sheet and the map stand in one block inside the page's margins, and on
 // the way there no two sheets cross. arrive: the pictures come by themselves.
 // book: the live book at the top is turned through, and the strip under it and
-// the map always mark what its own counter says. turn: with a leaf in the air
-// they mark the two pages that are on it, and wait as long as it does. The
-// others: what a mouse, the keys, a finger do, and what is left without motion.
+// the map always mark what its own counter says. turn: while a leaf goes over,
+// both are cut where the leaf's edge is on the screen, in the same frame, and
+// wait as long as it does. The others: what a mouse, the keys, a finger do, and
+// what is left without motion.
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
@@ -200,36 +201,66 @@ const tests = {
     }
   },
   async turn() {
-    const lead = (page) => page.evaluate(() => window.scrollTo({ top: document.querySelector(".case-print-lead").getBoundingClientRect().top + scrollY - 200, behavior: "instant" }))
-    // The book held still with a leaf `share` of the way over, or put down.
-    const hold = (page, direction, share) => page.evaluate(([direction, share]) => { const { test } = document.querySelector("[data-print-mockup]").printMockup; if (direction) test.pose({ direction, theta: share * Math.PI, mode: "held" }); else test.clear() }, [direction, share])
-    const both = async (page, pages, what) => { const now = await marked(page); assert.deepEqual([now.strip, now.map], [pages, pages], what) }
-    for (const path of ["/enlargements", "/hohhot"]) {
-      const page = await open(path, { height: 2300 })
-      await lead(page)
-      await wait(page, `${path}, the live book`, () => document.querySelector("[data-print-mockup] .print-mockup")?.dataset.ready === "true")
+    const lead = (page, offset = 200) => page.evaluate((offset) => window.scrollTo({ top: document.querySelector(".case-print-lead").getBoundingClientRect().top + scrollY - offset, behavior: "instant" }), offset)
+    // The book held still with a leaf `share` of the way over; then where its
+    // edge is seen, 1 right to 0 left, and what is uncovered under the book and
+    // ruled in both places, as [sheet, from, to].
+    const hold = (page, direction, share) => page.evaluate(async ([direction, share]) => {
+      const { test, getState } = document.querySelector("[data-print-mockup]").printMockup
+      if (direction) test.pose({ direction, theta: share * Math.PI, mode: "held" })
+      await new Promise((done) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0) })
+      // The upper rule stands `off` over its sheet; the lower one of the row before is nearer.
+      const ruled = (host, off) => {
+        const sheets = [...host.querySelectorAll(".page-map-sheet")].map((sheet) => sheet.getBoundingClientRect())
+        return [...host.querySelectorAll(".page-map-here")].map((rule) => rule.getBoundingClientRect()).flatMap((rule) => {
+          const i = sheets.findIndex((box) => Math.abs(box.top - off - rule.top) < 1.6 && rule.left > box.left - 2 && rule.right < box.right + 2)
+          return i < 0 ? [] : [[i, (rule.left - sheets[i].left) / sheets[i].width, (rule.right - sheets[i].left) / sheets[i].width]]
+        })
+      }
+      const strip = document.querySelector("page-strip"), { edge, spread } = getState()
+      const open = [...strip.querySelectorAll(".page-map-real")].map((real, i) => { const at = real.style.clipPath.match(/[\d.]+/g)?.map(Number); return [i, at ? (at[3] ?? at[1]) / 100 : 0, at ? 1 - at[1] / 100 : 1] })
+      return { edge: Math.min(1, Math.max(0, (1 + edge) / 2)), spread, open: open.filter(([, from, to]) => to - from > 0.02), strip: ruled(strip, 4), map: ruled(document.querySelector("page-map"), Math.min(5, document.querySelector("page-map").map.test.plan.map.down / 2)) }
+    }, [direction, share])
+    const near = (parts, wanted, what) => {
+      const sorted = (list) => list.filter(([, from, to]) => to - from > 0.02).sort((a, b) => a[0] - b[0])
+      const [a, b] = [sorted(parts), sorted(wanted)]
+      assert(a.length === b.length && a.every((part, i) => part[0] === b[i][0] && Math.abs(part[1] - b[i][1]) < 0.02 && Math.abs(part[2] - b[i][2]) < 0.02), `${what}: ${JSON.stringify(a)}, wanted ${JSON.stringify(b)}`)
+    }
+    const ready = (page, path) => wait(page, `${path}, the live book`, () => document.querySelector("[data-print-mockup] .print-mockup")?.dataset.ready === "true")
+    for (const [path, width] of [["/enlargements", 1440], ["/hohhot", 390], ["/hohhot", 1440]]) {
+      const page = await open(path, { width, height: 2300 }), at = `${path} at ${width}`
+      await lead(page); await ready(page, path); await sleep(400)
       if (path === "/enlargements") {
         // The wrapper opens over a cover that stays the cover.
         for (let i = 0; i < 2; i++) { await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.previous() }); await wait(page, "the book closed", (spread) => { const now = document.querySelector("[data-print-mockup]").printMockup.getState(); return !now.turning && now.spread === spread }, 1 - i) }
         await sleep(500)
-        for (const share of [0.3, 0.6, 0.9]) { await hold(page, 1, share); await both(page, "1", `the wrapper ${share} open`) }
+        for (const share of [0.4, 0.6, 0.9]) { const now = await hold(page, 1, share); for (const parts of [now.open, now.strip, now.map]) near(parts, [[0, 0.5, 1]], `${at}: the wrapper ${share} open`) }
         assert.deepEqual(page.errors, []); await page.context().close()
         continue
       }
-      await hold(page, 1, 0.5); await both(page, "9 10", "a leaf goes on: its two pages")
-      await sleep(900); await both(page, "9 10", "held in the air, it is waited for")
-      await hold(page, 0); await sleep(500); await both(page, "8 9", "put back")
-      await hold(page, -1, 0.5); await both(page, "7 8", "a leaf goes back: its two pages")
-      await hold(page, 0); await sleep(500)
+      // Folded, as on a phone, only right pages are seen.
+      const [first, last] = width < 700 ? [0.5, 1] : [0, 1]
+      let seen = 0
+      for (const direction of [1, -1]) for (const share of [0.1, 0.4, 0.5, 0.56, 0.62, 0.7, 0.9]) {
+        const { edge, spread, ...now } = await hold(page, direction, share), low = direction > 0 ? spread : spread - 1
+        if (edge > 0.02 && edge < 0.98) seen++
+        for (const [name, parts] of Object.entries(now)) near(parts, [[low, first, Math.min(last, edge)], [low + 1, Math.max(first, edge), last]], `${at}, a leaf ${share} ${direction > 0 ? "on" : "back"}, its edge at ${edge.toFixed(2)}, ${name}`)
+      }
+      assert(seen >= 6, `${at}: seen with the edge between the sides (${seen})`)
+      if (width < 700) { assert.deepEqual(page.errors, []); await page.context().close(); continue }
+      // Held in the air it is waited for.
+      const held = await hold(page, 1, 0.6); await sleep(900)
+      const later = await hold(page, 0); near(later.open, held.open, `${at}: 900 ms later`)
+      await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.test.clear() }); await sleep(500)
+      const down = await marked(page); assert.equal(down.strip, said(down.counter, 16), "put back")
       // Turned and left at once: the book stands still out of the window, the mark does not.
       await page.setViewportSize({ width: 1440, height: 800 }); await lead(page); await sleep(500)
-      await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.next() }); await sleep(260)
+      await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.next() }); await sleep(330)
       await page.evaluate(() => { window.scrollBy({ top: 1500, behavior: "instant" }) }); await sleep(1300)
-      const away = await page.evaluate(() => { const { turning, spread } = document.querySelector("[data-print-mockup]").printMockup.getState(); return { turning, spread, parts: document.querySelector("page-map").book.parts } })
+      const away = await page.evaluate(() => { const { turning, spread, edge } = document.querySelector("[data-print-mockup]").printMockup.getState(); return { turning, spread, edge, parts: document.querySelector("page-map").book.parts } })
       assert.equal(away.parts.length, 1, `out of sight the mark is on one sheet (${JSON.stringify(away)})`)
       await lead(page); await wait(page, "the leaf down", () => !document.querySelector("[data-print-mockup]").printMockup.getState().turning); await sleep(500)
-      const now = await marked(page)
-      assert.equal(now.strip, said(now.counter, 16), "and it is right when the reader is back")
+      const now = await marked(page); assert.equal(now.strip, said(now.counter, 16), "and it is right when the reader is back")
       return page
     }
   },
@@ -364,4 +395,5 @@ await Promise.all(Array.from({ length: 4 }, async () => {
 await browser.close()
 failures.forEach((message) => console.log("FAIL", engine, message))
 if (failures.length) process.exit(1)
+assert(done, `nothing to check for --only=${only} --widths=${widths}`)
 console.log(`PASS ${engine}: ${done} checks of the page map`)

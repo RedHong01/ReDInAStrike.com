@@ -1746,12 +1746,12 @@ body[data-layout-transition="true"] .about-section {
 
 /* As a project opens, the other cards turn to dots over their picture
    (dither-public-scheduler.js), and the picture stands on its own ground. */
-.catalog[data-project-preview-filter="true"]:not([data-filter-phase]) .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media {
+.catalog[data-project-preview-filter="true"] .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media {
   background: var(--media-bg, var(--media-surface));
 }
 
 @media (max-width: 980px), (orientation: portrait) {
-  .catalog[data-project-preview-filter="true"]:not([data-filter-phase]) .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media:not(.has-media-background) {
+  .catalog[data-project-preview-filter="true"] .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media:not(.has-media-background) {
     background: transparent;
   }
 }
@@ -4886,13 +4886,14 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 /* Held behind an opened plate: what shows is the published dither surface, the
-   same one a card muted by the active category shows. */
-.gdd-plate[data-plate-halftone="true"] .project-media > img {
+   same one a card muted by the active category shows. On the way back the page
+   itself comes through the last of its cells (active-color-snow.js). */
+.gdd-plate[data-plate-halftone="true"]:not([data-active-color-restore-ready="true"]) .project-media > img {
   opacity: 0;
   visibility: hidden;
 }
 
-.gdd-plate[data-plate-halftone="true"] .dither-preview-canvas[data-active="true"] {
+.gdd-plate[data-plate-halftone="true"]:not([data-active-color-restore-ready="true"]) .dither-preview-canvas[data-active="true"] {
   opacity: 1;
   visibility: visible;
 }

@@ -635,7 +635,19 @@ export const projectPages = {
 
   "/off-screen": {
     summary: "A poster and brochure for a horror film series.",
-    book: { publication: "offscreen", start: 1 },
+    // The page opens on the poster. The scroll cuts it, folds it, stacks, staples, opens and
+    // closes it, and then it is the book itself (print-fold.js). Where that cannot run, the
+    // page opens on the book, on this spread, as every other does.
+    book: {
+      publication: "offscreen", start: 1,
+      fold: {
+        still: "assets/print-fold/offscreen-poster.webp",
+        alt: "The OFF SCREEN poster, silver on red film",
+        label: "The poster is cut into six sheets, folded, stacked and stapled into the brochure",
+        steps: [pair("Cut", "裁"), pair("Fold", "折"), pair("Stack", "叠"), pair("Staple", "订"), pair("Open", "翻")],
+        hint: pair("Drag to turn", "拖动可以转"),
+      },
+    },
     intro: pair(
       "One big poster shows twelve A24 horror films. Cut it into six sheets, fold them, and you have the brochure.",
       "一张大海报，放进十二部 A24 恐怖片。裁成六张，对折，就是节目册。",

@@ -32,32 +32,7 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           body: `${await response.text()}\nwindow.__hoverAuditState = (card) => cardStates.get(card);`,
         })
       })
-      await page.route("**/src/reveal-motion.js*", async (route) => {
-        const response = await route.fetch()
-        await route.fulfill({
-          response,
-          body: `${await response.text()}\nwindow.__boundaryFieldAudit = { capture: captureViewportDitherBoundaryField, handoff: handoffViewportDitherBoundaryField, state: (card) => animationStates.get(card) };`,
-        })
-      })
-      await page.route("**/src/hover-binary-return.js*", async (route) => {
-        const response = await route.fetch()
-        await route.fulfill({
-          response,
-          body: `${await response.text()}\nwindow.__hoverReturnAuditState = (card) => states.get(card);`,
-        })
-      })
       await page.goto(new URL("/", origin).href, { waitUntil: "domcontentloaded" })
-      await page.evaluate(() => {
-        window.__hoverReturnCompletions = []
-        window.addEventListener("red:hover-binary-return-complete", (event) => {
-          window.__hoverReturnCompletions.push({
-            index: event.detail?.card?.dataset?.index,
-            phase: event.detail?.phase,
-            handoff: event.detail?.handoff,
-          })
-        })
-      })
-
       const unfilteredCard = page.locator(".project-card").first()
       await unfilteredCard.hover()
       await page.waitForTimeout(180)
@@ -75,6 +50,10 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
       await page.locator('[data-nav-category="graphic"]').click()
       await page.waitForFunction(() => !document.querySelector(".catalog[data-filter-phase]"))
       await page.waitForFunction(() => !document.querySelector('[data-active-color-motion="true"]'))
+      // So slow that a busy machine can still look at it on the way.
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("red:active-color-config", {
+        detail: { ...window.__RED_ACTIVE_COLOR_SNOW__.getConfig(), activeColorDurationMs: 2400 },
+      })))
 
       const directReturnCard = page.locator(".project-card.is-filter-muted").first()
       await page.mouse.move(4, 4)
@@ -92,54 +71,17 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           ?.getAttribute("data-active-color-motion") === "true"
       ))
       await page.mouse.move(4, 4)
-      await page.waitForFunction(() => window.__hoverReturnCompletions.length >= 1)
-      const directReturn = await page.evaluate(() => window.__hoverReturnCompletions[0])
-      assert.equal(directReturn.phase, "canonical-direct-sync", `${engineName} ${width}: unchanged boundary uses direct owner handoff`)
-      assert.equal(directReturn.handoff?.didScroll, false, `${engineName} ${width}: direct owner handoff records no hover scroll`)
-      assert.equal(directReturn.handoff?.changed, false, `${engineName} ${width}: breathing pixels do not count as boundary geometry changes`)
-      assert.equal(directReturn.handoff?.continued, true, `${engineName} ${width}: unchanged boundary preserves the canonical field state`)
-
-      await page.mouse.move(4, 4)
-      await page.evaluate(() => {
-        const card = document.querySelectorAll(".project-card.is-filter-muted")[1]
-        const headerBottom = document.querySelector(".site-header").getBoundingClientRect().bottom
-        const documentTop = card.getBoundingClientRect().top + scrollY
-        window.scrollTo(0, Math.max(0, documentTop - headerBottom - 36))
-      })
-      await page.waitForTimeout(280)
-      const controlledScrollReturn = await page.evaluate(() => {
-        const card = document.querySelectorAll(".project-card.is-filter-muted")[1]
-        const beforeRect = card.getBoundingClientRect()
-        const beforeY = scrollY
-        const beforeState = window.__boundaryFieldAudit.state(card)
-        const snapshot = window.__boundaryFieldAudit.capture(card)
-        const root = document.documentElement
-        const previousBehavior = root.style.scrollBehavior
-        root.style.scrollBehavior = "auto"
-        window.scrollTo(0, beforeY > 72 ? beforeY - 72 : beforeY + 72)
-        const afterRect = card.getBoundingClientRect()
-        const handoff = window.__boundaryFieldAudit.handoff(card, snapshot, {
-          allowBoundaryUpdate: true,
-        })
-        root.style.scrollBehavior = previousBehavior
-        return {
-          handoff,
-          sameState: beforeState === window.__boundaryFieldAudit.state(card),
-          beforeY,
-          afterY: scrollY,
-          beforeTop: beforeRect.top,
-          afterTop: afterRect.top,
-          snapshotRange: snapshot?.range,
-        }
-      })
-      assert.equal(
-        controlledScrollReturn.handoff?.changed,
-        true,
-        `${engineName} ${width}: spatial strength change retargets the boundary ${JSON.stringify(controlledScrollReturn)}`,
+      // Off the card it goes back to its dots, and nothing of the way stays on it
+      // (what those dots look like at the card's place: audit-dots.mjs).
+      await page.waitForFunction(() => !document.querySelector(
+        ".is-muted-restore-intent, .is-muted-restore-return, [data-active-color-return], [data-active-color-restore-ready], .active-color-snow-canvas",
+      ))
+      assert.notEqual(
+        await directReturnCard.getAttribute("data-active-color-motion"),
+        "true",
+        `${engineName} ${width}: a card that is back holds no motion`,
       )
-      assert.equal(controlledScrollReturn.handoff?.continued, true, `${engineName} ${width}: changed scroll boundary continues existing progress`)
-      assert.equal(controlledScrollReturn.handoff?.updateAllowed, true, `${engineName} ${width}: real scroll allows the stable boundary update`)
-      assert.equal(controlledScrollReturn.sameState, true, `${engineName} ${width}: boundary retarget preserves canonical state identity`)
+
       await page.evaluate(() => {
         const root = document.documentElement
         const previousBehavior = root.style.scrollBehavior
@@ -190,19 +132,30 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
       })
       const pointerY = 600
       await page.mouse.move(target.x, pointerY)
-      await page.mouse.wheel(0, target.documentCenter - pointerY)
+      // In Firefox the first turn of the wheel falls short, where the header folds on the way.
+      for (let turn = 0; turn < 4; turn += 1) {
+        const away = await page.evaluate(({ index, y }) => {
+          const rect = document.querySelector(`.catalog .project-card[data-index="${index}"]`).getBoundingClientRect()
+          return rect.top + rect.height / 2 - y
+        }, { index: target.index, y: pointerY })
+        if (Math.abs(away) < 60) break
+        await page.mouse.wheel(0, away)
+        await page.waitForTimeout(90)
+      }
 
-      await page.waitForFunction(({ x, y, index }) => {
-        const card = document.elementFromPoint(x, y)?.closest?.(".project-card")
+      // Whichever card of dots has come to lie under the pointer (the header may
+      // still have been folding on the way).
+      await page.waitForFunction(({ x, y }) => {
+        const card = document.elementFromPoint(x, y)?.closest?.(".project-card.is-filter-muted")
         return (
-          card?.dataset.index === index &&
-          card.matches(":hover") &&
+          card?.matches(":hover") &&
           card.classList.contains("is-muted-restore-intent") &&
           card.getAttribute("data-active-color-motion") === "true" &&
           window.__hoverAuditState(card)?.mode === "restore" &&
           Boolean(card.querySelector(".active-color-snow-canvas"))
         )
-      }, { x: target.x, y: pointerY, index: target.index })
+      }, { x: target.x, y: pointerY })
+      target.index = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest?.(".project-card")?.dataset.index, { x: target.x, y: pointerY })
 
       const entered = await page.evaluate(({ x, y }) => {
         const card = document.elementFromPoint(x, y)?.closest?.(".project-card")
@@ -322,34 +275,21 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
       assert.equal(completed.canvas, false, `${engineName} ${width}: completed reveal is not replayed`)
       assert.notEqual(completed.motion, "true", `${engineName} ${width}: completed reveal stays settled`)
 
-      await page.evaluate((index) => {
-        const card = document.querySelector(`[data-project-card][data-index="${index}"]`)
-        const phases = []
-        let frame = 0
-        const sample = () => {
-          const phase = window.__hoverReturnAuditState?.(card)?.phase
-          if (phase) phases.push(phase)
-          frame = requestAnimationFrame(sample)
-        }
-        sample()
-        window.__hoverReturnPhaseAudit = {
-          stop() {
-            cancelAnimationFrame(frame)
-            return phases
-          },
-        }
-      }, target.index)
+      // Scrolled off the pointer it turns back, and only the card that is under
+      // the pointer then may be in colour.
       await page.mouse.wheel(0, -500)
       await page.waitForFunction((index) => {
         const card = document.querySelector(`[data-project-card][data-index="${index}"]`)
         return card && !card.classList.contains("is-muted-restore-intent")
       }, target.index)
-      await page.waitForTimeout(240)
-      const returnPhases = await page.evaluate(() => window.__hoverReturnPhaseAudit.stop())
-      assert(
-        !returnPhases.includes("viewport-direct"),
-        `${engineName} ${width}: hover return does not replay the retired viewport-direct motion`,
-      )
+      await page.waitForTimeout(1500)
+      const lit = await page.evaluate(({ x, y }) => {
+        const under = document.elementFromPoint(x, y)?.closest?.(".project-card")
+        return [...document.querySelectorAll(".project-card.is-muted-restore-intent")]
+          .filter((card) => card !== under)
+          .map((card) => card.dataset.index)
+      }, { x: target.x, y: pointerY })
+      assert.deepEqual(lit, [], `${engineName} ${width}: no card is in colour that the pointer is not on`)
       console.log(`PASS stationary scroll hover ${engineName} ${width}`)
       await page.close()
     }

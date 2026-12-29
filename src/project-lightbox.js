@@ -1,4 +1,4 @@
-import { holdPlateField, releasePlateField } from "./plate-field-halftone.js?v=20260910-platefield1"
+import { holdPlateField, releasePlateField } from "./plate-field-halftone.js?v=20261228-place1"
 
 // A project's inside page is the drawer under its card on the home grid.
 const PROJECT_BODY_SCOPES = [".project-detail-drawer"]

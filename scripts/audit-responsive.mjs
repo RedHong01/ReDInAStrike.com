@@ -396,10 +396,16 @@ async function auditCatalogMotion(width, repeat) {
     for (const delta of [...Array(8).fill(80), ...Array(6).fill(-80)]) {
       await page.mouse.wheel(0, delta)
       await page.waitForTimeout(45)
-      traces.push(await page.evaluate(() => {
+      traces.push(await page.evaluate(async () => {
+        // Those that lie where dots thin out. A card in the middle of the window
+        // has nothing to give away, and its canvas is hidden.
+        const { boundaryMetrics, boundaryStrength, viewportBoundsForCard } = await import("/src/viewport-boundary-core.js?v=20261228-place1")
         const visible = [...document.querySelectorAll(".dither-reveal-canvas")].filter((el) => {
           const r = el.getBoundingClientRect()
-          return r.bottom > 0 && r.top < innerHeight
+          if (r.bottom <= 0 || r.top >= innerHeight) return false
+          const bounds = viewportBoundsForCard(el.closest(".project-card"))
+          const zone = boundaryMetrics(bounds)
+          return [r.top, r.bottom].some((y) => boundaryStrength(Math.min(bounds.bottom - 1, Math.max(bounds.top + 1, y)), bounds, zone) > 0.05)
         })
         return {
           visible: visible.length,

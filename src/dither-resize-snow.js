@@ -10,22 +10,15 @@ import {
   smooth01,
   writeBinaryPixel,
 } from "./binary-surface-core.js?v=20260905-perf1"
-import { boundaryRevealMotionConfig } from "./motion-default.js?v=20260905-perf1"
-import {
-  paintViewportDitherRevealNow,
-  refreshViewportDitherReveals,
-  trackViewportDitherReveal,
-} from "./reveal-motion.js?v=20260905-perf1"
-import {
-  sampleCurrentBinarySurface,
-} from "./binary-visible-surface.js?v=20260905-perf1"
 
 const STYLE_ID = "red-dither-resize-snow-style"
-const STYLE_VERSION = "2"
+const STYLE_VERSION = "3"
 export const DITHER_RESIZE_SNOW_CLASS = "dither-resize-snow-canvas"
 export const DITHER_RESIZE_MOTION_ATTRIBUTE = "data-dither-resize-motion"
 
 const TARGET_FRAME_MS = 1000 / 60
+// A 60 Hz screen does not tick at exactly 16.67 ms.
+const FRAME_SLACK_MS = 4
 const VIEWPORT_MARGIN = 180
 const RESIZE_DURATION_MS = BINARY_MOTION_DEFAULTS.durationMs
 const INITIAL_DURATION_MS = 560
@@ -33,7 +26,6 @@ const INITIAL_DURATION_MS = 560
 // the same sparse residue the category exit rests on (~3-4% of the card).
 const CATEGORY_ENTER_RESIDUE_INK = 0.08
 const RESIZE_SOFTNESS = BINARY_MOTION_DEFAULTS.softness
-const REVEAL_HANDOFF_FRAMES = 2
 
 const resizeStates = new WeakMap()
 const activeStates = new Set()
@@ -55,11 +47,13 @@ function ensureStyles() {
   }
 
   style.dataset.version = STYLE_VERSION
+  // Between the plate and the dissolve (reveal-motion.js): this motion is from
+  // plate to plate, and what a card's place takes away lies over it all along.
   style.textContent = `
     .${DITHER_RESIZE_SNOW_CLASS} {
       position: absolute;
       inset: 0;
-      z-index: 8 !important;
+      z-index: 7 !important;
       display: block;
       width: 100% !important;
       height: 100% !important;
@@ -73,10 +67,6 @@ function ensureStyles() {
       contain: strict;
       transform: translateZ(0);
       backface-visibility: hidden;
-    }
-    .project-card[${DITHER_RESIZE_MOTION_ATTRIBUTE}="true"] .dither-reveal-canvas {
-      opacity: 0 !important;
-      visibility: hidden !important;
     }
     @media (prefers-reduced-motion: reduce) {
       .${DITHER_RESIZE_SNOW_CLASS} { display: none !important; }
@@ -151,70 +141,12 @@ function changedBinaryIndices(oldBits, newBits) {
   return indices
 }
 
-function waitFrames(count, callback) {
-  let remaining = Math.max(0, Math.round(count))
-  const step = () => {
-    if (remaining <= 0) {
-      callback()
-      return
-    }
-    remaining -= 1
-    requestAnimationFrame(step)
-  }
-  requestAnimationFrame(step)
-}
-
-function activeFinalCanvas(card) {
-  return card?.querySelector?.('.dither-preview-canvas[data-active="true"]') || null
-}
-
-function currentCompositeBits(card, baseCanvas, cols, rows, paper, ink, config) {
-  return sampleCurrentBinarySurface(card, {
-    baseCanvas,
-    cols,
-    rows,
-    paper,
-    ink,
-    ditherConfig: config,
-    motionConfig: boundaryRevealMotionConfig(),
-  })?.bits || null
-}
-
-function syncRevealBeforeRemoving(state) {
-  const finalCanvas = activeFinalCanvas(state.card)
-  if (!finalCanvas || finalCanvas.width < 2 || finalCanvas.height < 2) return
-
-  trackViewportDitherReveal(
-    state.card,
-    finalCanvas,
-    boundaryRevealMotionConfig(),
-  )
-  paintViewportDitherRevealNow(
-    state.card,
-    finalCanvas,
-    boundaryRevealMotionConfig(),
-  )
-  refreshViewportDitherReveals({ linger: false })
-}
-
+// The last frame is the plate that lies under it.
 function finishState(state) {
-  if (state.finishing) return
-  state.finishing = true
   activeStates.delete(state)
-  drawBinaryBits(state.ctx, state.imageData, state.framePixels, state.newBits, state.paper, state.ink)
-
-  requestAnimationFrame(() => {
-    if (resizeStates.get(state.card) !== state || !state.card.isConnected) return
-    state.card.removeAttribute(DITHER_RESIZE_MOTION_ATTRIBUTE)
-    syncRevealBeforeRemoving(state)
-
-    waitFrames(REVEAL_HANDOFF_FRAMES, () => {
-      if (resizeStates.get(state.card) !== state) return
-      syncRevealBeforeRemoving(state)
-      if (state.canvas.isConnected) state.canvas.remove()
-      resizeStates.delete(state.card)
-    })
-  })
+  resizeStates.delete(state.card)
+  state.canvas.remove()
+  state.card.removeAttribute(DITHER_RESIZE_MOTION_ATTRIBUTE)
 }
 
 function cancelState(card, remove = true) {
@@ -252,9 +184,7 @@ export function prepareDitherResizeSnow(card, config, options = {}) {
   )) return null
 
   const { paper, ink } = readBinaryColors()
-  const oldBits =
-    currentCompositeBits(card, sourceCanvas, grid.cols, grid.rows, paper, ink, config) ||
-    sampleBinaryCanvas(sourceCanvas, grid.cols, grid.rows, paper, ink)
+  const oldBits = sampleBinaryCanvas(sourceCanvas, grid.cols, grid.rows, paper, ink)
   if (!oldBits) return null
 
   cancelState(card)
@@ -360,7 +290,7 @@ function drawState(state, now) {
     return
   }
   const quality = Math.max(0.55, Math.min(1, window.__RED_RENDER_KERNEL__?.quality || 1))
-  if (state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality) return
+  if (state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality - FRAME_SLACK_MS) return
   state.lastDraw = now
 
   const raw = clamp((now - startTime) / Math.max(1, state.durationMs || RESIZE_DURATION_MS))
@@ -418,23 +348,13 @@ export function playPreparedDitherResizeSnow(prepared) {
     return false
   }
 
-  const newBits =
-    currentCompositeBits(
-      prepared.card,
-      finalCanvas,
-      prepared.cols,
-      prepared.rows,
-      prepared.paper,
-      prepared.ink,
-      prepared.config,
-    ) ||
-    sampleBinaryCanvas(
-      finalCanvas,
-      prepared.cols,
-      prepared.rows,
-      prepared.paper,
-      prepared.ink,
-    )
+  const newBits = sampleBinaryCanvas(
+    finalCanvas,
+    prepared.cols,
+    prepared.rows,
+    prepared.paper,
+    prepared.ink,
+  )
   if (!newBits) {
     cancelState(prepared.card)
     return false

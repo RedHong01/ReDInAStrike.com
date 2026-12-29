@@ -6,6 +6,19 @@
 
 ## 当前状态
 
+**12-29 凌晨：点阵卡片只剩两条规则，整套逻辑重新理过。** Red 看录屏后提出：①「只有在我的鼠标 hover 在 dither 效果的卡片之上的时候，dither 的效果才会被解除」，只滚动、不动鼠标时，靠上的卡片也会变回彩色；② 卡片恢复成点阵时「直接恢复的就是部分的它，depends on its location and rules」，不要先变成完整点阵、再消散。并要求「系统层面的……go through 整套逻辑，优化性能表现和规则化表现」。规格第 3 节是新写的，以它为准。还没提交，`docs/` 没有重新生成。
+
+- **谁能变彩色，只有一处说了算**：`active-color-snow.js` 的 `settleColours()`。鼠标、焦点、滚动、小册子合上、点做好了、项目开合完了，都只是请它再判断一次。`main.js` 只决定哪些卡是点阵，不再碰彩色的标记。原来滚动停下后会把最靠近 header 的那张也还原（`restoreMutedCardAtScrollEdge`，9 月 5 日加的）；`main.js` 开关项目时又会剥掉标记，鼠标下的彩色卡一帧变回点阵。
+- **页面自己变的时候谁也不动**：项目开合、换分类、页面滑向被点的卡，亮着的保持原样，变完再判断。点击、Enter、Escape、后退之后，手没有动，刚好来到鼠标下面的卡就不亮；手移动超过 4px（点击时会抖）、或者转滚轮，就恢复（和小册子的规则一样）。用 Tab 键走的时候，焦点就是鼠标，只亮焦点那一张。
+- **一次只有一个动作**：还在让位、还在印进来的卡片，等点完整了才能变彩色。不再是点阵的卡（项目关了、自己变成了条）从当前的颜色接着走到原图（`keepColour()`），不再先铺一层点。
+- **没有点阵的点阵卡是纸，不是彩图**。例外只有一个：打开项目时，让位的卡片留着图，直到点盖住它，等多久都留着。《To Be Chosen》里借来的人脸永远是点阵。
+- **消散只看位置**（`reveal-motion.js`、`viewport-boundary-core.js`）：没有计时，不记得之前在哪。header 和窗口下沿的消散区一直都在；项目条的下沿按「下一行滑进去多少」再加一段；同一高度取要求最多的那个。所以条钉住、折叠、被文章末尾顶走，都没有跳变（原来文章末尾一帧少 34–59px 的点）。
+- **变成点阵的每一帧都问「此刻此地该是什么点」**（`dotsAtPlace()`）。滚动的一帧里先后固定：10 header 和条就位，15 重新读边缘，20 谁亮，25 变进变出，30 消散；各模块自己的循环在这一帧让开。
+- 删掉了 `hover-binary-return.js`、`boundary-breath-runtime.js`，还有没人加载的旧副本 `dither-public-runtime.js`。
+- **性能**（Safari 内核，2000×1037 双倍像素，选着分类滚动，新旧轮流各测两次）：消散加变色每帧从 9–12ms 降到 3.5–4.6ms，晚于 25ms 的帧从 7–20% 降到 0–5%，画布读回从 67 次降到 20 次。
+- **检查**：新的 `npm run audit:dots`，14 项，两个内核、手机到大屏；页面的时钟由脚本一帧一帧地推，机器忙只会慢，不会误报；`--self-test` 故意逐条弄坏规则，每一条都必须被查出来。旧版在同一套检查里有 10 项不合格。原来一直失败的两条旧审计也通过了：`audit:responsive --motion-only`、`audit:event-performance`。`audit:scroll-hover` 三个内核都通过（Firefox 也算）。三个只查旧机制的脚本（`audit-hover-return-ownership.mjs`、`hover-return-browser-audit.*`）一起删了。
+- 没有测的：Red 自己的 Safari 和触控板；录屏文件本身没有权限打开，是照描述在网站上重现的。
+
 **12-28：停在哪里都是完整的排版。** Red 看了四处截图后提出（按顺序）：收缩时内容不该贴到边缘；缩略图小到一定程度就直接消失，文字自动走到中间并带上项目自己的标题字；阶段与阶段之间有很多半成品（日期斜挂、logo 没长大、字和图对不齐），要保证每个尺度下都对齐、主次分明；logo 应该十字居中，副标题在它正下方居中。
 
 - 规则（规格第 6、9 节）：**滚动只能改变一种排版的大小，不能把一种排版拖成另一种。** 换排版是一个 480ms 的自动动作（`scroll-fold.js` 的 `createScrollTurn()`），到了临界点自己走完，往回滚就从当前位置倒着走。这取代了 12-22「没有阈值、没有计时」那条；同一种排版里面仍然没有阈值。
@@ -128,7 +141,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 文件在 `public/assets/case-study/title-logos/`，项目数据 `titleLogo`。规则（Red）：矢量从 Figma 或项目自己的字体导出，不从图里抠；没有矢量才用原图（Super99）。logo 要完整，小字、线条、条码都算在内；名字占整个 logo 高度的比例写在 `titleLogoName`。
 
-**SushiGo 换了新标志（12-22 晚，Red：「只是让 ReDInAStrike 作品集网站用这个logo……替换掉当前的的logo」「一起换」）。** 标题 logo 现在是矢量 `title-logos/sushigo.svg`：横排，SushiGō 在前、「寿司」在后，深底、小尺寸版（Red 看过对比图后选了横排；上下叠在迷你条里太小）。旧的 `sushigo.png` 已删；封面图 `alt-controller-2025-b.png/.webp` 的暖帘换成了上下叠的新标志，尺寸不变。`scripts/download-live-assets.mjs` 不再下载这张封面，否则旧图会从旧站盖回来。不要给标志加描边，不要把 Go 单独标红：旧标志就是这样才像别家的注册商标，才被换掉。各种画法见仓库外的 README。
+**SushiGo 换了新标志（12-22 晚，Red：「只是让 ReDInAStrike 作品集网站用这个logo……替换掉当前的的logo」「一起换」）。** 标题 logo 现在是矢量 `title-logos/sushigo.svg`：横排，SushiGō 在前、「寿司」在后，深底、小尺寸版（Red 看过对比图后选了横排；上下叠在迷你条里太小）。旧的 `sushigo.png` 已删；封面图 `alt-controller-2025-b.png/.webp` 的暖帘换成了上下叠的新标志，尺寸不变。**12-29 起暖帘上改用横排的白色版（白字红鱼）**，Red：「应该是白色版本的logo，并且是横版的」；宽度和最早的字标一样，上下放在布的正中（现成的横排蒙版下移 14 像素），白字留一点布的明暗。`scripts/download-live-assets.mjs` 不再下载这张封面，否则旧图会从旧站盖回来。不要给标志加描边，不要把 Go 单独标红：旧标志就是这样才像别家的注册商标，才被换掉。各种画法见仓库外的 README。
 
 ### 6. 项目自己的字体
 
@@ -163,11 +176,11 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
    - ~~改窗口宽度时 header 的下边会跳、停在缩小途中时高度算错、字词间距偏大~~：12-22 22 点后由新账号修好（`main.js` 的 resize、`followPaintedHeader()`、`paintedHeaderBottom()`；`styles.css` 的 `body[data-layout-transition]`；`header-nav-fold.js` 的 `remeasure()`）。原来最多跳 60px、停下后差 21px，条和 header 之间最多有 36px 的缝或重叠；现在 header 平滑走到新高度，和直接在新宽度打开时一样，收起的条逐帧贴着它（两个内核都量过，展开的条在 Safari 内核最多差 1.7px）。`audit:scroll-fold --only=resize` 加了这两项检查。
    - 12-22 晚在最终代码上重跑：`audit:scroll-fold` 四组、`audit:preview-handoff` 十二组通过（`seams` 在机器很忙时误报过一次，单独重跑通过）；`audit:responsive` 除下面一项都通过。
    - 打印审计 12-23 凌晨重跑：`audit:print-mockup`、`print-assets`、`print-physics`、`print-render-budget` 通过。`print-hang` 没有一次从头到尾跑完：一次等场景就绪超过 30 秒，一次停在最后一段（没有 WebGL 时的提示）；第二次停住前的 17 项都通过，最后一段单独跑也通过。当时机器负载 750 以上，多半是太忙；机器闲下来可以再完整跑一次。
-   - `audit:responsive` 的 `--motion-only` 在 430 和 1280 宽报「continuous boundary/grid ownership」。`4ba3113` 就有，不是新问题：选着分类滚动时，个别点阵卡的边界层（`.dither-reveal-canvas`）有一刻是隐藏的，但下面的 `.dither-preview-canvas` 一直画着，截图上看不出缺损。要么放宽检查，要么查边界层为什么晚接上，还没做。
+   - ~~`audit:responsive` 的 `--motion-only` 在 430 和 1280 宽报「continuous boundary/grid ownership」~~：12-29 修好。在窗口中间、没有点要消散的卡，边界层本来就该是隐藏的；检查改成只看该消散的地方。
    - 两个老的小问题，先问 Red 要不要：在页面深处点 logo 没有任何反应（`main.js` 里点当前地址的链接会被取消）；直接打开带 About 的地址停在页面顶部。
 1. Red 选定内容的出现方式后收尾（见第 0 节）。
 2. ~~提交~~：Red 12-23 已提交并推送（`101a015`）。以后的改动照旧等 Red 说，提交前 `git status --porcelain`，多个会话共用这个仓库。`docs/` 只在 Red 要求时用 `node scripts/build.mjs` 生成。
-3. 其他原有的小处，都没动：关闭时鼠标下那张彩色卡先变点再回彩色；收缩途中图里的名字和标题 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
+3. 其他原有的小处，都没动：~~关闭时鼠标下那张彩色卡先变点再回彩色~~（12-29 修好）；收缩途中图里的名字和标题 logo 会同时看见一会儿；在抽屉收回的 0.5 秒里按浏览器后退，画面会跳一下。
 4. MyFridge 的 Figma 原型链接 404：文件还在，需要 Red 把分享设成知道链接的人可看。
 
 ## Red 待决定
@@ -193,12 +206,13 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 - `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize,widths`、`--sizes=`、`--projects=`）：每个项目的条在每一个可能停下的高度（每 2px）看是不是一个完整的排版：同一条左边线或同一条中轴、名字在副标题上面而且更大、没有只露一半的、没有被切的、离上下边至少 12px；再把每一次换排版从头到尾走一遍，包括一下子滑过头和往回滚。header 来回滚一遍，菜单只能是竖列或横排；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。用真实显卡跑，两种尺寸全部项目约 25 秒。
 - `audit:dither-legibility`（点阵：`--sizes=`、`--engines=chromium,webkit`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。两个浏览器内核都要跑：Safari 缩小图片的办法不同。
 - 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。
+- `audit:dots`（点阵卡片的规则：`--only=scroll,return,moving,leave,bar,article,switch,close,hand,focus,booklet,category,faces,plates`、`--sizes=`、`--engines=`、`--trace=卡片名` 看它经过什么、`--self-test`）。改了卡片、header、项目条或小册子之后跑。
 - 其他审计脚本：`audit:preview-handoff`（十三组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot, late；两三组可以同时跑）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
 - 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。
 - 改了作品图、纸张、灯光、相机或起始页后，重新运行 `scripts/capture-print-stills.mjs`。
 - 给文章增加或替换图片、视频，或者换了卡片自己的图后，重新运行 `scripts/measure-article-media.mjs`。卡片图的比例也从这里来（12-23 起），没有它，慢网速下条会先量矮。
 - 给 `youtubeEmbed(…, { still: true })` 的视频换了封面后，重新运行 `scripts/capture-video-stills.mjs`。
-- 这几个旧审计在 `047ba53` 上就已经失败，描述的是更早的动效或页面结构，不代表新问题：`audit-cursor-compat`（光标尺寸）、`audit-drawer-switch`（旧的抽屉切换）、`audit-event-performance`（把 /uiux-prototype/ 当成没有目录的页面）、`audit-scroll-hover` 的 WebKit 部分。
+- 这几个旧审计在 `047ba53` 上就已经失败，描述的是更早的动效或页面结构，不代表新问题：`audit-cursor-compat`（光标尺寸）、`audit-drawer-switch`（旧的抽屉切换）。（`audit-event-performance` 和 `audit-scroll-hover` 12-29 起都通过。）
 - `audit-route-content <旧版地址> <新版地址>` 逐页比较内容。和 `047ba53` 比，只多了视频首帧和书的静态首帧，少了书的两张平面页（只在没有 WebGL 时才放）。
 - 12-20 复核了三轮：六人（约 40 条）、三人（14 条）、两人（12 条）；新引入的全部修正，并用他们的脚本复测。最后一轮修正之后没有再请人复核，只跑了全部审计、22 个抽屉和随机操作。

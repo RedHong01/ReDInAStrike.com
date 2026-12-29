@@ -48,7 +48,7 @@ import {
   boundaryVisibility,
   readViewportBoundaryContext,
   viewportBoundsForCard,
-} from "./viewport-boundary-core.js?v=20260905-perf1"
+} from "./viewport-boundary-core.js?v=20261228-place1"
 
 const navItems = [
   { label: "Game", detail: "Rapid Prototype / Alt Control", hash: "game" },
@@ -353,7 +353,6 @@ const CATALOG_FILTER_ENTER_MS = 560
 const CATALOG_FILTER_STAGGER_MS = 28
 const CATALOG_HALFTONE_DELAY_MS = 120
 const CATALOG_HALFTONE_DRAW_MS = 1400
-const CATALOG_MUTED_HOVER_MS = 356
 const CATALOG_COLOR_SNOW_EXIT_COVER_MS = 140
 const CATALOG_COLOR_SNOW_ENTER_COVER_MS = 220
 const CATALOG_COLOR_SNOW_ENTER_DEFER_MS = 54
@@ -361,8 +360,6 @@ const CATALOG_COLOR_SNOW_SWAP_OVERLAP_MS = 128
 const CATALOG_COLOR_SNOW_VIEWPORT_MARGIN = 620
 const CATALOG_ENTER_DITHER_READY_MAX_WAIT_MS = 320
 const CATALOG_RULE_SCROLL_SETTLE_MS = 120
-const ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE = "data-active-color-restore-ready"
-const BINARY_HANDOFF_SKIP_ATTRIBUTE = "data-binary-handoff-skip"
 // Ignore tiny jitter-frame weight changes so subpixel boundary drift does not
 // continuously flip transition direction while scrolling.
 const PROJECT_RULE_WEIGHT_UPDATE_EPSILON = 0.004
@@ -759,7 +756,6 @@ const siteState = {
   halftoneColorsKey: "",
   reducedMotionQuery: null,
   hoverEmbedMediaBound: new WeakSet(),
-  filteredRestoreCardsBound: new WeakSet(),
   mediaBackgroundImageBound: new WeakSet(),
   mediaBackgroundCache: new Map(),
   projectPreviewMotionId: 0,
@@ -5750,7 +5746,6 @@ function updateCatalogFilterDataset(catalog, category) {
 function refreshCatalogAfterFilter(catalog) {
   setupMediaDominantBackgrounds(catalog)
   setupHoverEmbeds()
-  setupFilteredCatalogRestore(catalog)
   updateVisibleCatalogHalftoneCards(catalog)
   invalidateCatalogContentBottom()
   requestLayoutEffectsUpdate({ rules: true, footer: true })
@@ -6889,69 +6884,6 @@ function setCatalogFilter(category) {
   startCatalogFilterTransition()
 }
 
-function cancelCatalogMutedRestore(catalog = document.querySelector(".catalog")) {
-  if (!catalog) return
-
-  catalog.querySelectorAll(".project-card.is-muted-restore-intent, .project-card.is-muted-restore-return").forEach((card) => {
-    // Its booklet closes over the picture first; its own way back follows.
-    if (card.dataset.bookletLive) return
-    window.clearTimeout(card.__catalogMutedReturnTimer)
-    card.__catalogMutedReturnTimer = 0
-    card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
-    card.classList.remove("is-muted-restore-intent")
-    card.classList.remove("is-muted-restore-return")
-  })
-}
-
-function catalogMutedHoverSuppressed(event) {
-  return Boolean(
-    event?.type?.startsWith?.("pointer") &&
-      window.__RED_ACTIVE_COLOR_SNOW__?.hoverSuppressed?.(),
-  )
-}
-
-function setupFilteredCatalogRestore(catalog) {
-  if (!catalog) return
-
-  catalog.querySelectorAll(".project-card.is-filter-muted").forEach((card) => {
-    if (siteState.filteredRestoreCardsBound.has(card)) return
-    siteState.filteredRestoreCardsBound.add(card)
-
-    const clearIntent = () => {
-      // An open booklet closes first (print-mockup-entry.js).
-      if (!card.classList.contains("is-muted-restore-intent") || card.dataset.bookletLive) return
-
-      window.clearTimeout(card.__catalogMutedReturnTimer)
-      card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
-      card.classList.remove("is-muted-restore-intent")
-      card.classList.add("is-muted-restore-return")
-      card.__catalogMutedReturnTimer = window.setTimeout(() => {
-        card.classList.remove("is-muted-restore-return")
-        card.__catalogMutedReturnTimer = 0
-      }, catalogFilterDuration(CATALOG_MUTED_HOVER_MS) + 30)
-    }
-
-    const scheduleIntent = (event) => {
-      if (event?.pointerType === "touch") return
-      if (catalogMutedHoverSuppressed(event)) return
-      if (!card.isConnected || !card.classList.contains("is-filter-muted")) return
-
-      window.clearTimeout(card.__catalogMutedReturnTimer)
-      card.__catalogMutedReturnTimer = 0
-      if (card.classList.contains("is-muted-restore-intent")) return
-      card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
-      card.classList.remove("is-muted-restore-return")
-      card.classList.add("is-muted-restore-intent")
-    }
-
-    card.addEventListener("pointerenter", scheduleIntent, { passive: true })
-    card.addEventListener("pointerleave", clearIntent, { passive: true })
-    card.addEventListener("pointercancel", clearIntent, { passive: true })
-    card.addEventListener("focusin", scheduleIntent)
-    card.addEventListener("focusout", clearIntent)
-  })
-}
-
 function setupNavHoverSpacing(options = {}) {
   const nav = document.querySelector(".nav-list")
   if (!nav) return
@@ -7102,7 +7034,6 @@ function setupNavHoverInteraction() {
       if (item.dataset.navCategory === "resume") {
         event.preventDefault()
         siteState.catalogFilterLocked = null
-        cancelCatalogMutedRestore()
 
         if (!document.querySelector(".catalog")) {
           window.location.href = `${hrefFor("/")}#resume`
@@ -7120,7 +7051,6 @@ function setupNavHoverInteraction() {
       const category = normalizeCatalogFilter(item.dataset.navCategory)
       if (!category) {
         siteState.catalogFilterLocked = null
-        cancelCatalogMutedRestore()
         setCatalogFilter(null)
         return
       }
@@ -7133,7 +7063,6 @@ function setupNavHoverInteraction() {
       }
 
       siteState.catalogFilterLocked = category
-      cancelCatalogMutedRestore()
       updateFilterHash(category)
       setActive(item, { commit: true })
     })
@@ -7480,19 +7409,14 @@ function ensureProjectHalftoneCanvas(card) {
   media.appendChild(canvas)
 }
 
+// Which cards are dots is decided here; which of those show their colours is not
+// (active-color-snow.js): the marks of a lit card stay as they are.
 function restoreCardBaseMutedState(card) {
   if (!card) return
 
-  // Dots that dissolve over an open booklet would be dots out of nowhere: the
-  // card is in colour already.
-  if (card.dataset.bookletLive && card.classList.contains("is-filter-muted") && card.dataset.filterMuted !== "true") card.setAttribute(BINARY_HANDOFF_SKIP_ATTRIBUTE, "true")
-  window.clearTimeout(card.__catalogMutedReturnTimer)
-  card.__catalogMutedReturnTimer = 0
-  card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
   card.removeAttribute(PROJECT_PREVIEW_ACTIVE_ATTRIBUTE)
   card.removeAttribute(PROJECT_PREVIEW_FILTER_MUTED_ATTRIBUTE)
   card.removeAttribute(DITHER_CATEGORY_ENTER_ATTRIBUTE)
-  card.classList.remove("is-muted-restore-intent", "is-muted-restore-return")
 
   if (card.dataset.filterMuted === "true") {
     card.classList.add("is-filter-muted")
@@ -7524,7 +7448,6 @@ function clearProjectPreviewFilterState(catalog, options = {}) {
 
   if (!refresh) return
   refreshDomCache()
-  setupFilteredCatalogRestore(catalog)
   updateVisibleCatalogHalftoneCards(catalog)
   window.__RED_DITHER_PUBLIC_RUNTIME__?.render?.()
 }
@@ -7544,11 +7467,6 @@ function syncProjectPreviewFilterState(catalog, activeCard) {
   catalog.dataset.projectPreviewFilter = "true"
 
   catalog.querySelectorAll(".project-card").forEach((card) => {
-    window.clearTimeout(card.__catalogMutedReturnTimer)
-    card.__catalogMutedReturnTimer = 0
-    card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
-    card.classList.remove("is-muted-restore-intent", "is-muted-restore-return")
-
     if (card === activeCard) {
       card.setAttribute(PROJECT_PREVIEW_ACTIVE_ATTRIBUTE, "true")
       card.removeAttribute(PROJECT_PREVIEW_FILTER_MUTED_ATTRIBUTE)
@@ -7566,7 +7484,6 @@ function syncProjectPreviewFilterState(catalog, activeCard) {
   })
 
   refreshDomCache()
-  setupFilteredCatalogRestore(catalog)
   updateVisibleCatalogHalftoneCards(catalog)
   window.__RED_DITHER_PUBLIC_RUNTIME__?.render?.()
 }
@@ -9211,18 +9128,6 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   }
   if (current && current !== card) pictureRelayReset(current)
   const catalog = card.closest(".catalog")
-  const retainsHoverMotion =
-    expanded &&
-    card?.classList.contains("is-filter-muted") &&
-    (card.matches(":hover") || card.matches(":focus-within")) &&
-    (
-      card.classList.contains("is-muted-restore-intent") ||
-      card.getAttribute("data-active-color-motion") === "true" ||
-      card.getAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE) === "true"
-    )
-  if (retainsHoverMotion) {
-    card.setAttribute(BINARY_HANDOFF_SKIP_ATTRIBUTE, "true")
-  }
   window.__RED_ACTIVE_COLOR_SNOW__?.stopCard?.(card)
   if (current && current !== card) {
     window.__RED_ACTIVE_COLOR_SNOW__?.stopCard?.(current)

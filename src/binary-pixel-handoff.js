@@ -7,15 +7,17 @@ import {
 import {
   pixelsFromBinaryBits,
   sampleCurrentBinarySurface,
-} from "./binary-visible-surface.js?v=20260905-perf1"
+} from "./binary-visible-surface.js?v=20261228-place1"
+import { dotsAtPlace } from "./reveal-motion.js?v=20261228-place1"
 import { boundaryRevealMotionConfig } from "./motion-default.js?v=20260905-perf1"
 
 const STYLE_ID = "red-binary-pixel-handoff-style"
-const STYLE_VERSION = "2"
+const STYLE_VERSION = "4"
 const CANVAS_CLASS = "binary-pixel-handoff-canvas"
 const HANDOFF_ATTR = "data-binary-handoff"
-const SKIP_UNMUTE_ATTR = "data-binary-handoff-skip"
 const TARGET_FRAME_MS = 1000 / 60
+// A 60 Hz screen does not tick at exactly 16.67 ms.
+const FRAME_SLACK_MS = 4
 const FINE_SIGNAL = ACTIVE_COLOR_PRESETS.find((preset) => preset.id === "fine-signal")?.values || PUBLISHED_ACTIVE_COLOR_CONFIG
 const CLUSTER_SIZE = Math.max(1, Math.round(Number(FINE_SIGNAL.activeColorClusterSize) || 3))
 const CLUSTER_MIX = clampNumber(Number(FINE_SIGNAL.activeColorClusterMix), 0, 1, 0.16)
@@ -84,14 +86,14 @@ function ensureStyles() {
       opacity: 0 !important;
       visibility: hidden !important;
     }
-    .project-card[${HANDOFF_ATTR}] .active-color-snow-canvas {
+    .project-card[${HANDOFF_ATTR}]:not([${HANDOFF_ATTR}="in-pending"]) .active-color-snow-canvas {
       opacity: 0 !important;
       visibility: hidden !important;
     }
     .${CANVAS_CLASS} {
       position: absolute;
       inset: 0;
-      z-index: 9 !important;
+      z-index: 10 !important;
       display: block;
       width: 100% !important;
       height: 100% !important;
@@ -144,44 +146,61 @@ function buildGrid(card, finalCanvas) {
   const { cols, rows } = gridSize(media, finalCanvas)
   // The dots as they are on screen, thinned out towards the window's edges: a
   // plate of all of them had to lose those in one frame when it was taken off.
-  const surface = sampleCurrentBinarySurface(card, {
+  const dots = dotsAtPlace(card)
+  const surface = dots?.cols === cols && dots.rows === rows ? null : sampleCurrentBinarySurface(card, {
     baseCanvas: finalCanvas,
     cols,
     rows,
     ditherConfig: PUBLISHED_DITHER_CONFIG,
     motionConfig: boundaryRevealMotionConfig(),
   })
-  const pixels = surface && pixelsFromBinaryBits(surface.bits, cols, rows, surface.paper, surface.ink)
-  if (!pixels) return null
+  const pixels = surface
+    ? pixelsFromBinaryBits(surface.bits, cols, rows, surface.paper, surface.ink)
+    : dots?.pixels.slice()
+  if (!pixels || pixels.length !== cols * rows * 4) return null
+  const fields = noiseFields(cols, rows)
   const count = cols * rows
   const order = new Float32Array(count)
+  for (let index = 0; index < count; index += 1) {
+    const offset = index * 4
+    const luma = (
+      pixels[offset] * 0.2126 +
+      pixels[offset + 1] * 0.7152 +
+      pixels[offset + 2] * 0.0722
+    ) / 255
+    order[index] = clamp(fields.order[index] - (1 - luma) * 0.075)
+  }
+  return { cols, rows, count, pixels, words: new Uint32Array(pixels.buffer, pixels.byteOffset, count), order, fields }
+}
+
+// The order the cells go in and how they breathe on the way: the same for every
+// card with the same grid, and all of them turn at once when a project opens.
+const NOISE_STEP_MS = 1000 / 30
+const fieldCache = new Map()
+
+function noiseFields(cols, rows) {
+  const key = `${cols}x${rows}`
+  const cached = fieldCache.get(key)
+  if (cached) return cached
+  const count = cols * rows
+  const order = new Float64Array(count)
   const phase = new Float32Array(count)
   const rate = new Float32Array(count)
   const seed = Number(FINE_SIGNAL.activeColorSeed) || 41
-
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       const index = row * cols + col
-      const offset = index * 4
-      const local = hash01(seed, col, row, 1)
       const groupCol = Math.floor(col / CLUSTER_SIZE)
       const groupRow = Math.floor(row / CLUSTER_SIZE)
-      const cluster = hash01(seed, groupCol, groupRow, 11)
-      const groupPhase = hash01(seed, groupCol, groupRow, 17)
-      const individual = hash01(seed, row, col, 23)
-      const luma = (
-        pixels[offset] * 0.2126 +
-        pixels[offset + 1] * 0.7152 +
-        pixels[offset + 2] * 0.0722
-      ) / 255
-      const inkBias = (1 - luma) * 0.075
-      order[index] = clamp(local * (1 - CLUSTER_MIX) + cluster * CLUSTER_MIX - inkBias)
-      phase[index] = groupPhase * TAU + (individual - 0.5) * 0.82
+      order[index] = hash01(seed, col, row, 1) * (1 - CLUSTER_MIX) + hash01(seed, groupCol, groupRow, 11) * CLUSTER_MIX
+      phase[index] = hash01(seed, groupCol, groupRow, 17) * TAU + (hash01(seed, row, col, 23) - 0.5) * 0.82
       rate[index] = 0.18 + hash01(seed, groupRow, groupCol, 31) * 0.22
     }
   }
-
-  return { cols, rows, count, pixels, order, phase, rate }
+  const fields = { order, phase, rate, wave: new Float32Array(count), stamp: new Uint32Array(count), step: -1, epoch: 0 }
+  if (fieldCache.size > 5) fieldCache.delete(fieldCache.keys().next().value)
+  fieldCache.set(key, fields)
+  return fields
 }
 
 function breathingWave(timeSeconds, phase, rate) {
@@ -200,14 +219,15 @@ function cancelState(card, { removeCanvas = true, keepAttribute = false } = {}) 
   return state || null
 }
 
-function renderState(state, now) {
+function renderState(state, now, pageMoves = false) {
   const { card, canvas, ctx, grid } = state
   if (!card.isConnected || !canvas.isConnected) {
     cancelState(card)
     return
   }
   const quality = Math.max(0.55, Math.min(1, window.__RED_RENDER_KERNEL__?.quality || 1))
-  if (state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality) return
+  // Dots that go with the page have to be drawn whenever it moves.
+  if (!pageMoves && state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality - FRAME_SLACK_MS) return
   state.lastDraw = now
 
   const elapsed = now - state.startTime
@@ -215,28 +235,42 @@ function renderState(state, now) {
   const eased = 1 - Math.pow(1 - raw, 1.42)
   state.coverage = state.fromCoverage + (state.toCoverage - state.fromCoverage) * eased
   const coverage = clamp(state.coverage)
-  const timeSeconds = now / 1000
+  const { fields, order } = grid
+  const step = Math.floor(now / NOISE_STEP_MS)
+  if (fields.step !== step) {
+    fields.step = step
+    fields.epoch += 1
+  }
+  const timeSeconds = (step * NOISE_STEP_MS) / 1000
   const data = state.framePixels
-  data.fill(0)
+  const frame = state.frameWords
+  // Towards the dots of the place the card has now, also while the page moves.
+  const dots = state.direction === "in" ? dotsAtPlace(card, now) : null
+  const words = dots?.cols === grid.cols && dots.rows === grid.rows ? dots.words : grid.words
 
   const softness = 0.092
   const breatheAmount = 0.045 + SIGNAL_FLICKER * 0.035
+  // At or below `there` a cell is covered, from `open` on it is not yet.
+  const there = (coverage - softness - 0.035) / 0.93
+  const open = (coverage + softness - 0.035) / 0.93
   for (let index = 0; index < grid.count; index += 1) {
-    const threshold = 0.035 + grid.order[index] * 0.93
-    let alpha = smooth01((coverage - threshold + softness) / (softness * 2))
-    if (alpha <= 0.001) continue
-
+    const place = order[index]
+    if (place >= open) {
+      frame[index] = 0
+      continue
+    }
+    frame[index] = words[index]
+    if (place <= there) continue
+    let alpha = smooth01((coverage - 0.035 - place * 0.93 + softness) / (softness * 2))
     const transitionBand = 4 * alpha * (1 - alpha)
     if (transitionBand > 0.001) {
-      const breath = breathingWave(timeSeconds, grid.phase[index], grid.rate[index])
-      alpha = clamp(alpha + (breath - 0.5) * 2 * breatheAmount * transitionBand)
+      if (fields.stamp[index] !== fields.epoch) {
+        fields.stamp[index] = fields.epoch
+        fields.wave[index] = breathingWave(timeSeconds, fields.phase[index], fields.rate[index])
+      }
+      alpha = clamp(alpha + (fields.wave[index] - 0.5) * 2 * breatheAmount * transitionBand)
     }
-
-    const offset = index * 4
-    data[offset] = grid.pixels[offset]
-    data[offset + 1] = grid.pixels[offset + 1]
-    data[offset + 2] = grid.pixels[offset + 2]
-    data[offset + 3] = Math.round(grid.pixels[offset + 3] * alpha)
+    data[index * 4 + 3] = Math.round(255 * alpha)
   }
 
   ctx.putImageData(state.imageData, 0, 0)
@@ -261,9 +295,14 @@ function renderState(state, now) {
 
 function animationLoop(now) {
   animationFrame = 0
-  for (const state of [...activeStates]) renderState(state, now)
+  // In a frame of a scroll they are drawn after the header and the bar have moved.
+  if (!window.__RED_SCROLL_FRAME__?.pending) for (const state of [...activeStates]) renderState(state, now)
   if (activeStates.size) animationFrame = requestAnimationFrame(animationLoop)
 }
+
+window.__RED_SCROLL_FRAME__?.subscribe?.(({ now }) => {
+  for (const state of [...activeStates]) renderState(state, now, true)
+}, { priority: 25 })
 
 function scheduleLoop() {
   if (!animationFrame && activeStates.size) animationFrame = requestAnimationFrame(animationLoop)
@@ -294,6 +333,7 @@ function startHandoff(card, direction, finalCanvas) {
     ctx,
     grid,
     framePixels,
+    frameWords: new Uint32Array(framePixels.buffer),
     imageData: new ImageData(framePixels, grid.cols, grid.rows),
     fromCoverage,
     toCoverage: direction === "in" ? 1 : 0,
@@ -346,19 +386,24 @@ function waitForBinary(card, direction, startedAt = performance.now()) {
       finalCanvas?.dataset.active === "true" &&
       finalCanvas.width > 1 &&
       finalCanvas.height > 1 &&
-      // A booklet that is still closing on it (print-card.js) comes first.
-      !card.hasAttribute("data-booklet-live")
+      // One motion at a time: a booklet that is still closing on it (print-card.js),
+      // or the snow its picture comes in with, first.
+      !card.hasAttribute("data-booklet-live") &&
+      card.getAttribute("data-active-color-motion") !== "true"
     ) {
       clearPending(card)
       startHandoff(card, "in", finalCanvas)
       return
     }
-    if (performance.now() - startedAt >= MAX_WAIT_MS) {
+    // However long its dots take: until they lie over it, the picture that can be
+    // seen stays.
+    const late = performance.now() - startedAt >= MAX_WAIT_MS
+    if (late && !nearViewport(card)) {
       clearPending(card)
       card.removeAttribute(HANDOFF_ATTR)
       return
     }
-    const timer = window.setTimeout(attempt, 54)
+    const timer = window.setTimeout(attempt, late ? 200 : 54)
     pending.set(card, { direction, timer })
   }
   attempt()
@@ -370,10 +415,9 @@ function handleMutedChange(card, oldClassName) {
   const isMuted = card.classList.contains("is-filter-muted")
   if (wasMuted === isMuted) return
 
-  // A card already restoring under the pointer does not need a second pixel
-  // handoff when the click promotes it to the full preview.
-  if (!isMuted && card.getAttribute(SKIP_UNMUTE_ATTR) === "true") {
-    card.removeAttribute(SKIP_UNMUTE_ATTR)
+  // In colour already, or on the way there or back: no dots have to dissolve
+  // over it, whether it has become the bar or its project has closed.
+  if (!isMuted && window.__RED_ACTIVE_COLOR_SNOW__?.keepColour?.(card)) {
     clearPending(card)
     cancelState(card)
     return

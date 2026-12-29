@@ -6,7 +6,7 @@
 // the left cut edge (-1) over the fold (0) to the right cut edge (1). Folded, the
 // left half is the front of a leaf and the right half its back; the fold is the
 // fore-edge and the two cut edges are the spine.
-import { leafPose, leafPoint, paperMechanics, restingBend } from "./print-paper-model.js"
+import { leafPose, leafPoint, paperMechanics, restingBend, stackPose } from "./print-paper-model.js"
 
 export const PI = Math.PI
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
@@ -17,9 +17,7 @@ export const span = (t, a, b, ease = smoother) => ease((t - a) / (b - a))
 
 export const R = 0.0034        // half the gap between the two halves of a folded leaf
 export const LEAF = 0.0094     // the height one folded leaf takes in the pile
-export const STRIP = 0.036     // the staples hold this much of every leaf
-export const STAPLES = [0.06, 0.353, 0.683, 0.945].map((f) => 1 - 2 * f) // measured on the real brochure
-export const STAPLE_X = 0.026, STAPLE_LENGTH = 0.0909
+export const STRIP = 0.036     // the staples hold this much of every leaf (print-staples.js: they stand at 0.026)
 export const home = (k) => ({ x: k % 2 ? 1 : -1, y: 2 - 2 * Math.floor(k / 2) })
 
 const NL = 22, NB = 12, NY = 24
@@ -118,14 +116,19 @@ const paper = paperMechanics({ caliper: 248, gsm: 204, modulus: 2.3, curl: 0.5, 
 const profile = (h) => ({ rise: 0.011 + h * 0.6, base: h * 0.35 })
 
 // Leaf k of six in a brochure bound at x = 0 (the line it bends along, STRIP from
-// its spine). turned: 0 lies on the right, 1 on the left. bound: 0 still loose in
-// the pile, 1 held by the staples (or a function of y). grip: where it is held.
-export function boundLeaf(sheet, k, turned, { x = 0, y = 0, z = 0, bound = 1, grip = [0.96, -0.35], lag = 0, tilt = 0, press = 1, sink = 0 } = {}) {
+// its spine). turned: 0 lies on the right, 1 on the left; back: it is on its way back,
+// so the hand that has it pulls the other way. bound: 0 still loose in the pile, 1 held
+// by the staples (or a function of y). grip: where it is held. live: 0 to 1, how far a
+// closed leaf lies as it does in the site's own mockup, which takes the brochure over from
+// here; rest: how it lies there ({ rise, base }, from bookLayout in print-paper-model.js).
+export function boundLeaf(sheet, k, turned, { bound = 1, grip = [0.96, -0.35], tilt = 0, press = 1, sink = 0, back = false, live = 0, rest = null } = {}) {
   // Loose, the leaves stand a little apart; the staples press them together.
   const step = LEAF * mix(1, 0.55, press), right = (6 - k) * step, left = (k + 1) * step
   const a = profile(right), b = profile(left), theta = clamp(turned) * PI
-  const pose = leafPose({ theta, bend: restingBend(theta, paper) + lag, tilt, grip, aspect: 2, mech: paper, side: 1, rise0: a.rise, rise1: b.rise, base0: a.base, base1: b.base })
-  const loose = (6 - k) * LEAF - LEAF / 2, p = [0, 0, 0], n = [0, 0, 0]
+  const bend = back ? -restingBend(PI - theta, paper) : restingBend(theta, paper)
+  const pose = leafPose({ theta, bend, tilt, grip, aspect: 2, mech: paper, side: 1, rise0: a.rise, rise1: b.rise, base0: a.base, base1: b.base })
+  const loose = (6 - k) * LEAF - LEAF / 2, p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
+  const lies = live > 0 && rest ? stackPose({ side: 1, aspect: 2, mech: paper, ...rest }) : null
   return leafSheet(sheet, (s, yy, out, normal) => {
     const d = s - STRIP, held = typeof bound === "function" ? bound(yy) : bound
     if (d >= 0) leafPoint(pose, d, yy, p, n)
@@ -135,32 +138,42 @@ export function boundLeaf(sheet, k, turned, { x = 0, y = 0, z = 0, bound = 1, gr
       p[0] = d; p[2] = mix(0.0006 * (6 - k), p[2], flat); n[0] = 0; n[1] = 0; n[2] = 1
     }
     if (held < 1) { p[0] = mix(d, p[0], held); p[2] = mix(loose, p[2], held); n[0] *= held; n[1] *= held; n[2] = mix(1, n[2], held) }
-    out[0] = p[0] + x; out[1] = p[1] + y; out[2] = p[2] + z
+    if (lies) {
+      leafPoint(lies, Math.max(s, 0), yy, q, m)
+      p[0] = mix(p[0], q[0] - STRIP, live); p[1] = mix(p[1], q[1], live); p[2] = mix(p[2], q[2], live)
+      for (let i = 0; i < 3; i++) n[i] = mix(n[i], m[i], live)
+    }
+    out[0] = p[0]; out[1] = p[1]; out[2] = p[2]
     if (normal) { const l = Math.hypot(n[0], n[1], n[2]) || 1; normal[0] = n[0] / l; normal[1] = n[1] / l; normal[2] = n[2] / l }
-  }, mix(R, 0.0022, press))
+  }, mix(mix(R, 0.0022, press), 0.0006, live))
 }
 export const pileHeight = (k) => (6 - k) * LEAF - LEAF / 2
 
-/* ---------- a staple: a wire along the spine, its legs down ---------- */
-const WIRE = 0.0028, RING = 8
-export function stapleMesh() {
-  const path = [], half = STAPLE_LENGTH / 2, leg = 0.05, r = 0.007
-  path.push([-half, -leg], [-half, -r * 1.2])
-  for (let i = 1; i <= 4; i++) { const a = PI / 2 * i / 4; path.push([-half + r - r * Math.cos(a), -r + r * Math.sin(a)]) }
-  for (let i = 1; i <= 6; i++) path.push([mix(-half + r, half - r, i / 6), 0])
-  for (let i = 1; i <= 4; i++) { const a = PI / 2 * i / 4; path.push([half - r + r * Math.sin(a), -r + r * Math.cos(a)]) }
-  path.push([half, -leg])
-  const v = [], idx = []
-  path.forEach(([y, z], i) => {
-    const q = path[Math.max(0, i - 1)], n = path[Math.min(path.length - 1, i + 1)]
-    let ty = n[0] - q[0], tz = n[1] - q[1]; const l = Math.hypot(ty, tz); ty /= l; tz /= l
-    for (let k = 0; k <= RING; k++) {
-      const a = 2 * PI * k / RING, u = Math.cos(a), w = Math.sin(a) // u along x, w along the path's normal
-      v.push(u * WIRE * 1.25, y - tz * w * WIRE, z + ty * w * WIRE, u, -tz * w, ty * w, i / path.length, k / RING)
-      if (i && k) { const c = (i * (RING + 1)) + k; idx.push(c - RING - 2, c - 1, c - RING - 1, c - RING - 1, c - 1, c) }
-    }
-  })
-  return { v: new Float32Array(v), idx: new Uint16Array(idx) }
+/* ---------- the view ---------- */
+
+// view: the canvas in CSS pixels (W, H) and the frame in it: `stage` pixels high, from
+// `top` down. The rest is room for what leaves the frame, so that a sheet or a shadow is
+// never cut at an edge nobody drew. height: how many units the frame shows. dist: how far
+// away the eye is (else as through a lens of 24°); axis: the height on the canvas it looks at.
+const LENS = Math.tan(12 * PI / 180) * 2
+export function camera({ target, height, tilt = 0, yaw = 0, dist = height / LENS, axis = null }, { W, H, top = 0, stage }) {
+  const t = 2 * dist / height * stage / H, dy = (2 * (axis ?? top + stage / 2) - H) / H
+  const eye = [target[0] + dist * Math.sin(yaw) * Math.sin(tilt), target[1] - dist * Math.cos(yaw) * Math.sin(tilt), target[2] + dist * Math.cos(tilt)]
+  const z = [eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]].map((a) => a / dist)
+  const up = [-Math.sin(yaw) * Math.cos(tilt), Math.cos(yaw) * Math.cos(tilt), Math.sin(tilt)]
+  const x = [up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]]
+  const back = (a) => -(a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2])
+  const see = [x[0], up[0], z[0], 0, x[1], up[1], z[1], 0, x[2], up[2], z[2], 0, back(x), back(up), back(z), 1]
+  const near = dist * 0.15, far = dist * 3 + 8, nf = 1 / (near - far)
+  const lens = [t * H / W, 0, 0, 0, 0, t, 0, 0, 0, dy, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]
+  const vp = new Float32Array(16)
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += lens[k * 4 + r] * see[c * 4 + k]; vp[c * 4 + r] = s }
+  // where a point stands on the canvas, in CSS pixels
+  const project = ([a, b, c]) => {
+    const w = vp[3] * a + vp[7] * b + vp[11] * c + vp[15]
+    return [((vp[0] * a + vp[4] * b + vp[8] * c + vp[12]) / w + 1) / 2 * W, (1 - (vp[1] * a + vp[5] * b + vp[9] * c + vp[13]) / w) / 2 * H]
+  }
+  return { vp, eye, dist, px: stage / height, project }
 }
 
 /* ---------- turning in space ---------- */
@@ -176,6 +189,7 @@ export const quat = {
   // rows of the matrix
   mat: ([x, y, z, w]) => [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
 }
+
 /* ---------- a sheet in the air ---------- */
 
 // Red, 28 Dec: a sheet rolled under from its edge is 「太机械了」. So: the middle is drawn up,
@@ -231,4 +245,50 @@ export function airSheet(sheet, { fold = 0, pace = 1, at = [0, 0, 0], q = quat.i
   }
   if (shift) for (let i = 0; i < v.length; i += 8) shift(v, i)
   return finish(sheet)
+}
+
+/* ---------- the whole poster in a hand ---------- */
+
+// The six sheets are still one: 4 × 6 units, lying on the table. It is turned about a line
+// through its middle, as a page is about its spine (print-fold-hand.js). side: [mx, my],
+// 1 or -1: how it lay before (mirrored across, up and down). to: the direction, in the
+// table's plane, of the edge that comes up; theta: how far it has come round, 0 to PI;
+// bend: how much more of that the held edge has done than the one it stands on.
+// The far edge stays on the table: that lifts the middle.
+export const POSTER = [2, 3]
+const TURN = 48, ta = new Float64Array(TURN + 1), tz = new Float64Array(TURN + 1), tp = new Float64Array(TURN + 1)
+// The section across the line: where a point `s` from the middle stands (along `to`, height).
+export function posterSection({ to, theta, bend }) {
+  const half = Math.abs(to[0]) * POSTER[0] + Math.abs(to[1]) * POSTER[1], step = half * 2 / TURN, mid = TURN / 2
+  const angle = (s) => theta + bend * 0.5 * (s / half)
+  ta[mid] = 0; tz[mid] = 0
+  for (let i = 0; i <= TURN; i++) tp[i] = angle((i - mid) * step)
+  for (let i = mid; i < TURN; i++) { const a = angle((i - mid + 0.5) * step); ta[i + 1] = ta[i] + Math.cos(a) * step; tz[i + 1] = tz[i] + Math.sin(a) * step }
+  for (let i = mid; i > 0; i--) { const a = angle((i - mid - 0.5) * step); ta[i - 1] = ta[i] - Math.cos(a) * step; tz[i - 1] = tz[i] - Math.sin(a) * step }
+  let low = 0
+  for (let i = 0; i <= TURN; i++) low = Math.min(low, tz[i])
+  return { half, lift: -low, at: (s, out) => {
+    const g = clamp(s / step + mid, 0, TURN - 1e-6), i = Math.floor(g), f = g - i
+    out[0] = mix(ta[i], ta[i + 1], f); out[1] = mix(tz[i], tz[i + 1], f) - low; out[2] = mix(tp[i], tp[i + 1], f)
+    return out
+  } }
+}
+const T3 = [0, 0, 0]
+export function heldPoster(sheets, { side: [mx, my], to, theta, bend }) {
+  const section = posterSection({ to, theta, bend }), [dx, dy] = to
+  columns(0.3)
+  sheets.forEach((sheet, k) => {
+    const { x: hx, y: hy } = home(k), { v, box } = sheet, w = COLUMNS + 1
+    sheet.closed = 0; sheet.centre = [0, 0, section.lift]
+    box[0] = box[1] = box[2] = 1e9; box[3] = box[4] = box[5] = -1e9
+    for (let j = 0; j <= ROWS; j++) for (let c = 0; c <= COLUMNS; c++) {
+      const i = (j * w + c) * 8, x = mx * (hx + S[c]), y = my * (hy - 1 + 2 * j / ROWS), a = x * dx + y * dy, along = -x * dy + y * dx
+      section.at(a, T3)
+      const nx = -Math.sin(T3[2]), nz = Math.cos(T3[2]), up = mx * my // the printed side
+      v[i] = T3[0] * dx - along * dy; v[i + 1] = T3[0] * dy + along * dx; v[i + 2] = T3[1]
+      v[i + 3] = nx * dx * up; v[i + 4] = nx * dy * up; v[i + 5] = nz * up
+      v[i + 6] = S[c]; v[i + 7] = j / ROWS
+      for (let q = 0; q < 3; q++) { if (v[i + q] < box[q]) box[q] = v[i + q]; if (v[i + q] > box[3 + q]) box[3 + q] = v[i + q] }
+    }
+  })
 }

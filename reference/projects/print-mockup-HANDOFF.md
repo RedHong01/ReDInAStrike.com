@@ -7,6 +7,27 @@
 
 ## Status
 
+### On a phone the pages behind show, loosely folded (29 Dec)
+
+Red, with a screenshot of Hohhot at 390 px: 「我认为不要整齐的直接把它折到背面完全看不到背面的页面，应该像是…paper.design/mono 这个案例的做法，背面的页面能够看到一些不完全 align 的折法」. Before, the pages behind were rolled round a cylinder: square behind the page, nothing of them to be seen. In Red's commit `ce0f4d2` (29 Dec, 01:31); `docs/` not rebuilt, so the public site does not have it yet.
+
+**Paper Mono at 375 × 812, looked at closely:** the left half goes round the spine in a roll that is 19 % of a page wide at the head and 5 % at the foot. Behind the page every sheet is turned a little further than the one inside it, up to about 15.5°, so their heads stand out above it (0.15 page widths), with what is printed on them. However many there are, the fan keeps its size: the page turned last is the outermost, the ones inside close up. At the foot nothing shows.
+
+**Now** (every booklet, OFF SCREEN's film and Enlargements' rice paper too):
+- **A cone, not a cylinder** (`print-paper-model.js`, "Folded book"). `sheetRoll({ foot, head, depth })` is a sheet rolled round a cone whose tip lies below the foot on the line of the spine. Such a roll is wide at the head, never stretches the paper, and turns what comes out behind by as much as it takes up. That turn is the whole effect: nothing is placed by hand. `rollFrame` is the roll as a curve on the unit sphere, three bends of even curvature; `foldRoll()` its size (0.2 of a page at the head, 0.048 at the foot, more for tall pages and stiff paper).
+- **The fan:** `layout.fan(count, more)` gives the sheets behind, the front cover first (it lies inside, right behind the page). `fanShares(n)` says how far each is turned; `unevenness` keeps the steps irregular. `more` 0..1: one more sheet is coming round, the others close up.
+- **What they are printed from:** only their heads are ever seen, at most 0.155 page widths down. So all but the outermost take their artwork from one picture per booklet with the heads of all its pages (`fan` in `print-mockup-data.js`, `public/assets/booklets/fan/`, 77 to 221 KB, one page's memory). With full pages a phone would have held up to 190 MB. **After changing a page, run `node scripts/make-card-pages.mjs`**, as for the cards; `audit:print-assets` says when a picture is older than its pages (`made-from.json`).
+- **Shade:** a sheet behind loses room light to what lies over it, most at that sheet's edge (`roomLight`, `overhead`). On the table the book stands on its roll, higher at the head than at the foot, so its shadow is wider there (`standing` in `floorFragment`; `uGround` is the slanted table, seen at its own depth).
+- **The roll's left edge** is no edge of the paper, so it had no smoothing. On a cone that outline is one straight line: `rollOutline` finds it and the shader fades the last pixel along it (`uOutline`). Screen derivatives were tried and are wrong there (sliver triangles).
+- **Motion:** a leaf that comes down beside the page no longer lies there for half a second before it wraps. From 0.5 rad above it goes on round in the same swing (`ROUND_FROM`, `t.settle`, `stepRound`): about 1.1 s in all, was 1.5. A turn back overlaps the same way (`UNWRAP_LIFTS`). On the turn onto the back cover and from it the whole pack behind has a swing of its own (`stepPack`, `PACK_SECONDS`): it used to be thrown round in 0.2 s.
+- **Place on the stage:** page and roll are centred together (0.386 to 0.41 instead of 0.5), a little below the middle (`riseFor`, `FOLD_LOWER`). The page keeps its size. The book moves over by those few millimetres when its cover turns; the page does not wait for that (`landing`).
+- **A press on the roll or on a page that shows behind turns back** (`hitFan`).
+- **The opening pictures** for phones are new: a wider box (`--side` .72, `--above` .12, `--below` .28) and the paper's own outline while the live book takes over (`paper` in `print-stills.js`, `--pm-paper`). `capture-print-stills.mjs` takes `open` or `folded` as a third argument.
+
+**Checked:** the open book on wide screens differs by at most 1 level in 3 values of 6 million. All 84 turns of the five booklets, forward and back, at 60 steps a second: no error, and the last frame hands over. The one frame that changes more than its neighbours is where a leaf stands edge-on beside the roll: a strip of some 15 px that it passes in a frame or two. Fingers: nine gestures on two books. Safari's engine at iPhone size: 60 fps, longest frame 24 ms (on this Mac; **not tried on a real phone**); Firefox draws it too. 320, 375, 390, 430 and 600 px; zoomed; Sheet and back; paper and film. `audit:print-physics`, `-mockup` (software renderer), `-render-budget`, `-assets`, `-shadows`, `-cards` (tone, hover, click).
+
+**To tune:** `foldRoll` (how wide), `sheetRoll`'s `depth` (flatter shows more), `fanShares` (how the sheets divide the fan).
+
 ### Shadows counted ray by ray (29 Dec)
 
 Red: 「优化一下当前每一个 mock up 的阴影，主要是 booklet mock up 在翻页的时候的阴影不是特别自然，看起来很糊」.
@@ -50,7 +71,7 @@ Not committed; `docs/` not rebuilt.
 - `release()`: on a turn that moves the book, both the heavy cover and the book are still behind the hand when a quick drag ends. It judges what the hand asked for (`t.goal`, its speed, and where that page lies once the book has caught up), so a cover turns as easily as any page. Flicks from 0.05 to 0.1 of a page wide do it (0.1 to 0.35 on the old engine); on a phone the back cover no longer goes over at the slightest touch, and takes a shorter drag than an inner page. Inner pages are judged as before.
 - **In a window that is not wide** the page needs the room the book still lies in: with a slower book it came down past the window's edge (60 px at 1024 px, 80 on an iPad, two thirds of a phone's screen on the back cover). `landingAngle()` lets a page down only as far as its outer edge stays inside, and the rest of the way as the book clears it. In a wide window it never waits. On a phone, where the back cover takes the book over by a whole page, the book also stays closer to its page (`FOLDED_GLIDE_SECONDS`) and starts once the sheet is up (`centerSpan` in `scene()`). Where a page has to wait it has lost its speed by the time it is there (`landingBrake`), sinks a little meanwhile (`SINK`) and never rises again (`t.laid`). Now 0 to 5 px outside at any size. `audit:print-physics` goes through it at four window sizes.
 - On a phone's back cover the book has moved by a whole page by the time a hand brings the page back, so the leaf's angle says nothing about what the hand wants: back within a tenth of a page of where it took the page, it gives it back (`givenBack` in `release()`).
-- `getState()` says which way a page is being turned (`direction`: 1, -1, or 0); the page map's marks go along with it.
+- For the page map, `getState()` says which way a page is being turned (`direction`: 1, -1, or 0) and where its free edge is seen (`edge`: 1 lying on the right, -1 on the left, a little past both in the air, null without a page). Its angle would not do: the page is bent, and at 90° its edge is still more than half a page to the side it came from.
 - Home and End put the book in its place at once: its pages change in one frame anyway. A window that gets another size during a turn gives the book another place (`astray`).
 - The enlarged book takes the pointer on two surfaces (`.pm-hit`, `.pm-lift-hit`) that move with it. A press on the one let go over the other is a click on their common parent, the page, and closed the project; such a click is stopped. Older than this work, but met more easily now that the book moves for longer.
 - Measured at 1512 px: 385 px/s at most (was 920 on a click), about 1,000 px/s² (was 10,000 to 30,000). Type keeps its sharpness within 1 %.
@@ -88,6 +109,8 @@ Red: every drawer has to open at one speed and smoothly. The engine used to star
 - **Measured** with shaders never compiled before: no frame over 36 ms while the drawer moves; after landing the longest is about 0.1 s (was 0.5–0.9 s). Scrolling to Hohhot's badges: longest 130 ms (was 386); to the shelter: 62 ms (was 468).
 
 ### Folded on a phone, like Paper Mono (13 Dec, about 20:30–22:00 PST)
+
+> The fold itself (cylinder, `foldRadius`, `leafFold`, `uCurl`, the wrap's timing) was replaced on 29 Dec, see above. What still holds: when a stage folds, one right-hand page, the counter, the input.
 
 Red, with a screenshot of Paper Mono's folded magazine: 「我希望在小断点的时候，我的所有brochure也可以是这样，有一个折起来的版本」. Asked how, Red chose "Right pages, like Paper Mono": one right-hand page faces the viewer, the pages before it folded behind it.
 

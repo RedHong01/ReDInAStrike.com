@@ -6,34 +6,28 @@ import {
 } from "./binary-surface-core.js?v=20260905-perf1"
 import {
   cancelReveal,
+  colourHoldsCard,
   paintViewportDitherRevealNow,
   refreshViewportDitherReveals,
   resetViewportDitherRevealSequence,
   trackViewportDitherReveal,
-} from "./reveal-motion.js?v=20260905-perf1"
+} from "./reveal-motion.js?v=20261228-place1"
 import {
-  DITHER_RESIZE_MOTION_ATTRIBUTE,
   DITHER_RESIZE_SNOW_CLASS,
   cancelDitherResizeSnow,
   playPreparedDitherResizeSnow,
   prepareDitherInitialSnow,
   prepareDitherResizeSnow,
-} from "./dither-resize-snow.js?v=20260905-perf1"
+} from "./dither-resize-snow.js?v=20261228-place1"
 
 const PUBLIC_STYLE_ID = "red-dither-public-runtime-style"
-// Keep the runtime style cache-busted when the handoff selectors change.  A
-// muted card must keep its original image painted until its replacement
-// dither canvas has produced a complete frame; hiding it at class-toggle time
-// creates a one-frame paper flash across the whole column.
-const PUBLIC_STYLE_VERSION = "11"
+// One more each time the styles below change.
+const PUBLIC_STYLE_VERSION = "13"
 const ROOT_MODE_ATTRIBUTE = "data-red-published-dither"
-const ACTIVE_COLOR_RETURN_ATTRIBUTE = "data-active-color-return"
 const ACTIVE_COLOR_MOTION_ATTRIBUTE = "data-active-color-motion"
 const ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE = "data-active-color-restore-ready"
-const ACTIVE_COLOR_COOLDOWN_ATTRIBUTE = "data-active-color-boundary-cooldown"
 const CATEGORY_ENTER_DITHER_ATTRIBUTE = "data-dither-category-enter-reveal"
 const ONGOING_GAME_PROJECT_PATH = "/ongoing-game-project"
-const HOVER_BINARY_RETURN_ATTRIBUTE = "data-hover-binary-return"
 const PRIORITY_MARGIN = 760
 const REVEAL_MARGIN = 920
 const TOUCH_PRIORITY_VIEWPORTS = 1.45
@@ -78,8 +72,6 @@ const state = {
   boundImages: new WeakSet(),
   revealSignatures: new WeakMap(),
   revealSequenceKey: "",
-  initialRevealSequenceKey: null,
-  initialRevealActive: true,
   lastModeBroadcast: "",
   perf: {
     priorityRendered: 0,
@@ -96,21 +88,6 @@ const state = {
 
 function currentSequenceKey(catalog) {
   return `${catalog?.dataset.activeFilter || ""}|${publishedMode()}`
-}
-
-function allowInitialDitherSnow(catalog) {
-  const sequenceKey = currentSequenceKey(catalog)
-  if (state.initialRevealSequenceKey === null) {
-    state.initialRevealSequenceKey = sequenceKey
-  } else if (sequenceKey !== state.initialRevealSequenceKey) {
-    state.initialRevealActive = false
-  }
-
-  return (
-    state.initialRevealActive &&
-    sequenceKey === state.initialRevealSequenceKey &&
-    !catalog?.dataset.filterPhase
-  )
 }
 
 function catalogIsEnteringFilter(catalog) {
@@ -178,34 +155,13 @@ function ensurePublicStyles() {
       image-rendering: crisp-edges;
       transition: opacity var(--catalog-muted-hover-ms, 475ms) cubic-bezier(0.22, 1, 0.36, 1);
     }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter] .project-card.is-filter-muted .project-media::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 5;
-      display: block;
-      background: transparent;
-      /* This layer used to cover the source image while the canvas was
-         pending, producing a paper flash on every preview click.  The source
-         stays visible until data-dither-ready is committed, so the cover is
-         only a paint fallback for an image that has no pixels yet. */
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 90ms linear;
-    }
-    /* Atomic image → dither handoff.  Classifying the card as muted happens
-       before renderCard() gets a chance to paint.  Keep the source image
-       visible during that pending window, then hide it in the same style
-       transaction that marks data-dither-ready. */
+    /* A card of dots never shows its picture unless somebody asks for it: the
+       pointer (is-muted-restore-intent, active-color-snow.js), or a project
+       that opens and to which it is just giving way (data-binary-handoff,
+       below), when its picture stays until the dots lie over it. One whose
+       dots are not made yet is paper, and is printed in when they are. */
     html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
       .catalog[data-active-filter] .project-card.is-filter-muted .project-media > img {
-      opacity: 1 !important;
-      visibility: visible !important;
-    }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter] .project-card.is-filter-muted
-      .project-media[data-dither-ready="true"] > img {
       opacity: 0 !important;
       visibility: hidden !important;
     }
@@ -214,44 +170,6 @@ function ensurePublicStyles() {
       .project-media > img {
       opacity: 1 !important;
       visibility: visible !important;
-    }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter][data-filter-phase]
-      .project-card.is-filter-muted
-      .project-media[data-dither-ready="true"] > img {
-      opacity: 0 !important;
-      visibility: hidden !important;
-    }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter]:not([data-filter-phase])
-      .project-card.is-filter-muted.is-muted-restore-return[${ACTIVE_COLOR_RETURN_ATTRIBUTE}="true"]
-      .project-media > img {
-      opacity: 0 !important;
-      visibility: hidden !important;
-    }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter] .project-card.is-filter-muted
-      .project-media[data-dither-ready="true"]::before,
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter] .project-card.is-filter-muted.is-muted-restore-intent[${ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE}="true"]
-      .project-media::before {
-      opacity: 0;
-    }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter][data-filter-phase]
-      .project-card.is-filter-muted .project-media::before {
-      opacity: 1;
-      transition-duration: 0ms;
-    }
-    /* During a category transition the card has already dissolved to paper
-       (or reflowed in from off-screen), so a muted card whose dither is not
-       ready yet must stay paper rather than flash its raw full-colour image.
-       In-place muting (a preview click) keeps the transparent cover. */
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter][data-filter-phase]
-      .project-card.is-filter-muted:not(.is-muted-restore-intent)
-      .project-media:not([data-dither-ready="true"])::before {
-      background: var(--paper);
     }
     html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
       .catalog[data-active-filter] .project-card.is-filter-muted .project-halftone {
@@ -275,24 +193,18 @@ function ensurePublicStyles() {
       .dither-preview-canvas[data-active="true"] {
       opacity: 1 !important;
     }
-    html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter] .project-card.is-filter-muted[${HOVER_BINARY_RETURN_ATTRIBUTE}="true"]
-      .dither-preview-canvas[data-active="true"] {
-      opacity: 0 !important;
-      visibility: hidden !important;
-    }
     /* Giving way to an open project, a card turns to dots the way it comes back
        from them: the plate is laid over the picture dot by dot
        (binary-pixel-handoff.js), and until it is complete the picture stays
        under it, not the finished dots. */
     html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter][data-project-preview-filter="true"]:not([data-filter-phase])
+      .catalog[data-active-filter][data-project-preview-filter="true"]
       .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media > img {
       opacity: 1 !important;
       visibility: visible !important;
     }
     html[${ROOT_MODE_ATTRIBUTE}]:not([${ROOT_MODE_ATTRIBUTE}="native"])
-      .catalog[data-active-filter][data-project-preview-filter="true"]:not([data-filter-phase])
+      .catalog[data-active-filter][data-project-preview-filter="true"]
       .project-card.is-filter-muted[data-binary-handoff^="in"]
       :is(.dither-preview-canvas[data-active="true"], .dither-reveal-canvas) {
       opacity: 0 !important;
@@ -427,22 +339,6 @@ function activeColorOwnsCard(card) {
   )
 }
 
-function hoverBinaryReturnOwnsCard(card) {
-  return card?.getAttribute?.(HOVER_BINARY_RETURN_ATTRIBUTE) === "true"
-}
-
-function ditherResizeMotionActive(card) {
-  return card?.getAttribute?.(DITHER_RESIZE_MOTION_ATTRIBUTE) === "true"
-}
-
-function motionBlocksReveal(card) {
-  return (
-    activeColorOwnsCard(card) ||
-    card?.getAttribute?.(ACTIVE_COLOR_COOLDOWN_ATTRIBUTE) === "true" ||
-    ditherResizeMotionActive(card)
-  )
-}
-
 function viewportDistance(card) {
   const rect = card?.getBoundingClientRect?.()
   if (!rect) return Number.POSITIVE_INFINITY
@@ -465,8 +361,8 @@ function revealSignature(card, catalog, canvas) {
 
 function armReveal(card, catalog) {
   if (!isMutedByActiveFilter(card, catalog)) return false
-  if (motionBlocksReveal(card)) {
-    if (!ditherResizeMotionActive(card)) releaseReveal(card, { forgetSignature: false })
+  if (activeColorOwnsCard(card)) {
+    releaseUnlessHeld(card)
     return false
   }
   const img = card.querySelector(".project-media img")
@@ -487,6 +383,11 @@ function armReveal(card, catalog) {
 function releaseReveal(card, { forgetSignature = true } = {}) {
   cancelReveal(card, { remove: true })
   if (forgetSignature) state.revealSignatures.delete(card)
+}
+
+// A card in the pointer's colour goes back to these very dots: they stay.
+function releaseUnlessHeld(card) {
+  if (!colourHoldsCard(card)) releaseReveal(card, { forgetSignature: false })
 }
 
 function requestRevealRefresh(options = {}) {
@@ -555,6 +456,11 @@ function bindImageLoad(img, card = null) {
   if (!img || img.complete || state.boundImages.has(img)) return
   state.boundImages.add(img)
   const handleReady = () => {
+    img.removeEventListener("load", handleReady)
+    img.removeEventListener("error", handleReady)
+    // Whoever waits for it the next time (Safari loads the picture of a card
+    // that was moved again) has to be heard too, or the card stays without dots.
+    state.boundImages.delete(img)
     if (state.destroyed) return
     clearPendingCard(card)
     const catalog = card?.closest?.(".catalog")
@@ -562,8 +468,8 @@ function bindImageLoad(img, card = null) {
     else requestRender()
     requestRevealRefresh()
   }
-  img.addEventListener("load", handleReady, { once: true, passive: true })
-  img.addEventListener("error", handleReady, { once: true, passive: true })
+  img.addEventListener("load", handleReady, { passive: true })
+  img.addEventListener("error", handleReady, { passive: true })
 }
 
 function primeImageForDither(img, distance, catalog) {
@@ -583,7 +489,7 @@ function renderOne(card, catalog, generation, tier) {
     !card?.isConnected ||
     !isMutedByActiveFilter(card, catalog)
   ) return false
-  if (activeColorOwnsCard(card) || hoverBinaryReturnOwnsCard(card)) return false
+  if (activeColorOwnsCard(card)) return false
 
   const img = card.querySelector(".project-media img")
   bindImageLoad(img, card)
@@ -597,14 +503,12 @@ function renderOne(card, catalog, generation, tier) {
   // Printed in from blank paper, a card that was in colour a moment ago would
   // lose its picture in one frame: beside an open project the plate alone does
   // it (see the styles above).
-  const givesWay = catalog?.dataset.projectPreviewFilter === "true" && !catalog.dataset.filterPhase
+  const givesWay = catalog?.dataset.projectPreviewFilter === "true" && card.hasAttribute("data-binary-handoff")
   const initialSnowReason = givesWay
     ? ""
     : allowCategoryEnterDitherSnow(card, catalog, activeCanvas)
       ? "category-enter"
-      : allowInitialDitherSnow(catalog)
-        ? "initial"
-        : ""
+      : "initial"
   const preparedSnow = activeCanvas
     ? prepareDitherResizeSnow(card, PUBLISHED_DITHER_CONFIG)
     : initialSnowReason
@@ -751,11 +655,10 @@ function handleCardIntersections(entries) {
       releaseReveal(card)
       continue
     }
-    if (motionBlocksReveal(card)) {
-      if (!ditherResizeMotionActive(card)) releaseReveal(card, { forgetSignature: false })
+    if (activeColorOwnsCard(card)) {
+      releaseUnlessHeld(card)
       continue
     }
-    if (hoverBinaryReturnOwnsCard(card)) continue
     if (!entry.isIntersecting) continue
     if (!state.pendingCards.has(card) && !ditherCanvasIsCurrent(card, catalog)) {
       queueMutedCards(catalog, [card])
@@ -836,12 +739,7 @@ function queueMutedCards(catalog, cards, { restart = false } = {}) {
 
     if (activeColorOwnsCard(card)) {
       card.removeAttribute("data-dither-pending")
-      releaseReveal(card, { forgetSignature: false })
-      continue
-    }
-    if (hoverBinaryReturnOwnsCard(card)) {
-      card.removeAttribute("data-dither-pending")
-      state.pendingCards.delete(card)
+      releaseUnlessHeld(card)
       continue
     }
 
@@ -980,21 +878,10 @@ function handleHeaderMotion(event) {
   requestRevealRefresh()
 }
 
-function handleHoverBinaryReturnComplete(event) {
-  const card = event?.detail?.card
-  const catalog = card?.closest?.(".catalog")
-  if (card?.isConnected && catalog) {
-    queueMutedCards(catalog, [card])
-  } else {
-    requestRender()
-  }
-}
-
 function mediaNeedsLogicalResize(media) {
   const card = media?.closest?.(".project-card")
   const catalog = card?.closest?.(".catalog")
   if (!card || !isMutedByActiveFilter(card, catalog)) return false
-  if (hoverBinaryReturnOwnsCard(card)) return false
   if (state.pendingCards.get(card)?.generation === state.generation) return false
   return !ditherCanvasIsCurrent(card, catalog)
 }
@@ -1060,18 +947,13 @@ function motionAttributeChanged(mutation) {
     mutation.target.classList.contains("project-card") &&
     (
       mutation.attributeName === ACTIVE_COLOR_MOTION_ATTRIBUTE ||
-      mutation.attributeName === ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE ||
-      mutation.attributeName === ACTIVE_COLOR_COOLDOWN_ATTRIBUTE ||
-      mutation.attributeName === DITHER_RESIZE_MOTION_ATTRIBUTE
+      mutation.attributeName === ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE
     )
   )
 }
 
 function motionAttributeShouldRender(mutation) {
-  if (!motionAttributeChanged(mutation)) return false
-  if (mutation.attributeName === DITHER_RESIZE_MOTION_ATTRIBUTE) return false
-  if (mutation.attributeName === ACTIVE_COLOR_COOLDOWN_ATTRIBUTE) return true
-  return !activeColorOwnsCard(mutation.target)
+  return motionAttributeChanged(mutation) && !activeColorOwnsCard(mutation.target)
 }
 
 function generatedCanvasMutationOnly(mutation) {
@@ -1084,7 +966,6 @@ function generatedCanvasMutationOnly(mutation) {
       node.classList.contains("dither-reveal-canvas") ||
       node.classList.contains("active-color-snow-canvas") ||
       node.classList.contains(DITHER_RESIZE_SNOW_CLASS) ||
-      node.classList.contains("dither-hover-return-snow-canvas") ||
       node.classList.contains("card-book")
     )
   )
@@ -1099,12 +980,7 @@ function bindCatalogObserver() {
   state.catalogObserver = new MutationObserver((mutations) => {
     if (state.destroyed) return
     mutations.forEach((mutation) => {
-      if (!motionAttributeChanged(mutation)) return
-      if (motionBlocksReveal(mutation.target)) {
-        if (!ditherResizeMotionActive(mutation.target)) {
-          releaseReveal(mutation.target, { forgetSignature: false })
-        }
-      }
+      if (motionAttributeChanged(mutation) && activeColorOwnsCard(mutation.target)) releaseUnlessHeld(mutation.target)
     })
     if (mutations.some((mutation) =>
       mutation.type === "childList" ||
@@ -1149,8 +1025,6 @@ function bindCatalogObserver() {
       "data-active-filter",
       ACTIVE_COLOR_MOTION_ATTRIBUTE,
       ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE,
-      ACTIVE_COLOR_COOLDOWN_ATTRIBUTE,
-      DITHER_RESIZE_MOTION_ATTRIBUTE,
     ],
   })
 }
@@ -1181,7 +1055,6 @@ function boot() {
   }
   window.visualViewport?.addEventListener?.("resize", handleViewportScroll, { passive: true })
   window.addEventListener("red:header-motion", handleHeaderMotion)
-  window.addEventListener("red:hover-binary-return-complete", handleHoverBinaryReturnComplete)
   bindAppObserver()
   bindCatalogObserver()
 
@@ -1236,7 +1109,6 @@ export function destroyPublicDitherRuntime() {
   window.visualViewport?.removeEventListener?.("scroll", handleViewportScroll)
   window.visualViewport?.removeEventListener?.("resize", handleViewportScroll)
   window.removeEventListener("red:header-motion", handleHeaderMotion)
-  window.removeEventListener("red:hover-binary-return-complete", handleHoverBinaryReturnComplete)
   document.removeEventListener("visibilitychange", handleVisibilityChange)
   document.documentElement.removeAttribute(ROOT_MODE_ATTRIBUTE)
   document.getElementById(PUBLIC_STYLE_ID)?.remove()

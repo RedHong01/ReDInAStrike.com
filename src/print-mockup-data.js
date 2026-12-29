@@ -100,6 +100,8 @@ export const printPublications = {
     // sheet printed on one side and French-folded at the fore-edge: two plies.
     stock: "inkjetMatte",
     plies: 2,
+    // Held by four staples through the pile, seen on its covers (print-staples.js).
+    staples: true,
     pages: ["front cover", "C2", ...Array.from({ length: 8 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
       src: image("offscreen", i + 1), hd: detail("offscreen", i + 1), alt: `OFF SCREEN brochure ${label}`,
     })),

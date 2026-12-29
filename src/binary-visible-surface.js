@@ -10,7 +10,7 @@ import {
   boundaryMetrics,
   boundaryStrength,
   viewportBoundsForCard,
-} from "./viewport-boundary-core.js?v=20260905-perf1"
+} from "./viewport-boundary-core.js?v=20261228-place1"
 
 const BINARY_SOURCE_SELECTOR =
   '.dither-preview-canvas[data-active="true"], .project-halftone'
@@ -54,9 +54,7 @@ function applyViewportBoundary(bits, card, baseCanvas, cols, rows, inputConfig) 
 
   const bounds = viewportBoundsForCard(card)
   const metrics = boundaryMetrics(bounds)
-  const topLimit = bounds.top + metrics.hold + metrics.depth
-  const bottomLimit = bounds.bottom - metrics.hold - metrics.depth
-  if (rect.top >= topLimit && rect.bottom <= bottomLimit) return bits
+  if (rect.top >= metrics.clearFrom && rect.bottom <= metrics.clearTo) return bits
 
   const config = sanitizeMotionConfig(
     inputConfig || window.__RED_MOTION_CONFIG__ || PUBLISHED_MOTION_CONFIG,

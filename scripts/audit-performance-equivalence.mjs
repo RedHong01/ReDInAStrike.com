@@ -49,7 +49,10 @@ try {
               revealClusterSize: 2 + variant, revealClusterSpread: variant * 0.3,
               revealClusterJitter: variant * 0.2, revealScanNoiseMix: variant * 0.35 }
             const grid = buildGrid(canvasFor(cols, rows, variant), config)
-            hashes.push(Object.fromEntries(Object.entries(grid).map(([key, value]) => [key, ArrayBuffer.isView(value) ? hash(value) : value])))
+            // What a grid keeps for its own noise is no field.
+            hashes.push(Object.fromEntries(Object.entries(grid)
+              .filter(([, value]) => ArrayBuffer.isView(value) || typeof value === 'number')
+              .map(([key, value]) => [key, ArrayBuffer.isView(value) ? hash(value) : value])))
           }
         }
       }

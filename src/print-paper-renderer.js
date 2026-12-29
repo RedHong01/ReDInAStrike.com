@@ -18,8 +18,9 @@
 //   coverage all hand over continuously as the leaf lifts and lands.
 // - Every texture lookup on the paper is mipmapped, anisotropic and in page
 //   coordinates; nothing samples per screen pixel noise.
-import { createGrid, fillLeaf, fillFold, FOLD_GRID, FAN_SHEETS, FAN_STRIP, fanStrip, rollOutline, sheetLies, stackEdges, stackPose, framebufferSize, leafLanding, leafLoose, leafRest, mix, smoothstep, softBox, lightRays, shadowField, KEY_RAYS, ROOM_RAYS, TABLE } from "./print-paper-model.js"
+import { createGrid, fillLeaf, fillFold, FOLD_GRID, FAN_SHEETS, FAN_STRIP, fanStrip, rollOutline, sheetLies, stackEdges, stackPose, framebufferSize, leafLanding, leafPoint, leafLoose, leafRest, mix, smoothstep, softBox, lightRays, shadowField, KEY_RAYS, ROOM_RAYS, TABLE } from "./print-paper-model.js"
 import { surfaceVertex, paperFragment, edgeFragment, floorFragment, maskVertex, maskFragment } from "./print-paper-shaders.js"
+import { STAPLES, STAPLE_LIES, STAPLE_X, stapleFragment, stapleMesh, stapleVertex } from "./print-staples.js"
 
 const MIB = 1024 * 1024
 const TEXTURE_LIMIT = 10
@@ -1119,6 +1120,7 @@ export class PaperRenderer {
       }
     }
     if (frame.leafPose && frame.leaf && !frame.rounding) drawLeaf()
+    if (frame.staples) this.drawStaples(frame)
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND)
 
 
@@ -1135,6 +1137,31 @@ export class PaperRenderer {
       detailPending: [...this.detail.values()].filter((i) => ["queued", "loading", "decoded"].includes(i.state)).length,
     })
     return ready
+  }
+
+  // The staples of a book that is held by them (publication.staples), on a cover that is up:
+  // lying on its side, or on its way over. frame.lastPage: the back cover's index.
+  drawStaples({ stacks, leaf, leafPose: pose, rounding, lastPage, aspect, mech, camera, light }) {
+    const cover = (index) => index === 0 || index === lastPage, faces = []
+    for (const stack of stacks) if (cover(stack.pageIndex)) faces.push([stackPose({ side: stack.side, aspect, mech, rise: stack.rise, base: stack.base }), 1])
+    if (leaf && pose && !rounding) for (const [index, sign] of [[leaf.upIndex, 1], [leaf.downIndex, -1]]) if (cover(index)) faces.push([pose, sign])
+    if (!faces.length) return
+    const gl = this.gl
+    if (!this.staple) {
+      const { v, idx } = stapleMesh({ legs: false })
+      this.staple = finishProgram(gl, startProgram(gl, stapleVertex, stapleFragment, ["ViewProjection", "At", "Eye", "Light"]))
+      this.stapleBuffer = this.createBuffer({ vertices: v, indices: idx }, gl.STATIC_DRAW)
+    }
+    const { u } = this.staple, p = [0, 0, 0], n = [0, 0, 0]
+    this.bind(this.staple, this.stapleBuffer); gl.disable(gl.CULL_FACE)
+    gl.uniformMatrix4fv(u.ViewProjection, false, camera.viewProjection); gl.uniform3fv(u.Eye, camera.eye); gl.uniform3fv(u.Light, light.direction)
+    for (const [lies, sign] of faces) for (const y of STAPLES) {
+      leafPoint(lies, STAPLE_X, y * aspect / 2, p, n)
+      const [a, b, c] = n.map((value) => value * sign); if (c < 0.05) continue // its face is turned away
+      // across the wire, along it, up from the paper
+      gl.uniformMatrix4fv(u.At, false, [c, 0, -a, 0, 0, 1, 0, 0, a, b, c, 0, p[0] + a * STAPLE_LIES, p[1], p[2] + c * STAPLE_LIES, 1])
+      this.draw(this.stapleBuffer)
+    }
   }
 
   // Deterministic pixel probe for audits: renders must be exact repeats.
@@ -1157,6 +1184,7 @@ export class PaperRenderer {
     gl.deleteFramebuffer(this.maskFramebuffer); gl.deleteRenderbuffer(this.maskDepth); gl.deleteBuffer(this.leafOutline.ibo)
     gl.deleteVertexArray(this.vao)
     if (this.fence) gl.deleteSync(this.fence)
+    if (this.staple) { gl.deleteProgram(this.staple.handle); this.deleteBuffer(this.stapleBuffer) }
     for (const p of Object.values(this.starting || { paper: this.paper, edge: this.edge, floor: this.floor, mask: this.mask })) { if (p.vertex) { gl.deleteShader(p.vertex); gl.deleteShader(p.fragment) } gl.deleteProgram(p.handle) }
     if (!gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext()
   }

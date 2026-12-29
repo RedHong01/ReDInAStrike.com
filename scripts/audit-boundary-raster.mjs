@@ -47,10 +47,10 @@ try {
         for (const top of [-190, 80, 250, 520, 840]) {
           for (const flicker of [0, 0.5, 1]) {
             for (const now of [1250, 8375]) {
-              state.viewportRect = { top, bottom: top + height, width: 500, height }
+              state.canvas.getBoundingClientRect = () => ({ top, bottom: top + height, width: 500, height })
               state.config.revealNoiseFlicker = flicker
               Math.sin = (value) => { optimizedSinCalls++; return originalSin(value) }
-              api.renderBoundaryField(state, now, { top: 160, bottom: 932 }, false, { immediate: true })
+              api.renderBoundaryField(state, now, { top: 160, bottom: 932 })
               Math.sin = (value) => { referenceSinCalls++; return originalSin(value) }
               const { grid, config, colors } = state
               const expected = new Uint8ClampedArray(state.framePixels.length)
@@ -67,7 +67,8 @@ try {
                     continue
                   }
                   const threshold = 0.08 + grid.pixelOrder[index] * 0.84
-                  const breath = api.breathingWave(now / 1000, grid.flickerPhase[index], grid.breathRate[index])
+                  // At the step of the noise the field was drawn for (30 a second).
+                  const breath = api.breathingWave(state.noiseTime, grid.flickerPhase[index], grid.breathRate[index])
                   const presence = api.transitionPresence(strength)
                   const shift = (breath - 0.5) * 2 * breathAmount * presence
                   let alpha = api.smooth01((strength + shift - threshold + softness) / (softness * 2))
@@ -110,9 +111,9 @@ try {
         }
       }
     } finally { Math.sin = originalSin }
-    state.viewportRect = { top: -320, bottom: -220, width: 500, height: 100 }
-    api.renderBoundaryField(state, 9100, { top: 160, bottom: 932 }, false, { immediate: true })
-    api.renderBoundaryField(state, 9120, { top: 160, bottom: 932 }, false, { immediate: true })
+    state.canvas.getBoundingClientRect = () => ({ top: 62, bottom: 162, width: 500, height: 100 })
+    api.renderBoundaryField(state, 9100, { top: 160, bottom: 932 })
+    api.renderBoundaryField(state, 9120, { top: 160, bottom: 932 })
     const repeatedPaperUploadRows = state.boundaryUploadRanges.reduce(
       (total, value, index, ranges) => index % 2 ? total + value - ranges[index - 1] : total,
       0,

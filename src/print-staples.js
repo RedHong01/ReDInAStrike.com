@@ -1,0 +1,62 @@
+// The four staples of the OFF SCREEN brochure: driven through the whole pile from the front,
+// close to the spine, one over the other (side-stapled). Measured on the real one, in page
+// widths (5½ in): x from the spine, y from the middle of the page up.
+// Drawn by the site's mockup on its covers (print-paper-renderer.js) and by the piece that
+// shows how the brochure is made (print-fold-renderer.js), which hands it over to it.
+export const STAPLE_X = 0.026, STAPLE_LENGTH = 0.0909
+export const STAPLES = [0.06, 0.353, 0.683, 0.945].map((from) => 1 - 2 * from)
+
+// How high the middle of the wire lies over the paper it is driven into.
+export const STAPLE_LIES = 0.0022
+
+const PI = Math.PI, WIRE = 0.0028, RING = 8, LEG = 0.05, CORNER = 0.007
+// One staple about its own middle: a wire along y, its legs down (z). legs: false, the wire
+// alone, as one sees it driven in. Eight numbers a point: place, normal, along, round.
+export function stapleMesh({ legs = true } = {}) {
+  const path = [], half = STAPLE_LENGTH / 2, r = CORNER, foot = legs ? LEG : r * 1.2
+  if (legs) path.push([-half, -foot])
+  path.push([-half, -r * 1.2])
+  for (let i = 1; i <= 4; i++) { const a = PI / 2 * i / 4; path.push([-half + r - r * Math.cos(a), -r + r * Math.sin(a)]) }
+  for (let i = 1; i <= 6; i++) path.push([-half + r + (2 * half - 2 * r) * i / 6, 0])
+  for (let i = 1; i <= 4; i++) { const a = PI / 2 * i / 4; path.push([half - r + r * Math.sin(a), -r + r * Math.cos(a)]) }
+  path.push([half, -foot])
+  const v = [], idx = []
+  path.forEach(([y, z], i) => {
+    const q = path[Math.max(0, i - 1)], n = path[Math.min(path.length - 1, i + 1)]
+    let ty = n[0] - q[0], tz = n[1] - q[1]; const l = Math.hypot(ty, tz); ty /= l; tz /= l
+    for (let k = 0; k <= RING; k++) {
+      const a = 2 * PI * k / RING, u = Math.cos(a), w = Math.sin(a) // u along x, w along the path's normal
+      v.push(u * WIRE * 1.25, y - tz * w * WIRE, z + ty * w * WIRE, u, -tz * w, ty * w, i / path.length, k / RING)
+      if (i && k) { const c = (i * (RING + 1)) + k; idx.push(c - RING - 2, c - 1, c - RING - 1, c - RING - 1, c - 1, c) }
+    }
+  })
+  return { v: new Float32Array(v), idx: new Uint16Array(idx) }
+}
+
+// Its steel, linear: n the wire's normal, v towards the eye, l towards the light, key how
+// much of the light reaches it.
+export const steel = `
+vec3 steelShade(vec3 n, vec3 v, vec3 l, float key) {
+  vec3 r = reflect(-v, n); float sky = 0.16 + 0.5 * smoothstep(-0.3, 1.0, r.z);
+  return vec3(0.78, 0.79, 0.82) * (sky + 1.5 * pow(max(dot(r, l), 0.0), 7.0) * key) + 0.05;
+}`
+
+// On a cover of the site's mockup (print-paper-renderer.js, drawStaples). uAt puts the wire on
+// the paper. Its edge is as soft as one pixel, as the paper's is: there is no other smoothing.
+export const stapleVertex = `#version 300 es
+precision highp float;
+in vec3 aPosition; in vec3 aNormal;
+uniform mat4 uViewProjection, uAt;
+out vec3 vWorld; out vec3 vNormal;
+void main() { vec4 p = uAt * vec4(aPosition, 1.0); vWorld = p.xyz; vNormal = mat3(uAt) * aNormal; gl_Position = uViewProjection * p; }`
+export const stapleFragment = `#version 300 es
+precision highp float;
+in vec3 vWorld; in vec3 vNormal; out vec4 outColor;
+uniform vec3 uEye, uLight;
+${steel}
+void main() {
+  vec3 n = normalize(vNormal), v = normalize(uEye - vWorld);
+  float facing = dot(n, v), cover = clamp(facing / max(fwidth(facing), 1e-4), 0.0, 1.0);
+  vec3 c = min(steelShade(n, v, uLight, 1.0), 1.0);
+  outColor = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)) * cover, cover);
+}`

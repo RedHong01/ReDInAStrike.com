@@ -548,9 +548,35 @@ function ensureCanvas(card) {
   return { media, canvas }
 }
 
+// The bytes of a CSS colour in the order a canvas keeps them.
+function pixelWord(ctx, css) {
+  ctx.fillStyle = css
+  const hex = /^#([0-9a-f]{6})$/i.exec(ctx.fillStyle)?.[1]
+  if (!hex) return null
+  const [red, green, blue] = [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16))
+  return ((255 << 24) | (blue << 16) | (green << 8) | red) >>> 0
+}
+
+// One cell is one pixel of the canvas. A rectangle for each of its 20 000 or so
+// dots took Safari 5 to 10 ms a card; this is the same picture, byte for byte.
+function paintPlateAtOnce(ctx, sample, predicate) {
+  const colors = readColors()
+  const paper = pixelWord(ctx, colors.paper)
+  const ink = pixelWord(ctx, colors.ink)
+  if (paper === null || ink === null) return false
+  const image = ctx.createImageData(sample.cols, sample.rows)
+  const words = new Uint32Array(image.data.buffer)
+  for (let i = 0; i < words.length; i += 1) {
+    words[i] = predicate(i, i % sample.cols, Math.floor(i / sample.cols)) ? ink : paper
+  }
+  ctx.putImageData(image, 0, 0)
+  return true
+}
+
 function paintBinaryCells(ctx, sample, ink, width, height, predicate) {
   const sx = width / sample.cols
   const sy = height / sample.rows
+  if (sx === 1 && sy === 1 && paintPlateAtOnce(ctx, sample, predicate)) return
   for (let i = 0; i < ink.length; i += 1) {
     const x = i % sample.cols
     const y = Math.floor(i / sample.cols)

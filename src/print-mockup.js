@@ -937,17 +937,24 @@ export function mountPrintMockup(host, publication, options = {}) {
     const mech = layout.mechanicsFor(t.leaf.leafIndex)
     return leafPose({ theta: t.theta, bend: t.bend, tilt: t.tilt, grip: t.grip, aspect, mech, side: t.leaf.side, rise0: t.leaf.rise0, rise1: t.leaf.rise1, base0: t.leaf.base0, base1: t.leaf.base1 })
   }
+  // Where the free edge of the page in the air is seen, in page widths from the
+  // spine: 1 lying on the right, -1 on the left. The page is bent, so its angle
+  // alone would be off by up to 0.7 of a page. (For the page map, page-map.js.)
+  function leafEdge() {
+    const camera = cameraFor(), across = (point) => projectToStage(camera, point, stage.width, stage.height)[0], spine = across([0, 0, 0])
+    return (across(leafPoint(poseOf(turn), 1, 0, [0, 0, 0])) - spine) / (across([1, 0, 0]) - spine || 1)
+  }
 
   /* ---------------- frame loop ---------------- */
   // A loupe may cover the window while its stage has scrolled away: it
   // keeps drawing then.
   function invalidate() {
-    if (destroyed || frame || (!visible && !loupe.on) || document.hidden) return
+    if (destroyed || frame || (!visible && !loupe.on && !(priming && renderer)) || document.hidden) return
     frame = requestAnimationFrame(tick)
   }
   function tick(time) {
     frame = 0
-    if (destroyed || (!visible && !loupe.on) || document.hidden) return
+    if (destroyed || (!visible && !loupe.on && !(priming && renderer)) || document.hidden) return
     const dt = lastTime ? Math.min(0.05, Math.max(0, (time - lastTime) / 1000)) : 1 / 60
     lastTime = time
     advance(dt)
@@ -1020,6 +1027,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       ready = renderer.render({
         camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: view === "book" && layout.fold, mech: layout.inner, detail, loupe: loupe.on,
         settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
+        staples: Boolean(publication.staples) && view === "book", lastPage: pages.length - 1,
       })
     } catch (reason) {
       // A shader says that it did not compile once it is first asked for.
@@ -1035,6 +1043,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     outlineLiftHit(camera, stacks, fan)
     if (ready && root.dataset.ready !== "true") {
       root.dataset.ready = "true"
+      priming = false
       fallback.hidden = true
       updateLift()
       if (queued) hurry()
@@ -1059,7 +1068,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // In a drawer the book's picture is there before the book, and its buttons
   // work. A step asked for before the book, or the pages it leads to, have
   // arrived is made when they have.
-  let queued = 0
+  let queued = 0, veilTimer = 0, priming = false
   function notYet(direction) {
     if (!options.hold || root.dataset.renderer === "flat" || (root.dataset.ready === "true" && turnReady(direction))) return false
     queued = direction
@@ -1438,10 +1447,37 @@ export function mountPrintMockup(host, publication, options = {}) {
       invalidate()
     },
     start() { if (!destroyed && !renderer && root.dataset.renderer === "held") { createRenderer(); invalidate() } },
+    // Out of sight while something else shows this book in its place, closed as it lies there
+    // (print-fold.js). Its frames go on, so that it is there when it is asked for. fade: how
+    // long it takes to go (ms), as it lies now.
+    veil(on, fade = 0) {
+      clearTimeout(veilTimer)
+      Object.assign(canvas.style, { transition: on && fade ? `opacity ${fade}ms linear` : "", opacity: on && fade ? "0" : "" })
+      if (on && fade) { veilTimer = setTimeout(() => { if (!destroyed) api.veil(true) }, fade); return }
+      if (on) {
+        turn = null; pointer = null; zoom = { ...identityZoom }; zoomGoal = null; syncZoom()
+        if (view !== "book") setView("book")
+        spread = 0; seatPlace(); announce()
+        if (versions) setVariant((versionOf(publication.defaultVersion) || versions[0]).id, true)
+      }
+      canvas.style.visibility = on ? "hidden" : ""
+      if (liftHit) liftHit.style.visibility = on ? "hidden" : ""
+      // What was seen in its place stood under the page's chrome: it rises over that as after a lift.
+      if (!on && lift.active && !lift.wipe?.sink) {
+        const bars = findChrome(), covered = coveredBy(bars)
+        if (covered > paperTop()) {
+          lift.inset = covered; lift.wipe = { from: null, bars, start: performance.now(), duration: LIFT_RISE_MS, sink: false }
+          clipLift(); if (!lift.frame) lift.frame = requestAnimationFrame(stepLift)
+        }
+      }
+      invalidate()
+    },
+    // Gets everything ready for its first frame long before it is seen, a little in each frame.
+    prime() { if (root.dataset.ready !== "true") { priming = true; invalidate() } },
     getConfig: () => ({ version: 2, ...settings, view, ...(variant ? { variant } : {}) }),
     getState: () => ({
       view, variant, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
-      mode: turn?.mode ?? null, direction: turn?.direction ?? 0, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
+      mode: turn?.mode ?? null, direction: turn?.direction ?? 0, edge: turn ? leafEdge() : null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
       center: place.x, gliding: gliding(),
       zoom: { ...zoom }, zooming: !!zoomGoal,
       fold: layout.fold, phase: turn?.phase ?? null, folding: turn?.fold ?? 0,
@@ -1504,6 +1540,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       destroyed = true
       clearTimeout(zoomSettle)
       clearTimeout(calmTimer)
+      clearTimeout(veilTimer)
       events.abort()
       resize.disconnect()
       intersection.disconnect()

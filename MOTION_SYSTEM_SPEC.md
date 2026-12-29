@@ -2,7 +2,7 @@
 
 ## 1. One binary surface, many motions
 
-Every paper / ink effect must operate on the same logical binary surface. The final Floyd image is not a separate high-resolution solve. It is the canonical bit field used by static display, viewport reveal, hover return, resize reconcile, and any future binary motion.
+Every paper / ink effect must operate on the same logical binary surface. The final Floyd image is not a separate high-resolution solve. It is the canonical bit field used by static display, the dissolve at the edges, the way into colour and back, resize reconcile, and any future binary motion.
 
 The canonical surface is identified by:
 
@@ -35,19 +35,42 @@ A new binary solve is allowed only when at least one of these changes:
 4. object-fit / object-position
 5. media aspect ratio
 
-## 3. Motion ownership
+## 3. What a card of dots shows
 
-Only one motion system may visually own a card at a time. Priority:
+Two rules (Red, 28 Dec 2026). `npm run audit:dots` checks them frame by frame, in both engines and from phone to desktop; `npm run audit:dots -- --self-test` breaks them on purpose, one by one, and has to find every one.
 
-1. category / active-color transition
-2. hover-return handoff
+**Colour belongs to the pointer.** 「只有在我的鼠标 hover 在 dither 效果的卡片之上的时候，dither 的效果才会被解除」. A card of dots shows its colours only while the pointer is on it. (For whoever goes from card to card with the Tab key the focus is the pointer, until a mouse moves.) In `active-color-snow.js`, `settleColours()` is the only one that lights a card or sends one back, and that file the only one that sets or takes the marks of a lit card (`is-muted-restore-intent`, `data-active-color-restore-ready`; a booklet that closes because its category leaves takes them itself, `backToDots()` in `print-mockup-entry.js`, and `reconcileCatalogRows()` writes the classes of a row anew). Everybody else (the pointer, the focus, a scroll, a booklet that has closed, dots that have come, a project that has opened or closed) only asks for the rule to be applied again. `main.js` decides which cards are dots, not which of them are lit.
+
+- While the page scrolls no card is lit. The card the pointer was on goes back in the frame in which it has slid away. Once the page has lain still for 0.3 s, the card under the resting pointer is lit.
+- While a project opens or closes, or a category changes, whatever is lit stays as it is until that is over. A click, Enter, Escape or a step back is an order to the page: what comes to lie under the hand after it is the page's doing, and stays dots until the hand goes somewhere (more than the 4 px it trembles in a click) or turns the wheel. A key that scrolls the page is a scroll. (The booklets wait in the same way, `print-mockup-entry.js`.)
+- Only a card whose dots are complete is lit. One that still gives way (`data-binary-handoff`) or is being printed in (`data-dither-resize-motion`) finishes first.
+- A card whose booklet is open (`data-booklet-live`) keeps its colours until it has closed.
+- A card that stops being dots, because its project has closed or it has become the bar, goes on to its picture from where it is (`keepColour()`). Dots dissolve only over cards that show dots.
+- The faces an article borrows are dots for good (`.pa-cast`, a catalogue of its own).
+- Nothing else may show a card's picture. A card whose dots are not made yet is paper, and is printed in when they are. The one exception is a project that opens: the cards that give way to it keep their picture until the dots lie over it, however long that takes.
+
+**The dissolve belongs to the place.** 「depends on its location and rules」. How much of a row of dots is gone near an edge is worked out from where the row is on the screen, now (`viewport-boundary-core.js`, `reveal-motion.js`). There is no clock in it and no memory of where the card was. It moves with the page, one pixel for one pixel, and lies still when the page does; only the noise breathes.
+
+- The header's edge and the window's lower edge are always there, for every card: hold 6–18 px, then 12 % of what lies between them (96–310 px).
+- A project's bar lies in the middle of the page, pins, folds, and is pushed out by what comes after it. At its lower edge it adds a zone of its own, as deep as the next row has gone under it (`bounds.reach`), up to the full depth. What is gone at one height is the most that any edge asks for. So there is no step anywhere: not where the bar pins, not while it folds, not at an article's end, where the next row follows the bar out and comes to the header. (Until 28 December the whole depth came at once where a bar pinned, 42 px of dots, eased over 0.4 s; that easing made the dots trail behind every scroll, 30 px at 300 px/s and 100 px at 1200 px/s, and go on for up to a second after it.)
+- A bar comes, goes or is changed for another one between two frames. The dots take 260 ms for that: from what the card's place would ask with the old edge to what it asks with the new one, both worked out for where the card is now.
+- In a frame of a scroll everything is drawn once, after the header and the bar have taken their places in it. `__RED_SCROLL_FRAME__` keeps the order: 10 `main.js` moves the header and the bar, 15 the edges are read anew, 20 who is lit, 25 the motions into and out of dots, 30 the dissolve. The loops of these modules leave such a frame alone (`pending`).
+
+**A card turns into the dots of its place.** Whoever turns a card into dots asks for them anew in every frame (`dotsAtPlace()`), also while the page moves. So the whole plate is never a frame on the way of a card that lies at an edge, and nothing follows the last frame: what lies under the motion's canvas is then the same picture, and the canvas is taken away. There is no snapshot of an earlier place, no guard laid over the end and no pause before the dissolve comes back. (Until 28 December a card scrolled off the pointer turned back to the dots it had when the pointer came, the whole plate, and began to dissolve 0.4–0.6 s later.)
+
+**Into colour and back is one motion** with one number, `colour`, from the dots (0) to the picture (1). Every cell goes straight from the one to the other, in one order, and back the same way from wherever it has got to. At the end the picture itself comes through the cells; on the way back the cells close over it first.
+
+**A category leaves from what is on the screen**: from the dots as they stand, with those that are just being printed in or laid over; a lit card from its picture; and a picture that something still lies over (half way between dots and colours, the snow it comes in with, the last of its dots) with what can be seen of both, cell by cell.
+
+Only one motion may own a card at a time:
+
+1. category transition, or the pointer's colour
+2. giving way to a project that opens
 3. binary resize reconcile
-4. viewport reveal / boundary breath
+4. the dissolve
 5. static binary surface
 
-A higher-priority owner hides lower-priority overlays. Handoff must expose the next owner only after both owners refer to the same canonical bit field.
-
-For hover return specifically, the target owner is the current viewport composite, not the static binary surface. If a card is inside the top or bottom boundary field, the handoff must preserve that clipped state continuously. The full static card must never appear as an intermediate frame.
+The canvases lie in this order, bottom to top: plate 6, new grid 7, dissolve 8, colour 9, giving way 10. The dissolve lies over the motions that go from dots to dots; those know nothing of it. Under a card that turns back, plate and dissolve lie ready long before the canvas over them goes.
 
 ## 4. Shared binary motion language
 
@@ -62,7 +85,7 @@ Shared defaults live in `binary-surface-core.js`:
 - cluster mix: 0.16
 - smoothstep progress curve
 
-Resize and hover-return read the canonical old/new bit placement and perturb only cells whose bit changed. They must never temporarily reveal a separate full-resolution raster between states.
+Resize reads the canonical old/new bit placement and perturbs only cells whose bit changed. It must never temporarily reveal a separate full-resolution raster between states.
 
 ## 5. Category transition timing
 
@@ -115,13 +138,14 @@ This rule is identical on desktop, tablet, phone, portrait, and landscape breakp
 - Offscreen work stays in idle slices.
 - Do not create a resize-snow state when old and new bit fields are identical.
 - Motion overlays use logical-resolution canvases, not DPR-sized canvases.
-- Hover return captures the visible `static + boundary` composite before hover, then hands off directly to the current `static + boundary` composite after hover.
-- The hover-return overlay is an ownership guard, not a second motion owner. Keep the captured visible snapshot unchanged until the canonical viewport surface is ready, retain it for one painted owner-handoff frame, then remove it; never redraw a target frame on the guard, create a new random order, or replay `viewport-direct` after Fine Signal has already returned.
+- A motion works out only the cells that are on their way. Those that have arrived, or have not begun, are copied (the colour motion took 18–28 ms a frame in Safari, half its frames were never drawn; it takes 1–3).
+- The noise is worked out once for all cards with the same grid and takes a step 30 times a second, also while the page moves.
+- No canvas is read back when the pointer comes: the plate's cells are kept from when its field was built, and the picture's colours are worked out beforehand, while nothing else is going on (`schedulePrewarm`).
+- A frame limiter leaves room for a clock that is not exact (`FRAME_SLACK_MS`). Without it every other frame of a 60 Hz screen was left out.
 - Never write a property on the root element that changes while something moves, unless the whole page reads it: one changed property there restyles every element, an open article included (13–20 ms a frame in Chromium, 55–120 ms in WebKit, measured 2026-12-20). What only the header reads is written on the header (`HEADER_ONLY_PROPERTIES` in `performance-prelude.js`, `HEADER_VISUAL_STYLE_PROPERTIES` in `main.js`). What only a script reads stays in the script (the render kernel's `quality`). What the row or the catalogue rewrites on scroll stops at the article (`.project-detail-drawer` restates those properties as constants).
 - In a frame, read first, write after: a `scrollY` or rect asked for after a write costs a layout of the whole page.
 - No rule for every `::before` and `::after` of the page. A pseudo-element takes its element's cursor.
 - Text in a project's own face needs every character in a face that is named: a missing one (`₿`, `⤢`) sends the browser through all the fonts of the system, 0.3–1.4 s on the first use.
-- Boundary identity is the stable spatial strength field, never the instantaneous breathing/flicker bitmap. With unchanged geometry, restore the captured field state directly. Only a real scroll during hover may retarget a materially different field, and that retarget must continue from the captured current strengths without resetting order, progress, or timing.
 
 ## 8. Debug invariants
 
@@ -222,17 +246,17 @@ Run `npm run audit:preview-handoff -- http://127.0.0.1:5174` to verify header-se
 - Catalog-only scroll work exits before allocating timers on project-detail routes or the unfiltered homepage.
 - Detached-target cleanup runs only after DOM removal or footer insertion. Runtime canvas and typewriter leaf mutations must not schedule a global observer sweep.
 - Intersection observers remain responsible for bringing newly visible dither cards into the priority queue; this must not be replaced by scroll-time DOM scans.
-- When scrolling changes the card underneath a stationary fine pointer, reconcile hit-testing after the scroll suppression window. Capture the current binary surface first, then resume the same hover intent and Fine Signal ownership used by native pointer entry.
-- When scroll hit-testing resolves to the same card that owned hover before the scroll, preserve its in-flight progress or completed reveal state. Only a real owner change may start a new Fine Signal reveal.
+- When scrolling changes the card underneath a stationary fine pointer, the colour rule (section 3) is applied once after the page has come to rest. While nothing is lit, a scroll does no hit-testing at all.
+- A card that stays under the pointer through a scroll keeps its colours or its way there: progress is neither lost nor begun again.
 - Hover Fine Signal is a filtered-state recovery only. An unfiltered catalog card, including a card retained by the active category, must not mount an active-color canvas or start hover motion.
 - Palette prewarming is a finite queue. Continuing an idle batch must not enqueue the catalog again; image readiness queues that card only. Caption/typewriter and runtime-overlay mutations must not restart palette prewarming.
 - Unfiltered and detail-page scrolling must not schedule hover hit-testing or wake an empty boundary runtime. (One exception, one hit-test a frame: while a booklet is open on the card under the pointer.)
 - **A card whose project has a booklet** (its page opens on one; Red, 28 Dec 2026) has no ground of its own: the cover lies on the page's paper, and the project's colour belongs to the bar. While a mouse rests on it the booklet lies in the picture's place, opens, turns the pages named in `preview` (`print-mockup-data.js`) and stays open; when the mouse leaves it closes in one go. One owner at a time: the picture until the canvas has covered it exactly, the canvas until the booklet has closed. A dotted card comes back to colour first and goes back to dots after the booklet has closed. A click does not close it: it goes out with its row, and a page in the air comes down on the way. A category waits for it. When the page has changed under a hand that does not move, nothing opens until that hand moves. Nothing with reduced motion or under a finger. Code: `print-card.js` (the paper), `print-mockup-entry.js` (when). `npm run audit:print-cards`.
-- Boundary raster optimizations must preserve exact RGBA output. Waveform evaluation can be skipped only when the full breathing envelope proves a pixel is always clear or fully covered; time, grid, and motion curves remain unchanged.
+- Boundary raster optimizations must preserve exact RGBA output for the step of the noise they are drawn for. Waveform evaluation can be skipped only when the full breathing envelope proves a pixel is always clear or fully covered, or when the cell's wave is known for this step; grid and curves remain unchanged.
 
 Run `npm run audit:event-performance -- http://127.0.0.1:5173` to exercise continuous scroll at phone, tablet, and desktop widths, verify bounded scan/timer counts, check leaf-mutation cleanup behavior, and ensure detail-page scrolling does not wake catalog work.
 
-Run `npm run audit:boundary-raster -- http://127.0.0.1:5174` to compare the optimized renderer against the scalar pixel formula. Run `AUDIT_MOTION_REPEATS=5 npm run audit:responsive -- http://127.0.0.1:5174 --motion-only` to isolate repeated category/hover/scroll checks; failed traces are retained in the audit output.
+Run `npm run audit:boundary-raster` to compare the optimized renderer against the scalar pixel formula. Run `AUDIT_MOTION_REPEATS=5 npm run audit:responsive -- --motion-only` to isolate repeated category/hover/scroll checks; failed traces are retained in the audit output.
 
 ## 12. Pointer compatibility contract
 

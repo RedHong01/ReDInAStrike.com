@@ -11,38 +11,37 @@ import {
   activeBoundaryCanvas,
   pixelsFromBinaryBits,
   sampleCurrentBinarySurface,
-} from "./binary-visible-surface.js?v=20260905-perf1"
+} from "./binary-visible-surface.js?v=20261228-place1"
+import { dotsAtPlace, refreshViewportDitherReveals } from "./reveal-motion.js?v=20261228-place1"
 
 const STYLE_ID = "red-active-color-snow-style"
-const STYLE_VERSION = "7"
+const STYLE_VERSION = "8"
 const CANVAS_CLASS = "active-color-snow-canvas"
 const ROOT_ATTRIBUTE = "data-red-active-color-snow"
 const RETURN_ATTRIBUTE = "data-active-color-return"
 const MOTION_ATTRIBUTE = "data-active-color-motion"
 const RESTORE_READY_ATTRIBUTE = "data-active-color-restore-ready"
-const BOUNDARY_COOLDOWN_ATTRIBUTE = "data-active-color-boundary-cooldown"
+// A booklet is open in the card's picture (print-card.js).
+const HELD_SELECTOR = '[data-booklet-live="true"]'
+// Its dots are still coming: laid over its picture as a project opens
+// (binary-pixel-handoff.js), or printed in (dither-resize-snow.js).
+const COMING_SELECTOR = "[data-binary-handoff], [data-dither-resize-motion]"
 const EXIT_DURATION_ATTRIBUTE = "data-color-snow-exit-duration-ms"
 const ENTER_DURATION_ATTRIBUTE = "data-color-snow-enter-duration-ms"
 const ENTER_DEFER_ATTRIBUTE = "data-color-snow-enter-defer-ms"
-const BOUNDARY_COOLDOWN_MS = 520
-const HOVER_RESTORE_SOURCE_WAIT_MS = 900
 const MAX_GRID_CELLS = 86000
 const MAX_PALETTE_CACHE = 72
 const MAX_CATEGORY_MOTION_CACHE = 8
 const CATEGORY_ORDER_BUCKETS = 256
 const VIEWPORT_MARGIN = 620
 const TARGET_FRAME_MS = 1000 / 60
+// A 60 Hz screen does not tick at exactly 16.67 ms: without this every other
+// frame was left out there.
+const FRAME_SLACK_MS = 4
 const HOVER_SCROLL_SUPPRESS_MS = 260
 const HOVER_SCROLL_RECONCILE_PAD_MS = 34
-const HOVER_SCROLL_RETURN_CLASS_MS = 920
-// A muted card that sits at the leading edge of the viewport can otherwise
-// remain under the category snow indefinitely: hover is the only restore
-// trigger, while scrolling itself changes neither :hover nor focus state.
-// Reconcile one visible card after the scroll settles so the edge card can
-// leave that dead zone without turning every muted card into a full restore.
-const SCROLL_VISIBLE_RESTORE_PAD_MS = 48
-const SCROLL_VISIBLE_RESTORE_MAX_WAIT_MS = 900
-const SCROLL_VISIBLE_RESTORE_EDGE_MARGIN = 72
+// A hand that has just clicked trembles; so many pixels are a way.
+const TREMBLE_PX = 4
 const CATEGORY_READY_DEFER_STEP_MS = 9
 const CATEGORY_READY_DEFER_MAX_MS = 150
 // The entry hold outlasts the ready deferral above at a sparse floor that
@@ -59,18 +58,17 @@ const CATEGORY_SURFACE_REST_INK = 0.08
 const CATEGORY_SURFACE_RESIDUE_MAX_MS = 1200
 const CATEGORY_BREATH_HOLD_MAX_RATIO = 0.36
 const HOVER_MOTION_DURATION_SCALE = 0.75
-const RESTORE_IMAGE_HANDOFF_MIN_MS = 110
-const RESTORE_IMAGE_HANDOFF_MAX_MS = 190
-const RESTORE_IMAGE_HANDOFF_SOFTNESS = 0.12
-const RESTORE_SOURCE_SELECTOR =
-  '.dither-preview-canvas[data-active="true"], .project-halftone'
+// The colour motion: over how much of it one cell changes, from where on the
+// picture itself comes through the cells, and how softly each of them opens.
+const COLOUR_SOFTNESS = 0.1
+const COLOUR_PICTURE_FROM = 0.8
+const COLOUR_PICTURE_SOFTNESS = 0.12
 const RUNTIME_OVERLAY_CLASSES = [
   CANVAS_CLASS,
   "active-color-placeholder-canvas",
   "dither-preview-canvas",
   "dither-reveal-canvas",
   "dither-resize-snow-canvas",
-  "dither-hover-return-snow-canvas",
   "binary-pixel-handoff-canvas",
 ]
 
@@ -85,11 +83,7 @@ const playImageBound = new WeakSet()
 // image; it runs only the current owner's handler, so an exit that started
 // while the image was loading cannot replay on the card after the entry.
 const playImageHandlers = new WeakMap()
-const hoverCardsBound = new WeakSet()
 const motionReleaseFrames = new WeakMap()
-const boundaryCooldownTimers = new WeakMap()
-const hoverRestoreRetries = new WeakMap()
-const scrollRestoreRetries = new WeakMap()
 // Reuse the animation snapshot buffer. A fresh spread of activeStates on every
 // frame creates avoidable short-lived arrays while a category transition is
 // painting several canvases at once. The snapshot semantics are intentional:
@@ -108,12 +102,15 @@ let panelWatchObserver = null
 let prewarmHandle = 0
 let prewarmResumeTimer = 0
 let hoverScrollSuppressUntil = 0
-let lastHoverScrollCancelAt = 0
-let hoverScrollReconcileTimer = 0
-let scrollVisibleRestoreTimer = 0
+let colourTimer = 0
+let litCards = null
 let lastFinePointerX = 0
 let lastFinePointerY = 0
 let finePointerKnown = false
+let handCounts = false
+let orderX = 0
+let orderY = 0
+let tabbing = false
 let paperCacheKey = ""
 let paperCacheValue = [248, 247, 245, 255]
 let inkCacheKey = ""
@@ -161,92 +158,127 @@ function pageIsVisible() {
   return document.visibilityState !== "hidden"
 }
 
+// Where the pointer is. True if that is news for the rule below: it has come, or
+// the hand moves again after an order.
 function rememberFinePointer(event) {
-  if (event?.pointerType === "touch" || event?.isPrimary === false) return
+  if (event?.pointerType === "touch" || event?.isPrimary === false) return false
   const x = Number(event?.clientX)
   const y = Number(event?.clientY)
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+  // (After the page has moved the browser speaks of a pointer that lies where it lay.)
+  const goes = !finePointerKnown || event.type === "wheel" || Math.hypot(x - orderX, y - orderY) > TREMBLE_PX
+  const news = !finePointerKnown || (goes && !handCounts)
   lastFinePointerX = x
   lastFinePointerY = y
   finePointerKnown = true
+  if (!goes) return false
+  handCounts = true
+  if (event.type !== "wheel") tabbing = false
+  return news
 }
 
-function clearFinePointer() {
-  finePointerKnown = false
-  if (hoverScrollReconcileTimer) window.clearTimeout(hoverScrollReconcileTimer)
-  hoverScrollReconcileTimer = 0
+// The hand has given an order to the page, or the window is left: from here on it
+// rests until it goes somewhere.
+function restHand() {
+  handCounts = false
+  orderX = lastFinePointerX
+  orderY = lastFinePointerY
 }
 
-function cardEligibleForHoverSnow(card) {
-  const parentCatalog = card?.closest?.(".catalog[data-active-filter]")
+/* ---------- which card shows its colours ---------- */
+// One rule (Red, 2026-12-28): a card of dots shows its colours only while the
+// pointer is on it. (For whoever goes from card to card with the Tab key, the
+// focus is the pointer, until a mouse moves.) `settleColours()` is the only one
+// that lights a card or sends one back, and this file the only one that sets or
+// takes the marks of a lit card (but for a booklet that closes because its
+// category leaves: backToDots, print-mockup-entry.js). Whatever happens (the
+// pointer, the focus, a scroll, a booklet that has closed, dots that have come)
+// only asks for the rule to be applied again. So nothing that moves the page can
+// light a card.
+//
+// While the page scrolls no card is lit, the one the pointer was on goes back as
+// soon as it has slid away, and once the page lies still the card under the
+// resting pointer is lit.
+//
+// While a project opens or closes, or a category changes, the cards are on their
+// way, and whatever is lit stays as it is until that is over. The click, the key
+// (Enter, Escape) or the step back that did it was an order: what has come to
+// lie under the hand since then is the page's doing, and stays dots until the
+// hand moves or turns the wheel (`handCounts`; the booklets stay closed as long,
+// print-mockup-entry.js).
+function cardTakesColour(card) {
   return Boolean(
-    card?.isConnected &&
-      parentCatalog &&
-      !parentCatalog.dataset.filterPhase &&
+    catalog?.dataset.activeFilter &&
+      !catalog.dataset.filterPhase &&
+      card?.isConnected &&
+      // The faces borrowed for an article are a catalogue of dots too, and stay it.
+      card.closest(".catalog") === catalog &&
       card.classList.contains("is-filter-muted") &&
+      !card.matches(COMING_SELECTOR) &&
       !card.classList.contains("is-project-preview") &&
       !card.classList.contains("project-preview-exit-ghost") &&
       !card.classList.contains("is-project-preview-exit-source-card"),
   )
 }
 
-function stationaryPointerHoverCard() {
-  if (!finePointerKnown || !pageIsVisible()) return null
-  if (!fineHoverQuery?.matches) return null
-  // An open detail drawer owns the reading surface and its edge cards must
-  // remain dither-only while the article scrolls. Recreating a hover restore
-  // from a stationary pointer here would hand the bitmap back to an offscreen
-  // card and briefly expose a full-colour strip at the drawer seam.
-  if (document.querySelector(".project-detail-drawer")) return null
-  const target = document.elementFromPoint(lastFinePointerX, lastFinePointerY)
-  const card = target?.closest?.(".project-card.is-filter-muted")
-  return cardEligibleForHoverSnow(card) ? card : null
+const isLit = (card) => card.classList.contains("is-muted-restore-intent") && card.getAttribute(RESTORE_READY_ATTRIBUTE) === "true"
+
+function pointerCard() {
+  if (!finePointerKnown || !fineHoverQuery?.matches) return null
+  const card = document
+    .elementFromPoint(lastFinePointerX, lastFinePointerY)
+    ?.closest?.(".project-card.is-filter-muted")
+  return cardTakesColour(card) ? card : null
 }
 
-function cardRetainsHoverReveal(card, state = cardStates.get(card)) {
-  if (!cardEligibleForHoverSnow(card)) return false
-  if (keepRunningHoverRestore(state) || hoverRestoreRetries.has(card)) return true
-  return Boolean(
-    card.classList.contains("is-muted-restore-intent") &&
-      card.getAttribute(RESTORE_READY_ATTRIBUTE) === "true",
-  )
+// A project that closes gives its card the focus back: that is not somebody
+// going to it.
+function focusedCard() {
+  if (!tabbing) return null
+  const card = document.activeElement?.closest?.(".project-card.is-filter-muted")
+  return card && document.activeElement.matches(":focus-visible") && cardTakesColour(card) ? card : null
 }
 
-function reconcileStationaryPointerHover() {
-  hoverScrollReconcileTimer = 0
-  const remaining = hoverScrollSuppressUntil - performance.now()
-  if (remaining > 0) {
-    hoverScrollReconcileTimer = window.setTimeout(
-      reconcileStationaryPointerHover,
-      remaining + HOVER_SCROLL_RECONCILE_PAD_MS,
-    )
-    return
+// A project opens or closes, or the page glides to a clicked card first (main.js);
+// or a category changes.
+function pageChanges() {
+  const { projectPreviewTransition, projectPreviewScrollMotion } = document.documentElement.dataset
+  return Boolean(projectPreviewTransition || projectPreviewScrollMotion || catalog?.dataset.filterPhase)
+}
+
+// The cards in colour or on the way there, a live list: no work while there are none.
+function litCardsOf(targetCatalog = catalog) {
+  if (!targetCatalog) return []
+  if (litCards?.catalog !== targetCatalog) {
+    litCards = { catalog: targetCatalog, list: targetCatalog.getElementsByClassName("is-muted-restore-intent") }
   }
-
-  const card = stationaryPointerHoverCard()
-  if (!card) return
-  const state = cardStates.get(card)
-  if (cardRetainsHoverReveal(card, state)) return
-
-  // Native pointerover captures this before pointerenter starts color restore.
-  // Scroll can change :hover without either event, so recreate that ownership
-  // order once scrolling has settled.
-  window.__RED_HOVER_BINARY_RETURN__?.capture?.(card)
-  window.clearTimeout(card.__catalogMutedReturnTimer)
-  card.__catalogMutedReturnTimer = 0
-  clearRestoreReady(card)
-  card.classList.remove("is-muted-restore-return")
-  card.classList.add("is-muted-restore-intent")
-  playCard(card, "in", 0, runtimeConfig, { reason: "hover" })
+  return litCards.list
 }
 
-function scheduleStationaryPointerHoverReconcile() {
-  if (!finePointerKnown || hoverScrollReconcileTimer) return
-  const delay = Math.max(0, hoverScrollSuppressUntil - performance.now())
-  hoverScrollReconcileTimer = window.setTimeout(
-    reconcileStationaryPointerHover,
-    delay + HOVER_SCROLL_RECONCILE_PAD_MS,
-  )
+function settleColours({ light = true } = {}) {
+  if (!catalog || !pageIsVisible() || pageChanges()) return
+  const lit = litCardsOf()
+  const mayLight = light && !hoverSnowSuppressedByScroll() && Boolean(catalog.dataset.activeFilter)
+  if (!lit.length && !mayLight) return
+  const focused = focusedCard()
+  const pointed = focused ? null : pointerCard()
+  for (const card of [...lit]) {
+    if (card !== pointed && card !== focused && !card.matches(HELD_SELECTOR)) sendBackToDots(card)
+  }
+  if (!mayLight) return
+  if (pointed && handCounts) bringColour(pointed)
+  if (focused) bringColour(focused)
+}
+
+function settleColoursLater() {
+  if (colourTimer || !catalog?.dataset.activeFilter) return
+  const wait = Math.max(0, hoverScrollSuppressUntil - performance.now() + HOVER_SCROLL_RECONCILE_PAD_MS)
+  colourTimer = window.setTimeout(() => {
+    colourTimer = 0
+    // One timer for a whole scroll: it looks again when the page has come to rest.
+    if (hoverSnowSuppressedByScroll()) settleColoursLater()
+    else settleColours()
+  }, wait)
 }
 
 function resumePrewarmAfterScroll() {
@@ -259,13 +291,9 @@ function resumePrewarmAfterScroll() {
   schedulePrewarm()
 }
 
-function suppressHoverSnowDuringScroll(event) {
+function handleScroll(event) {
   if (event?.type === "wheel") rememberFinePointer(event)
-  const time = performance.now()
-  hoverScrollSuppressUntil = Math.max(
-    hoverScrollSuppressUntil,
-    time + HOVER_SCROLL_SUPPRESS_MS,
-  )
+  hoverScrollSuppressUntil = performance.now() + HOVER_SCROLL_SUPPRESS_MS
   if (prewarmHandle || prewarmQueued.size) {
     cancelPrewarmHandle()
     if (!prewarmResumeTimer) {
@@ -275,239 +303,105 @@ function suppressHoverSnowDuringScroll(event) {
       )
     }
   }
-  const activeCatalog = catalog?.isConnected && catalog.dataset.activeFilter &&
-    !catalog.dataset.filterPhase ? catalog : null
-  if (!activeCatalog || !pageIsVisible()) return
-  if (time - lastHoverScrollCancelAt < 80) return
-  lastHoverScrollCancelAt = time
-  const retainedHoverCard = stationaryPointerHoverCard()
-
-  for (const state of [...activeStates]) {
-    if (state.reason === "hover" && state.card !== retainedHoverCard) {
-      returnMutedHoverFromScroll(state.card, state)
-    }
-  }
-
-  activeCatalog
-    ?.querySelectorAll(
-      ".project-card.is-filter-muted.is-muted-restore-intent, " +
-        `.project-card.is-filter-muted[${RESTORE_READY_ATTRIBUTE}="true"]`,
-    )
-    .forEach((card) => {
-      // An open booklet closes first (print-mockup-entry.js); then returnHover.
-      if (card === retainedHoverCard || card.hasAttribute("data-booklet-live")) return
-      if (cardStates.has(card)) return
-      returnMutedHoverFromScroll(card)
-  })
-  scheduleStationaryPointerHoverReconcile()
-  scheduleVisibleMutedRestore(activeCatalog)
+  if (!catalog?.isConnected || !catalog.dataset.activeFilter || catalog.dataset.filterPhase || !pageIsVisible()) return
+  // A wheel turns before the page has moved: what it moves comes as a scroll.
+  if (event?.type !== "wheel") settleColours({ light: false })
+  if (finePointerKnown || tabbing) settleColoursLater()
 }
 
 function hoverSnowSuppressedByScroll() {
   return performance.now() < hoverScrollSuppressUntil
 }
 
-function scheduleMutedReturnClassClear(card, delay = HOVER_SCROLL_RETURN_CLASS_MS) {
-  if (!card?.isConnected) return
-  window.clearTimeout(card.__catalogMutedReturnTimer)
-  card.__catalogMutedReturnTimer = window.setTimeout(() => {
-    if (
-      card.isConnected &&
-      !card.hasAttribute(RETURN_ATTRIBUTE) &&
-      !card.matches(":hover") &&
-      !card.matches(":focus-within")
-    ) {
-      card.classList.remove("is-muted-restore-return")
-    }
-    card.__catalogMutedReturnTimer = 0
-  }, delay)
-}
+/* ---------- into colour and back ---------- */
+// One motion with one number, `colour`: 0 is the card as dots, 1 its picture.
+// Every cell goes straight from the one to the other, in one order, and back
+// the same way from wherever it has got to.
+//
+// The dots are the card's dots at its place in this very frame (dotsAtPlace):
+// a card that turns back beside the header comes back already thinned out
+// there, also while the page moves, and the last frame is exactly what lies
+// under the canvas. The canvas is taken away and nothing follows.
+const colourWaits = new WeakSet() // cards without dots, whose dots have been asked for
 
-function markMutedHoverReturning(card) {
-  if (!card?.isConnected) return
-  window.clearTimeout(card.__catalogMutedReturnTimer)
-  card.__catalogMutedReturnTimer = 0
-  clearRestoreReady(card)
-  card.classList.remove("is-muted-restore-intent")
-  card.classList.add("is-muted-restore-return")
-  scheduleMutedReturnClassClear(card)
-}
-
-function clearMutedHoverIntent(card) {
-  if (!card?.isConnected) return
-  window.clearTimeout(card.__catalogMutedReturnTimer)
-  card.__catalogMutedReturnTimer = 0
-  clearRestoreReady(card)
-  card.classList.remove("is-muted-restore-intent")
+function bringColour(card) {
+  const state = cardStates.get(card)
+  if (state?.mode === "restore") return true
+  if (state?.mode === "restore-reverse") return turnColour(state, "restore")
+  if (isLit(card)) return true
   card.classList.remove("is-muted-restore-return")
-}
-
-function returnMutedHoverFromScroll(card, state = cardStates.get(card)) {
-  if (
-    !card?.isConnected ||
-    !card.classList.contains("is-filter-muted") ||
-    card.closest(".catalog")?.dataset.filterPhase
-  ) {
-    return false
-  }
-
-  cancelHoverRestoreRetry(card)
-  markMutedHoverReturning(card)
-
-  if (state?.mode === "restore" && state.reason === "hover") {
-    return reverseHoverState(card, state)
-  }
-
-  if (state?.reason === "hover") {
+  card.classList.add("is-muted-restore-intent")
+  if (!runtimeConfig.activeColorEnabled || prefersReducedMotion()) {
     cancelCard(card)
-    markMutedHoverReturning(card)
-    return false
+    markRestoreReady(card)
+    return true
   }
-
-  if (restoreSourceReady(card)) {
-    return playCard(card, "in", 0, runtimeConfig, {
-      mode: "restore-reverse",
-      reason: "hover-scroll-return",
-    })
+  if (playCard(card, "in", 0, runtimeConfig, { mode: "restore", reason: "hover" })) return true
+  // The native halftone has no cells to turn (the stylesheet fades it).
+  if (!document.documentElement.hasAttribute("data-red-published-dither") && card.querySelector(".project-halftone")) {
+    markRestoreReady(card)
+    return true
   }
-
-  card.removeAttribute(RETURN_ATTRIBUTE)
-  releaseMotionAfterFrames(card, 1, { cooldown: true })
+  // Its picture or its dots are still being made. They are asked for once, and
+  // when they are there so is the rule (bindCatalog).
+  card.classList.remove("is-muted-restore-intent")
+  if (!colourWaits.has(card)) {
+    colourWaits.add(card)
+    requestBinaryRestoreSource()
+  }
   return false
 }
 
-function cancelScrollRestoreRetry(card) {
-  const retry = scrollRestoreRetries.get(card)
-  if (!retry) return false
-  if (retry.frame) cancelAnimationFrame(retry.frame)
-  scrollRestoreRetries.delete(card)
-  return true
-}
-
-function scheduleScrollRestoreForCard(card) {
-  if (!card?.isConnected || scrollRestoreRetries.has(card)) return false
-
-  const retry = {
-    frame: 0,
-    startedAt: performance.now(),
-  }
-
-  const finish = () => {
-    if (retry.frame) cancelAnimationFrame(retry.frame)
-    scrollRestoreRetries.delete(card)
-  }
-
-  const attempt = () => {
-    retry.frame = 0
-    const parentCatalog = card.closest(".catalog")
-    if (
-      !card.isConnected ||
-      !parentCatalog ||
-      parentCatalog.dataset.filterPhase ||
-      !card.classList.contains("is-filter-muted") ||
-      card.classList.contains("is-project-preview") ||
-      card.classList.contains("is-muted-restore-intent") ||
-      card.matches(":hover, :focus-within")
-    ) {
-      finish()
-      return
-    }
-
-    if (restoreSourceReady(card)) {
-      clearRestoreReady(card)
-      card.classList.remove("is-muted-restore-return")
-      card.classList.add("is-muted-restore-intent")
-      finish()
-      const started = playCard(card, "in", 0, runtimeConfig, {
-        mode: "restore",
-        reason: "scroll-visible",
-      })
-      if (!started) card.classList.remove("is-muted-restore-intent")
-      return
-    }
-
-    requestBinaryRestoreSource()
-    if (performance.now() - retry.startedAt >= SCROLL_VISIBLE_RESTORE_MAX_WAIT_MS) {
-      finish()
-      return
-    }
-    retry.frame = requestAnimationFrame(attempt)
-  }
-
-  scrollRestoreRetries.set(card, retry)
-  requestBinaryRestoreSource()
-  retry.frame = requestAnimationFrame(attempt)
-  return true
-}
-
-function restoreMutedCardAtScrollEdge(activeCatalog) {
-  // Scroll/layout changes must never create a reveal on their own. This
-  // helper is retained for compatibility, but it may only proceed when the
-  // last known fine pointer is actually over a muted card.
-  if (!stationaryPointerHoverCard()) return
+function sendBackToDots(card) {
+  const state = cardStates.get(card)
+  if (state?.mode === "restore-reverse") return true
+  if (state?.mode === "restore") return turnColour(state, "restore-reverse")
   if (
-    !activeCatalog?.isConnected ||
-    !activeCatalog.dataset.activeFilter ||
-    activeCatalog.dataset.filterPhase ||
-    !pageIsVisible()
-  ) {
-    return
-  }
-
-  const viewportHeight = Math.max(
-    window.innerHeight || 0,
-    document.documentElement.clientHeight || 0,
-  )
-  const header = document.querySelector(".site-header")
-  const headerBottom = header?.getBoundingClientRect?.().bottom || 0
-  const edge = headerBottom + SCROLL_VISIBLE_RESTORE_EDGE_MARGIN
-  let card = null
-  let cardTop = Infinity
-  // This runs once after scrolling settles, so keep the same DOM-order tie
-  // behavior as the old stable sort while measuring each candidate only once.
-  for (const candidate of activeCatalog.querySelectorAll(".project-card.is-filter-muted")) {
-    if (
-      candidate.classList.contains("is-project-preview") ||
-      candidate.classList.contains("is-muted-restore-intent") ||
-      candidate.matches(":hover, :focus-within") ||
-      cardStates.has(candidate)
-    ) {
-      continue
-    }
-    const rect = candidate.getBoundingClientRect()
-    if (rect.bottom < headerBottom || rect.top > viewportHeight || rect.top > edge) continue
-    if (rect.top < cardTop) {
-      card = candidate
-      cardTop = rect.top
-    }
-  }
-  if (card) scheduleScrollRestoreForCard(card)
+    card.getAttribute(RESTORE_READY_ATTRIBUTE) === "true" &&
+    cardTakesColour(card) &&
+    playCard(card, "in", 0, runtimeConfig, { mode: "restore-reverse", reason: "hover-return" })
+  ) return true
+  if (state) cancelCard(card)
+  leaveColour(card)
+  refreshViewportDitherReveals({ linger: false })
+  return false
 }
 
-function scheduleVisibleMutedRestore(activeCatalog = catalog) {
-  if (!activeCatalog?.isConnected || !activeCatalog.dataset.activeFilter) return
-  if (scrollVisibleRestoreTimer) window.clearTimeout(scrollVisibleRestoreTimer)
-
-  const wait = Math.max(
-    0,
-    hoverScrollSuppressUntil - performance.now(),
-  ) + SCROLL_VISIBLE_RESTORE_PAD_MS
-  scrollVisibleRestoreTimer = window.setTimeout(() => {
-    scrollVisibleRestoreTimer = 0
-    const remaining = hoverScrollSuppressUntil - performance.now()
-    if (remaining > 0) {
-      scheduleVisibleMutedRestore(activeCatalog)
-      return
-    }
-    restoreMutedCardAtScrollEdge(activeCatalog)
-  }, wait)
+// Nothing on the card says any more that it is lit, or on its way.
+function leaveColour(card) {
+  clearRestoreReady(card)
+  card.classList.remove("is-muted-restore-intent", "is-muted-restore-return")
+  card.removeAttribute(RETURN_ATTRIBUTE)
 }
 
-function pointerHoverSnowSuppressed(event) {
-  return (
-    event?.type?.startsWith?.("pointer") &&
-    hoverSnowSuppressedByScroll()
-  )
+/**
+ * The card is not one of the dots any more: its project has closed, or it has
+ * become the bar. If it shows its picture, or is on the way to or from it, it
+ * goes on to it from where it is, and no dots have to dissolve over it.
+ */
+function keepColour(card) {
+  const state = cardStates.get(card)
+  if (state?.mode === "restore" || state?.mode === "restore-reverse") {
+    // Its plate is put away soon: from here on it turns from these dots.
+    state.dots = dotsAtPlace(card) || state.dots
+    state.free = true
+    state.marks = ""
+    // The rule has no say over it any more.
+    card.classList.remove("is-muted-restore-intent", "is-muted-restore-return")
+    if (state.mode === "restore-reverse") turnColour(state, "restore")
+    return true
+  }
+  // (Its classes may have been written anew with those of its category.)
+  if (card.getAttribute(RESTORE_READY_ATTRIBUTE) !== "true") return false
+  leaveColour(card)
+  return true
+}
+
+/** Whatever plays on the card ends now, a way into colour in its colours. */
+function stopCard(card) {
+  const state = cardStates.get(card)
+  if (state?.mode === "restore" && state.reason !== "transition") finishColour(state)
+  else if (!isLit(card)) cancelCard(card)
 }
 
 function durationScaleForReason(reason) {
@@ -571,16 +465,7 @@ function ensureStyles() {
       opacity: 0 !important;
       visibility: hidden !important;
     }
-    html[${ROOT_ATTRIBUTE}="true"] .project-card[${RETURN_ATTRIBUTE}="true"]
-      .dither-preview-canvas[data-active="true"],
-    html[${ROOT_ATTRIBUTE}="true"] .project-card[${RETURN_ATTRIBUTE}="true"]
-      .project-halftone {
-      opacity: 0 !important;
-      visibility: hidden !important;
-    }
-    html[${ROOT_ATTRIBUTE}="true"] .project-card[${MOTION_ATTRIBUTE}="true"]
-      .dither-reveal-canvas,
-    html[${ROOT_ATTRIBUTE}="true"] .project-card[${BOUNDARY_COOLDOWN_ATTRIBUTE}="true"]
+    html[${ROOT_ATTRIBUTE}="true"] .project-card[${MOTION_ATTRIBUTE}="true"]:not([${RETURN_ATTRIBUTE}="true"])
       .dither-reveal-canvas {
       opacity: 0 !important;
       visibility: hidden !important;
@@ -593,7 +478,7 @@ function ensureStyles() {
     .${CANVAS_CLASS} {
       position: absolute;
       inset: 0;
-      z-index: 8 !important;
+      z-index: 9 !important;
       display: block;
       width: 100% !important;
       height: 100% !important;
@@ -1157,115 +1042,12 @@ function writePixel(data, offset, rgba) {
   data[offset + 3] = rgba[3]
 }
 
-function rgbaCss(rgba) {
-  return `rgba(${rgba[0]}, ${rgba[1]}, ${rgba[2]}, ${rgba[3] / 255})`
-}
-
-function analyzeRestoreBoundary(sourceBits, fullBits, cols, rows) {
-  if (!sourceBits || !fullBits || sourceBits.length !== fullBits.length) {
-    return { total: 0 }
-  }
-
-  let total = 0
-  let minRow = rows
-  let maxRow = -1
-  let minCol = cols
-  let maxCol = -1
-  for (let index = 0; index < fullBits.length; index += 1) {
-    if (sourceBits[index] === fullBits[index]) continue
-    total += 1
-    const row = Math.floor(index / cols)
-    const col = index % cols
-    minRow = Math.min(minRow, row)
-    maxRow = Math.max(maxRow, row)
-    minCol = Math.min(minCol, col)
-    maxCol = Math.max(maxCol, col)
-  }
-
-  return {
-    total,
-    minRow,
-    maxRow,
-    minCol,
-    maxCol,
-  }
-}
-
-function buildRestoreSurface(card, grid, paper = readPaperColor(), ink = readInkColor()) {
-  const captured = window.__RED_HOVER_BINARY_RETURN__?.surface?.(card, grid.cols, grid.rows)
-  const currentSurface = sampleCurrentBinarySurface(card, {
-    cols: grid.cols,
-    rows: grid.rows,
-    paper,
-    ink,
-    ditherConfig: PUBLISHED_DITHER_CONFIG,
-  })
-  const fullSurface = currentSurface?.baseCanvas
-    ? sampleCurrentBinarySurface(card, {
-        baseCanvas: currentSurface.baseCanvas,
-        overlayCanvas: null,
-        cols: grid.cols,
-        rows: grid.rows,
-        paper,
-        ink,
-        ditherConfig: PUBLISHED_DITHER_CONFIG,
-        applyViewportBoundary: false,
-      })
-    : null
-  const currentPixels = captured?.pixels || (currentSurface
-    ? pixelsFromBinaryBits(currentSurface.bits, grid.cols, grid.rows, currentSurface.paper, currentSurface.ink)
-    : null)
-  const fullPixels = fullSurface
-    ? pixelsFromBinaryBits(fullSurface.bits, grid.cols, grid.rows, fullSurface.paper, fullSurface.ink)
-    : null
-  if (currentPixels) {
-    const sourceBits = captured?.bits || currentSurface?.bits
-    const fullBits = fullSurface?.bits || sourceBits
-    return {
-      sourcePixels: currentPixels,
-      fullPixels: fullPixels || currentPixels,
-      sourceBits,
-      fullBits,
-      boundary: analyzeRestoreBoundary(
-        sourceBits,
-        fullBits,
-        grid.cols,
-        grid.rows,
-      ),
-    }
-  }
-
-  const source = card?.querySelector(RESTORE_SOURCE_SELECTOR)
-  if (!source || source.width < 1 || source.height < 1) return null
-
-  const sample = document.createElement("canvas")
-  sample.width = grid.cols
-  sample.height = grid.rows
-  const ctx = sample.getContext("2d", { willReadFrequently: true })
-  if (!ctx) return null
-
-  ctx.imageSmoothingEnabled = false
-  ctx.fillStyle = rgbaCss(paper)
-  ctx.fillRect(0, 0, grid.cols, grid.rows)
-
-  try {
-    ctx.drawImage(source, 0, 0, grid.cols, grid.rows)
-    const pixels = new Uint8ClampedArray(ctx.getImageData(0, 0, grid.cols, grid.rows).data)
-    return {
-      sourcePixels: pixels,
-      fullPixels: pixels,
-      sourceBits: null,
-      fullBits: null,
-      boundary: { total: 0, top: false, bottom: false },
-    }
-  } catch {
-    return null
-  }
-}
-
 function buildCategoryExitSurface(card, config, paper = readPaperColor(), ink = readInkColor()) {
   const media = card?.querySelector?.(".project-media")
-  if (!media) return null
+  // A lit card leaves like the ones that are in colour anyway.
+  if (!media || (isLit(card) && !cardStates.has(card))) return null
+  const { mode } = cardStates.get(card) || {}
+  if (mode === "restore" || mode === "restore-reverse") return coveredSurface(card, media, config, paper, ink)
 
   const { cols, rows } = logicalGridSize(media, config)
   const currentSurface = sampleCurrentBinarySurface(card, {
@@ -1274,15 +1056,17 @@ function buildCategoryExitSurface(card, config, paper = readPaperColor(), ink = 
     paper,
     ink,
     ditherConfig: PUBLISHED_DITHER_CONFIG,
-    // Preserve the composited order that is on screen: the viewport reveal,
-    // any binary hover handoff, then the active Fine Signal layer.
+    // Preserve the composited order that is on screen: dots that are being
+    // printed in, the viewport reveal, the active Fine Signal layer, and dots
+    // that are being laid over the card.
     overlayCanvases: [
+      card.querySelector(".dither-resize-snow-canvas"),
       activeBoundaryCanvas(card),
-      card.querySelector(".dither-hover-return-snow-canvas"),
       card.querySelector(`.${CANVAS_CLASS}`),
+      card.querySelector(".binary-pixel-handoff-canvas"),
     ],
   })
-  if (!currentSurface) return null
+  if (!currentSurface) return coveredSurface(card, media, config, paper, ink)
 
   return {
     cols: currentSurface.cols,
@@ -1301,9 +1085,32 @@ function buildCategoryExitSurface(card, config, paper = readPaperColor(), ink = 
   }
 }
 
-function restoreSourceReady(card) {
-  const source = card?.querySelector?.(RESTORE_SOURCE_SELECTOR)
-  return Boolean(source && source.width > 0 && source.height > 0)
+// A picture with something over it: half way between dots and colours, the snow it
+// comes in with, the last of the dots that dissolve over it. It leaves with what
+// can be seen of both, cell by cell.
+function coveredSurface(card, media, config, paper, ink) {
+  const covers = [card.querySelector(`.${CANVAS_CLASS}`), card.querySelector(".binary-pixel-handoff-canvas")]
+    .filter((canvas) => canvas?.width > 1 && getComputedStyle(canvas).visibility !== "hidden")
+  const img = media.querySelector("img")
+  const grid = covers.length && img?.complete && img.naturalWidth ? buildLocalPalette(img, media, config) : null
+  if (!grid) return null
+  const { cols, rows, count, palette } = grid
+  const sheet = document.createElement("canvas")
+  sheet.width = cols
+  sheet.height = rows
+  const ctx = sheet.getContext("2d", { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.imageSmoothingEnabled = false
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(palette), cols, rows), 0, 0)
+  for (const canvas of covers) ctx.drawImage(canvas, 0, 0, cols, rows)
+  const sourcePixels = ctx.getImageData(0, 0, cols, rows).data
+  const sourceBits = new Uint8Array(count)
+  for (let index = 0; index < count; index += 1) {
+    const offset = index * 4
+    const away = Math.abs(sourcePixels[offset] - paper[0]) + Math.abs(sourcePixels[offset + 1] - paper[1]) + Math.abs(sourcePixels[offset + 2] - paper[2])
+    sourceBits[index] = away > 24 ? 1 : 0
+  }
+  return { cols, rows, sourceBits, sourceInkIndices: binaryInkIndices(sourceBits), sourcePixels, paper, ink }
 }
 
 function clearRestoreReady(card) {
@@ -1314,61 +1121,8 @@ function markRestoreReady(card) {
   card?.setAttribute?.(RESTORE_READY_ATTRIBUTE, "true")
 }
 
-function cancelHoverRestoreRetry(card) {
-  const retry = hoverRestoreRetries.get(card)
-  if (!retry) return false
-  if (retry.frame) cancelAnimationFrame(retry.frame)
-  hoverRestoreRetries.delete(card)
-  return true
-}
-
 function requestBinaryRestoreSource() {
   window.__RED_DITHER_PUBLIC_RUNTIME__?.render?.()
-}
-
-function scheduleHoverRestoreRetry(card, direction, index, inputConfig, options = {}) {
-  if (!card?.isConnected) return false
-  if (hoverRestoreRetries.has(card)) return true
-
-  const retry = {
-    frame: 0,
-    startedAt: performance.now(),
-  }
-
-  const attempt = () => {
-    retry.frame = 0
-    if (
-      !card.isConnected ||
-      !card.classList.contains("is-filter-muted") ||
-      !card.classList.contains("is-muted-restore-intent") ||
-      card.closest(".catalog")?.dataset.filterPhase
-    ) {
-      hoverRestoreRetries.delete(card)
-      return
-    }
-
-    if (restoreSourceReady(card)) {
-      hoverRestoreRetries.delete(card)
-      playCard(card, direction, index, inputConfig, {
-        ...options,
-        restoreRetry: true,
-      })
-      return
-    }
-
-    requestBinaryRestoreSource()
-    if (performance.now() - retry.startedAt > HOVER_RESTORE_SOURCE_WAIT_MS) {
-      hoverRestoreRetries.delete(card)
-      return
-    }
-
-    retry.frame = requestAnimationFrame(attempt)
-  }
-
-  hoverRestoreRetries.set(card, retry)
-  requestBinaryRestoreSource()
-  retry.frame = requestAnimationFrame(attempt)
-  return true
 }
 
 function drawPlaceholderState(state, frameTick, now) {
@@ -1430,33 +1184,14 @@ function cancelMotionRelease(card) {
   motionReleaseFrames.delete(card)
 }
 
-function clearBoundaryCooldown(card) {
-  const timer = boundaryCooldownTimers.get(card)
-  if (timer) window.clearTimeout(timer)
-  boundaryCooldownTimers.delete(card)
-  card?.removeAttribute(BOUNDARY_COOLDOWN_ATTRIBUTE)
-}
-
-function startBoundaryCooldown(card) {
-  if (!card?.isConnected) return
-  clearBoundaryCooldown(card)
-  card.setAttribute(BOUNDARY_COOLDOWN_ATTRIBUTE, "true")
-  const timer = window.setTimeout(() => {
-    boundaryCooldownTimers.delete(card)
-    if (card.isConnected) card.removeAttribute(BOUNDARY_COOLDOWN_ATTRIBUTE)
-  }, BOUNDARY_COOLDOWN_MS)
-  boundaryCooldownTimers.set(card, timer)
-}
-
 function holdMotion(card) {
   if (!card) return
   cancelMotionRelease(card)
-  clearBoundaryCooldown(card)
   window.__RED_DITHER_RESIZE_SNOW__?.cancel?.(card)
   card.setAttribute(MOTION_ATTRIBUTE, "true")
 }
 
-function releaseMotionAfterFrames(card, frames = 1, { cooldown = false } = {}) {
+function releaseMotionAfterFrames(card, frames = 1) {
   if (!card) return
   cancelMotionRelease(card)
 
@@ -1473,200 +1208,236 @@ function releaseMotionAfterFrames(card, frames = 1, { cooldown = false } = {}) {
     }
 
     motionReleaseFrames.delete(card)
-    if (!cardStates.has(card)) {
-      if (cooldown) startBoundaryCooldown(card)
-      card.removeAttribute(MOTION_ATTRIBUTE)
-    }
+    if (!cardStates.has(card)) card.removeAttribute(MOTION_ATTRIBUTE)
   }
 
   motionReleaseFrames.set(card, requestAnimationFrame(release))
 }
 
 function cancelCard(card, { remove = true } = {}) {
-  cancelHoverRestoreRetry(card)
   const pendingImg = card?.querySelector?.(".project-media img")
   if (pendingImg) playImageHandlers.delete(pendingImg)
   clearRestoreReady(card)
   const state = cardStates.get(card)
   if (state) {
     activeStates.delete(state)
-    if (state.handoffFrame) cancelAnimationFrame(state.handoffFrame)
-    if (state.cleanupFrame) cancelAnimationFrame(state.cleanupFrame)
     if (state.readyFrame) cancelAnimationFrame(state.readyFrame)
     if (state.readyTimer) window.clearTimeout(state.readyTimer)
-    if (state.cleanupTimer) window.clearTimeout(state.cleanupTimer)
-    clearRestoreSourceInline(state.hiddenSource)
   }
   cardStates.delete(card)
   card?.removeAttribute(RETURN_ATTRIBUTE)
   const canvas = card?.querySelector(`.${CANVAS_CLASS}`)
   if (canvas && remove) canvas.remove()
+  if (state?.mode === "restore" || state?.mode === "restore-reverse") {
+    // What lies under the colour is ready; nothing has to be waited for.
+    cancelMotionRelease(card)
+    card.removeAttribute(MOTION_ATTRIBUTE)
+    return
+  }
   releaseMotionAfterFrames(card, remove ? 1 : 0)
-}
-
-function exposeRestoreSource(card) {
-  const source = card?.querySelector(RESTORE_SOURCE_SELECTOR)
-  if (!source) return null
-
-  source.style.setProperty("transition", "none", "important")
-  source.style.setProperty("opacity", "1", "important")
-  source.style.setProperty("visibility", "visible", "important")
-  return source
-}
-
-function hideRestoreSource(card) {
-  const source = card?.querySelector(RESTORE_SOURCE_SELECTOR)
-  if (!source) return null
-
-  source.style.setProperty("transition", "none", "important")
-  source.style.setProperty("opacity", "0", "important")
-  source.style.setProperty("visibility", "hidden", "important")
-  return source
-}
-
-function clearRestoreSourceInline(source) {
-  source?.style.removeProperty("transition")
-  source?.style.removeProperty("opacity")
-  source?.style.removeProperty("visibility")
 }
 
 function rawFromCurvedProgress(progress, curve) {
   return 1 - Math.pow(1 - clamp(progress), 1 / Math.max(0.05, curve))
 }
 
-function reverseHoverState(card, state) {
-  if (
-    !state ||
-    state.reason !== "hover" ||
-    state.mode !== "restore" ||
-    !state.sourcePixels
-  ) {
-    return false
-  }
+// The other way round of smooth01.
+const unsmooth01 = (value) => 0.5 - Math.sin(Math.asin(1 - 2 * clamp(value)) / 3)
 
-  const now = performance.now()
-  if (state.cleanupFrame) {
-    cancelAnimationFrame(state.cleanupFrame)
-    state.cleanupFrame = 0
-  }
-  if (state.cleanupTimer) {
-    window.clearTimeout(state.cleanupTimer)
-    state.cleanupTimer = 0
-  }
-  const duration = Math.max(1, state.config.activeColorDurationMs)
-  const reverseProgress = 1 - clamp(state.restoreProgress ?? 1)
-  const raw = rawFromCurvedProgress(reverseProgress, state.config.activeColorCurve)
-  state.mode = "restore-reverse"
-  state.reason = "hover-return"
-  state.startTime = now - state.config.activeColorDelayMs - raw * duration
-  state.lastDraw = 0
-  clearRestoreReady(card)
-  holdMotion(card)
-  state.hiddenSource = hideRestoreSource(card)
-  state.canvas.style.transition = "none"
-  state.canvas.style.opacity = "1"
-  state.canvas.style.visibility = "visible"
-  activeStates.add(state)
-  drawState(state, now)
-  card.setAttribute(RETURN_ATTRIBUTE, "true")
-  scheduleAnimationLoop()
-  return true
+// Coming, the colour is quick off the mark; going, it lets go gently. Which
+// cells are where at a given `colour` is the same both ways.
+function colourAt(state, raw) {
+  const progress = curvedActiveColorProgress(raw, state.config)
+  return state.mode === "restore" ? progress : 1 - smooth01(progress)
 }
 
-function keepRunningHoverRestore(state) {
-  return Boolean(
-    state &&
-      state.reason === "hover" &&
-      (state.mode === "restore" || state.mode === "placeholder"),
+function rawAtColour(state, colour) {
+  return rawFromCurvedProgress(
+    state.mode === "restore" ? colour : unsmooth01(1 - colour),
+    state.config.activeColorCurve,
   )
 }
 
-function retargetHoverReturnToRestore(card, state) {
-  if (
-    !state ||
-    state.mode !== "restore-reverse" ||
-    !state.sourcePixels ||
-    !state.canvas?.isConnected
-  ) {
-    return false
-  }
-
+function startColour(card, mode, index, config, options = {}) {
+  const media = card.querySelector(".project-media")
+  const img = media?.querySelector("img")
+  if (!img?.complete || !img.naturalWidth) return false
   const now = performance.now()
-  if (state.handoffFrame) {
-    cancelAnimationFrame(state.handoffFrame)
-    state.handoffFrame = 0
-  }
-  if (state.cleanupFrame) {
-    cancelAnimationFrame(state.cleanupFrame)
-    state.cleanupFrame = 0
-  }
-  if (state.readyFrame) {
-    cancelAnimationFrame(state.readyFrame)
-    state.readyFrame = 0
-  }
-  if (state.readyTimer) {
-    window.clearTimeout(state.readyTimer)
-    state.readyTimer = 0
-  }
-  if (state.cleanupTimer) {
-    window.clearTimeout(state.cleanupTimer)
-    state.cleanupTimer = 0
-  }
+  const grid = buildLocalPalette(img, media, config)
+  const dots = dotsAtPlace(card, now)
+  if (!grid || !dots || dots.cols !== grid.cols || dots.rows !== grid.rows) return false
 
-  const restoreProgress = clamp(state.restoreProgress ?? 0)
-  const duration = Math.max(1, state.config.activeColorDurationMs)
-  const raw = rawFromCurvedProgress(restoreProgress, state.config.activeColorCurve)
-  state.mode = "restore"
-  state.reason = "hover"
-  state.startTime = now - state.config.activeColorDelayMs - raw * duration
-  state.lastDraw = 0
-  state.finished = false
-  clearRestoreReady(card)
-  clearRestoreSourceInline(state.hiddenSource)
-  state.hiddenSource = null
-  card.classList.remove("is-muted-restore-return")
-  card.classList.add("is-muted-restore-intent")
-  card.removeAttribute(RETURN_ATTRIBUTE)
+  cancelCard(card)
+  const canvas = ensureCanvas(card, grid.cols, grid.rows)
+  const ctx = canvas?.getContext("2d", { alpha: true })
+  if (!ctx) return false
+  ctx.imageSmoothingEnabled = false
+  canvas.style.transition = "none"
+  canvas.style.opacity = "1"
+  canvas.style.visibility = "visible"
   holdMotion(card)
-  state.canvas.style.transition = "none"
-  state.canvas.style.opacity = "1"
-  state.canvas.style.visibility = "visible"
+
+  const framePixels = new Uint8ClampedArray(grid.count * 4)
+  const state = {
+    card,
+    canvas,
+    ctx,
+    grid,
+    config,
+    direction: "in",
+    mode,
+    reason: options.reason || "transition",
+    paper: readPaperColor(),
+    framePixels,
+    frameWords: new Uint32Array(framePixels.buffer),
+    imageData: new ImageData(framePixels, grid.cols, grid.rows),
+    duration: Math.max(1, Math.round(
+      (Number(options.durationMs) > 0
+        ? Number(options.durationMs)
+        : config.activeColorDurationMs + config.activeColorSettleMs) *
+        durationScaleForReason(options.reason),
+    )),
+    startTime: now + config.activeColorDelayMs + Math.max(0, index) * config.activeColorStaggerMs,
+    restoreProgress: mode === "restore" ? 0 : 1,
+    lastDraw: 0,
+    onEnd: options.onEnd || null,
+  }
+  colourWaits.delete(card)
+  cardStates.set(card, state)
   activeStates.add(state)
-  drawState(state, now)
+  drawColour(state, now)
   scheduleAnimationLoop()
   return true
 }
 
-function drawPaletteFrame(state) {
-  const { ctx, grid } = state
-  const data = state.framePixels
+/** The same motion the other way, from where it is. */
+function turnColour(state, mode) {
+  const now = performance.now()
+  state.mode = mode
+  state.startTime = now - rawAtColour(state, state.restoreProgress) * state.duration
+  state.lastDraw = 0
+  drawColour(state, now)
+  scheduleAnimationLoop()
+  return true
+}
+
+// What the stylesheets go by. While the picture comes through the cells it is
+// shown under them; once every cell is closed the dots lie there instead, long
+// before the canvas goes.
+function markColour(state) {
+  const { card } = state
+  const picture = state.restoreProgress > COLOUR_PICTURE_FROM
+  const back = state.mode === "restore-reverse" && !picture
+  const marks = `${picture} ${back}`
+  if (state.marks === marks) return
+  state.marks = marks
+  if (picture) markRestoreReady(card)
+  else clearRestoreReady(card)
+  if (back) card.setAttribute(RETURN_ATTRIBUTE, "true")
+  else card.removeAttribute(RETURN_ATTRIBUTE)
+  if (!card.classList.contains("is-filter-muted")) return
+  card.classList.toggle("is-muted-restore-intent", !back)
+  card.classList.toggle("is-muted-restore-return", back)
+}
+
+function finishColour(state) {
+  const { card } = state
+  activeStates.delete(state)
+  if (cardStates.get(card) === state) cardStates.delete(card)
+  if (state.mode === "restore" && !state.free) markRestoreReady(card)
+  else leaveColour(card)
+  state.canvas.remove()
+  cancelMotionRelease(card)
+  card.removeAttribute(MOTION_ATTRIBUTE)
+  // Its dissolve breathes on by itself.
+  if (state.mode === "restore-reverse") refreshViewportDitherReveals({ linger: false })
+  state.onEnd?.()
+}
+
+// In which order the cells open for the picture, worked out once per grid.
+function openingOrder(grid, config) {
+  if (grid.opening) return grid.opening
+  const opening = new Float32Array(grid.count)
+  const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
+  const clusterMix = clamp(config.activeColorClusterMix)
   for (let index = 0; index < grid.count; index += 1) {
-    const offset = index * 4
-    data[offset] = grid.palette[offset]
-    data[offset + 1] = grid.palette[offset + 1]
-    data[offset + 2] = grid.palette[offset + 2]
-    data[offset + 3] = 255
+    const cluster = hash01(
+      config.activeColorSeed,
+      Math.floor((index % grid.cols) / clusterSize),
+      Math.floor(Math.floor(index / grid.cols) / clusterSize),
+      2400,
+    )
+    opening[index] = clamp(grid.order[index] * (1 - clusterMix) + cluster * clusterMix)
   }
-  ctx.putImageData(state.imageData, 0, 0)
+  grid.opening = opening
+  return opening
 }
 
-function binaryPixelColor(bit, paper, ink) {
-  return bit ? ink : paper
-}
+function drawColour(state, now) {
+  const { card, grid, config, paper } = state
+  const raw = clamp((now - state.startTime) / state.duration)
+  const colour = colourAt(state, raw)
+  state.restoreProgress = colour
+  const dots = state.free ? state.dots : dotsAtPlace(card, now)
+  if (raw >= 1 || !dots || dots.cols !== grid.cols || dots.rows !== grid.rows) {
+    finishColour(state)
+    return
+  }
+  markColour(state)
 
-function boundaryFillOrder(boundary, col, row, noiseOrder, seed, frameTick) {
-  if (!boundary?.total) return noiseOrder
-  const patchWidth = Math.max(1, boundary.maxCol - boundary.minCol + 1)
-  const patchHeight = Math.max(1, boundary.maxRow - boundary.minRow + 1)
-  const nx = (col - boundary.minCol + 0.5) / patchWidth
-  const ny = (row - boundary.minRow + 0.5) / patchHeight
-  const localCluster = hash01(
-    seed,
-    Math.floor(nx * 9),
-    Math.floor(ny * 9),
-    1800 + Math.floor(frameTick * 0.28),
-  )
-  return clamp(noiseOrder * 0.82 + localCluster * 0.18)
+  const { cols, count, order, palette } = grid
+  const seed = config.activeColorSeed
+  const from = dots.words
+  const fromPixels = dots.pixels
+  const to = (grid.paletteWords ||= new Uint32Array(palette.buffer, palette.byteOffset, count))
+  const data = state.framePixels
+  const words = state.frameWords
+  const frameTick = Math.floor(now / Math.max(16, 92 - config.activeColorFlicker * 68))
+  const density = clamp(config.activeColorNoiseDensity * (0.42 + Math.sin(Math.PI * colour) * 0.58))
+  const colourChance = density * (1 - config.activeColorPaperRatio * 0.48)
+  const snowShare = 0.24 + density * 0.24
+  // Below `there` a cell has its colour, from `still` on it has its dots: only
+  // the cells between them are worked out.
+  const span = 1 - 2 * COLOUR_SOFTNESS
+  const there = (colour - 2 * COLOUR_SOFTNESS) / span
+  const still = colour / span
+  // And while the picture comes through: at or below `open` a cell is gone, from
+  // `closed` on it is whole.
+  const picture = clamp((colour - COLOUR_PICTURE_FROM) / (1 - COLOUR_PICTURE_FROM))
+  const opening = picture > 0 ? openingOrder(grid, config) : null
+  const open = (picture - 0.025 - COLOUR_PICTURE_SOFTNESS) / 0.76
+  const closed = (picture - 0.025 + COLOUR_PICTURE_SOFTNESS) / 0.76
+  const sparkle = clamp(0.32 + config.activeColorFlicker * 0.46)
+
+  for (let index = 0; index < count; index += 1) {
+    if (opening && opening[index] <= open) {
+      words[index] = 0
+      continue
+    }
+    const place = order[index]
+    if (place >= still) {
+      words[index] = from[index]
+    } else if (place <= there) {
+      words[index] = to[index]
+    } else {
+      const offset = index * 4
+      const share = smooth01((colour - place * span) / (2 * COLOUR_SOFTNESS))
+      const band = 4 * share * (1 - share)
+      const flicker = hash01(seed, index % cols, Math.floor(index / cols), 2100 + frameTick)
+      const snow = flicker < clamp(colourChance + band * 0.3) ? palette : paper
+      const mix = clamp(band * snowShare)
+      data[offset] = (fromPixels[offset] * (1 - share) + palette[offset] * share) * (1 - mix) + snow[0] * mix
+      data[offset + 1] = (fromPixels[offset + 1] * (1 - share) + palette[offset + 1] * share) * (1 - mix) + snow[1] * mix
+      data[offset + 2] = (fromPixels[offset + 2] * (1 - share) + palette[offset + 2] * share) * (1 - mix) + snow[2] * mix
+      data[offset + 3] = 255
+    }
+    if (!opening || opening[index] >= closed) continue
+    const gone = smooth01((closed - opening[index]) * 0.76 / (COLOUR_PICTURE_SOFTNESS * 2))
+    const clear = hash01(seed, index % cols, Math.floor(index / cols), 2450 + frameTick) < gone * sparkle
+    data[index * 4 + 3] = clear ? 0 : Math.round(255 * (1 - gone))
+  }
+
+  state.ctx.putImageData(state.imageData, 0, 0)
 }
 
 function curvedActiveColorProgress(raw, config) {
@@ -1861,99 +1632,9 @@ function drawCategoryExitSurface(state, progress, categoryHold, categoryAmount, 
   }
 }
 
-function restoreImageHandoffProgress(state, restoreProgress) {
-  const duration = Math.max(1, Number(state.config?.activeColorDurationMs) || 1)
-  const settleMs = Math.max(0, Number(state.config?.activeColorImageHandoffMs) || 0)
-  const span = clamp(settleMs / duration, 0.12, 0.28)
-  return clamp((restoreProgress - (1 - span)) / span)
-}
-
-function restoreImageHandoffAlpha(state, index, col, row, handoffProgress, frameTick) {
-  if (handoffProgress <= 0.001) return 255
-  if (handoffProgress >= 0.999) return 0
-
-  const clusterSize = Math.max(1, Math.round(state.config.activeColorClusterSize))
-  const clusterMix = clamp(state.config.activeColorClusterMix)
-  const clusterOrder = hash01(
-    state.config.activeColorSeed,
-    Math.floor(col / clusterSize),
-    Math.floor(row / clusterSize),
-    2400,
-  )
-  const order = clamp(state.grid.order[index] * (1 - clusterMix) + clusterOrder * clusterMix)
-  const threshold = 0.025 + order * 0.76
-  const release = smooth01(
-    (handoffProgress - threshold + RESTORE_IMAGE_HANDOFF_SOFTNESS) /
-      (RESTORE_IMAGE_HANDOFF_SOFTNESS * 2),
-  )
-  if (release <= 0.001) return 255
-
-  const flicker = hash01(
-    state.config.activeColorSeed,
-    col,
-    row,
-    2450 + frameTick,
-  )
-  const sparkleClear = flicker < release * clamp(0.32 + state.config.activeColorFlicker * 0.46)
-  if (sparkleClear) return 0
-  return Math.round(255 * (1 - release))
-}
-
 function finishState(state) {
   activeStates.delete(state)
   if (cardStates.get(state.card) !== state) return
-
-  if (state.mode === "restore-reverse") {
-    clearRestoreReady(state.card)
-    const hoverBinaryReturn = window.__RED_HOVER_BINARY_RETURN__
-    const handoffStarted = hoverBinaryReturn?.play?.(state.card) === true
-    const source = handoffStarted ? state.hiddenSource : exposeRestoreSource(state.card)
-    if (handoffStarted) {
-      // The return layer now owns exactly the same endpoint pixels. Release
-      // immediately so its canonical preparation can run on the next frame.
-      state.canvas.remove()
-      cardStates.delete(state.card)
-      clearRestoreSourceInline(source)
-      state.card.removeAttribute(RETURN_ATTRIBUTE)
-      state.card.removeAttribute(MOTION_ATTRIBUTE)
-      return
-    }
-    state.handoffFrame = requestAnimationFrame(() => {
-      state.handoffFrame = 0
-      if (cardStates.get(state.card) !== state) return
-      if (state.canvas.isConnected) state.canvas.remove()
-      cardStates.delete(state.card)
-      state.card.removeAttribute(RETURN_ATTRIBUTE)
-      state.cleanupFrame = requestAnimationFrame(() => {
-        state.cleanupFrame = 0
-        if (cardStates.has(state.card)) return
-        clearRestoreSourceInline(source)
-        releaseMotionAfterFrames(state.card, 2, { cooldown: true })
-      })
-    })
-    return
-  }
-
-  if (state.mode === "restore" && state.sourcePixels) {
-    state.finished = true
-    state.restoreProgress = 1
-    markRestoreReady(state.card)
-    state.cleanupFrame = requestAnimationFrame(() => {
-      state.cleanupFrame = 0
-      if (cardStates.get(state.card) !== state || !state.canvas.isConnected) return
-      state.ctx.clearRect(0, 0, state.canvas.width, state.canvas.height)
-      state.canvas.style.transition = "none"
-      state.canvas.style.opacity = "0"
-      state.cleanupTimer = window.setTimeout(() => {
-        state.cleanupTimer = 0
-        if (cardStates.get(state.card) !== state) return
-        if (state.canvas.isConnected) state.canvas.remove()
-        cardStates.delete(state.card)
-        releaseMotionAfterFrames(state.card, 1)
-      }, 34)
-    })
-    return
-  }
 
   if (state.direction === "out") {
     state.finished = true
@@ -1967,15 +1648,24 @@ function finishState(state) {
   releaseMotionAfterFrames(state.card, 1)
 }
 
-function drawState(state, now) {
+function drawState(state, now, pageMoves = false) {
   const { card, canvas, ctx, grid, config, paper, ink, startTime, direction } = state
   if (!card.isConnected || !canvas.isConnected) {
     cancelCard(card)
     return
   }
+  const turns = state.mode === "restore" || state.mode === "restore-reverse"
   const quality = Math.max(0.55, Math.min(1, window.__RED_RENDER_KERNEL__?.quality || 1))
-  if (state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality) return
+  // Dots that go with the page have to be drawn whenever it moves.
+  if (!(turns && pageMoves) && state.lastDraw && now - state.lastDraw < TARGET_FRAME_MS / quality - FRAME_SLACK_MS) return
   state.lastDraw = now
+
+  if (turns) {
+    // A card that somebody else has taken over belongs to them.
+    if (state.reason !== "transition" && !state.free && !cardTakesColour(card)) cancelCard(card)
+    else drawColour(state, now)
+    return
+  }
 
   const elapsed = now - startTime
   const duration =
@@ -2025,215 +1715,6 @@ function drawState(state, now) {
     )
     ctx.putImageData(state.imageData, 0, 0)
     if (raw >= 1) finishState(state)
-    return
-  }
-
-  if (
-    (state.mode === "restore" || state.mode === "restore-reverse") &&
-    state.sourcePixels
-  ) {
-    if (state.mode === "restore" && progress <= 0.001) {
-      data.set(state.sourcePixels)
-      ctx.putImageData(state.imageData, 0, 0)
-      return
-    }
-
-    const restoring = state.mode === "restore"
-    if (!restoring) {
-      const returnProgress = progress
-      state.restoreProgress = 1 - returnProgress
-      const settleProgress = smooth01(returnProgress)
-      const settleSoftness = 0.1
-
-      for (let index = 0; index < grid.count; index += 1) {
-        // Keep the entire soft interval inside [0, 1]: every pixel must reach
-        // the exact return surface before ownership changes at the endpoint.
-        const settleThreshold = settleSoftness +
-          (1 - grid.order[index]) * (1 - settleSoftness * 2)
-        const settled = smooth01(
-          (settleProgress - settleThreshold + settleSoftness) /
-            (settleSoftness * 2),
-        )
-        const col = index % grid.cols
-        const row = Math.floor(index / grid.cols)
-        const offset = index * 4
-        const transitionBand = 4 * settled * (1 - settled)
-        const flicker = hash01(
-          config.activeColorSeed,
-          col,
-          row,
-          2200 + frameTick,
-        )
-        const colorChance = clamp(
-          density * (1 - config.activeColorPaperRatio * 0.5) +
-            transitionBand * 0.28,
-        )
-        const useColorSnow = flicker < colorChance
-        const snow = useColorSnow ? grid.palette : paper
-        const snowMix = clamp(transitionBand * (0.24 + density * 0.24))
-        const baseR =
-          grid.palette[offset] * (1 - settled) + state.sourcePixels[offset] * settled
-        const baseG =
-          grid.palette[offset + 1] * (1 - settled) +
-          state.sourcePixels[offset + 1] * settled
-        const baseB =
-          grid.palette[offset + 2] * (1 - settled) +
-          state.sourcePixels[offset + 2] * settled
-
-        data[offset] = baseR * (1 - snowMix) + snow[0] * snowMix
-        data[offset + 1] = baseG * (1 - snowMix) + snow[1] * snowMix
-        data[offset + 2] = baseB * (1 - snowMix) + snow[2] * snowMix
-        data[offset + 3] = 255
-      }
-
-      ctx.putImageData(state.imageData, 0, 0)
-      if (raw >= 1) finishState(state)
-      return
-    }
-
-    const restoreProgress = restoring ? progress : 1 - progress
-    state.restoreProgress = restoreProgress
-    if (restoring) {
-      const boundary = state.restoreBoundary
-      const hasBoundaryPatch = Boolean(boundary?.total)
-      const binaryProgress = hasBoundaryPatch ? restoreProgress : 1
-      const fillSoftness = 0.13
-      const colorSoftness = 0.085
-      const colorDelay = hasBoundaryPatch ? 0.18 : 0.035
-      const colorSpan = hasBoundaryPatch ? 0.78 : 0.93
-      const imageHandoff = restoreImageHandoffProgress(state, restoreProgress)
-      if (imageHandoff > 0.001 && !state.imageHandoffStarted) {
-        state.imageHandoffStarted = true
-        markRestoreReady(state.card)
-      }
-      const fullPixels = state.fullPixels || state.sourcePixels
-      const fullBits = state.fullBits
-      const sourceBits = state.sourceBits
-
-      for (let index = 0; index < grid.count; index += 1) {
-        const col = index % grid.cols
-        const row = Math.floor(index / grid.cols)
-        const offset = index * 4
-        let binaryR = state.sourcePixels[offset]
-        let binaryG = state.sourcePixels[offset + 1]
-        let binaryB = state.sourcePixels[offset + 2]
-        let fillThreshold = 0
-        let filled = 1
-        const boundaryPixel =
-          hasBoundaryPatch &&
-          fullBits &&
-          sourceBits &&
-          sourceBits[index] !== fullBits[index]
-
-        if (boundaryPixel) {
-          const fillOrder = boundaryFillOrder(
-            boundary,
-            col,
-            row,
-            grid.order[index],
-            config.activeColorSeed,
-            frameTick,
-          )
-          fillThreshold = 0.025 + fillOrder * 0.72
-          filled = smooth01(
-            (binaryProgress - fillThreshold + fillSoftness) /
-              (fillSoftness * 2),
-          )
-          const transitionBand = 4 * filled * (1 - filled)
-          const cellPulse = hash01(
-            config.activeColorSeed,
-            col,
-            row,
-            1900 + frameTick,
-          )
-          const sparkle = hash01(
-            config.activeColorSeed,
-            col,
-            row,
-            1950 + frameTick,
-          )
-          const bit = cellPulse < filled ? fullBits[index] : sourceBits[index]
-          const rgba = binaryPixelColor(bit, paper, ink)
-          binaryR = rgba[0]
-          binaryG = rgba[1]
-          binaryB = rgba[2]
-          const sparkleChance = transitionBand *
-            (0.16 + density * 0.28) *
-            (1 - config.activeColorPaperRatio * 0.3)
-          if (transitionBand > 0.001 && sparkle < sparkleChance) {
-            const snow = binaryPixelColor(hash01(config.activeColorSeed, row, col, 1970 + frameTick) > 0.5 ? 1 : 0, paper, ink)
-            binaryR = snow[0]
-            binaryG = snow[1]
-            binaryB = snow[2]
-          }
-        } else if (!hasBoundaryPatch || binaryProgress >= 0.999) {
-          binaryR = fullPixels[offset]
-          binaryG = fullPixels[offset + 1]
-          binaryB = fullPixels[offset + 2]
-        }
-
-        if (restoreProgress <= colorDelay - colorSoftness) {
-          data[offset] = binaryR
-          data[offset + 1] = binaryG
-          data[offset + 2] = binaryB
-          data[offset + 3] = restoreImageHandoffAlpha(
-            state,
-            index,
-            col,
-            row,
-            imageHandoff,
-            frameTick,
-          )
-          continue
-        }
-
-        const decodeThreshold = boundaryPixel
-          ? Math.max(colorDelay + grid.order[index] * colorSpan, fillThreshold + 0.08)
-          : colorDelay + grid.order[index] * colorSpan
-        const decoded = smooth01(
-          (restoreProgress - decodeThreshold + colorSoftness) /
-            (colorSoftness * 2),
-        )
-        const visibleDecoded = boundaryPixel ? decoded * filled : decoded
-        const transitionBand = 4 * visibleDecoded * (1 - visibleDecoded)
-        const flicker = hash01(
-          config.activeColorSeed,
-          col,
-          row,
-          2100 + frameTick,
-        )
-        const colorChance = clamp(
-          density * (1 - config.activeColorPaperRatio * 0.48) +
-            transitionBand * 0.3,
-        )
-        const useColorSnow = flicker < colorChance
-        const snow = useColorSnow ? grid.palette : paper
-        const snowMix = clamp(transitionBand * (0.24 + density * 0.24))
-        const baseR =
-          binaryR * (1 - visibleDecoded) + grid.palette[offset] * visibleDecoded
-        const baseG =
-          binaryG * (1 - visibleDecoded) + grid.palette[offset + 1] * visibleDecoded
-        const baseB =
-          binaryB * (1 - visibleDecoded) + grid.palette[offset + 2] * visibleDecoded
-
-        data[offset] = baseR * (1 - snowMix) + snow[0] * snowMix
-        data[offset + 1] = baseG * (1 - snowMix) + snow[1] * snowMix
-        data[offset + 2] = baseB * (1 - snowMix) + snow[2] * snowMix
-        data[offset + 3] = restoreImageHandoffAlpha(
-          state,
-          index,
-          col,
-          row,
-          imageHandoff,
-          frameTick,
-        )
-      }
-
-      ctx.putImageData(state.imageData, 0, 0)
-      if (raw >= 1) finishState(state)
-      return
-    }
-
     return
   }
 
@@ -2307,11 +1788,16 @@ function drawState(state, now) {
   if (raw >= 1) finishState(state)
 }
 
-function animationLoop(now) {
-  animationFrame = 0
+function drawActiveStates(now, pageMoves) {
   activeStateFrameBuffer.length = 0
   activeStates.forEach((state) => activeStateFrameBuffer.push(state))
-  for (const state of activeStateFrameBuffer) drawState(state, now)
+  for (const state of activeStateFrameBuffer) drawState(state, now, pageMoves)
+}
+
+function animationLoop(now) {
+  animationFrame = 0
+  // In a frame of a scroll they are drawn after the header and the bar have moved.
+  if (!window.__RED_SCROLL_FRAME__?.pending) drawActiveStates(now, false)
   if (activeStates.size) animationFrame = requestAnimationFrame(animationLoop)
 }
 
@@ -2336,30 +1822,17 @@ function cardNearViewport(card) {
 
 function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig, options = {}) {
   const config = sanitizeActiveColorConfig(inputConfig)
-  const hoverMotion = String(options.reason || "").startsWith("hover")
 
   if (
     !config.activeColorEnabled ||
     prefersReducedMotion() ||
-    (!options.includeOffscreen && !options.viewportChecked && !cardNearViewport(card)) ||
-    (hoverMotion && !cardEligibleForHoverSnow(card))
+    (!options.includeOffscreen && !options.viewportChecked && !cardNearViewport(card))
   ) {
     cancelCard(card)
     return false
   }
-
-  const existingState = cardStates.get(card)
-  const hoverRestore =
-    direction !== "out" &&
-    options.reason === "hover" &&
-    card?.classList?.contains("is-filter-muted")
-  if (hoverRestore) {
-    if (cardRetainsHoverReveal(card, existingState)) {
-      return true
-    }
-    if (retargetHoverReturnToRestore(card, existingState)) {
-      return true
-    }
+  if (options.mode === "restore" || options.mode === "restore-reverse") {
+    return startColour(card, options.mode, index, config, options)
   }
 
   const media = card.querySelector(".project-media")
@@ -2373,8 +1846,13 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     direction === "out" && options.reason === "category-exit"
       ? buildCategoryExitSurface(card, config)
       : null
+  const leavesInColour = direction === "out" && !categoryExitSurface && isLit(card)
 
   cancelCard(card)
+  // What was still coming has been taken over as it stood.
+  if (direction === "out") window.__RED_BINARY_PIXEL_HANDOFF__?.cancel?.(card)
+  // Its picture stays under the snow that covers it, until the cards are arranged anew.
+  if (leavesInColour) markRestoreReady(card)
 
   const startPlaceholder = () => {
     if (options.placeholder === false) return null
@@ -2420,27 +1898,6 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
   const run = () => {
     if (!card.isConnected || !img.complete || !img.naturalWidth) return false
 
-    const mode =
-      options.mode ||
-      (
-        options.reason === "hover" &&
-        card.classList.contains("is-filter-muted")
-          ? "restore"
-          : "snow"
-      )
-    const requiresRestoreSource = mode === "restore" || mode === "restore-reverse"
-    const waitForHoverSource =
-      mode === "restore" &&
-      options.reason === "hover" &&
-      card.classList.contains("is-filter-muted")
-
-    if (requiresRestoreSource && !restoreSourceReady(card)) {
-      clearRestoreReady(card)
-      return waitForHoverSource
-        ? scheduleHoverRestoreRetry(card, direction, index, inputConfig, options)
-        : false
-    }
-
     const descriptor = paletteDescriptor(img, media, config)
     if (!descriptor) return false
     const grid =
@@ -2450,23 +1907,12 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
 
     const paper = categoryExitSurface?.paper || readPaperColor()
     const ink = categoryExitSurface?.ink || readInkColor()
-    const restoreSurface =
-      requiresRestoreSource
-        ? buildRestoreSurface(card, grid, paper, ink)
-        : null
     const categorySurface =
       categoryExitSurface &&
       categoryExitSurface.cols === grid.cols &&
       categoryExitSurface.rows === grid.rows
         ? categoryExitSurface
         : null
-    const sourcePixels = restoreSurface?.sourcePixels || null
-    if (requiresRestoreSource && !sourcePixels) {
-      clearRestoreReady(card)
-      return waitForHoverSource
-        ? scheduleHoverRestoreRetry(card, direction, index, inputConfig, options)
-        : false
-    }
 
     const canvas = ensureCanvas(card, grid.cols, grid.rows)
     const ctx = canvas?.getContext("2d", { alpha: true })
@@ -2474,11 +1920,6 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     canvas.dataset.activeColorSource = categorySurface ? "live-binary" : "generated-image"
 
     holdMotion(card)
-    if (mode === "restore-reverse" && sourcePixels) clearRestoreReady(card)
-    const hiddenSource =
-      mode === "restore-reverse" && sourcePixels
-        ? hideRestoreSource(card)
-        : null
 
     ctx.imageSmoothingEnabled = false
     canvas.style.transition = "none"
@@ -2495,9 +1936,6 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     const durationScale = durationScaleForReason(options.reason)
     const scaledDuration = (duration) =>
       Math.max(1, Math.round(Math.max(1, duration) * durationScale))
-    const baseEnterDuration = sourcePixels
-      ? config.activeColorDurationMs + config.activeColorSettleMs
-      : config.activeColorDurationMs
     const localConfig = {
       ...config,
       activeColorExitDurationMs:
@@ -2507,16 +1945,10 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
       activeColorDurationMs:
         direction !== "out" && hasDurationOverride
           ? Math.max(1, durationOverride)
-          : scaledDuration(baseEnterDuration),
+          : scaledDuration(config.activeColorDurationMs),
       activeColorDelayMs:
         config.activeColorDelayMs +
         Math.max(0, index) * config.activeColorStaggerMs,
-      activeColorImageHandoffMs: Math.round(clamp(
-        Math.max(RESTORE_IMAGE_HANDOFF_MIN_MS, Number(config.activeColorSettleMs || 0) + 44) *
-          durationScale,
-        RESTORE_IMAGE_HANDOFF_MIN_MS,
-        RESTORE_IMAGE_HANDOFF_MAX_MS,
-      )),
     }
     const state = {
       card,
@@ -2525,17 +1957,13 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
       grid,
       config: localConfig,
       direction,
-      mode: categorySurface ? "category-surface" : sourcePixels ? mode : "snow",
+      mode: categorySurface ? "category-surface" : "snow",
       reason: options.reason || "transition",
       paper,
       ink,
-      sourcePixels: categorySurface?.sourcePixels || sourcePixels,
-      fullPixels: restoreSurface?.fullPixels || null,
-      sourceBits: categorySurface?.sourceBits || restoreSurface?.sourceBits || null,
+      sourcePixels: categorySurface?.sourcePixels || null,
+      sourceBits: categorySurface?.sourceBits || null,
       sourceInkIndices: categorySurface?.sourceInkIndices || null,
-      fullBits: restoreSurface?.fullBits || null,
-      restoreBoundary: restoreSurface?.boundary || null,
-      hiddenSource,
       framePixels,
       imageData,
       startTime: performance.now(),
@@ -2549,9 +1977,6 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     cardStates.set(card, state)
     activeStates.add(state)
     drawState(state, state.startTime)
-    if (mode === "restore-reverse" && sourcePixels) {
-      card.setAttribute(RETURN_ATTRIBUTE, "true")
-    }
     scheduleAnimationLoop()
     return true
   }
@@ -2852,64 +2277,46 @@ function handleVisibilityChange() {
     return
   }
   schedulePrewarm(catalog)
+  settleColoursLater()
 }
 
-function bindCardHoverSnow(targetCatalog = catalog) {
-  if (!targetCatalog) return
+const cardOf = (node) => (node instanceof Element ? node.closest(".project-card") : null)
 
-  allCards(targetCatalog).forEach((card) => {
-    if (hoverCardsBound.has(card)) return
-    hoverCardsBound.add(card)
+function handlePointerOver(event) {
+  if (event.pointerType === "touch") return
+  if (!rememberFinePointer(event) && cardOf(event.target) === cardOf(event.relatedTarget)) return
+  settleColours()
+  if (hoverSnowSuppressedByScroll()) settleColoursLater()
+}
 
-    const playHoverSnow = (event) => {
-      if (event?.pointerType === "touch") return
-      rememberFinePointer(event)
-      if (pointerHoverSnowSuppressed(event)) return
-      if (!cardEligibleForHoverSnow(card)) return
-      playCard(card, "in", 0, runtimeConfig, { reason: "hover" })
-    }
+function handlePointerMove(event) {
+  if (rememberFinePointer(event)) settleColours()
+}
 
-    const cancelHoverSnow = (event) => {
-      if (event?.pointerType === "touch") return
-      // An open booklet closes first (print-mockup-entry.js); then returnHover.
-      if (card.hasAttribute("data-booklet-live")) return
-      if (pointerHoverSnowSuppressed(event)) {
-        const state = cardStates.get(card)
-        cancelHoverRestoreRetry(card)
-        if (state?.reason === "hover") cancelCard(card)
-        return
-      }
-      const parentCatalog = card.closest(".catalog")
-      const state = cardStates.get(card)
-      const canceledPendingRestore = cancelHoverRestoreRetry(card)
-      if (
-        parentCatalog?.dataset.activeFilter &&
-        !parentCatalog.dataset.filterPhase &&
-        card.classList.contains("is-filter-muted")
-      ) {
-        if (canceledPendingRestore && !state) return
-        if (state?.mode === "placeholder" && state.reason === "hover") {
-          cancelCard(card)
-          return
-        }
-        if (state?.mode === "restore-reverse") return
-        if (reverseHoverState(card, state)) return
-        playCard(card, "in", 0, runtimeConfig, {
-          mode: "restore-reverse",
-          reason: "hover-return",
-        })
-        return
-      }
+// (A key that scrolls the page is a scroll, not an order.)
+function handleKey(event) {
+  if (event.key === "Tab") tabbing = true
+  if (event.key === "Tab" || event.key === "Enter" || event.key === "Escape") restHand()
+}
 
-      if (state?.reason === "hover") cancelCard(card)
-    }
+function handlePointerGone(event) {
+  if (event.relatedTarget || event.pointerType === "touch") return
+  finePointerKnown = false
+  settleColours()
+}
 
-    card.addEventListener("pointerenter", playHoverSnow, { passive: true })
-    card.addEventListener("pointerleave", cancelHoverSnow, { passive: true })
-    card.addEventListener("pointercancel", cancelHoverSnow, { passive: true })
-    card.addEventListener("focusin", playHoverSnow)
-    card.addEventListener("focusout", cancelHoverSnow)
-  })
+// Whoever drags a card away is on it no longer. (Not every browser says where the
+// pointer is meanwhile.)
+function handleDrag(event) {
+  if (event.type === "dragstart") finePointerKnown = false
+  else rememberFinePointer(event)
+  settleColours()
+}
+
+function handleFocusChange() {
+  // A focus that moves scrolls the page to it: the card is lit at rest.
+  settleColours()
+  if (hoverSnowSuppressedByScroll()) settleColoursLater()
 }
 
 function clearPaletteCache() {
@@ -2942,6 +2349,8 @@ function handleCatalogPhase(targetCatalog) {
   const phase = targetCatalog.dataset.filterPhase || ""
   if (phase === lastPhase) return
   lastPhase = phase
+  // A new category lies still: the pointer may have been on a card all along.
+  if (!phase) settleColoursLater()
 
   if (phase === "exiting") {
     playCatalog(targetCatalog, "out", {
@@ -2955,6 +2364,9 @@ function handleCatalogPhase(targetCatalog) {
 
   if (phase === "entering") {
     stopCatalogStates(targetCatalog, { keepMutedResidue: !prefersReducedMotion() })
+    targetCatalog.querySelectorAll(
+      `.is-muted-restore-intent, .is-muted-restore-return, [${RESTORE_READY_ATTRIBUTE}], [${RETURN_ATTRIBUTE}]`,
+    ).forEach(leaveColour)
     schedulePrewarm(targetCatalog)
     playCatalog(targetCatalog, "in", {
       force: true,
@@ -2971,6 +2383,14 @@ function handleCatalogPhase(targetCatalog) {
   }
 }
 
+// A booklet has closed; dots that were coming have come, or those that somebody
+// waited for are there; a project has opened or closed without a motion.
+function asksForTheRule({ attributeName, target }) {
+  if (!attributeName || attributeName === "data-filter-phase") return false
+  if (attributeName === "data-dither-ready") return colourWaits.has(cardOf(target))
+  return !target.hasAttribute(attributeName) || attributeName === "data-project-preview"
+}
+
 function bindCatalog(nextCatalog) {
   if (catalog === nextCatalog && catalogObserver) {
     schedulePrewarm(catalog)
@@ -2985,11 +2405,8 @@ function bindCatalog(nextCatalog) {
   if (!catalog || !("MutationObserver" in window)) return
 
   catalogObserver = new MutationObserver((mutations) => {
-    if (mutations.some(cardMediaMutation)) {
-      schedulePrewarm(catalog)
-      bindCardHoverSnow(catalog)
-    }
-
+    if (mutations.some(cardMediaMutation)) schedulePrewarm(catalog)
+    if (mutations.some(asksForTheRule)) settleColoursLater()
     handleCatalogPhase(catalog)
   })
 
@@ -2997,11 +2414,13 @@ function bindCatalog(nextCatalog) {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["data-filter-phase"],
+    attributeFilter: [
+      "data-filter-phase", "data-project-preview", "data-booklet-live",
+      "data-binary-handoff", "data-dither-resize-motion", "data-dither-ready",
+    ],
   })
 
   schedulePrewarm(catalog)
-  bindCardHoverSnow(catalog)
   handleCatalogPhase(catalog)
 }
 
@@ -3024,7 +2443,6 @@ function replayActiveColorSnow(inputConfig = runtimeConfig) {
 
   clearPaletteCache()
   schedulePrewarm(catalog)
-  bindCardHoverSnow(catalog)
   if (!catalog?.dataset.activeFilter) return
   playCatalog(catalog, "in", { force: true })
 }
@@ -3091,18 +2509,33 @@ window.addEventListener(
 )
 if (window.__RED_SCROLL_FRAME__?.subscribe) {
   window.__RED_SCROLL_FRAME__.subscribe((snapshot) => {
-    if (snapshot.windowScroll) suppressHoverSnowDuringScroll()
+    if (snapshot.windowScroll) handleScroll()
   }, { priority: 20 })
+  window.__RED_SCROLL_FRAME__.subscribe(({ now }) => {
+    if (activeStates.size) drawActiveStates(now, true)
+  }, { priority: 25 })
 } else {
-  window.addEventListener("scroll", suppressHoverSnowDuringScroll, { passive: true, capture: true })
+  window.addEventListener("scroll", handleScroll, { passive: true, capture: true })
 }
-window.addEventListener("wheel", suppressHoverSnowDuringScroll, { passive: true, capture: true })
-window.addEventListener("pointermove", rememberFinePointer, { passive: true, capture: true })
-window.addEventListener("pointerout", (event) => {
-  if (!event.relatedTarget) clearFinePointer()
-}, { passive: true, capture: true })
-window.addEventListener("blur", clearFinePointer, { passive: true })
+window.addEventListener("wheel", handleScroll, { passive: true, capture: true })
+window.addEventListener("pointermove", handlePointerMove, { passive: true, capture: true })
+window.addEventListener("pointerdown", handlePointerMove, { passive: true, capture: true })
+window.addEventListener("keydown", handleKey, { passive: true, capture: true })
+window.addEventListener("pointerover", handlePointerOver, { passive: true, capture: true })
+window.addEventListener("pointerout", handlePointerGone, { passive: true, capture: true })
+window.addEventListener("dragstart", handleDrag, { passive: true, capture: true })
+window.addEventListener("dragend", handleDrag, { passive: true, capture: true })
+window.addEventListener("click", restHand, { passive: true, capture: true })
+window.addEventListener("popstate", restHand, { passive: true })
+window.addEventListener("blur", restHand, { passive: true })
+document.addEventListener("focusin", handleFocusChange)
+document.addEventListener("focusout", handleFocusChange)
 document.addEventListener("visibilitychange", handleVisibilityChange)
+// A project has opened or closed, or the page has glided to one.
+new MutationObserver(() => { if (!pageChanges()) settleColoursLater() }).observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ["data-project-preview-transition", "data-project-preview-scroll-motion"],
+})
 
 document.addEventListener(
   "DOMContentLoaded",
@@ -3124,14 +2557,16 @@ if (document.readyState !== "loading") {
 window.__RED_ACTIVE_COLOR_SNOW__ = {
   replay: replayActiveColorSnow,
   play: playCard,
-  stopCard: (card) => cancelCard(card),
+  stopCard,
   playCatalog,
   stop: stopCatalogStates,
   prewarm: () => schedulePrewarm(catalog),
   // Build one card's palette for its current geometry ahead of a transition
   // that will need it (e.g. a preview retracting into a category exit).
   prewarmCard: (card) => prewarmCard(card),
-  hoverSuppressed: hoverSnowSuppressedByScroll,
-  returnHover: (card) => returnMutedHoverFromScroll(card),
+  // A card stops being one of the dots (binary-pixel-handoff.js).
+  keepColour,
+  // A booklet has closed on its card (print-mockup-entry.js): the rule again.
+  returnHover: () => settleColours(),
   getConfig: () => runtimeConfig,
 }

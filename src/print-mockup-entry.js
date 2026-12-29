@@ -7,6 +7,7 @@ let hangPromise
 let hangCssPromise
 let scenePromise
 let sceneCssPromise
+let foldPromise
 
 function loadRuntime() {
   cssPromise ||= new Promise((resolve, reject) => {
@@ -28,6 +29,17 @@ export function preloadPrintMockup(root) {
   if (!host) return
   loadRuntime().then((runtime) => runtime.preloadPrintPublication(host.dataset.printMockup)).catch(() => {})
   host.querySelector("img")?.decode().catch(() => {})
+  const fold = root.querySelector("[data-print-fold]")
+  if (!fold) return
+  loadFoldRuntime().then((runtime) => { runtime.prepareFold(); return runtime.preloadFold(fold.dataset.printFold) }).catch(() => {})
+  fold.querySelector("img")?.decode().catch(() => {})
+}
+
+// A book that is shown being made before it lies there (src/print-fold.js: OFF
+// SCREEN's poster becomes its brochure by the scroll).
+function loadFoldRuntime() {
+  foldPromise ||= import("./print-fold.js").catch((error) => { foldPromise = null; throw error })
+  return foldPromise
 }
 
 // The hanging scenes (src/print-hang.js: Hohhot's badges and pole banners)
@@ -95,6 +107,31 @@ export function stagePrintMockups(root) {
 // shaders are compiled from now on (print-gl-prepare.js), so that the start
 // does not hold up the scroll that brings them in.
 export function enhancePrintMockups(root = document) {
+  root.querySelectorAll("[data-print-fold]").forEach((host) => {
+    if (mounted.has(host)) return
+    const record = { observer: null, engine: null, cancelled: false }
+    mounted.set(host, record)
+    const prepared = loadFoldRuntime().then((runtime) => { runtime.preloadFold(host.dataset.printFold).catch(() => {}); return runtime.prepareFold() })
+    prepared.catch(() => {})
+    const start = async () => {
+      record.observer?.disconnect()
+      try {
+        await prepared
+        const { mountPrintFold, printFolds } = await loadFoldRuntime()
+        if (record.cancelled || !host.isConnected) return
+        record.engine = mountPrintFold(host, printFolds[host.dataset.printFold])
+      } catch {
+        // The page opens on the book, as every other project's does.
+        if (!record.cancelled) host.dataset.state = "off"
+      }
+    }
+    if (typeof IntersectionObserver === "function") {
+      record.observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) start()
+      }, { rootMargin: "600px" })
+      record.observer.observe(host)
+    } else start()
+  })
   root.querySelectorAll("[data-print-scene]").forEach((host) => {
     if (mounted.has(host)) return
     const record = { observer: null, engine: null, cancelled: false }
@@ -156,7 +193,7 @@ export function enhancePrintMockups(root = document) {
       record.observer?.disconnect()
       try {
         const runtime = await loadRuntime()
-        if (record.cancelled || !host.isConnected) return
+        if (record.cancelled || record.engine || !host.isConnected) return
         record.engine = mountBook(host, runtime)
       } catch {
         // The picture stays, with a word under it.
@@ -168,6 +205,9 @@ export function enhancePrintMockups(root = document) {
         if (entries.some((entry) => entry.isIntersecting)) start()
       }, { rootMargin: "300px" })
       record.observer.observe(host)
+      // A book that is shown being made first is wanted at the end of that, in a moment that
+      // must not stutter: it gets ready while the reader is still at the beginning.
+      if (host.previousElementSibling?.matches("[data-print-fold]")) setTimeout(() => { if (!record.engine && !record.cancelled) start() }, 1200)
     } else start()
   })
 }

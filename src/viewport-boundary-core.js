@@ -3,6 +3,9 @@ const PREVIEW_HEADER_SEAM_EPSILON_PX = 2
 const PREVIEW_ABOUT_SEAM_EPSILON_PX = 2
 let cachedBoundaryFrame = null
 let cachedBoundaryContext = null
+// In a frame of a scroll the header and the bar take their places first (main.js,
+// priority 10): what somebody read before that no longer holds.
+globalThis.__RED_SCROLL_FRAME__?.subscribe?.(() => { cachedBoundaryFrame = null }, { priority: 15 })
 
 // Shorten the fade window so rules stay full length deeper into the viewport
 // and only begin shrinking when they are visibly close to a boundary.
@@ -115,6 +118,30 @@ function pinnedPreviewBoundary(expandedRow, cardRect, headerEdge, viewportBottom
   return clamp(cardSticky ? cardRect.bottom : Math.max(rowRect.bottom, cardRect.bottom), 0, viewportBottom)
 }
 
+function firstAfter(element, selector) {
+  let next = element?.nextElementSibling
+  while (next && !next.matches(selector)) next = next.nextElementSibling
+  return next || null
+}
+
+/**
+ * How far the list has gone under the pinned bar's lower edge. At rest, and
+ * while the bar still folds, the next row begins exactly at that edge; only then
+ * does it slide under it. (An open article lies between the two: it is not dots,
+ * and the row comes after it.)
+ */
+function slidUnder(expandedCard, expandedRow, edge) {
+  if (edge === null) return 0
+  // Where cards stack, the other card of the bar's own row comes first.
+  let next = firstAfter(expandedCard, ".project-card")
+  if (!next?.getClientRects().length) {
+    const row = firstAfter(expandedRow, ".project-row")
+    next = row?.getClientRects().length ? row : row?.querySelector(".project-card")
+  }
+  const top = next?.getClientRects()[0]?.top
+  return Number.isFinite(top) ? Math.max(0, edge - top) : 0
+}
+
 /**
  * Return the live paper/ink clipping window for one card.
  * Later cards use the pinned expanded preview's lower edge as their upper
@@ -150,6 +177,7 @@ export function readViewportBoundaryContext(frameTime = null) {
     expandedCard,
     expandedRow,
     expandedBoundary,
+    expandedReach: slidUnder(expandedCard, expandedRow, expandedBoundary),
     expandedMeetsHeader: previewMeetsHeaderEdge(expandedRect, headerEdge),
     expandedMeetsAbout: Boolean(
       expandedRect &&
@@ -166,40 +194,70 @@ export function readViewportBoundaryContext(frameTime = null) {
 
 export function viewportBoundsForCard(card = null, context = null) {
   const boundaryContext = context || readViewportBoundaryContext()
-  let top = boundaryContext.headerEdge
+  const { headerEdge: windowTop, bottom } = boundaryContext
   if (
     boundaryContext.expandedBoundary !== null &&
     followingRow(boundaryContext.expandedRow, card, boundaryContext.expandedCard)
   ) {
-    top = boundaryContext.expandedBoundary
+    return {
+      top: boundaryContext.expandedBoundary,
+      bottom,
+      windowTop,
+      reach: boundaryContext.expandedReach,
+      edge: boundaryContext.expandedCard,
+    }
   }
 
-  return { top, bottom: boundaryContext.bottom }
+  return { top: windowTop, bottom, windowTop, reach: 0, edge: null }
 }
 
-export function boundaryMetrics(bounds) {
-  const span = Math.max(1, bounds.bottom - bounds.top)
+function zoneOf(span) {
   return {
-    depth: Math.min(
-      BOUNDARY_DEPTH_MAX_PX,
-      Math.max(BOUNDARY_DEPTH_MIN_PX, span * BOUNDARY_DEPTH_RATIO),
-    ),
-    hold: Math.min(
-      BOUNDARY_HOLD_MAX_PX,
-      Math.max(BOUNDARY_HOLD_MIN_PX, span * BOUNDARY_HOLD_RATIO),
-    ),
+    depth: Math.min(BOUNDARY_DEPTH_MAX_PX, Math.max(BOUNDARY_DEPTH_MIN_PX, span * BOUNDARY_DEPTH_RATIO)),
+    hold: Math.min(BOUNDARY_HOLD_MAX_PX, Math.max(BOUNDARY_HOLD_MIN_PX, span * BOUNDARY_HOLD_RATIO)),
   }
 }
 
-export function boundaryStrength(y, bounds, metrics, smooth = (value) => value) {
-  const fromTop = y - bounds.top
-  const fromBottom = bounds.bottom - y
-  if (fromTop <= 0 || fromBottom <= 0) return 1
+/**
+ * Where dots thin out. The header's edge and the window's lower one are always
+ * there, and so is their zone (`hold`, `depth`), for every card. A project's bar
+ * pins in the middle of the page, folds, and is pushed out by what comes after
+ * it: its zone (`bar`) is only as deep as the cards have gone under it, so that
+ * it opens and closes with the page. All of it depends on nothing but where
+ * things are, and there is no step in it anywhere.
+ * Between `clearFrom` and `clearTo` nothing is gone.
+ */
+export function boundaryMetrics(bounds) {
+  const windowTop = bounds.windowTop ?? bounds.top
+  const zone = zoneOf(Math.max(1, bounds.bottom - windowTop))
+  let bar = null
+  if (bounds.reach > 0) {
+    const full = zoneOf(Math.max(1, bounds.bottom - bounds.top))
+    const open = Math.min(1, bounds.reach / (full.hold + full.depth))
+    bar = { hold: full.hold * open, depth: full.depth * open }
+  }
+  return {
+    ...zone,
+    bar,
+    clearFrom: Math.max(windowTop + zone.hold + zone.depth, bar ? bounds.top + bar.hold + bar.depth : 0),
+    clearTo: bounds.bottom - zone.hold - zone.depth,
+  }
+}
 
-  const nearest = Math.min(fromTop, fromBottom)
-  if (nearest <= metrics.hold) return 1
-  if (nearest >= metrics.hold + metrics.depth) return 0
-  return 1 - smooth((nearest - metrics.hold) / metrics.depth)
+function strengthFromEdge(distance, { hold, depth }, smooth) {
+  if (distance <= hold) return 1
+  if (distance >= hold + depth) return 0
+  return 1 - smooth((distance - hold) / depth)
+}
+
+/** How much of what lies at `y` is gone, 0 to 1. */
+export function boundaryStrength(y, bounds, metrics, smooth = (value) => value) {
+  if (y <= bounds.top || y >= bounds.bottom) return 1
+  return Math.max(
+    strengthFromEdge(y - (bounds.windowTop ?? bounds.top), metrics, smooth),
+    strengthFromEdge(bounds.bottom - y, metrics, smooth),
+    metrics.bar ? strengthFromEdge(y - bounds.top, metrics.bar, smooth) : 0,
+  )
 }
 
 export function boundaryVisibility(y, bounds, metrics, smooth = (value) => value) {

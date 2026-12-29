@@ -153,6 +153,9 @@
   pointer-events: none;
 }
 
+/* A leaf that goes over, as in the live book (page-map-leaf.js). */
+.page-map-leaf { position: absolute; max-width: none; pointer-events: none; }
+
 /* ---------- The booklet as one strip ---------- */
 
 .page-map-film {

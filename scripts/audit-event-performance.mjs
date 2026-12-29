@@ -35,13 +35,13 @@ async function open(width = 1280, path = "/") {
     }
     const queryAll = Element.prototype.querySelectorAll
     Element.prototype.querySelectorAll = function (selector) {
-      if (selector === ".project-card.is-filter-muted" && new Error().stack.includes("syncTrackedCards")) counters.boundaryScans++
+      if (selector === ".project-card.is-filter-muted" && new Error().stack.includes("refreshViewportDitherWork")) counters.boundaryScans++
       if (selector === ".project-card" && new Error().stack.includes("schedulePrewarm")) counters.prewarmScans++
       return queryAll.call(this, selector)
     }
     const hitTest = document.elementFromPoint.bind(document)
     document.elementFromPoint = function (...args) {
-      if (new Error().stack.includes("stationaryPointerHoverCard")) counters.hoverHitTests++
+      if (new Error().stack.includes("pointerCard")) counters.hoverHitTests++
       return hitTest(...args)
     }
     if (window.requestIdleCallback) {
@@ -54,14 +54,14 @@ async function open(width = 1280, path = "/") {
     const timeout = window.setTimeout
     window.setTimeout = function (callback, delay, ...args) {
       if (new Error().stack.includes("scheduleSettledDitherWork")) counters.settleTimers++
-      if (new Error().stack.includes("scheduleStationaryPointerHoverReconcile")) counters.hoverTimers++
+      if (new Error().stack.includes("settleColoursLater")) counters.hoverTimers++
       if (new Error().stack.includes("schedulePrewarm")) counters.prewarmBatches++
       return timeout.call(this, callback, delay, ...args)
     }
     const raf = window.requestAnimationFrame
     window.requestAnimationFrame = function (callback) {
       if (new Error().stack.includes("scheduleObserverSweep")) counters.sweeps++
-      if (new Error().stack.includes("scheduleBreathLoop")) counters.boundaryWakeFrames++
+      if (new Error().stack.includes("scheduleViewportLoop")) counters.boundaryWakeFrames++
       return raf.call(this, callback)
     }
     window.__eventAudit = {
@@ -77,13 +77,20 @@ async function open(width = 1280, path = "/") {
 }
 
 async function scrollProbe(page, label) {
-  await page.evaluate(() => scrollTo(0, 700))
+  // Where the first cards of dots go under the header.
+  const from = await page.evaluate(() => {
+    document.documentElement.style.scrollBehavior = "auto"
+    const card = document.querySelector(".project-card.is-filter-muted")
+    const y = Math.round(card.getBoundingClientRect().top + scrollY - 260)
+    scrollTo(0, y)
+    return y
+  })
   await page.waitForTimeout(1800)
   await page.evaluate(() => window.__eventAudit.reset())
-  const traces = await page.evaluate(async () => {
+  const traces = await page.evaluate(async (from) => {
     const traces = []
     for (let i = 0; i < 120; i++) {
-      scrollTo(0, 700 + (i < 60 ? i : 120 - i) * 6)
+      scrollTo(0, from + (i < 60 ? i : 120 - i) * 6)
       await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
       const canvases = [...document.querySelectorAll(".dither-reveal-canvas")].filter((canvas) => {
         const rect = canvas.getBoundingClientRect()
@@ -96,7 +103,6 @@ async function scrollProbe(page, label) {
         const card = canvas.closest(".project-card")
         const hoverOwnsSurface = card?.matches(":hover") && (
           card.getAttribute("data-active-color-motion") === "true" ||
-          card.getAttribute("data-hover-binary-return") === "true" ||
           (
             card.classList.contains("is-muted-restore-intent") &&
             card.getAttribute("data-active-color-restore-ready") === "true"
@@ -118,20 +124,21 @@ async function scrollProbe(page, label) {
       })
     }
     return traces
-  })
+  }, from)
   const counts = await page.evaluate(() => ({ ...window.__eventAudit.counters }))
   assert(traces.some((trace) => trace.visible), `${label}: boundary must exist`)
   if (!baseline) assert(traces.every((trace) => !trace.hidden), `${label}: no hidden boundary during continuous scrolling`)
   if (!baseline) {
     assert(counts.boundaryScans < 8, `${label}: no periodic full-catalog scan`)
     assert(counts.settleTimers < 35, `${label}: bounded settle timer allocation`)
+    assert(counts.hoverTimers < 20, `${label}: no timer for every step of a scroll to decide who is lit`)
   }
   results.push({ label, frames: traces.length, counts, hiddenFrames: traces.filter((trace) => trace.hidden) })
   console.log(`${label}: ${JSON.stringify(counts)}`)
 }
 
 try {
-  for (const path of ["/", "/uiux-prototype/"]) {
+  for (const path of ["/"]) {
     const page = await open(1280, path)
     await page.waitForTimeout(1000)
     await page.evaluate(() => window.__eventAudit.reset())
@@ -201,20 +208,6 @@ try {
     console.log(`overlay-${width}: ${JSON.stringify(mutationCounts)}`)
     await page.close()
   }
-  const detail = await open(1280, "/uiux-prototype/")
-  await detail.evaluate(() => window.__eventAudit.reset())
-  await detail.evaluate(async () => {
-    for (let i = 0; i < 60; i++) {
-      scrollTo(0, i * 10)
-      await new Promise((resolve) => requestAnimationFrame(resolve))
-    }
-  })
-  const detailCounts = await detail.evaluate(() => ({ ...window.__eventAudit.counters }))
-  if (!baseline) assert.equal(detailCounts.settleTimers, 0, "detail page has no catalog settle work")
-  results.push({ label: "detail-scroll", counts: detailCounts })
-  console.log(`detail-scroll: ${JSON.stringify(detailCounts)}`)
-  await detail.close()
-
   const routes = await open(1280)
   const listenerBaseline = await routes.evaluate(() => ({ ...window.__eventAudit.listenerAdds }))
   let listenerAfterFirstRoute = null

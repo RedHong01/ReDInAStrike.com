@@ -4,7 +4,7 @@
 // active-color-snow.js as the way in and out of it.
 //
 // Nothing here draws a pixel. It decides which plates are held, renders the
-// same surface `dither-public-runtime.js` renders for a muted card, and asks
+// same surface `dither-public-scheduler.js` renders for a muted card, and asks
 // the existing motion to play over it. If either runtime is unavailable the
 // plates still reach the held state, just without the transition.
 
@@ -17,12 +17,8 @@ const HELD_ATTRIBUTE = "data-plate-halftone"
 // The stagger is per index; a sixteen-page field would otherwise trail the last
 // plate a full half second behind the first.
 const MAX_STAGGER_INDEX = 6
-// active-color-snow's exit budget plus a frame, after which the held surface
-// can be dropped and the photograph is the only thing left to see.
-const RELEASE_MS = 420
 
 let heldPlates = []
-let releaseTimer = 0
 
 function snow() {
   return window.__RED_ACTIVE_COLOR_SNOW__ || null
@@ -92,11 +88,9 @@ export function holdPlateField(sourceImage) {
 
 // Resolve the field back into photographs. `restore` is the same mode a muted
 // card uses when it is hovered back out of the halftone, so the return reads as
-// the reverse of the way in rather than a second effect.
+// the reverse of the way in rather than a second effect. Each plate lets go of
+// its dots when its own motion is over.
 export function releasePlateField({ immediate = false } = {}) {
-  window.clearTimeout(releaseTimer)
-  releaseTimer = 0
-
   const plates = heldPlates
   heldPlates = []
   if (!plates.length) return
@@ -107,7 +101,6 @@ export function releasePlateField({ immediate = false } = {}) {
   }
 
   const api = snow()
-  let restored = 0
   plates.forEach((plate, index) => {
     if (!plate.isConnected) return
     const played = api?.play?.(
@@ -115,15 +108,8 @@ export function releasePlateField({ immediate = false } = {}) {
       "in",
       Math.min(index, MAX_STAGGER_INDEX),
       undefined,
-      { ...snowOptions("transition"), mode: "restore" },
+      { ...snowOptions("transition"), mode: "restore", onEnd: () => dropPlate(plate) },
     ) === true
-    if (played) restored += 1
-    else dropPlate(plate)
+    if (!played) dropPlate(plate)
   })
-
-  if (!restored) return
-  releaseTimer = window.setTimeout(() => {
-    releaseTimer = 0
-    plates.forEach(dropPlate)
-  }, RELEASE_MS)
 }

@@ -4,6 +4,11 @@
 
 **状态：方案一已经接进 `/off-screen`，用的是「订前才出现」的虚线。阴影已经重做（同一天，`src/print-fold-light.js`），桌面和手机各录了一条视频。**
 
+**停在这里（2026-12-29 11:35，Red 要推出外置盘）。** 动画、几何和检查都改完了，`audit:print-fold` 全过，已经在 Red 11:26 的那次提交里（`e29df69`）。接着做：
+1. 等影子会话把新的 `src/print-fold-light.js` 放进来。现在这份是 09:20 的旧版，和新的翻页弧度（`curl`）对不上：三页刚开始合上时，左页有一块黑斑。新版已经写好，还没放进来。
+2. 放进来以后跑 `npm run audit:print-fold` 和 `npm run audit:print-fold-light`，再跑 `node scripts/make-fold-pictures.mjs still` 重拍首帧图。
+3. 用下面的命令录桌面和手机两条，看一遍，外置盘接回来以后存进 `04_On_Site/`，再发给 Red。
+
 看：`./scripts/serve-local.sh --ensure`，打开 `http://127.0.0.1:5173/off-screen`。
 查：`npm run audit:print-fold`（一两分钟；`--only=play,paper,land,near,hand,sizes,life,calm` 只跑一部分，每部分查什么写在文件开头）；影子：`npm run audit:print-fold-light`（一分半钟；`--only=rays,lines,held,jumps,same,calm`）。
 录：`node scripts/film-print-fold.mjs 桌面.mp4`，手机加 `--size=390x844@3`。录的是真页面，一帧帧画，约一分半钟；改了画面以后一条命令重录。

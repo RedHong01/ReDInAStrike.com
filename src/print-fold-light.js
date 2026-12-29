@@ -517,7 +517,7 @@ function measured(s, L, slope, low) {
   const how = shape(posts, grain, shut ? { ends: [0, 5], to: 5, area: 2, bent } : { ends: [0, 2, 4], to: 1, area: 4, bent })
   const flat = how.bent < 0.003; if (flat) posts.copyWithin(8, 40, 48)
   const e = pieces[0].ends
-  return { ...how, shut, flat, grain, posts, pieces, closed: s.closed ?? 0, lies: !shut && s.box[5] - low < 0.06, edgeOn, turn: turn === last ? 9 : v[point(turn, 0) + 6], axes: [ax, ay, tx, ty], reach: [spread([ax, ay], L), spread([ax, ay], L), spread(e.slice(0, 2), L), spread(e.slice(2), L)] }
+  return { ...how, v, shut, flat, grain, posts, pieces, closed: s.closed ?? 0, lies: !shut && s.box[5] - low < 0.06, edgeOn, turn: turn === last ? 9 : v[point(turn, 0) + 6], axes: [ax, ay, tx, ty], reach: [spread([ax, ay], L), spread([ax, ay], L), spread(e.slice(0, 2), L), spread(e.slice(2), L)] }
 }
 const rimOf = (L, high) => Math.max(0.06, FADE * SOFT_BOX / L[2] ** 2 * high + 0.012)
 // a sheet's posts for the strips
@@ -573,12 +573,26 @@ function press(kin, leaf) {
   return hidden
 }
 
+// Whether leaf o lies behind leaf m all over, seen from where `to` leads: told by the same places on
+// both, so also of leaves that are bent (a leaf's posts are straight from foot to head: those of one
+// that is curled would stand in front of the next). Not at the spine, where they are bound the other way up.
+function behind(m, o, to) {
+  if (!m.shut || !o.shut) return false
+  let way = 0
+  for (const c of POSTS.shut.slice(1)) for (const r of [0, ROWS / 2, ROWS]) {
+    const i = point(c, r), n = [m.v[i + 3], m.v[i + 4], m.v[i + 5]], faces = dot(n, to) < 0 ? -1 : 1
+    if (way && faces !== way) return false
+    way = faces; if (((o.v[i] - m.v[i]) * n[0] + (o.v[i + 1] - m.v[i + 1]) * n[1] + (o.v[i + 2] - m.v[i + 2]) * n[2]) * faces > 0.0005) return false
+  }
+  return true
+}
+
 // Which sheets can stand between sheet k and what lies the way `to`, a bit for each (its own
 // other half always can, and is left out). light: only those the soft box is seen past from there.
 function over(kin, k, to, light = false) {
   const m = kin[k], f = m.face, b = m.mid, side = dot(f, to) < 0 ? -1 : 1; let bits = 0
   kin.forEach((o, j) => {
-    if (!o || j === k || (m.lies && o.lies)) return // (nor do sheets that lie side by side on the table)
+    if (!o || j === k || (m.lies && o.lies) || behind(m, o, to)) return // (nor do sheets that lie side by side on the table)
     if (light && !o.pieces.some(({ tile: t }) => m.pieces.some(({ box: q }) => q[2] > t[0] && q[0] < t[0] + 1 / t[2] && q[3] > t[1] && q[1] < t[1] + 1 / t[3]))) return
     // Not a leaf that lies under it in the pile; and of the two pages of the open brochure neither
     // keeps the soft box from the other so that one could see it.

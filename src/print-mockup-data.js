@@ -7,8 +7,14 @@ const image = (book, index) => `assets/booklets/${book}-${String(index).padStart
 // detail textures).
 const detail = (book, index) => `assets/booklets/hd/${book}-${String(index).padStart(2, "0")}.jpg`
 
+// preview: what the booklet shows on its catalogue card while a pointer rests on
+// it (print-card.js): the spreads it is opened at, one turn each, and which
+// version of it, if there are several. After changing one, run
+// scripts/make-card-pages.mjs, which makes the small pages for it.
 export const printPublications = {
   pitchfork: {
+    // The contents, Beyoncé, brat.
+    preview: { spreads: [2, 3, 4] },
     title: "Pitchfork",
     subtitle: "Magazine · 20 pages",
     aspect: 1700 / 1313,
@@ -25,6 +31,7 @@ export const printPublications = {
     ],
   },
   specimen: {
+    preview: { spreads: [1, 2, 3] },
     title: "Untitled Sans",
     subtitle: "Type specimen · 16 pages",
     // The pages at their trim size, 666 × 873 pt, exported from the design file
@@ -42,6 +49,9 @@ export const printPublications = {
   // rendered from the final print PDFs at the per-texture budget, so none is
   // resampled on upload. Labels follow each book's own folios.
   enlargements: {
+    // The rice paper lifts off its cover, then the dome, then two more.
+    // cover: rice paper and newsprint as they lie together, drawn by the engine.
+    preview: { spreads: [1, 2, 3, 4], cover: "assets/booklets/card/enlargements-cover.webp" },
     title: "Enlargements",
     subtitle: "Brochure · 16 pages",
     aspect: 1688 / 1304,
@@ -70,6 +80,9 @@ export const printPublications = {
     }),
   },
   offscreen: {
+    // On paper: the card has no ground, and in the bar the film's cover would
+    // sink into a ground of its own red.
+    preview: { spreads: [1, 2, 3], version: "paper" },
     title: "OFF SCREEN",
     subtitle: "Brochure · 12 pages",
     aspect: 2096 / 1048,
@@ -101,6 +114,8 @@ export const printPublications = {
     ],
   },
   hohhot: {
+    // The temple, the calligraphy, the word on its shoulder.
+    preview: { spreads: [1, 2, 4] },
     title: "Hohhot",
     subtitle: "Type specimen and city guide · 16 pages",
     aspect: 1842 / 1192,

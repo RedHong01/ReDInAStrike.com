@@ -7,6 +7,26 @@
 
 ## Status
 
+### The book moves over softly; the booklets on the catalogue's cards (28 Dec)
+
+**1. The book moving over.** Red: 「它左右 shift its location 来 fit 这个 page flipping 的 reaction 太 immediate 了」. Its place was a function of the leaf's angle: half a page width in 0.3 s, up to 1,700–2,800 px/s after a quick drag.
+- Now the place is a state of its own (`place` in `print-mockup.js`), moved by `glide()` in `print-paper-model.js`: a fifth-order curve from rest to rest (least jerk). `turnCenter(scene, theta, bound)` says where the book is bound for: a click or a page let go sends it off at once, a page in the hand takes it along, a wrapper's sheet has to be clear of its cover first (13 Dec rule). `GLIDE_SECONDS`: 1.1 on a click, 0.8 behind the hand, 0.95 once let go.
+- What is drawn and what lies under the pointer both read `place`. A held page stays in hand while the book moves under it (the leaf aims for where the book will be, `heldGoal`). `release()` judges a page as if the book had caught up, or a short quick drag would no longer open the cover.
+- Measured at 1512 px: 385 px/s at most (was 920 on a click), about 1,000 px/s² (was 10,000 to 30,000). Type keeps its sharpness within 1 %.
+- The leaf's shadow mask goes along in whole blocks, so its edge does not crawl. Everything else is pixel for pixel as before.
+
+**2. The booklets on the cards.** Red: 「在我 hover 在上面的时候，可以翻开几页，给人一种预览感」, 「每一个有 booklet 的都这么做，海报的话就不用」, and no ground behind the cover.
+- Which: every project whose page has a `book` (`project-pages.js`). `projectBooklet()` in `main.js` writes `data-booklet` on the card and keeps its colour for the bar (`--preview-media-bg`).
+- `src/print-card.js`: one canvas and renderer per open booklet, at most two; loaded after the first mouse move. The turn is the mockup's own (`stepLeaf`, shared). Several leaves go over as one block (`scene(spread, { to })`), so a booklet closes in one swing.
+- `src/print-mockup-entry.js`: when. It holds back a dotted card's `pointerleave` until the booklet has closed, then calls `returnHover` of the colour engine.
+- What it shows: `preview` in `print-mockup-data.js` (`spreads`, `version`, `cover`). Its pages are small copies in `public/assets/booklets/card/`. **After changing a booklet or its `preview`, run `node scripts/make-card-pages.mjs`.** JPEG on purpose: a WebP is decoded again on upload, 10–19 ms a page in the middle of a turn.
+- On a card the ink is the artwork's own (`PLAIN`), or the closed booklet would not look like its picture. Enlargements is the exception: there the picture is a picture of the booklet (`preview.cover`).
+- Lesson: the renderer's `invalidate` and the end of the frame both asked for the next one; the frames doubled until Safari stood still. One clock, one request: the audit counts them.
+- The canvas ends at the row's rules, so two things follow the room a card has (`seat`): the lens (a page standing up stays a tenth below the upper rule) and the light's height (its shadow is gone before the lower one). `audit:print-cards --parts=room` measures both at four window sizes.
+- After a project has opened or closed, the card that has come to lie under a still hand waits until that hand moves (`on.still`).
+- Checks: `audit:print-cards` (ground, hover, room, tone, click, dots, category, quiet; `--parts=`, `--engines=`), `audit:print-physics`, `audit:print-mockup`. `AUDIT_PARTS=390` or `rest` runs a part of the last one. Leave its widths to the software renderer: with `AUDIT_GPU=1` 「A turn starts without a pixel changing」 fails by a few levels, on the engine of 20 Dec too, while the real page shows no difference.
+- **Open for Red:** OFF SCREEN's bar now shows the brochure's cover, which reads only 「off」; the poster read 「off screen」.
+
 ### How a book opens with its drawer (20 Dec)
 
 Red: every drawer has to open at one speed and smoothly. The engine used to start inside the opening: on a machine that had never met its shaders the page froze for 0.5–0.9 s, the stage was empty, then blank pages, then flat pages, then the book faded in.

@@ -6,7 +6,7 @@ import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
-  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, foldReach, foldRadius, stackFoldAt, stackFoldPose, fillFold,
+  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, foldReach, foldRadius, stackFoldAt, stackFoldPose, fillFold, glide, glideAt, smoothstep,
 } from "../src/print-paper-model.js"
 import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
 
@@ -97,14 +97,14 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
   const cardPose = heldPose(cardLeaf, card, [1, 0], 0, 0.9), newsPose = heldPose(newsLeaf, news, [1, 0], 0, 0.9)
   assert(Math.abs(newsPose.k) > 2 * Math.abs(cardPose.k), "Light stock bends tighter than card under the same pull")
   // Inverse grip path: the solved angle puts the held point back under the pointer.
-  const scene = layout.scene(0, { direction: 1 }), coverLeaf = scene.leaf
+  const coverLeaf = layout.scene(0, { direction: 1 }).leaf
   let worst = 0
   for (const grip of [[1, -A / 2], [0.7, 0.2], [0.35, 0]]) for (let i = 1; i < 40; i++) {
     const theta = PI * i / 40
     const pose = heldPose(coverLeaf, layout, grip, -0.2, theta)
-    const x = leafPoint(pose, grip[0], grip[1], [0, 0, 0])[0] - turnCenter(scene, theta)
-    const solved = solveGrip(coverLeaf, layout, scene, grip, -0.2, x, 160)
-    const back = leafPoint(heldPose(coverLeaf, layout, grip, -0.2, solved), grip[0], grip[1], [0, 0, 0])[0] - turnCenter(scene, solved)
+    const x = leafPoint(pose, grip[0], grip[1], [0, 0, 0])[0]
+    const solved = solveGrip(coverLeaf, layout, grip, -0.2, x, 160)
+    const back = leafPoint(heldPose(coverLeaf, layout, grip, -0.2, solved), grip[0], grip[1], [0, 0, 0])[0]
     worst = Math.max(worst, Math.abs(back - x))
   }
   assert(worst < 0.004, `The held point stays under the pointer (worst ${worst.toFixed(4)} page widths)`)
@@ -120,6 +120,47 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
     assert(Math.abs(x - reference) < 0.003, `${hz} Hz matches the reference trajectory`)
   }
   console.log("PASS release motion matches at 30, 60, 120 and 144 Hz")
+}
+
+/* The book moves over when its cover opens or closes: softly, whatever sends it
+   there, and with the page still in the hand. */
+{
+  const dt = 1 / 120
+  const film = (g, goalAt, seconds, over) => { const x = []; for (let t = 0; t < over; t += dt) { glide(g, goalAt(t), dt, seconds); x.push(g.x) } return x }
+  const steps = (x) => x.slice(1).map((v, i) => (v - x[i]) / dt)
+  const peak = (v) => v.reduce((m, q) => Math.max(m, Math.abs(q)), 0)
+  // A click: half a page width in 1.1 s, from rest to rest.
+  const g = glideAt(0.5), x = film(g, () => 0, 1.1, 1.3), v = steps(x), a = steps(v)
+  assert(g.x === 0 && g.left === 0 && g.v === 0, "The book ends exactly where it is bound for, and lies still")
+  assert(x.every((q, i) => i === 0 || q <= x[i - 1] + 1e-12), "It goes there without swinging past")
+  assert(peak(v) < 0.5 * 1.9 / 1.1 && peak(a) < 0.5 * 5.9 / 1.1 ** 2 && Math.abs(x[0] - 0.5) < 1e-5, "It sets off softly: no faster and no harder than the smoothest way there is")
+  // The same way at any refresh rate.
+  const after = (hz) => { const q = glideAt(0.5); for (let i = 0; i < hz / 2; i++) glide(q, 0, 1 / hz, 1.1); return q.x }
+  for (const hz of [30, 60, 144]) assert(Math.abs(after(hz) - after(120)) < 1e-6, `${hz} Hz: the book goes the same way`)
+  // Sent back half way it turns round: its speed never jumps.
+  const back = steps(film(glideAt(0.5), (t) => (t < 0.5 ? 0 : 0.5), 1.1, 2.2))
+  assert(peak(steps(back)) < 4.5 && Math.abs(back.at(-1)) < 1e-9, "Sent back half way, it slows down and turns round")
+  // A hand that trembles does not shake the book.
+  const shake = film(glideAt(0.25), (t) => 0.25 + 0.03 * Math.sin(2 * PI * 6 * t), 0.8, 2)
+  assert(Math.max(...shake) - Math.min(...shake) < 0.06 * 0.06, `A trembling hand moves the book by less than a sixteenth of its own way (${(Math.max(...shake) - Math.min(...shake)).toFixed(4)})`)
+  // Where it is bound for.
+  const scene = { center: 0.5, centerTo: 0 }, sheet = { ...scene, centerSpan: [0.55, 0.95] }
+  assert(turnCenter(scene, 0, 1) === 0 && turnCenter(scene, PI, -1) === 0.5 && turnCenter(scene, 0.1 * PI) === 0.5 && turnCenter(scene, 0.9 * PI) === 0, "A click sends the book off at once, a page falling back sends it back, a page in the hand takes it along")
+  assert(turnCenter(sheet, 0.5 * PI, 1) === 0.5 && turnCenter(sheet, 0.56 * PI, 1) === 0, "Under a wrapper's sheet the book lies still until the sheet is clear of its cover")
+  // A page held still half way over, the book moving over under it: the leaf
+  // follows (omegaFollow) and aims for where the book will be by then.
+  const layout = bookLayout(printPublications.pitchfork, paperStocks.laserBond, paperStocks.laserBond), turn = layout.scene(0, { direction: 1 })
+  const mech = layout.mechanicsFor(0), grip = [0.95, -0.2], book = glideAt(0.5), p = [0, 0, 0]
+  let theta = 0, speed = 0, slip = 0
+  for (let t = 0; t < 2.5; t += dt) {
+    glide(book, turnCenter(turn, theta), dt, 0.8)
+    const pointer = 0.45 - 0.75 * smoothstep(0, 0.6, t)
+    ;[theta, speed] = springStep(theta, speed, solveGrip(turn.leaf, layout, grip, 0, pointer + book.x + book.v * 2 / mech.omegaFollow), mech.omegaFollow, 1, dt)
+    leafPoint(heldPose(turn.leaf, layout, grip, 0, theta), ...grip, p)
+    if (t > 0.9) slip = Math.max(slip, Math.abs(p[0] - book.x - pointer))
+  }
+  assert(slip < 0.008, `A page held still stays under the hand while the book moves over (worst ${slip.toFixed(4)} page widths)`)
+  console.log(`PASS the book moves over softly: peak ${(peak(v)).toFixed(2)} page widths/s, the same at every refresh rate, no swing, no shake; a held page slips ${slip.toFixed(4)} page widths at most while it moves`)
 }
 
 /* Camera: pointer rays and stack hits return true material coordinates, with
@@ -247,7 +288,7 @@ assert.deepEqual(makeKozoFibre(64), makeKozoFibre(64), "Kozo fibre is determinis
   // clear of the cover: late when lifting off it, early when laying down.
   const spans = [[0, 1], [1, -1], [10, -1], [9, 1]].map(([s, d]) => wrapped.scene(s, { direction: d }).centerSpan)
   assert.deepEqual(spans, [[0.55, 0.95], [0.05, 0.45], [0.55, 0.95], [0.05, 0.45]], "The wrapper's turn moves the book only away from its cover")
-  assert(!wrapped.scene(1, { direction: 1 }).centerSpan && turnCenter({ center: 0.5, centerTo: 0.3, centerSpan: [0.55, 0.95] }, Math.PI * 0.5) === 0.5, "Other turns keep the usual camera path")
+  assert(!wrapped.scene(1, { direction: 1 }).centerSpan && turnCenter({ center: 0.5, centerTo: 0.3, centerSpan: [0.55, 0.95] }, Math.PI * 0.5) === 0.5, "Other turns move the book over as usual")
   const plain = bookLayout(book, paperStocks.newsprintRough, paperStocks.newsprintRough)
   assert.deepEqual([0, 1, 7, 8].map(plain.centerFor), [0.5, 0, 0, -0.5], "An unwrapped book centres on its cover and its spine")
   const one = bookLayout({ ...printPublications.offscreen, plies: 1 }, paperStocks.inkjetMatte, paperStocks.inkjetMatte).inner

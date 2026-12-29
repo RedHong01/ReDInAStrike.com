@@ -7,28 +7,29 @@
 // One layout, moved, never re-laid-out. The stack stays laid out as it rests
 // for the bar's whole life, as a first-click preview and as an open article's
 // lead alike. Folding only shortens the card, and paints each part somewhere
-// on the straight way between its place at rest and its place in the mini bar.
-// Heights follow the bar's lower edge, and that is the scroll; what goes
-// sideways and the size of the type follow the inside, a beat behind
-// (scroll-fold.js). So there is no threshold and no timed step; scrolling back
-// retraces it.
+// else.
 //
-// The fold has two stretches. First the bar's lower edge rises over the
-// summary. Then the edge carries the subtitle and the name up with it and the
-// picture gives way between them and the header: a picture that is the
-// project's logo lands as the mini bar's logo; any other picture is squeezed
-// out. Where the picture draws the project's name on plain ground, that name
-// goes to its place in the mini bar, and the rising type covers the rest of
-// the picture from below. Any other project with a title logo: the picture is
-// squeezed only until it is as wide as that logo. From there on it is pushed up
-// under the site header as it is, and the logo grows on its line below it.
+// It has three arrangements, and is in order at every height in each of them
+// (Red, 2026-12-28; scroll-fold.js):
 //
-// The type keeps to the picture's left edge, which moves in as the picture gives
-// way, until each line stands in the middle of the bar.
+//   open      as it rests. The edge carries the type up with it, summary and
+//             all, and the picture gives way by as much. Only for a hand's breadth.
+//   gathered  the summary has gone, and what is left stands about one axis:
+//             picture, name, subtitle with date. The picture gets smaller.
+//   mini      the picture has gone too: the name with subtitle and date under it,
+//             about the middle of the bar (`miniBarAt()`), large at first, then
+//             smaller with the bar.
+//
+// A picture that is the project's logo is the name itself, so that bar goes from
+// open to mini at once. Where the picture draws the project's name on plain
+// ground, that very name goes to the name's place, and the ground closes in on it
+// from above and below. Any other picture is wiped away in its place.
+//
+// Neither edge of the bar ever cuts through a part or comes close to one.
 
 import {
-  clamp, clearProjectBarParts, coverPicture, glide, lerp, logoNameShare, paintedBox, pictureRegion, placeLogo,
-  placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth,
+  between, clamp, clearProjectBarParts, edgeAhead, either, glide, lerp, logoNameShare, miniBarAt, paintedBox, pictureRegion, placeLogo,
+  placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth, wipePart, wipePicture,
 } from "./project-bar-parts.js"
 
 const STACKED_QUERY = "(max-width: 980px), (orientation: portrait)"
@@ -39,17 +40,31 @@ export function isStackedProjectBar() {
   return Boolean(stackedMedia?.matches)
 }
 
-// From here on (share of the second stretch) a squeezed picture yields its
-// place to the title logo.
-const LOGO_REVEAL_FROM = 0.7
-// How far a name keeps from the picture above it.
-const CLEAR_OF_PICTURE = 6
-// From here on the ground over a name drawn in the picture closes in on it.
-const NAME_CLEAR_FROM = 0.55
-// A date that sits on its own line at rest stays under the subtitle as long as
-// it can, then slides out past its end and up beside it: they never cross.
-const DATE_OUT = [0.64, 0.92]
-const DATE_UP = [0.89, 1]
+// The first turn comes after this share of the bar's height, within limits.
+const OPEN_FOR = 0.07
+const OPEN_LEAST = 24
+const OPEN_MOST = 40
+// Smaller than this the picture is of no use to anybody.
+const PICTURE_LEAST = 0.42
+// The name where it is largest: so much of the bar's height, of its width, and
+// no more than so many times its size in the mini bar.
+const LEAD_HEIGHT = 0.26
+const LEAD_WIDTH = 0.6
+const LEAD_MOST = 1.8
+// What the lines keep to the edges of a bar that is ahead of its turn.
+const LEAST_ROOM = 8
+
+// Shares of the first turn.
+const SUMMARY_GOES = [0, 0.26]
+const PARTS_GATHER = [0.04, 0.96]
+// A date that sits on its own line at rest goes out past the end of the subtitle,
+// then up beside it: they never cross.
+const DATE_OUT = [0.06, 0.66]
+const DATE_UP = [0.6, 0.94]
+// And of the second. The picture clears the way, then the lines come up.
+const PICTURE_GOES = [0, 0.34]
+const LINES_RISE = [0.24, 0.96]
+const LOGO_COMES = [0.5, 1]
 
 // Logos carry the same visual weight, not the same height: a two-line mark
 // set to the height of a one-line wordmark reads half its size. `share` is how
@@ -64,13 +79,12 @@ function miniLogoSize(aspect, phone, available, share = 1) {
 }
 
 /**
- * Measure the bar at rest and lay out the mini bar it folds into. Returns null
- * while the bar cannot be measured (hidden, no picture).
+ * Measure the bar at rest and lay out its arrangements. Returns null while the
+ * bar cannot be measured (hidden, no picture).
  */
 export function planStackedProjectBar(card, compactHeightFor) {
   const part = projectBarParts(card)
   if (!part.media || !part.image || !part.copy || !part.subtitle) return null
-
   const rest = readAtRest(card, part, (cardBox, local) => ({
     left: cardBox.left,
     height: cardBox.height,
@@ -86,85 +100,120 @@ export function planStackedProjectBar(card, compactHeightFor) {
     titleWidth: textWidth(part.title),
   }), { open: true })
   if (!rest || !(rest.height > 1) || !(rest.image?.h > 1) || !rest.subtitle) return null
+  return layOut(card, part, rest, compactHeightFor(rest.height))
+}
 
+function layOut(card, part, rest, compact) {
   const viewport = document.documentElement.clientWidth
-  const centre = viewport / 2 - rest.left
   const phone = window.innerWidth < 560
-  const compact = compactHeightFor(rest.height)
+  const centre = viewport / 2 - rest.left
   const picture = paintedBox(part.image, rest.image)
+  const { title, subtitle } = rest
   const date = rest.date?.w > 0 ? rest.date : null
-  const metaBottom = Math.max(rest.subtitle.y + rest.subtitle.h, date ? date.y + date.h : 0)
-  // The edge stops over the summary's first line, and from there on carries
-  // the type.
-  const foldFrom = rest.summary?.h > 0 && rest.summary.y > metaBottom
-    ? Math.min(rest.height, rest.summary.y)
-    : rest.height
+  const summary = rest.summary?.h > 0 ? rest.summary : null
+  const metaBottom = Math.max(subtitle.y + subtitle.h, date ? date.y + date.h : 0)
 
   // The mini bar: the name or logo over one line of subtitle and date.
   const available = viewport - 2 * clamp(viewport * 0.03, 12, 24)
-  const metaGap = phone ? 8 : 12
-  const metaWidth = rest.subtitle.w + (date ? date.w : 0)
-  const metaScale = Math.min(
-    (phone ? 10.5 : 11.5) / rest.metaSize,
-    (available - (date ? metaGap : 0)) / Math.max(1, metaWidth),
-    1,
-  )
-  const metaHeight = rest.subtitle.h * metaScale
+  const dateGap = date ? (phone ? 8 : 12) : 0
+  const metaWidth = subtitle.w + (date ? date.w : 0)
+  const fits = (available - dateGap) / Math.max(1, metaWidth)
+  const metaScale = Math.min((phone ? 10.5 : 11.5) / rest.metaSize, fits, 1)
+  const metaLead = Math.min(fits, 1)
   const drawn = pictureRegion(card.dataset.pictureLogo)
   const region = drawn || pictureRegion(card.dataset.pictureName)
   // The name's share of the logo's height (`titleLogoName`).
   const share = part.logo ? logoNameShare(card) : 1
   let name = null
   if (region) {
-    const aspect = (picture.w * region.w) / (picture.h * region.h)
+    const w = picture.w * region.w
+    const aspect = w / (picture.h * region.h)
     name = miniLogoSize(aspect, phone, available)
     // Folding makes nothing larger.
-    const w = picture.w * region.w
     if (w < name.w) name = { w, h: w / aspect }
   } else if (part.logo) {
     const aspect = part.logo.naturalWidth > 0 && part.logo.naturalHeight > 0
       ? part.logo.naturalWidth / part.logo.naturalHeight
       : 3
     name = miniLogoSize(aspect, phone, available, share)
-  } else if (rest.title) {
-    const width = Math.min(rest.title.w, rest.titleWidth || rest.title.w)
+  } else if (title) {
+    const width = Math.min(title.w, rest.titleWidth || title.w)
     const scale = Math.min(
       (phone ? 26 : 30) / rest.titleSize,
       available / Math.max(1, width),
       // Should a name ever need two lines, both stay inside the mini bar.
-      (compact - metaHeight - 16) / Math.max(1, rest.title.h),
+      (compact - subtitle.h * metaScale - 16) / Math.max(1, title.h),
       1,
     )
-    name = { w: width * scale, h: rest.title.h * scale, scale }
+    name = { w: width * scale, h: title.h * scale, scale }
   }
   // Small lines under a logo's name need more room to the subtitle.
-  const nameGap = name ? (phone ? 4 : 5) + (1 - share) * 8 : 0
-  const blockHeight = (name ? name.h : 0) + nameGap + metaHeight
-  const blockTop = (compact - blockHeight) / 2
-  const metaTop = blockTop + (name ? name.h : 0) + nameGap
-  const rowWidth = metaWidth * metaScale + (date ? metaGap : 0)
-  const rowLeft = centre - rowWidth / 2
+  const gap = name ? (phone ? 4 : 5) + (1 - share) * 8 : 0
+
+  // Gathered: between these two heights the picture goes from the one size to the
+  // other, and the room over and under it all from what the summary has left to
+  // what the picture has over it at rest.
+  const setTitle = title && name && !region ? title : null
+  const head = setTitle || subtitle
+  const lines = subtitle.y - head.y + subtitle.h * metaLead
+  const underPicture = head.y - picture.y - picture.h
+  const openFor = Math.min(clamp(rest.height * OPEN_FOR, OPEN_LEAST, OPEN_MOST), (rest.height - compact) / 3)
+  const gatherAt = rest.height - openFor
+  const most = picture.h - openFor
+  let least = picture.h * PICTURE_LEAST
+  const pictureLeavesAt = clamp(least + underPicture + lines + 2 * picture.y, compact + 12, gatherAt - 16)
+  least = Math.min(least, pictureLeavesAt - underPicture - lines - 2 * picture.y)
+
+  // How large the name is where the mini bar begins: out of the picture as it was
+  // in it, set type as it rests.
+  const from = drawn ? gatherAt : pictureLeavesAt
+  const gapLead = Math.max(gap, drawn ? Math.min(24, picture.h * region.h * 0.3) : phone ? 10 : 14)
+  let lead = 1
+  if (name) {
+    if (region) lead = ((picture.w * region.w) / name.w) * ((drawn ? most : least) / picture.h)
+    else if (part.logo) lead = Math.min(LEAD_MOST, (from * LEAD_HEIGHT) / name.h, (available * LEAD_WIDTH) / name.w)
+    else lead = 1 / name.scale
+    lead = Math.max(1, Math.min(lead, (from - 2 * picture.y - gapLead - subtitle.h * metaLead) / name.h))
+  }
+
   return {
     width: window.innerWidth,
     column: projectBarColumn(card),
+    rest,
     height: rest.height,
     compact,
-    foldFrom,
+    turnsAt: drawn ? [gatherAt] : [gatherAt, pictureLeavesAt],
+    side: card.dataset.cardSide === "right" ? "right" : "left",
     centre,
     media: rest.media,
     copy: rest.copy,
     picture,
     region,
-    covers: Boolean(region && !drawn),
-    name,
-    nameTop: blockTop,
-    nameGap,
-    title: rest.title,
-    subtitle: rest.subtitle,
-    subtitleTo: { x: rowLeft, y: metaTop, scale: metaScale },
+    drawn: Boolean(drawn),
+    title: setTitle,
+    head,
+    subtitle,
     date,
-    dateTo: date && { x: rowLeft + rest.subtitle.w * metaScale + metaGap, y: metaTop, scale: metaScale },
-    dateWrapped: Boolean(date && date.y > rest.subtitle.y + rest.subtitle.h * 0.5),
+    dateWrapped: Boolean(date && date.y > subtitle.y + subtitle.h * 0.5),
+    lines,
+    openLines: metaBottom - head.y,
+    summary,
+    openFor,
+    gathered: { from: gatherAt, to: pictureLeavesAt, most, least, underPicture },
+    name,
+    mini: {
+      compact,
+      from,
+      centre,
+      name: name && { ...name, line: 1 },
+      gap,
+      metaScale,
+      lead,
+      gapLead,
+      metaLead,
+      meta: { subtitle: subtitle.w, date: date ? date.w : 0, h: subtitle.h, line: 1 },
+      dateGap,
+    },
   }
 }
 
@@ -178,121 +227,147 @@ export function refitStackedProjectBar(card, plan) {
   if (!part.media || !part.image || !part.copy) return plan
   const now = readAtRest(card, part, (_, local) => ({ media: local(part.media), image: local(part.image), copy: local(part.copy) }), { open: true })
   if (!(now?.image?.h > 1) || !now.copy) return plan
-  const x = now.copy.x - plan.copy.x
-  const y = now.copy.y - plan.copy.y
+  const { rest } = plan
+  const x = now.copy.x - rest.copy.x
+  const y = now.copy.y - rest.copy.y
   const moved = (box) => box && { ...box, x: box.x + x, y: box.y + y }
+  return layOut(card, part, {
+    ...rest,
+    ...now,
+    height: rest.height + y,
+    title: moved(rest.title),
+    subtitle: moved(rest.subtitle),
+    date: moved(rest.date),
+    summary: moved(rest.summary),
+  }, plan.compact)
+}
+
+// Each arrangement also has a place for everything in a bar that is lower than it
+// was made for: a flick has the edge there before the turn has begun. All of it
+// gets closer together then, and the picture has what room the lines leave it,
+// if that is more than a speck.
+const seen = (high) => high < 12 ? 0 : high
+
+// As it rests, but for what the edge has taken: the type goes up with it and the
+// picture gives way.
+function openAt(plan, bar) {
+  const { picture, head } = plan
+  const lift = Math.min(plan.height - bar, plan.openFor)
+  const press = Math.min(1, bar / plan.gathered.from)
+  let y = head.y - lift
+  if (press < 1) y = Math.max(LEAST_ROOM, Math.min(y * press, bar - plan.openLines - LEAST_ROOM))
+  const high = Math.min((picture.h - lift) * press, y - picture.y * press - plan.gathered.underPicture * press)
+  const scale = seen(high) / picture.h
   return {
-    ...plan,
-    column: projectBarColumn(card),
-    height: plan.height + y,
-    foldFrom: plan.foldFrom + y,
-    media: now.media,
-    copy: now.copy,
-    picture: paintedBox(part.image, now.image),
-    title: moved(plan.title),
-    subtitle: moved(plan.subtitle),
-    date: moved(plan.date),
+    picture: { x: picture.x + (picture.w * (1 - scale)) / 2, y: picture.y * press, scale },
+    title: { x: head.x, y, scale: 1 },
+    meta: { x: plan.subtitle.x, y: y + plan.subtitle.y - head.y, scale: 1 },
   }
 }
 
-/** Paint the bar's parts: its edge at `height`, its inside at `inside`. */
-export function paintStackedProjectBar(card, plan, height, inside) {
-  const part = projectBarParts(card)
-  const travel = Math.max(1, plan.foldFrom - plan.compact)
-  const through = (at) => clamp((plan.foldFrom - at) / travel, 0, 1)
-  // `at`: the inside's share of the second stretch. `t`: the edge's, which only
-  // ever holds the inside in; when the bar opens, the inside follows it.
-  const at = through(lerp(plan.height, plan.compact, clamp(inside, 0, 1)))
-  const t = Math.max(through(height), at)
-  if (t <= 0) {
+// About one axis, and as far from the header as from the lower edge.
+function gatheredAt(plan, bar) {
+  const { from, to, most, least, underPicture } = plan.gathered
+  const press = Math.min(1, bar / to)
+  const under = underPicture * press
+  const high = seen(Math.min(lerp(least, most, clamp((bar - to) / (from - to), 0, 1)) * press, bar - plan.lines - under - 2 * LEAST_ROOM))
+  const scale = high / plan.picture.h
+  const y = (bar - high - under - plan.lines) / 2
+  const lines = y + high + under
+  const { meta, dateGap, metaLead } = plan.mini
+  return {
+    picture: { x: plan.centre - (plan.picture.w * scale) / 2, y, scale },
+    title: plan.title && { x: plan.centre - (plan.name.w / plan.name.scale) / 2, y: lines, scale: 1 },
+    meta: {
+      x: plan.centre - ((meta.subtitle + meta.date) * metaLead + dateGap) / 2,
+      y: lines + plan.subtitle.y - plan.head.y,
+      scale: metaLead,
+    },
+  }
+}
+
+/**
+ * Paint the bar's parts: its edge at `height`, its inside at `inside`, its turns
+ * at `turns` (left out: where they come to rest at this height).
+ */
+export function paintStackedProjectBar(card, plan, height, inside, turns = plan.turnsAt.map((at) => Number(height < at))) {
+  const [first, second = 0] = turns
+  const edge = clamp((plan.height - height) / Math.max(1, plan.height - plan.compact), 0, 1)
+  // The edge only ever holds the inside in; when the bar opens, it follows.
+  const fold = Math.max(edge, clamp(inside, 0, 1))
+  if (!(fold > 0) && !(first > 0) && !(second > 0)) {
     clearProjectBarParts(card)
     return
   }
+  const part = projectBarParts(card)
+  const bar = lerp(plan.height, plan.compact, fold)
+  const open = openAt(plan, bar)
+  const mini = miniBarAt(plan.mini, bar)
+  const gathered = plan.drawn ? null : gatheredAt(plan, bar)
+  // From the open bar to the gathered one, and on to the mini bar.
+  const [gatherAt] = plan.turnsAt
+  const ahead = edgeAhead(gatherAt, bar, plan.compact)
+  const across = glide(first, ...PARTS_GATHER)
+  const rise = glide(second, ...LINES_RISE)
+  const gone = glide(second, ...PICTURE_GOES)
+  const way = (of, last) => gathered ? between(between(open[of], gathered[of], across), last, rise) : between(open[of], last, across)
 
-  const metaY = lerp(plan.subtitle.y, plan.subtitleTo.y, t)
-  const pictureBottom = plan.picture.y + plan.picture.h
-  const squeezeTo = Math.max(0, plan.nameTop - (plan.region ? 0 : CLEAR_OF_PICTURE))
-  let picture
-  let cover = null
-  let logoScale = 0
-  let titleY = 0
   if (plan.region) {
-    // The picture is the logo: its drawn logo lands on the mini bar's.
-    const to = plan.name.w / (plan.picture.w * plan.region.w)
-    const scale = lerp(1, to, t)
-    const middle = plan.region.x + plan.region.w / 2
-    picture = {
-      x: lerp(plan.picture.x + plan.picture.w * middle, plan.centre, at) - plan.picture.w * middle * scale,
-      y: lerp(plan.picture.y, plan.nameTop - plan.picture.h * plan.region.y * to, t),
+    // What the picture draws there is the name.
+    const scale = mini.name.w / (plan.picture.w * plan.region.w)
+    const { x, y } = mini.name
+    placePicture(part.media, plan, way("picture", {
+      x: x - plan.picture.w * plan.region.x * scale,
+      y: y - plan.picture.h * plan.region.y * scale,
       scale,
-    }
-    // What else the picture shows goes under the type that comes up, and under
-    // the header: at the end only the name is left between the two.
-    if (plan.covers) {
-      cover = {
-        top: plan.nameTop * span(t, NAME_CLEAR_FROM, 1) - 1,
-        bottom: metaY - lerp(plan.subtitle.y - pictureBottom, plan.nameGap, t) + 1,
-      }
-    }
+    }))
+    if (!plan.drawn) closeInOnName(part.media, plan, gone)
   } else {
-    let lower
-    let least = 0
-    if (plan.title && plan.name) {
-      titleY = lerp(plan.title.y, plan.nameTop, t)
-      lower = titleY - lerp(plan.title.y - pictureBottom, CLEAR_OF_PICTURE, t)
-    } else {
-      const gap = lerp(plan.subtitle.y - pictureBottom, plan.nameGap, span(t, 0, LOGO_REVEAL_FROM))
-      // The logo's line opens under the picture, whose lower edge goes on until
-      // it is past the bar's upper one: well past, or the last row of a scaled
-      // picture is still painted there as a hairline.
-      const line = plan.name ? span(t, LOGO_REVEAL_FROM, 1) * (plan.name.h + plan.nameTop + 2) : 0
-      const clear = Math.min(CLEAR_OF_PICTURE, plan.nameTop + 2)
-      logoScale = plan.name ? clamp((line - clear) / plan.name.h, 0, 1) : 0
-      lower = metaY - gap - line
-      // Never narrower than the logo that takes its place.
-      if (plan.name) least = Math.min(1, (plan.name.w * 1.08) / plan.picture.w)
-    }
-    const upper = lerp(plan.picture.y, squeezeTo, t)
-    const scale = clamp((lower - upper) / plan.picture.h, least, 1)
-    picture = { x: plan.centre - (plan.picture.w * scale) / 2, y: Math.min(upper, lower - plan.picture.h * scale), scale }
+    placePicture(part.media, plan, between(open.picture, gathered.picture, across))
+    wipePicture(part.media, plan.media, plan.picture, plan.side, gone)
+    if (plan.title) {
+      const at = way("title", { ...mini.name, scale: mini.size * plan.name.scale })
+      placePart(part.title, plan.title, at.x, at.y, at.scale)
+    } else if (plan.name) placeLogo(part.logo, plan.copy, mini.name, 1 - glide(second, ...LOGO_COMES))
   }
-  // The whole media box moves, so whatever else is drawn on the picture (its
-  // own opening motion, a canvas) stays on it.
-  const mediaY = picture.y - (plan.picture.y - plan.media.y) * picture.scale
-  placePart(part.media, plan.media, picture.x - (plan.picture.x - plan.media.x) * picture.scale, mediaY, picture.scale)
-  if (cover) coverPicture(part.media, plan.media, mediaY, picture.scale, cover.top, cover.bottom)
 
-  // Sideways: with the picture's left edge (where it draws the logo, with that),
-  // as far as the line's own place in the middle.
-  const drawnAt = plan.region ? plan.picture.w * plan.region.x : 0
-  const moved = Math.max(0, picture.x + drawnAt * picture.scale - plan.picture.x - drawnAt)
-  const across = (from, to) => to > from ? Math.min(to, Math.max(from + moved, lerp(from, to, at))) : lerp(from, to, at)
-  if (plan.title && plan.name) {
-    const scale = lerp(1, plan.name.scale, at)
-    placePart(part.title, plan.title, across(plan.title.x, plan.centre - (plan.name.w / plan.name.scale) * scale / 2), titleY, scale)
-  }
-  const metaScale = lerp(1, plan.subtitleTo.scale, at)
-  const rowAt = plan.centre - plan.subtitleTo.x
-  const subtitleX = across(plan.subtitle.x, plan.centre - rowAt * (metaScale / plan.subtitleTo.scale))
-  placePart(part.subtitle, plan.subtitle, subtitleX, metaY, metaScale)
+  const meta = way("meta", mini.meta)
+  placePart(part.subtitle, plan.subtitle, meta.x, meta.y, meta.scale)
   if (plan.date) {
-    // From the subtitle's place to its own: beside it, or on the line under it.
-    const rest = plan.date.x - plan.subtitle.x
-    const beside = plan.subtitle.w * metaScale + plan.dateTo.x - plan.subtitleTo.x - plan.subtitle.w * plan.subtitleTo.scale
-    const out = plan.dateWrapped ? glide(at, ...DATE_OUT) : at
-    const up = plan.dateWrapped ? glide(at, ...DATE_UP) : at
+    // From its place at rest to that beside the subtitle.
+    const beside = plan.subtitle.w * meta.scale + plan.mini.dateGap
+    const out = plan.dateWrapped ? either(glide(first, ...DATE_OUT), glide(ahead, 0, 0.6)) : across
+    const up = plan.dateWrapped ? either(glide(first, ...DATE_UP), glide(ahead, 0.55, 1)) : across
     placePart(
       part.date,
       plan.date,
-      subtitleX + lerp(rest, beside, out),
-      metaY + (plan.date.y - plan.subtitle.y) * (1 - up) * metaScale,
-      metaScale,
+      meta.x + lerp((plan.date.x - plan.subtitle.x) * meta.scale, beside, out),
+      meta.y + (plan.date.y - plan.subtitle.y) * (1 - up) * meta.scale,
+      meta.scale,
     )
   }
-  if (plan.name && !plan.region) {
-    placeLogo(
-      part.logo, plan.copy, plan.name, plan.centre - (plan.name.w * logoScale) / 2,
-      metaY - plan.nameGap - plan.name.h * logoScale, logoScale,
-    )
+  if (plan.summary) {
+    placePart(part.summary, plan.summary, plan.summary.x, open.meta.y + plan.summary.y - plan.subtitle.y, 1)
+    // Gone before an edge that is faster than the turn gets to it.
+    const below = plan.height - plan.summary.y - plan.summary.h
+    wipePart(part.summary, either(glide(first, ...SUMMARY_GOES), span(gatherAt - bar, 0, below)))
   }
+}
+
+// The whole media box moves, so whatever else is drawn on the picture (its own
+// opening motion, a canvas) stays on it. `x`, `y`: the painted picture's corner.
+function placePicture(media, plan, { x, y, scale }) {
+  placePart(media, plan.media, x - (plan.picture.x - plan.media.x) * scale, y - (plan.picture.y - plan.media.y) * scale, scale)
+}
+
+// The ground closes in on the name the picture draws: `share` of the way.
+function closeInOnName(media, plan, share) {
+  if (!(share > 0)) {
+    media.style.removeProperty("clip-path")
+    return
+  }
+  const { media: box, picture, region } = plan
+  const top = picture.y - box.y + picture.h * region.y
+  const bottom = box.y + box.h - picture.y - picture.h * (region.y + region.h)
+  media.style.setProperty("clip-path", `inset(${(top * share).toFixed(2)}px 0px ${(bottom * share).toFixed(2)}px 0px)`)
 }

@@ -5,13 +5,21 @@
 // pixel for one pixel, in the same frame, so it never leaves what stands
 // against it. The inside goes the same way on one curve, a beat behind: every
 // part has a continuous path from its large place and size to its small ones,
-// and this file says how far along it is. There is no threshold at which a
-// layout flips, no timed step and no fade; scrolling back runs the same path
-// backwards, and soon after the scroll has stopped everything lies still.
+// and this file says how far along it is. Nothing flips and nothing fades;
+// scrolling back runs the same path backwards, and soon after the scroll has
+// stopped everything lies still.
+//
+// What the scroll may do is change the size of an arrangement, never turn one
+// into another: stopped half way between two, nothing stood in line and nobody
+// could tell what came first (Red, 2026-12-28: 「有很多半成品的moment……between一个phase
+// 到另一个phase」, 「保持每一个尺度下，header中的内容不会出现这种misalign」). So there are a few
+// arrangements, each in order at every size it is used at. Going from one to
+// the next is a turn (`createScrollTurn()`): the scroll only says on which side
+// of it the page stands, and a short clock runs the way to its end, or back.
 //
 // Used by the site header (main.js, header-nav-fold.js) and by an open
 // project's bar in every layout, with an article under it or without
-// (main.js, project-bar-fold.js, stacked-project-bar.js).
+// (main.js, project-bar-fold.js, paired-project-bar.js, stacked-project-bar.js).
 
 // The follower is a spring without a swing. It starts softly after a wheel
 // notch, keeps the pace of an even scroll and is home, to the eye, 0.15s after
@@ -104,6 +112,55 @@ export function createScrollFold(paint) {
     },
     get value() { return value },
     get speed() { return speed },
+    get target() { return target },
+    get moving() { return Boolean(frame) },
+  }
+}
+
+// How long a turn takes: a little less than a bar's ground takes to come in.
+const TURN_MS = 480
+
+/**
+ * The way from one arrangement to the next. `paint()` draws it at `value`, 0
+ * before and 1 after, evenly in time: the parts have their own soft stretches of
+ * it. Sent back half way, it goes back from there.
+ */
+export function createScrollTurn(paint) {
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)")
+  let value = 0
+  let target = 0
+  let frame = 0
+  let last = 0
+
+  const stop = () => {
+    if (frame) cancelAnimationFrame(frame)
+    frame = 0
+    last = 0
+  }
+  const step = (time) => {
+    frame = 0
+    const by = (last ? Math.min(LONGEST_STEP_S * 1000, Math.max(0, time - last)) : 1000 / 60) / TURN_MS
+    last = time
+    value = target > value ? Math.min(target, value + by) : Math.max(target, value - by)
+    if (value === target) stop()
+    else frame = requestAnimationFrame(step)
+    paint()
+  }
+  return {
+    /** The scroll stands on that side of it, 0 or 1. The caller paints. */
+    to(side) {
+      target = side
+      if (still?.matches) value = side
+      if (value === target) stop()
+      else if (!frame) frame = requestAnimationFrame(step)
+    },
+    /** Be there, or go on from there. */
+    jump(at) {
+      stop()
+      value = at
+      target = Math.round(at)
+    },
+    get value() { return value },
     get target() { return target },
     get moving() { return Boolean(frame) },
   }

@@ -14,7 +14,7 @@ try { ({ chromium, firefox, webkit } = require("playwright")) } catch {
   )))
 }
 
-const origin = process.argv[2] || "http://127.0.0.1:5174"
+const origin = process.argv[2] || "http://127.0.0.1:5173"
 const errors = []
 
 for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })) {

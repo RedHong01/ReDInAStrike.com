@@ -59,6 +59,7 @@ const RUNTIME_CANVAS_CLASSES = [
   "dither-reveal-canvas",
   "dither-resize-snow-canvas",
   "dither-hover-return-snow-canvas",
+  "card-book",
   "binary-pixel-handoff-canvas",
 ]
 

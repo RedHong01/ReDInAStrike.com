@@ -1,0 +1,188 @@
+/* The page map (page-map.js): a whole booklet at once, in reading order.
+
+   At rest it is an ordinary grid of spreads, set here and nowhere else, so it
+   stands before any script has run. The first sheet is the cover, laid open:
+   back on the left, front on the right, as it was printed. That makes every
+   booklet a whole number of spreads, and every row a whole row.
+
+   Everything that moves is a transform over this grid, written by
+   page-map.js. Pages are opaque and never fade. */
+
+.page-map {
+  --map-gap: var(--pa-gap, 20px);
+  /* Across is wide; down is that gap in a spread's own proportions. So any
+     block of whole spreads with their gaps has a spread's proportions too, and
+     a large one lies edge to edge beside the small ones. */
+  --map-gap-down: calc(var(--map-gap) / var(--map-sheet));
+  --map-hair: var(--rule-weight, 1px);
+  --map-ink: var(--rich-black);
+  display: block;
+  position: relative;
+  padding-inline: var(--pa-pad, 20px);
+}
+.project-article .pa-text + .page-map { margin-top: var(--pa-near); }
+.page-map figure { margin: 0; }
+.project-article .page-map .pa-caption { margin-top: 10px; }
+
+.page-map-stage { position: relative; }
+.page-map-sheets {
+  display: grid;
+  grid-template-columns: repeat(var(--map-across), minmax(0, 1fr));
+  gap: var(--map-gap-down) var(--map-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.page-map-sheet {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: var(--map-sheet);
+  transform-origin: 0 0;
+}
+.page-map-real { position: absolute; inset: 0; }
+.page-map-page {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 50%;
+  height: 100%;
+  max-width: none;
+  object-fit: fill;
+  /* What a page is before its picture is there. */
+  background: #fff;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+/* The two pages meet without a seam: the left one runs a hair under the
+   right one. */
+.page-map-page:first-child { left: 0; width: calc(50% + 0.6px); }
+
+/* The edge of the paper, where a white page would run into the ground. It
+   keeps its thickness at every size (--map-k: how large the sheet is drawn). */
+.page-map-sheet::after,
+.page-map-large::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 calc(var(--map-hair) / var(--map-k, 1)) rgb(0 17 34 / 0.1);
+  pointer-events: none;
+}
+
+/* What the keyboard holds. It lies under the pictures, which take the pointer
+   and the site's cursor. */
+.page-map-key {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.page-map-key:focus-visible {
+  outline: calc(2px / var(--map-k, 1)) solid var(--map-ink);
+  outline-offset: calc(3px / var(--map-k, 1));
+}
+
+/* A picture that belongs to the booklet stands before it, as tall as the map
+   (OFF SCREEN: the poster it is cut from). Its share of the row: the map has
+   `across` spreads in two rows, and gaps are kept out of the count, which
+   leaves the plate a hair wider than its picture; the picture covers it. */
+.page-map-plate { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.page-map[style*="--map-plate"] .page-map-stage {
+  display: grid;
+  grid-template-columns: calc((100% - var(--map-gap) * var(--map-across) + var(--map-gap-down) * (0 - var(--map-plate))) * (2 * var(--map-plate) / var(--map-sheet)) / (var(--map-across) + 2 * var(--map-plate) / var(--map-sheet)) + var(--map-gap-down) * var(--map-plate)) minmax(0, 1fr);
+  column-gap: var(--map-gap);
+}
+
+@media (max-width: 700px) {
+  .page-map-sheets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-map[style*="--map-plate"] .page-map-stage { grid-template-columns: minmax(0, 1fr); row-gap: var(--map-gap); }
+  .page-map-plate { height: auto; }
+}
+
+/* ---------- Opened ---------- */
+
+/* Its height is written while it is open or on its way, and what stands under
+   it moves with that edge. */
+.page-map[data-map-state] .page-map-stage { align-items: start; align-content: start; }
+
+/* The spread that is being read: a sheet of its own over the map. */
+.page-map-large {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  overflow: hidden;
+  background: #fff;
+}
+.page-map-large img {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  max-width: none;
+  object-fit: fill;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Where you are: a rule under the spread that is read. */
+.page-map-here {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: var(--map-hair);
+  background: var(--case-ink, var(--rich-black));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+/* ---------- The booklet as one strip ---------- */
+
+.page-map-film {
+  position: absolute;
+  display: flex;
+  gap: var(--film-gap);
+  box-sizing: border-box;
+  padding-inline: var(--film-side);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.page-map-film::-webkit-scrollbar { display: none; }
+/* Moved by a hand on the map, or on its way to a place that was asked for. */
+.page-map-film.is-carried { scroll-snap-type: none; }
+.page-map-unit { position: relative; flex: none; height: 100%; scroll-snap-align: center; background: #fff; }
+
+.page-map[data-map-way="line"] .page-map-sheets { grid-template-columns: repeat(calc(var(--map-across) * 2), minmax(0, 1fr)); touch-action: pan-y; }
+@media (max-width: 700px) {
+  .page-map[data-map-way="line"] { --map-gap: 7px; }
+  .page-map[data-map-way="line"] .page-map-sheets { grid-template-columns: repeat(var(--map-across), minmax(0, 1fr)); }
+}
+
+/* ---------- The flatplan ---------- */
+
+/* Drawn as a designer draws one: grey for a picture, a bar for a line of
+   display type, a hairline for a line of text. It is drawn in pencil: one
+   light ink, so that the page that is read, the only real one, is seen at
+   once. */
+.page-map-wire { --map-ink: color-mix(in srgb, var(--rich-black) 46%, #fff); }
+/* Under the real pages while all of them are there. */
+.page-map:not([data-map-state]) .page-map-wire { visibility: hidden; }
+.page-map-wire { position: absolute; top: 0; left: 0; width: 50%; height: 100%; background: #fff; color: var(--map-ink); overflow: hidden; }
+.page-map-wire + .page-map-wire { left: 50%; }
+.page-map-wire.is-dark { background: var(--map-ink); color: #fff; }
+.page-map-bar { fill: currentColor; }
+.page-map-text { fill: none; stroke: currentColor; stroke-width: calc(var(--map-hair) / var(--map-k, 1)); vector-effect: non-scaling-stroke; }
+/* A picture's grey, five steps from a dark one to a light one. */
+.page-map-tone-0 { fill: color-mix(in srgb, var(--map-ink) 76%, #fff); }
+.page-map-tone-1 { fill: color-mix(in srgb, var(--map-ink) 64%, #fff); }
+.page-map-tone-2 { fill: color-mix(in srgb, var(--map-ink) 52%, #fff); }
+.page-map-tone-3 { fill: color-mix(in srgb, var(--map-ink) 40%, #fff); }
+.page-map-tone-4 { fill: color-mix(in srgb, var(--map-ink) 28%, #fff); }
+.page-map-wire { box-shadow: inset 0 0 0 calc(var(--map-hair) / var(--map-k, 1)) var(--map-ink); }

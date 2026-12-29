@@ -1,10 +1,21 @@
 # 交接：项目条、迷你 header、文章抽屉、标题 logo、项目字体、滚动缩放、点阵
 
-> 最后更新：2026-12-23（Claude）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
+> 最后更新：2026-12-28（Claude）。接手的 AI：先读「当前状态」「还没做」「Red 待决定」，再动手。每做完一步更新本文件。
 > 精确的本地路径（字体和 logo 源文件、测试脚本、工作流日志）不进公开仓库，写在仓库外：`~/Downloads/preview-bar-handoff/README.md`。
 > 规则依据：`MOTION_SYSTEM_SPEC.md` 第 7、9 节。
 
 ## 当前状态
+
+**12-28：停在哪里都是完整的排版。** Red 看了四处截图后提出（按顺序）：收缩时内容不该贴到边缘；缩略图小到一定程度就直接消失，文字自动走到中间并带上项目自己的标题字；阶段与阶段之间有很多半成品（日期斜挂、logo 没长大、字和图对不齐），要保证每个尺度下都对齐、主次分明；logo 应该十字居中，副标题在它正下方居中。
+
+- 规则（规格第 6、9 节）：**滚动只能改变一种排版的大小，不能把一种排版拖成另一种。** 换排版是一个 480ms 的自动动作（`scroll-fold.js` 的 `createScrollTurn()`），到了临界点自己走完，往回滚就从当前位置倒着走。这取代了 12-22「没有阈值、没有计时」那条；同一种排版里面仍然没有阈值。
+- 桌面条两种排版：图文并排 → 标题居中（图缩到一半时换；图本身就是 logo 的在 0.68 时换）。窄屏三种：打开 → 图文同轴居中（收缩 24–40px 后，简介先退场）→ 标题居中（图缩到 0.42 时换；图就是 logo 的跳过中间一种）。
+- 标题居中之后，名字先大后小，随条一起缩到迷你条（`miniBarAt()`）。桌面迷你条的 logo 改成按视觉分量定大小：OFF SCREEN、MyFridge、DAD、Slow'em Down 比原来大三四成；Space Bounty Hunter 小了一点（名字 32 → 28px），上下从 9px 变成 12px。
+- 顶部菜单同样的问题一起修了：竖列跟着 logo 整体缩小，缩到六成时自动换成横排，不再停在楼梯上。
+- 改的文件：`src/scroll-fold.js`、`project-bar-fold.js`、`project-bar-parts.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`header-nav-fold.js`、`main.js`（`headerTurn`、`paintHeaderInterior()`、`setHeaderTurn()`、`isProjectBarAway()`）、`styles.css`（`--nav-column-scale`；收缩中的条里图框的底色）。
+- 检查：`audit:scroll-fold` 重写了 `bars` 和 `header` 两组，现在直接问「停在这里是不是一个完整的排版」。`audit:preview-handoff` 的 `stack` 组跟着新规则改（换排版的那一步不再要求和滚动一比一）。
+- 跑过并通过：`audit:scroll-fold` 四组；`audit:preview-handoff` 十三组（`snapshot` 在负载 230 时误报过一次：项目字体来晚了，标题先用备用字体排成两行；单独重跑通过）；`audit:responsive` 的 `--details-only` 和 `--rules-only`（390、834、1440）。另外用同样的问题查了 12 种窗口尺寸（375×667 到 2560×1300，含手机横放，每种 22 个项目），Safari 内核查了 8 个项目、3 种宽度。
+- 没有在真 iPhone 和真触控板上试过。没有提交，没有重做 `docs/`，等 Red 说。
 
 **12-22 22 点后，新账号已接手**，做完了「还没做」第 0 项里的窗口宽度问题；其余都等 Red 决定。
 
@@ -48,8 +59,8 @@ Red 的要求，按时间顺序：
 - **手机横着拿时**，条比卡片矮，条和下面的卡片之间露出过最多 147px 的空隙；现在底色一直垫到下面的卡片。
 
 - **所有跟着滚动放大、缩小的东西，全站同一套逻辑**（`src/scroll-fold.js`，规格第 6 节）。分两层：*边*（header 和条的高度、列表的栏宽）就是滚动本身，一像素对一像素；*里面*（logo、菜单、图片、标题、小字）走同一条路，晚一拍跟上（弹簧、不回弹，停下约 0.15 秒到位）。没有阈值，没有计时，没有淡出，往回滚就是同一条路倒着走。
-  - 顶部 header：菜单从竖列变横排，原来一帧跳最多 340px（选着分类时 411px），现在每个字和它下面那行说明都有自己的路线（`header-nav-fold.js`）。旧脚本 `header-nav-containment.js` 已删。路线在途中变了（打字、指到某个词、选了分类、换了窗口宽度），字词从画着的地方滑到新路线上，不跳。横排按「小 header 的 logo」留位置，途中 logo 还大时，挨着它的字词跟着往右让。手机上选着 Game 时，那行说明在横排里压在后面几个词下面：缩小途中一个字母一个字母收回，到了词的下面再打出来，不从别的词上穿过去。
-  - 桌面条：原来有两个阈值，标题一帧跳 136–361px，图片 260ms 淡出。现在只排版一次（`paired-project-bar.js`）：先是边压过简介、图片往页边缩小、标题和图片中线对齐；然后文字走到条的中间，图片从 header 下面出去。字行一直左对齐，最后四分之一才居中。22 个项目同一种走法。
+  - 顶部 header：菜单从竖列变横排，原来一帧跳最多 340px（选着分类时 411px），现在每个字和它下面那行说明都有自己的路线（`header-nav-fold.js`）。旧脚本 `header-nav-containment.js` 已删。路线在途中变了（打字、指到某个词、选了分类、换了窗口宽度），字词从画着的地方滑到新路线上，不跳。横排按「小 header 的 logo」留位置，途中 logo 还大时，挨着它的字词跟着往右让。手机上选着 Game 时，那行说明在横排里压在后面几个词下面：缩小途中一个字母一个字母收回，到了词的下面再打出来，不从别的词上穿过去。（12-28 起竖列变横排是一个自动走完的动作，见「当前状态」。）
+  - 桌面条：原来有两个阈值，标题一帧跳 136–361px，图片 260ms 淡出。现在只排版一次（`paired-project-bar.js`）：先是边压过简介、图片往页边缩小、标题和图片中线对齐；然后文字走到条的中间，图片从 header 下面出去。字行一直左对齐，最后四分之一才居中。22 个项目同一种走法。（这一条的走法 12-28 已被「停在哪里都是完整的排版」取代。）
   - 窄屏条：同一套分层，里面也晚一拍（原来一格滚轮整个瞬间到位）。
   - 列表的栏宽原来有自己的计时，从页面顶部甩下来，停住之后各行还会继续滑（第二行 45px、第三行 90px）。现在在滚动的那一帧就到位（`performance-prelude.js` 的 `setLayoutLogo()`），`layout-surface-sync.js` 已删。
   - 竖着的大屏（iPad 13 寸竖放）：栏宽不再跟着 logo 变，第一条不会先长高 89px 再缩小。
@@ -67,8 +78,8 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 ### 1. 任何宽度都会缩成小 header（Red：「任何断点我都希望它能够变成小的header」）
 
 - 收缩归条自己管（`src/project-bar-fold.js`，预览和文章共用一个），`main.js` 只算边在哪里。桌面（>980px 横屏）的走法在 `src/paired-project-bar.js`，窄屏（≤980px 或竖屏）在 `src/stacked-project-bar.js/.css`，共用的量法和画法在 `src/project-bar-parts.js`。高度：92 / 84 / 76px。
-- 条只排版一次，收缩时每个部分按"收缩量"画在静止位置和迷你条位置之间，没有阈值、没有计时。
-- 窄屏上图片怎么让位，分三种：图片本身就是 logo（`pictureLogo`）→ 图片缩成迷你条的 logo；图里的名字画在和条同色的底上（`pictureName`：Pitchfork、The Mystery of Instrument、To Be Chosen）→ 图里的名字自己走到迷你条，升上来的文字像一块板从下面把图盖住；其他 → 图缩到和标题 logo 一样宽后不再缩，被推到 header 下面，标题 logo 在自己那一行上从无到有长大，始终离图片 6px（原来紧贴着图片的下边）。小字一直对齐图片的左边，最后才居中。
+- 条只排版一次，收缩时每个部分画在当前那种排版给它的位置上。有几种排版、什么时候换，见「当前状态」12-28 那段。
+- 窄屏上图片怎么让位，分三种：图片本身就是 logo（`pictureLogo`）→ 那个 logo 自己走到中间当标题；图里的名字画在和条同色的底上（`pictureName`：Pitchfork、The Mystery of Instrument、To Be Chosen）→ 图里的名字自己走到标题的位置，底色从上下两边合拢，只留下名字；其他 → 图在原地擦掉，标题 logo 再在标题的位置上露出来。
 - 从页面顶部快速甩下来后，桌面条会比它的行矮 44px（栏宽还在变宽，条高没有重测）。已修：`watchProjectPreviewColumn()`。
 
 ### 2. 第一个项目贴住 header（「任何断点下，第一个项目和上方的header不应该有任何gap」）
@@ -169,11 +180,11 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 ## 怎么验证
 
-- 开发服务器端口 5173（`.claude/launch.json`）。
-- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize`、`--sizes=`、`--projects=`）：每个项目的条每 2px 画一次，找碰在一起的、出界的、一步跳太远的；header 来回滚一遍；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。
+- **所有对话只用一个地址看网站：`http://127.0.0.1:5173/`**，它直接读源码，改完刷新就是最新。先跑 `./scripts/serve-local.sh --ensure`（没开才开，不动别人的服务），再用 `preview_start` 的 `redinastrike-dev` 接上去。不要另开端口给 Red 看；自己做新旧对比要开的临时端口，用完就关。5174（旧的 `dist/` 自启服务）12-28 已停用；4178 是 `docs/`，构建出来的内容，不一定最新。
+- `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize`、`--sizes=`、`--projects=`）：每个项目的条在每一个可能停下的高度（每 2px）看是不是一个完整的排版：同一条左边线或同一条中轴、名字在副标题上面而且更大、没有只露一半的、没有被切的、离上下边至少 12px；再把每一次换排版从头到尾走一遍，包括一下子滑过头和往回滚。header 来回滚一遍，菜单只能是竖列或横排；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。用真实显卡跑，两种尺寸全部项目约 25 秒。
 - `audit:dither-legibility`（点阵：`--sizes=`、`--engines=chromium,webkit`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。两个浏览器内核都要跑：Safari 缩小图片的办法不同。
 - 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。
-- 其他审计脚本：`audit:preview-handoff`（十三组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot, late；两三组可以同时跑；默认端口 5174 上可能是别的程序，请写明 `http://127.0.0.1:5173`）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
+- 其他审计脚本：`audit:preview-handoff`（十三组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot, late；两三组可以同时跑）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
 - 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。
 - 改了作品图、纸张、灯光、相机或起始页后，重新运行 `scripts/capture-print-stills.mjs`。

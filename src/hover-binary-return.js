@@ -384,7 +384,9 @@ function canStartReturnHandoff(card) {
 function captureHoverSnapshot(card) {
   // Scroll can begin another hover without a native pointerover. Give both
   // entry paths the same cancellation before starting the new return cycle.
-  const keepSnapshot = activeColorStillSettling(card)
+  // Nor is there anything new to take while the card is still in colour (its
+  // booklet closes before it goes back, print-mockup-entry.js).
+  const keepSnapshot = activeColorStillSettling(card) || card.classList.contains("is-muted-restore-intent")
   const previous = snapshots.get(card)
   cancelState(card, { keepSnapshot })
   consumedReturns.delete(card)

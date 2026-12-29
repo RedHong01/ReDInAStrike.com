@@ -188,6 +188,7 @@
     "active-color-snow-canvas",
     "dither-resize-snow-canvas",
     "dither-hover-return-snow-canvas",
+    "card-book",
   ])
 
   function resolveHeader() {

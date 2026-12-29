@@ -53,8 +53,8 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
 1. **Hohhot is final as of 13 Dec.** The booklet, the poster and the badge come from Red's final identity folder; the drawer opens on spread 4 (pp. 8–9) of the new page order.
 2. **Card dates** are the dates of each final file. The cards come last in the grid (the `projects` array order).
 3. **Card images** are the work itself:
-   - the Enlargements cover (the composite);
-   - the OFF SCREEN poster;
+   - the Enlargements booklet as it lies closed, rice paper over newsprint, drawn by the print engine (since 28 Dec; the flat composite before);
+   - the OFF SCREEN brochure's paper cover (since 28 Dec, because the booklet opens on the card; the poster before);
    - the Hohhot booklet cover.
 4. **Not shown:** the Hohhot T-shirt (not in the final folder, still named under "Pieces") and OFF SCREEN's studio and hand mock-ups. The badge and the posters are shown hanging since 13 Dec (`print-hang-HANDOFF.md`).
 5. **Seen in Red's PDF, not changed:** the Enlargements final carries the same caption text ("The Red Shawl…") under picture A on p. 01 and picture D on p. 03.

@@ -9,7 +9,7 @@ let chromium
 try { ({ chromium } = require("playwright")) } catch {
   ({ chromium } = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")))
 }
-const origin = process.argv[2] || "http://127.0.0.1:5174"
+const origin = process.argv[2] || "http://127.0.0.1:5173"
 const baseline = process.argv.includes("--baseline")
 const output = process.env.AUDIT_OUTPUT_DIR || join(tmpdir(), "red-event-performance-audit")
 await mkdir(output, { recursive: true })

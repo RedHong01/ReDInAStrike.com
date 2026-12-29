@@ -8,7 +8,7 @@ import {
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
 import { renderCard as renderDitherCard } from "./dither-engine.js?v=20261222-tone1"
 import { type3Projects } from "./type3-cases.js"
-import { enhancePrintMockups, destroyPrintMockups, preloadPrintMockup, stagePrintMockups } from "./print-mockup-entry.js"
+import { closeCardBooklets, enhancePrintMockups, destroyPrintMockups, dropCardBooklets, passCardBooklet, preloadPrintMockup, stagePrintMockups } from "./print-mockup-entry.js"
 import { printStills } from "./print-stills.js"
 import { mediaSizes } from "./media-sizes.js"
 import { prototypeHeroMarkup, projectPrototypes } from "./prototype-embeds.js"
@@ -17,16 +17,16 @@ import { projectArticleMarkup } from "./project-article.js"
 import { projectPages } from "./project-pages.js"
 import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
-import { createScrollFold } from "./scroll-fold.js"
+import { createScrollFold, createScrollTurn } from "./scroll-fold.js"
 import { createHeaderNavFold } from "./header-nav-fold.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
 import {
   dropProjectBar,
   foldProjectBar,
+  isProjectBarAway,
   projectBarColumn,
   projectBarCompactHeight,
-  projectBarInside,
   projectBarMoment,
   projectBarPlan,
   restProjectBar,
@@ -113,6 +113,9 @@ const projects = [
     // colour (x, y, width, height as shares): stacked, that name itself goes to
     // the mini bar (stacked-project-bar.js).
     pictureName: [76 / 1275, 140 / 1650, 1122 / 1275, 306 / 1650],
+    // The bar's, the cover's own white. Said here and not sampled: Safari now
+    // and then has the picture too late, and the bar stood on bare paper.
+    mediaBackground: "#ffffff",
     imagePosition: "center top",
     // A print piece sits whole on the card's paper white, not cropped to the
     // card's edges with its type against them (Red, 2026-12-19). Contain plus
@@ -319,6 +322,7 @@ const projects = [
     path: "/narrative-design-document",
     navHash: "ongoing",
     image: "assets/framer-live/narrative-doc-2025-b.jpeg",
+    mediaBackground: "#fdfdfd",
     imagePosition: "center top",
     imageFit: "contain",
     imageScale: 0.86,
@@ -405,11 +409,13 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
-// Which of the menu's two layouts (column, row) lies under its words while
-// they are on their way between the two (header-nav-fold.js): the nearer one,
-// with a dead band.
-const HEADER_COMPACT_ENTER = 0.74
-const HEADER_COMPACT_EXIT = 0.66
+// How far the masthead has folded when the menu turns from its column into its
+// row, and back (header-nav-fold.js): the logo, and the column with it, are then
+// down to 0.6 of their size, where its letters are about as large as the row's.
+const HEADER_COMPACT_ENTER = 0.6
+const HEADER_COMPACT_EXIT = 0.5
+// More than this at once, and not by the scroll, is no way but a jump.
+const HEADER_JUMP = 0.3
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-height",
   "--logo-size",
@@ -894,6 +900,7 @@ function isHeaderMotionActive() {
   return Boolean(siteState.followFrame) ||
     Boolean(siteState.headerTrackSettleTimer) ||
     headerFold.moving ||
+    headerTurn.moving ||
     Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
 }
 
@@ -2689,6 +2696,12 @@ function headerMarkup() {
     </header>`
 }
 
+// A project with a booklet (its page opens on one, project-pages.js) shows it on
+// its card: the cover lies on the page's own paper, with no ground of its own,
+// and opens under the pointer (print-card.js; Red, 2026-12-28). The colour of
+// such a project belongs to its bar.
+const projectBooklet = (project) => projectPages[project.path]?.book?.publication || ""
+
 function mediaStyle(project) {
   // Keep the default media surface on the site paper token.  Explicit project
   // themes still override this value; the fallback must not introduce a
@@ -2703,7 +2716,7 @@ function mediaStyle(project) {
     `--image-scale: ${project.imageScale ?? 1}`,
     `--preview-image-fit: ${project.previewImageFit || "contain"}`,
     `--preview-image-position: ${project.previewImagePosition || project.imagePosition || "center center"}`,
-    `--media-bg: ${background}`,
+    ...(projectBooklet(project) ? ["--media-bg: var(--media-surface)", ...(project.mediaBackground ? [`--preview-media-bg: ${background}`] : [])] : [`--media-bg: ${background}`]),
     `--preview-ink: ${rgb === null ? "var(--ink)" : previewInkForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
     `--preview-rule: ${rgb === null ? "var(--rule)" : previewRuleForRgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255)}`,
     // Sets the stacked bar's title to one line (stacked-project-bar.css).
@@ -2767,7 +2780,8 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
     : ""
   const mutedClass = options.muted ? " is-filter-muted" : ""
   const mutedAttributes = options.muted ? ` data-filter-muted="true"` : ""
-  const mediaBackgroundClass = project.mediaBackground ? " has-media-background" : ""
+  const booklet = projectBooklet(project)
+  const mediaBackgroundClass = project.mediaBackground && !booklet ? " has-media-background" : ""
   const mediaBackgroundMode = project.mediaBackground ? "fixed" : "image"
   const halftoneCanvas = options.muted
     ? `<canvas class="project-halftone" aria-hidden="true"></canvas>`
@@ -2775,7 +2789,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
   const cardSide = loadingIndex % 2 === 0 ? "left" : "right"
 
   return `
-    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
+    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${booklet ? ` data-booklet="${escapeHtml(booklet)}"` : ""}${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
       <figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
@@ -2939,11 +2953,14 @@ function applyDominantMediaBackground(card) {
   const result = dominantMediaBackgroundFromImage(img)
   if (!result) return false
 
-  card.style.setProperty("--media-bg", result.background)
   card.style.setProperty("--preview-media-bg", result.background)
   card.style.setProperty("--preview-ink", result.ink)
   card.style.setProperty("--preview-rule", result.rule)
-  media.classList.add("has-media-background")
+  // Not a card with a booklet: its colour is for the bar alone (projectBooklet).
+  if (!card.dataset.booklet) {
+    card.style.setProperty("--media-bg", result.background)
+    media.classList.add("has-media-background")
+  }
   // The lead band is a sibling of the case article, so its sampled theme colour
   // cannot be inherited. Publish it only into the active detail scope so one
   // catalog cover cannot tint every other project's accents.
@@ -3076,7 +3093,7 @@ function setupMediaDominantBackgrounds(root = document) {
 
 function galleryTile(project, index, isClone = false) {
   const hiddenAttributes = isClone ? ` aria-hidden="true" tabindex="-1"` : ""
-  const mediaBackgroundClass = project.mediaBackground ? " has-media-background" : ""
+  const mediaBackgroundClass = project.mediaBackground && !projectBooklet(project) ? " has-media-background" : ""
   // The gallery sits below the catalog and renders four repeated sets. Keep
   // those images out of the critical request/decode path; the browser will
   // still prefetch them as the footer approaches the viewport.
@@ -3414,6 +3431,7 @@ function render() {
   siteState.projectPreviewTransitionIntent = null
   siteState.projectPreviewLead?.column?.disconnect()
   siteState.projectPreviewLead = null
+  dropCardBooklets()
   app.innerHTML = homeMarkup()
   paintHalftonePlates(app)
   siteState.navMetricKey = ""
@@ -3917,22 +3935,32 @@ function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scro
   }
 }
 
-// The masthead's inside: the logo's size, and the menu between its column and
-// its row (header-nav-fold.js). It follows the edge on the site's one curve
-// (scroll-fold.js); everywhere but on the scroll it goes with the edge. What
-// has to fit under the edge, the logo and the middle everything stands about,
-// is held in by it: closing, it goes with the edge; opening, it follows. It is
-// drawn inside the fixed-height header box only (styles.css scopes --logo-size
-// to it while the browser draws the edge), so nothing outside the header moves
-// after the scroll stops.
-const headerFold = createScrollFold((fold) => {
-  applyHeaderInterior(fold)
-  if (!headerFold.moving) return
+// The masthead's inside: the logo's size, and the menu beside it. It follows the
+// edge on the site's one curve (scroll-fold.js); everywhere but on the scroll it
+// goes with the edge. What has to fit under the edge, the logo and the middle
+// everything stands about, is held in by it: closing, it goes with the edge;
+// opening, it follows. The menu is a column as high as the logo until it is too
+// small for that, then it turns into a row (header-nav-fold.js): wherever the
+// scroll stops, it is the one or the other. All of it is drawn inside the
+// fixed-height header box only (styles.css scopes --logo-size to it while the
+// browser draws the edge), so nothing outside the header moves after the scroll
+// stops.
+const headerFold = createScrollFold((fold) => paintHeaderInterior(fold, headerFold.moving))
+const headerTurn = createScrollTurn(() => paintHeaderInterior(headerFold.value, true))
+const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
+
+function paintHeaderInterior(interior, moving) {
+  applyHeaderInterior(interior)
+  if (!moving) return
   // The header reports "moving" until its inside has settled too.
   siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
   if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
-})
-const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
+}
+
+// `how`: "to", on its clock, or "jump", for a page that opens in the middle.
+function setHeaderTurn(progress, how) {
+  headerTurn[how](Number(progress > (headerTurn.target ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)))
+}
 
 function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
   const held = Math.max(interior, headerFold?.target || 0)
@@ -3941,11 +3969,17 @@ function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
   setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
   setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
   // Which of the menu's two layouts lies under its words. The change is not
-  // seen: they are painted on their way between the two all along.
-  const wasSmall = document.body.dataset.headerCompact === "true"
-  const small = interior > (wasSmall ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
+  // seen: from there on they are painted on their way.
+  const small = headerTurn.target === 1
   setHeaderNavLayout(small, metrics)
-  headerNavFold.paint(interior, small, height, logo)
+  headerNavFold.paint({
+    turn: headerTurn.value,
+    small,
+    height,
+    logo,
+    column: logo / metrics.fullLogo,
+    least: logo <= metrics.compactLogo + 0.5,
+  })
 }
 
 function setHeaderNavLayout(small, metrics = readHeaderMetrics()) {
@@ -4009,6 +4043,8 @@ function applyHeaderProgress(progress, options = {}) {
   siteState.detailHeaderLiveBottom = height
   siteState.detailHeaderLiveBottomDirty = false
   syncHeaderFlowGap(height, scrollTop)
+  const jumped = !options.follow && !(Math.abs(progress - headerFold.target) < HEADER_JUMP)
+  setHeaderTurn(progress, jumped ? "jump" : "to")
   if (options.follow) headerFold.to(progress)
   else headerFold.jump(progress)
   syncHeaderEdgeMode(progress, coverProgress, scrollTop)
@@ -4443,7 +4479,7 @@ function foldProjectPreviewLead({ settled = false } = {}) {
   // Back at the pin the edge is home, but the inside still follows it. Keep
   // the borrowed state until that has arrived too, or a quick return snaps the
   // type and the picture to rest in one frame.
-  const arriving = (folded || settled) && projectBarInside(card) > PROJECT_BAR_REST_EPSILON
+  const arriving = (folded || settled) && isProjectBarAway(card, PROJECT_BAR_REST_EPSILON)
   if (progress <= PROJECT_BAR_REST_EPSILON && !arriving) {
     releaseProjectPreviewLead({ keepState: true })
     return
@@ -6497,6 +6533,7 @@ function scheduleScrollToPageSection(hash, options = {}) {
 
 function replaceCatalogFilterImmediately(category) {
   clearProjectPreviewExitGhosts()
+  dropCardBooklets()
   // Rebuilding the rows would detach an open drawer without closing it,
   // leaking the header lock and its body-level rule.
   if (activeProjectDetailDrawer()) closeProjectDetailDrawer({ immediate: true, refresh: false })
@@ -6677,6 +6714,19 @@ function startCatalogFilterTransition() {
     retractProjectPreviewBeforeFilter(preview)
     return
   }
+  // A booklet still open on its card closes first: from the phase on the cards'
+  // pictures are the snow's.
+  const closing = closeCardBooklets()
+  if (closing) {
+    const token = ++siteState.catalogFilterRetractToken
+    siteState.catalogFilterPhase = "retracting"
+    closing.then(() => {
+      if (token !== siteState.catalogFilterRetractToken || siteState.catalogFilterPhase !== "retracting") return
+      siteState.catalogFilterPhase = "idle"
+      startCatalogFilterTransition()
+    })
+    return
+  }
 
   window.clearTimeout(siteState.catalogFilterTimer)
   window.clearTimeout(siteState.catalogFilterEnterTimer)
@@ -6809,6 +6859,8 @@ function cancelCatalogMutedRestore(catalog = document.querySelector(".catalog"))
   if (!catalog) return
 
   catalog.querySelectorAll(".project-card.is-muted-restore-intent, .project-card.is-muted-restore-return").forEach((card) => {
+    // Its booklet closes over the picture first; its own way back follows.
+    if (card.dataset.bookletLive) return
     window.clearTimeout(card.__catalogMutedReturnTimer)
     card.__catalogMutedReturnTimer = 0
     card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
@@ -7391,6 +7443,9 @@ function ensureProjectHalftoneCanvas(card) {
 function restoreCardBaseMutedState(card) {
   if (!card) return
 
+  // Dots that dissolve over an open booklet would be dots out of nowhere: the
+  // card is in colour already.
+  if (card.dataset.bookletLive && card.classList.contains("is-filter-muted") && card.dataset.filterMuted !== "true") card.setAttribute(BINARY_HANDOFF_SKIP_ATTRIBUTE, "true")
   window.clearTimeout(card.__catalogMutedReturnTimer)
   card.__catalogMutedReturnTimer = 0
   card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)
@@ -8271,16 +8326,16 @@ function createProjectBarSeams(bar, side, seams, { places, stays = false, live =
   layer.className = "project-bar-seams"
   layer.setAttribute("aria-hidden", "true")
   const color = getComputedStyle(bar).getPropertyValue("--preview-rule").trim() || "var(--rule)"
-  const line = (name, background, opacity = 1, height = 1) => {
+  const line = (name, background, opacity = 1) => {
     const element = document.createElement("span")
     element.dataset.seam = name
     element.style.background = background
     element.style.opacity = opacity
-    element.style.height = `${height}px`
+    element.style.height = "var(--rule-weight)"
     layer.append(element)
     return element
   }
-  const list = (name) => seams[name] && line(`list-${name}`, seams[name].color, seams[name].opacity, seams[name].thickness)
+  const list = (name) => seams[name] && line(`list-${name}`, seams[name].color, seams[name].opacity)
   const elements = { barUpper: line("bar-upper", color), barLower: line("bar-lower", color), listUpper: list("upper"), listLower: list("lower") }
   document.body.append(layer)
   // On whole rows of pixels, all of them the same way.
@@ -8420,6 +8475,7 @@ function createProjectPreviewSourceLayer(card) {
 
   return {
     picture,
+    body,
     // After the commit: keep only what the commit hid. A sibling that is still
     // displayed (one column) stays live and keeps its own muting motion.
     prune() {
@@ -9239,6 +9295,8 @@ function setProjectPreview(card, expanded) {
   card.removeAttribute("data-project-preview-ready")
   // Copy the row before the commit changes it; see the helper for why.
   const sourceLayer = !prefersReducedMotion() && from ? createProjectPreviewSourceLayer(card) : null
+  // A booklet that is still open goes out with the copied row.
+  passCardBooklet(card, sourceLayer?.body)
   const listSeams = sourceLayer && readProjectBarSeams(card, projectPreviewSlot(card))
   // A picture with its own opening motion (picture-relay.js) shows its first
   // frame from here on: the row copied above keeps the finished picture, the

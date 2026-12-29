@@ -3,6 +3,7 @@
 #
 #   serve-local.sh            start/reuse the server and open the window
 #   serve-local.sh --no-open  start/reuse the server only
+#   serve-local.sh --ensure   start the server if it is not running, touch nothing else
 #   serve-local.sh --status   report what is running
 #   serve-local.sh --stop     stop every local server for this project
 #
@@ -291,6 +292,17 @@ case "${1:-}" in
     say "实例数: $(project_server_pids | grep -c .) 个本项目服务在监听"
     say "浏览器: $(resolve_browser)"
     say "日志:   $LOG"
+    ;;
+  --ensure)
+    # For agents and parallel sessions: never closes anybody's other server.
+    if server_is_ours; then
+      say "  服务已在运行: ${URL}"
+    elif port_busy; then
+      say "端口 ${PORT} 被占用 (pid $(port_pids | tr '\n' ' '))，没有动它。"
+      exit 1
+    else
+      start_server && say "  服务已启动: ${URL}"
+    fi
     ;;
   --no-open)
     ensure_single_server

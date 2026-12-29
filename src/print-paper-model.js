@@ -278,31 +278,35 @@ export function bookLayout(publication, settings, stock, options = {}) {
     if (!s || !fold) return s
     return { ...s, fold: from, foldTo: to, foldTop, radius: foldRadius(depth(0, spread)) }
   }
+  // turn: { direction, to }. to: the spread it lands on, the next one unless
+  // said otherwise. Several leaves turned together (a book opened in the
+  // middle, or closed) go over as one: the page that was up on this side is
+  // its face, the page that comes up on the other side its back.
   function scene(spread, turn = null) {
     if (!turn) {
       const f = folded(spread) ? 1 : 0
       return { center: centerFor(spread), stacks: [leftStack(spread, f, f, top(spread, leafCount)), stack(1, spread * 2, spread, leafCount)].filter(Boolean), leaf: null }
     }
     const direction = turn.direction
-    const next = spread + direction
+    const next = turn.to ?? spread + direction
     const foldOf = (spread) => (folded(spread) ? 1 : 0)
     let stacks, leaf, folding = {}
     if (direction > 0) {
       const index = spread
       // Folded, the leaf lands level with the page it leaves, beside it, and
       // then wraps round behind it (wrap).
-      const start = top(index, leafCount), end = folded(next) ? top(next, leafCount) : top(0, index + 1)
+      const start = top(index, leafCount), end = folded(next) ? top(next, leafCount) : top(0, next)
       stacks = [leftStack(spread, foldOf(spread), foldOf(next), top(next, leafCount)), stack(1, next * 2, next, leafCount)]
-      leaf = { side: 1, leafIndex: index, up: pages[index * 2], down: pages[index * 2 + 1], upIndex: index * 2, downIndex: index * 2 + 1, cover: isCover(index),
+      leaf = { side: 1, leafIndex: index, up: pages[index * 2], down: pages[next * 2 - 1], upIndex: index * 2, downIndex: next * 2 - 1, cover: isCover(index),
         rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
       if (folded(next)) folding = { wrap: true, foldRadius: foldRadius(depth(0, next)), foldTop: end }
     } else {
-      const index = spread - 1
+      const index = next
       // Folded, the leaf first comes round from behind (unwrap) to lie beside
       // the page, level with it, then turns back onto it.
-      const start = folded(spread) ? top(spread, leafCount) : top(0, index + 1), end = top(index, leafCount)
+      const start = folded(spread) ? top(spread, leafCount) : top(0, spread), end = top(index, leafCount)
       stacks = [leftStack(next, foldOf(spread), foldOf(next), folded(spread) ? start : end), stack(1, spread * 2, spread, leafCount)]
-      leaf = { side: -1, leafIndex: index, up: pages[index * 2 + 1], down: pages[index * 2], upIndex: index * 2 + 1, downIndex: index * 2, cover: isCover(index),
+      leaf = { side: -1, leafIndex: index, up: pages[spread * 2 - 1], down: pages[index * 2], upIndex: spread * 2 - 1, downIndex: index * 2, cover: isCover(index),
         rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
       if (folded(spread)) folding = { unwrap: true, foldRadius: foldRadius(depth(0, spread)), foldTop: start }
     }
@@ -400,12 +404,45 @@ export function leafLanding(pose, leaf) {
   return { from: from / LANDING_SAMPLES.length, to: to / LANDING_SAMPLES.length }
 }
 
-// The camera follows the book when the cover opens or closes, as a fixed
-// function of the turn so that pointer pinning stays exact.
-export function turnCenter(scene, theta) {
+// A book has to move over when its cover opens or closes: a closed one lies in
+// the middle by its cover, an open one by its spine. This is where it is bound
+// for at this point of a turn; glide() is how it gets there.
+// bound: 0, a page in the hand: as far over as that page is turned. 1, a page
+// on its way over (a click, or let go past the spine): all the way, from the
+// start, so that the book has the whole turn to move in; a wrapper's sheet has
+// to be clear of its cover first (centerSpan). -1, a page falling back.
+export function turnCenter(scene, theta, bound = 0) {
   if (scene.centerTo === undefined || scene.centerTo === scene.center) return scene.center
+  if (bound < 0) return scene.center
+  const q = theta / PI
+  if (bound > 0) return q >= (scene.centerSpan?.[0] ?? 0) ? scene.centerTo : scene.center
   const [from, to] = scene.centerSpan || [0.12, 0.88]
-  return mix(scene.center, scene.centerTo, smoothstep(from, to, theta / PI))
+  return mix(scene.center, scene.centerTo, smoothstep(from, to, q))
+}
+
+// How the book moves over (Red, 2026-12-28: it answered the turning page 「太
+// immediate 了」). Its place used to be a function of the leaf's angle, so half a
+// page width went by in a third of a second, and every twitch of the hand moved
+// the whole book. It has a motion of its own now, the one a hand makes to move a
+// thing across a table: from rest to rest with the least jerk, a fifth-order
+// curve. While its goal still moves (a page in the hand) it follows, always
+// `seconds` away from it; once the goal stands, it is there `seconds` later,
+// and lies still. Sent back half way, it slows down and turns round.
+// g: { x, v, a, goal, left }, from glideAt(x). True as long as it moves.
+export const glideAt = (x) => ({ x, v: 0, a: 0, goal: x, left: 0 })
+export function glide(g, goal, dt, seconds) {
+  if (Math.abs(goal - g.goal) > 1e-5) { g.goal = goal; g.left = seconds }
+  if (!(g.left > 0)) return false
+  if (g.left <= dt) { Object.assign(g, glideAt(g.goal)); return false }
+  const T = g.left, d = g.goal - g.x, { v, a } = g
+  const c3 = (20 * d - 12 * v * T - 3 * a * T * T) / (2 * T ** 3)
+  const c4 = (-30 * d + 16 * v * T + 3 * a * T * T) / (2 * T ** 4)
+  const c5 = (12 * d - 6 * v * T - a * T * T) / (2 * T ** 5)
+  g.x += dt * (v + dt * (a / 2 + dt * (c3 + dt * (c4 + dt * c5))))
+  g.v += dt * (a + dt * (3 * c3 + dt * (4 * c4 + dt * 5 * c5)))
+  g.a += dt * (6 * c3 + dt * (12 * c4 + dt * 20 * c5))
+  g.left -= dt
+  return true
 }
 
 /* ------------------------------------------------------------------ */
@@ -419,18 +456,18 @@ export function heldPose(leaf, layout, grip, tilt, theta, extraBend = 0) {
 }
 
 // Inverse of the grip path: which leaf angle puts the held point under the
-// pointer? The pointer is read on the table plane; the camera's x offset is
-// part of the path so the cover can open while the page stays in hand.
+// pointer? The pointer is read on the table plane, in the book's own place
+// (pointerX, page widths from the spine), so the page stays in hand while the
+// book moves over under it.
 // The lookup is made monotonic so a pointer can never select a jump.
-// pointerRelX is the pointer's table-plane x minus the current camera centre.
-export function solveGrip(leaf, layout, scene, grip, tilt, pointerRelX, samples = 48) {
+export function solveGrip(leaf, layout, grip, tilt, pointerX, samples = 48) {
   const out = [0, 0, 0]
-  const target = leaf.side * pointerRelX
+  const target = leaf.side * pointerX
   let previous = Infinity
   for (let i = 0; i <= samples; i++) {
     const theta = PI * i / samples
     leafPoint(heldPose(leaf, layout, grip, tilt, theta), grip[0], grip[1], out)
-    const value = Math.min(previous, leaf.side * (out[0] - turnCenter(scene, theta)))
+    const value = Math.min(previous, leaf.side * out[0])
     if (i === 0 && target >= value) return 0
     if (value <= target) {
       const t = previous - value > 1e-9 ? (previous - target) / (previous - value) : 1
@@ -455,6 +492,51 @@ export function springStep(x, v, goal, omega, zeta, dt) {
     x += v * h
   }
   return [x, v]
+}
+
+// One step of a turning leaf t ({ theta, bend, tilt } and their speeds, grip):
+// its angle goes to `goal` on a spring of `omega`; its bend and its fold line
+// follow the way paper does. held: a hand has it (drag: where that hand is);
+// free, it finishes at t.target. still: it has come to the hand and rests
+// there. settled: what is left of its motion is less than one frame of it, so
+// the resting book can take it over without a step.
+export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt) {
+  ;[t.theta, t.thetaVel] = springStep(t.theta, t.thetaVel, goal, omega, 1, dt)
+  if (t.theta <= 0) { t.theta = 0; if (t.thetaVel < 0) t.thetaVel = 0 }
+  if (t.theta >= PI) { t.theta = PI; if (t.thetaVel > 0) t.thetaVel = 0 }
+  // Bend: held paper leads with the hand (more curl the faster it is
+  // pulled); free paper trails its own motion through the air, then
+  // relaxes flat as it lands. Stiffness and weight set the response; a
+  // sheet that drapes (rice paper) is caught by the air three times as much.
+  const base = restingBend(t.theta, mech)
+  const air = 1 + 2 * (mech.drape || 0)
+  let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
+  if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
+  ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex, mech.zetaFlex, dt)
+  const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, drag) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
+  ;[t.tilt, t.tiltVel] = springStep(t.tilt, t.tiltVel, tiltGoal, 14, 1, dt)
+  return {
+    still: Math.abs(t.thetaVel) < 0.02 && Math.abs(t.bendVel) < 0.02 && Math.abs(t.tiltVel) < 0.02 && Math.abs(t.theta - goal) < 0.0015,
+    settled: Math.abs(t.theta - goal) < 2e-4 && Math.abs(t.bend) < 1.5e-4 && Math.abs(t.thetaVel) < 0.01 && Math.abs(t.bendVel) < 0.01 && Math.abs(t.tiltVel) < 0.02,
+  }
+}
+// A click, or a book that turns its own pages: a hand lifts the page this far
+// in this time and lets go. Where its hand is, `clock` seconds in.
+export const LIFT_SECONDS = 0.36
+export const liftGoal = (clock) => PI * 0.62 * smoothstep(0, LIFT_SECONDS, clock)
+
+/* ------------------------------------------------------------------ */
+/* Light                                                               */
+/* ------------------------------------------------------------------ */
+
+// The studio's key light from its two settings (azimuth -1..1, elevation in
+// degrees), normalised so that a flat page at rest shows the artwork's own
+// values. tint: the paper's, as sRGB.
+export function studioLight({ light, lightElevation }, tint) {
+  const elevation = lightElevation * PI / 180, azimuth = light * 1.35
+  const direction = [Math.sin(azimuth) * Math.cos(elevation), Math.cos(azimuth) * Math.cos(elevation), Math.sin(elevation)]
+  const linear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+  return { direction, ambient: 0.45, key: 0.55 / direction[2], specular: 2.5, tint: tint.map(linear) }
 }
 
 /* ------------------------------------------------------------------ */
@@ -507,13 +589,15 @@ const mat = {
 // then shifts it by (x, y) in stage device coordinates: a loupe over the
 // photograph, not a camera move, so light, sheen and shadows stay put. Rays,
 // hits and projections all go through stageViewProjection, so they follow.
-export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false, fold = false, zoom = null }) {
+// reach: half the height the stage shows on the table, in page widths, for a
+// book that has to lie on an exact place (a catalogue card); else it is framed.
+export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false, fold = false, zoom = null, reach = 0 }) {
   const o = overscan || { left: overscanX, right: overscanX, top: overscanY, bottom: overscanY }
   const ratio = stageWidth / Math.max(1, stageHeight)
   // Folded (bookLayout's fold), one page and the curl beside it.
   const halfBookW = single ? 0.68 : fold ? 0.6 : 1.12
   const halfBookH = aspect / 2 * 1.1 + 0.02
-  const halfH = Math.max(halfBookH, halfBookW / ratio)
+  const halfH = reach || Math.max(halfBookH, halfBookW / ratio)
   const fovy = fov * PI / 180
   const distance = halfH / Math.tan(fovy / 2)
   const angle = tilt * PI / 180

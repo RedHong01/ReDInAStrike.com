@@ -14,7 +14,7 @@ try { ({ chromium, webkit } = require("playwright")) } catch {
 }
 
 const args = process.argv.slice(2)
-const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5174"
+const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:5173"
 // Run part of the suite, e.g. --only=seams,stack (the groups at the end).
 const only = args.find((arg) => arg.startsWith("--only="))?.slice("--only=".length).split(",")
 const browser = await chromium.launch({ headless: true })
@@ -868,14 +868,19 @@ async function checkStackedFold(width, height, slug) {
       window.scrollTo({ top, behavior: "instant" })
       await frames(3)
       const where = () => [...element.querySelectorAll(".project-media > img, .project-preview-meta-subtitle")]
-        .map((node) => node.getClientRects()[0]?.top.toFixed(1)).join()
-      for (let i = 0, last = ""; i < 60; i += 1) {
+        .map((node) => node.getClientRects()[0]?.top.toFixed(1)).join() + arrangement(true)
+      for (let i = 0, same = 0, last = ""; i < 120 && same < 3; i += 1) {
         const now = where()
-        if (now === last) break
+        same = now === last ? same + 1 : 0
         last = now
         await frames(1)
       }
     }
+    // Where the bar gets too small it turns to the next arrangement of its parts,
+    // on a clock of its own (scroll-fold.js): the summary goes, then the picture.
+    const arrangement = (exactly = false) => [".project-preview-summary", ".project-media"]
+      .map((selector) => element.querySelector(selector)?.style.clipPath || "")
+      .map((clip) => exactly ? clip : String(Boolean(clip))).join()
     // Painted boxes: getBoundingClientRect answers from the site's own cache.
     const box = (node) => {
       const rect = node?.getClientRects()[0]
@@ -896,6 +901,7 @@ async function checkStackedFold(width, height, slug) {
       title: part(".project-preview-head h2:not(.has-project-logo)"),
       subtitle: part(".project-preview-meta-subtitle"),
       date: part(".project-preview-meta-date"),
+      arrangement: arrangement(),
       next: following ? box(following).y + parseFloat(getComputedStyle(following).paddingTop) : null,
     })
     const header = () => box(document.querySelector(".site-header"))
@@ -942,7 +948,7 @@ async function checkStackedFold(width, height, slug) {
         if (!a && !b) continue
         const left = a && b ? null : (a || b)
         assert(!left || left.w * left.h < 60, `${at}: the ${name} does not ${a ? "vanish" : "appear"} in one step`)
-        if (left) continue
+        if (left || last.arrangement !== step.arrangement) continue
         const far = Math.max(Math.abs(b.y - a.y), Math.abs(b.y + b.h - a.y - a.h))
         assert(far <= moved, `${at}: the ${name} moves with the scroll (${far.toFixed(1)}px in a ${Math.abs(step.at - last.at).toFixed(0)}px step)`)
       }

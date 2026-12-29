@@ -25,7 +25,7 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   padding: 12px 0;
-  border-bottom: 1px solid currentColor;
+  border-bottom: var(--rule-weight) solid currentColor;
   font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .case-study-prototype-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; }

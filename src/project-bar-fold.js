@@ -1,13 +1,15 @@
 // The fold of an open project's bar, as it is held by the card: one for the
 // bar's whole life, whether it is a first-click preview or an article's lead,
 // and in both layouts. The edge is the scroll's (main.js works out how far it
-// is and shortens the card), the inside follows it on the site's one curve
-// (scroll-fold.js), and the layout's own module says where each part is on the
-// way.
+// is and shortens the card), the inside follows it on the site's one curve, and
+// where the bar gets too small for one arrangement of its parts it turns to the
+// next (scroll-fold.js). Which arrangements there are, at which height it turns
+// (`plan.turnsAt`) and where each part stands is the layout's own module's
+// business.
 import { clearProjectBarParts, projectBarColumn } from "./project-bar-parts.js"
 import { isStackedProjectBar, paintStackedProjectBar, planStackedProjectBar, refitStackedProjectBar } from "./stacked-project-bar.js"
 import { paintPairedProjectBar, planPairedProjectBar } from "./paired-project-bar.js"
-import { createScrollFold } from "./scroll-fold.js"
+import { createScrollFold, createScrollTurn } from "./scroll-fold.js"
 
 /** The mini bar's height, for the preview and the article's lead alike. */
 export function projectBarCompactHeight(openHeight) {
@@ -16,29 +18,52 @@ export function projectBarCompactHeight(openHeight) {
 
 const bars = new WeakMap()
 
+// Once turned, the edge has to come back by this much: a hand resting on the
+// spot must not send the bar to and fro.
+const TURN_SLACK = 12
+
 function barOf(card) {
   let bar = bars.get(card)
   if (!bar) {
     bar = { plan: null, progress: 0, openHeight: 0, compactHeight: 0, home: null }
     bar.fold = createScrollFold((inside) => paint(card, bar, inside))
+    const paintAgain = () => {
+      if (Number.isFinite(bar.fold.value)) paint(card, bar, bar.fold.value)
+    }
+    bar.turns = [createScrollTurn(paintAgain), createScrollTurn(paintAgain)]
     bars.set(card, bar)
   }
   return bar
 }
 
+const edgeHeight = (bar, progress = bar.progress) => bar.openHeight + (bar.compactHeight - bar.openHeight) * progress
+
+// On which side of each of its turns the bar stands with its edge there.
+function setTurns(card, bar, progress, how) {
+  const plan = projectBarPlan(card)
+  if (!plan) return
+  const height = edgeHeight(bar, progress)
+  bar.turns.forEach((turn, index) => {
+    const at = plan.turnsAt[index]
+    turn[how](at === undefined ? 0 : Number(height < at + (turn.target ? TURN_SLACK : 0)))
+  })
+}
+
 function paint(card, bar, inside) {
   if (!card.isConnected || !card.classList.contains("is-project-preview")) {
     bar.fold.clear()
+    bar.turns.forEach((turn) => turn.jump(0))
     return
   }
   const plan = projectBarPlan(card)
   if (plan) {
-    const height = bar.openHeight + (bar.compactHeight - bar.openHeight) * bar.progress
-    if (plan.stacked) paintStackedProjectBar(card, plan, height, inside)
-    else paintPairedProjectBar(card, plan, height, inside)
+    const height = edgeHeight(bar)
+    const turns = bar.turns.map((turn) => turn.value)
+    if (plan.stacked) paintStackedProjectBar(card, plan, height, inside, turns)
+    else paintPairedProjectBar(card, plan, height, inside, turns)
   }
   // Open again and still: the card may go back to the preview's own rules.
-  if (bar.progress <= 0 && inside <= 0 && !bar.fold.moving) bar.home?.()
+  if (bar.progress <= 0 && inside <= 0 && !bar.fold.moving && bar.turns.every((turn) => !turn.value)) bar.home?.()
 }
 
 const isTyping = (card) => Boolean(card.querySelector('.project-preview-copy [data-typewriter-body="typing"]'))
@@ -84,10 +109,16 @@ export function projectBarInside(card) {
   return bars.get(card)?.fold.value ?? Number.NaN
 }
 
-/** The same with its pace, for `resumeProjectBar()`; null while it rests. */
+/** Whether anything in the bar is away from its place in the open one. */
+export function isProjectBarAway(card, least = 0) {
+  const bar = bars.get(card)
+  return Boolean(bar && (bar.fold.value > least || bar.turns.some((turn) => turn.value > 0)))
+}
+
+/** Where its inside is and at what pace, for `resumeProjectBar()`; null while it rests. */
 export function projectBarMoment(card) {
-  const fold = bars.get(card)?.fold
-  return fold && Number.isFinite(fold.value) ? { value: fold.value, speed: fold.speed } : null
+  const bar = bars.get(card)
+  return bar && Number.isFinite(bar.fold.value) ? { value: bar.fold.value, speed: bar.fold.speed, turns: bar.turns.map((turn) => turn.value) } : null
 }
 
 /**
@@ -98,13 +129,19 @@ export function projectBarMoment(card) {
 export function foldProjectBar(card, { progress, openHeight, compactHeight, from = progress, home = null }) {
   const bar = barOf(card)
   Object.assign(bar, { progress, openHeight, compactHeight, home })
-  if (!Number.isFinite(bar.fold.value)) bar.fold.from(from)
+  if (!Number.isFinite(bar.fold.value)) {
+    bar.fold.from(from)
+    setTurns(card, bar, from, "jump")
+  }
+  setTurns(card, bar, progress, "to")
   bar.fold.to(progress)
 }
 
 /** Its inside goes on from that moment: the bar has changed hands. */
-export function resumeProjectBar(card, { value, speed }) {
-  barOf(card).fold.from(value, speed)
+export function resumeProjectBar(card, { value, speed, turns }) {
+  const bar = barOf(card)
+  bar.fold.from(value, speed)
+  bar.turns.forEach((turn, index) => turn.jump(turns[index]))
 }
 
 /** The bar at rest: nothing is left on its parts, and its inside is home. */
@@ -112,7 +149,10 @@ export function restProjectBar(card, { keepInside = false } = {}) {
   const bar = bars.get(card)
   if (bar) {
     bar.home = null
-    if (!keepInside) bar.fold.clear()
+    if (!keepInside) {
+      bar.fold.clear()
+      bar.turns.forEach((turn) => turn.jump(0))
+    }
   }
   clearProjectBarParts(card)
 }

@@ -177,7 +177,11 @@
   --type-preview-title-compact-size: 42px;
   --type-preview-title-small-size: 34px;
   --type-preview-title-leading: 1.03;
-  --project-preview-rule-width: 1px;
+  /* The one thickness of every rule on the site, the hairline between the home
+     page's rows (Red, 2026-12-28). A rule says how long it is, where it lies and
+     what it stands for by its colour; none of them says how thick it is.
+     scripts/audit-rules.mjs looks after it. */
+  --rule-weight: 1px;
   --project-preview-content-block-pad: clamp(18px, 2.1vw, 32px);
   /* Outer inset the expanded preview's image keeps from the card's right
      edge in the wide-compact band. Mirrors the copy's own outer padding so
@@ -615,9 +619,8 @@ html[data-header-edge="scroll"] body:not([data-home-return-transition]) .header-
 }
 
 /* The menu's column and its row are each set for the logo they stand beside at
-   rest, whatever size that logo has just now: the words are painted on their
-   way from the one place to the other (header-nav-fold.js), and what they set
-   out from has to keep still. */
+   rest. The column then gets smaller with that logo, as a whole
+   (--nav-column-scale, header-nav-fold.js), and stays as high as it. */
 .nav-list {
   --logo-size: 150px;
   --logo-width: calc(var(--logo-size) * 0.7776);
@@ -699,7 +702,7 @@ body[data-header-compact="true"] .nav-list {
   right: 0;
   bottom: -8px;
   width: 100%;
-  height: 1px;
+  height: var(--rule-weight);
   background: currentColor;
   transform: scaleX(0);
   transform-origin: right center;
@@ -787,7 +790,7 @@ body[data-nav-density="full"] .nav-list {
   gap: var(--vertical-nav-gap);
   margin-left: auto;
   margin-right: 0;
-  transform: none;
+  transform: scale(var(--nav-column-scale, 1));
 }
 
 body[data-nav-density="full"] .nav-item {
@@ -835,7 +838,7 @@ body[data-nav-density="full"] .nav-item:focus-visible .nav-detail {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 1px;
+  height: var(--rule-weight);
   background: rgba(var(--rich-black-rgb), var(--header-rule-alpha));
   pointer-events: none;
 }
@@ -1068,7 +1071,7 @@ body[data-layout-transition="true"] .about-section {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 1px;
+  height: var(--rule-weight);
   background: var(--rule);
   transform: scaleX(var(--project-rule-weight, 1)) scaleX(var(--catalog-rule-scale, 1));
   /* A zero-weight boundary can otherwise leave a one-pixel antialiasing
@@ -1183,7 +1186,7 @@ body[data-layout-transition="true"] .about-section {
   position: absolute;
   left: 0;
   right: 0;
-  height: var(--project-preview-rule-width);
+  height: var(--rule-weight);
   background: var(--preview-rule, var(--rule));
   z-index: 10;
   pointer-events: none;
@@ -1235,7 +1238,7 @@ body[data-layout-transition="true"] .about-section {
   width: 300vw;
   height: auto;
   background:
-    linear-gradient(var(--preview-rule, var(--rule)), var(--preview-rule, var(--rule))) bottom / 100% var(--project-preview-rule-width) no-repeat,
+    linear-gradient(var(--preview-rule, var(--rule)), var(--preview-rule, var(--rule))) bottom / 100% var(--rule-weight) no-repeat,
     var(--preview-media-bg, var(--media-bg, var(--media-surface)));
   transform: none;
   animation: none !important;
@@ -1556,7 +1559,7 @@ body[data-layout-transition="true"] .about-section {
 .project-preview-enter {
   display: none !important;
   justify-self: end;
-  border-bottom: 1px solid currentColor;
+  border-bottom: var(--rule-weight) solid currentColor;
   padding-bottom: 2px;
   font-family: var(--type-subtitle-font);
   font-size: var(--project-caption-size);
@@ -1770,6 +1773,25 @@ body[data-layout-transition="true"] .about-section {
 .project-media img {
   object-fit: var(--image-fit, cover);
   object-position: var(--image-position, center center);
+}
+
+/* The booklet that opens in the place of a card's picture while a mouse rests on
+   it (print-card.js). A lifted page reaches a little beyond the picture, as far
+   as the rules of its row; the card may not cut it. */
+.card-book {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  max-width: none;
+  pointer-events: none;
+}
+
+.catalog .project-card[data-booklet]:not(.is-project-preview) {
+  position: relative;
+}
+
+.catalog .project-card[data-booklet-live="true"] {
+  clip-path: none;
 }
 
 /* Optional per-project thumbnail scale (e.g. Serial Deminer logo at 85%). */
@@ -2090,7 +2112,7 @@ body[data-layout-transition="true"] .about-section {
     var(--paper) 88%,
     var(--project-detail-theme, var(--paper)) 12%
   ));
-  border-top: 1px solid var(--rule);
+  border-top: var(--rule-weight) solid var(--rule);
   /* The ending rule is painted by ::after below. Keeping it out of the
      border box prevents a collapsed drawer's bottom border from being
      mistaken for the next card's top divider during compact reflow. */
@@ -2127,7 +2149,7 @@ body[data-layout-transition="true"] .about-section {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 1px;
+  height: var(--rule-weight);
   background: var(--rule);
   pointer-events: none;
 }
@@ -2177,7 +2199,7 @@ body[data-layout-transition="true"] .about-section {
   left: 0;
   right: 0;
   z-index: 2;
-  height: 1px;
+  height: var(--rule-weight);
   background: var(--rule);
   pointer-events: none;
 }
@@ -2248,10 +2270,13 @@ body[data-layout-transition="true"] .about-section {
   will-change: height;
 }
 
+/* Its ground is the bar's, as in a bar at rest: a card with a booklet has paper
+   behind its picture, and that would stand in a folding bar as a white box. */
 .project-card.is-project-preview[data-project-detail-open="true"] .project-media {
   height: 100%;
   min-height: 0;
   aspect-ratio: auto;
+  background: var(--preview-media-bg, var(--media-bg, var(--media-surface)));
 }
 
 /* A detail card remains the visual anchor while its article scrolls. Keep a
@@ -2306,7 +2331,7 @@ body[data-layout-transition="true"] .about-section {
   z-index: 0;
   top: 0;
   height: var(--about-stage-height);
-  border-top: 1px solid var(--rule);
+  border-top: var(--rule-weight) solid var(--rule);
   background: var(--glass-bg);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
@@ -2321,7 +2346,7 @@ body[data-layout-transition="true"] .about-section {
   bottom: 0;
   z-index: 5;
   height: auto;
-  border-top: 1px solid var(--rule);
+  border-top: var(--rule-weight) solid var(--rule);
   background: var(--glass-bg);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
@@ -2680,7 +2705,7 @@ body[data-layout-transition="true"] .about-section {
   display: block;
   flex: 0 0 auto;
   padding-bottom: 2px;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: var(--rule-weight) solid var(--ink);
   font-family: var(--mono);
   font-size: var(--about-action-size);
   line-height: calc(1em + 2px);
@@ -2808,7 +2833,7 @@ body[data-nav-density="tiny"] .nav-list {
   min-height: 0;
   gap: var(--vertical-nav-gap);
   padding-bottom: 0;
-  transform: translateY(-50%);
+  transform: translateY(-50%) scale(var(--nav-column-scale, 1));
 }
 
 body[data-nav-density="mobile"] .nav-list::-webkit-scrollbar,
@@ -3126,7 +3151,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     bottom: 0;
     z-index: 5;
     height: auto;
-    border-top: 1px solid var(--rule);
+    border-top: var(--rule-weight) solid var(--rule);
     background: var(--glass-bg);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
@@ -3293,7 +3318,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     left: 0;
     right: 0;
     top: 0;
-    height: 1px;
+    height: var(--rule-weight);
     background: var(--rule);
     transform: scaleX(var(--card-rule-weight, 1)) scaleX(var(--catalog-rule-scale, 1));
     transform-origin: center;
@@ -3348,7 +3373,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     left: 0;
     right: 0;
     top: 0;
-    height: 1px;
+    height: var(--rule-weight);
     background: var(--rule);
     transform: scaleX(var(--card-rule-weight, 1)) scaleX(var(--catalog-rule-scale, 1));
     transform-origin: center;
@@ -3511,7 +3536,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     bottom: 0;
     z-index: 10;
     height: auto;
-    border-top: 1px solid var(--rule);
+    border-top: var(--rule-weight) solid var(--rule);
     background: var(--glass-bg);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
@@ -3668,7 +3693,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   height: auto;
   min-height: 0;
   aspect-ratio: var(--media-aspect, 16 / 9);
-  background: var(--media-bg, var(--media-surface));
+  background: var(--preview-media-bg, var(--media-bg, var(--media-surface)));
 }
 
 .project-card.is-project-preview .project-meta {
@@ -3722,7 +3747,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   width: 300vw;
   height: auto;
   background:
-    linear-gradient(var(--preview-rule, var(--rule)), var(--preview-rule, var(--rule))) top / 100% var(--project-preview-rule-width) no-repeat,
+    linear-gradient(var(--preview-rule, var(--rule)), var(--preview-rule, var(--rule))) top / 100% var(--rule-weight) no-repeat,
     var(--preview-media-bg, var(--media-bg, var(--media-surface)));
   clip-path: inset(0);
   animation: none !important;
@@ -3758,7 +3783,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   width: 300vw;
   bottom: calc(-1 * var(--project-caption-rule-gap));
   top: auto;
-  height: var(--project-preview-rule-width);
+  height: var(--rule-weight);
   background: var(--preview-rule, var(--rule));
   transform-origin: center;
   animation: none !important;
@@ -3860,14 +3885,16 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 /* An open bar runs from edge to edge of the window, so a ring round it has no
    place: outside, only its lower side was on the screen, a second rule under
-   the bar; inside, the picture covered half of it. The bar's own two rules
-   carry the focus instead, three times as thick. */
+   the bar; inside, the picture covered half of it. Its line of type carries the
+   focus instead, underlined as a link is. */
 .project-card.is-project-preview:focus-visible {
   outline: 0;
 }
 
-.project-card.is-project-preview[data-project-preview-ready="true"]:not([data-pointer-focus]):focus-visible {
-  --project-preview-rule-width: 3px;
+.project-card.is-project-preview[data-project-preview-ready="true"]:not([data-pointer-focus]):focus-visible :is(.project-preview-head h2, .project-preview-meta-subtitle) {
+  text-decoration: underline;
+  text-decoration-thickness: var(--rule-weight);
+  text-underline-offset: 0.22em;
 }
 
 /* All of it is for the keyboard. A card that was clicked would show it as soon
@@ -3890,7 +3917,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .contact-copy a,
 .profile-actions a {
   text-decoration-line: underline;
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: var(--rule-weight);
   text-underline-offset: 0.22em;
   text-decoration-color: color-mix(in srgb, currentColor 52%, transparent);
   transition: text-decoration-color 180ms ease, color 180ms ease;
@@ -4278,7 +4305,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   width: auto;
   top: 0;
   bottom: auto;
-  height: var(--project-preview-rule-width);
+  height: var(--rule-weight);
   background: var(--preview-rule, var(--rule));
   z-index: 10;
 }
@@ -4289,7 +4316,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   width: auto;
   top: auto;
   bottom: 0;
-  height: var(--project-preview-rule-width);
+  height: var(--rule-weight);
   background: var(--preview-rule, var(--rule));
   z-index: 10;
 }
@@ -4327,7 +4354,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   left: 0 !important;
   right: 0 !important;
   width: auto !important;
-  height: var(--project-preview-rule-width, 1px) !important;
+  height: var(--rule-weight) !important;
   min-height: 0 !important;
   max-height: none !important;
   margin: 0;
@@ -4376,7 +4403,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .project-detail-invert-rule {
   position: fixed;
   inset: 0 0 auto;
-  height: 1px;
+  height: var(--rule-weight);
   background: #fff;
   mix-blend-mode: difference;
   pointer-events: none;
@@ -4486,7 +4513,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .project-preview-exit-ghost::after {
   left: 0 !important;
   width: 100% !important;
-  height: var(--project-preview-rule-width) !important;
+  height: var(--rule-weight) !important;
   background: var(--preview-rule, var(--rule)) !important;
   animation: none !important;
   transform: none !important;
@@ -4684,7 +4711,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   max-width: none;
   margin-left: calc(50% - (100vw - var(--page-gutter, 0px)) / 2);
   padding: clamp(26px, 4vw, 64px) clamp(20px, 4vw, 78px);
-  border-top: 3px solid var(--case-accent, var(--case-ink));
+  border-top: var(--rule-weight) solid var(--rule);
 }
 
 /* A print project opens on the object (src/print-mockup.js): the same full
@@ -4773,13 +4800,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 .case-hang-stage {
   position: relative;
   height: var(--hang-height);
-  border-top: 3px solid var(--case-accent, var(--case-ink));
+  border-top: var(--rule-weight) solid var(--rule);
 }
 
 /* Named by the scene (project-article.js). */
 .case-hang-row--badges { --hang-height: clamp(300px, min(calc(var(--hang-width) / 2 / 1.06), calc(100svh - 230px)), 660px); }
 .case-hang-row--banners { grid-template-columns: minmax(0, 1fr); --hang-height: clamp(360px, min(calc(var(--hang-width) * 0.98), calc(100svh - 150px)), 980px); }
-.case-hang-row--banners .case-hang-stage { border-bottom: 3px solid var(--case-accent, var(--case-ink)); }
+.case-hang-row--banners .case-hang-stage { border-bottom: var(--rule-weight) solid var(--rule); }
 @media (max-width: 720px) {
   .case-hang-row--badges { grid-template-columns: minmax(0, 1fr); row-gap: 14px; --hang-height: clamp(260px, calc(var(--hang-width) / 1.06), 520px); }
 }
@@ -4921,7 +4948,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   left: auto;
   display: block;
   width: 100%;
-  height: 2px;
+  height: var(--rule-weight);
   margin: 0;
   padding: 0;
   border: 0;
@@ -4930,14 +4957,20 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   transform-origin: left center;
   pointer-events: auto;
   cursor: none;
-  transition: width 180ms var(--responsive-ease), height 180ms var(--responsive-ease), background-color 180ms var(--responsive-ease);
+  transition: width 180ms var(--responsive-ease), background-color 180ms var(--responsive-ease);
+}
+
+/* A hairline is thin to hit: the room round it belongs to it. */
+.drawer-section-preview-rail__dash::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
 }
 
 .drawer-section-preview-rail__dash:hover,
 .drawer-section-preview-rail__dash:focus-visible,
 .drawer-section-preview-rail__dash[data-active="true"] {
   width: 100%;
-  height: 3px;
   background: var(--project-detail-theme, var(--ink));
   outline: none;
 }
@@ -4949,8 +4982,8 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   left: 0;
   width: min(300px, calc(100vw - 32px));
   padding: 14px 16px 13px;
-  border: 1px solid color-mix(in srgb, var(--ink) 24%, transparent);
-  border-top: 3px solid var(--section-preview-accent, var(--ink));
+  border: var(--rule-weight) solid color-mix(in srgb, var(--ink) 24%, transparent);
+  border-top-color: var(--section-preview-accent, var(--ink));
   border-radius: 2px;
   background: var(--paper);
   color: var(--ink);

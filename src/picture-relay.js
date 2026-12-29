@@ -15,10 +15,12 @@
 // reads it (the push snapshots, the fold, the dither surfaces) sees an
 // ordinary picture. Only its source changes: the wordmark-only lockup from the
 // open until the relay starts, the complete lockup again on the frame the
-// relay lands. The relay itself is an SVG drawn under the <img>, on the same
-// viewBox and the same contain fit, so its last frame is the complete lockup.
+// relay lands. The two S forms are pictures too, each the complete lockup's own
+// file with only that S left in it, in the <img>'s exact box and fit. A browser
+// puts a picture on the screen's pixels its own way, which is not where it puts
+// the same paths drawn inline: with an inline SVG both forms jumped sideways by
+// up to 1.6 device pixels on the frame the lockup came back (Red, 2026-12-28).
 
-const SVG_NS = "http://www.w3.org/2000/svg"
 // FrontRoomsRoomStream.DoorOpenSeconds: the game runs the relay on the first
 // door's opening, 0.9 s.
 const RELAY_MS = 900
@@ -51,7 +53,7 @@ function loadSource(card) {
   if (!lockup || !wordmark) return null
   const key = `${lockup}|${wordmark}`
   if (sources.has(key)) return sources.get(key)
-  const entry = { ready: false, lockup, wordmark, far: null, near: null, defs: null }
+  const entry = { ready: false, lockup, wordmark, far: null, near: null }
   sources.set(key, entry)
   const decode = (url) => {
     const image = new Image()
@@ -70,13 +72,19 @@ function loadSource(card) {
     // The lockup paints the far S, the near S, then the solid wordmark.
     const gradientPaths = paths.filter((path) => /^url\(/.test(path.getAttribute("fill") || ""))
     if (gradientPaths.length < 2) return
-    entry.far = gradientPaths[0]
-    entry.near = gradientPaths[1]
-    entry.defs = doc.querySelector("defs")
-    // The picture may widen the lockup's viewBox to set its size in the box;
-    // the relay draws on the very same viewBox (path units are unchanged).
-    entry.viewBox = doc.documentElement.getAttribute("viewBox") || "0 0 965 192"
-    entry.ready = true
+    // The same file, size and viewBox, with every other path taken out.
+    const only = (kept) => {
+      const copy = doc.cloneNode(true)
+      copy.querySelectorAll("path").forEach((path, i) => { if (paths[i] !== kept) path.remove() })
+      return `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`
+    }
+    entry.far = only(gradientPaths[0])
+    entry.near = only(gradientPaths[1])
+    // Lockup units across the file: the picture may widen the lockup's viewBox
+    // to set its size in the box (path units are unchanged).
+    const [, , width, height] = (doc.documentElement.getAttribute("viewBox") || "0 0 965 192").split(/[\s,]+/).map(Number)
+    entry.units = { width, height }
+    return Promise.all([decode(entry.far), decode(entry.near)]).then(() => { entry.ready = true })
   }).catch(() => {})
   return entry
 }
@@ -114,38 +122,53 @@ export function pictureRelayPlay(card) {
     pictureRelayReset(card)
     return
   }
-  const svg = document.createElementNS(SVG_NS, "svg")
-  svg.setAttribute("class", "picture-relay")
-  svg.setAttribute("viewBox", source.viewBox)
-  svg.setAttribute("aria-hidden", "true")
-  svg.setAttribute("focusable", "false")
-  if (source.defs) svg.appendChild(document.importNode(source.defs, true))
-  const far = document.importNode(source.far, true)
-  const near = document.importNode(source.near, true)
-  svg.append(far, near)
+  const overlay = document.createElement("div")
+  overlay.className = "picture-relay"
+  overlay.setAttribute("aria-hidden", "true")
+  // In a shadow root: everything that looks for the card's picture takes the
+  // first <img> in the media box, and the site's picture rules stay out.
+  const layer = overlay.attachShadow({ mode: "open" })
+  const form = (url) => {
+    const picture = new Image()
+    picture.alt = ""
+    picture.src = url
+    picture.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%"
+    layer.append(picture)
+    return picture
+  }
+  const far = form(source.far)
+  const near = form(source.near)
   // Under the picture: the <img> carries the solid wordmark and is painted
   // after its earlier sibling.
-  media.insertBefore(svg, image)
-  relay.overlay = svg
-  relay.far = far
-  relay.near = near
+  media.insertBefore(overlay, image)
+  relay.overlay = overlay
   relay.state = "playing"
   relay.start = 0
 
+  const at = { left: 0, top: 0 }
+  let unit = 0
   const place = () => {
-    // The relay shares the picture's box and fit, so the bitmap and the SVG
-    // land on the same pixels however the bar is folded or resized.
+    // The picture's box to the fraction: offsetLeft and its kin are rounded,
+    // and half a pixel here is a jump when the lockup comes back.
     const style = getComputedStyle(image)
-    const [x = "50%", y = "50%"] = style.objectPosition.split(" ")
-    const align = (value, axis) => {
-      const ratio = value.endsWith("%") ? Number.parseFloat(value) / 100 : 0.5
-      return `${axis}${ratio <= 0.25 ? "Min" : ratio >= 0.75 ? "Max" : "Mid"}`
+    const box = image.getBoundingClientRect()
+    const own = overlay.getBoundingClientRect()
+    const width = Number.parseFloat(style.width) || image.offsetWidth
+    const height = Number.parseFloat(style.height) || image.offsetHeight
+    if (!width || !height) return
+    const scale = box.width / width || 1
+    at.left += (box.left - own.left) / scale
+    at.top += (box.top - own.top) / scale
+    overlay.style.left = `${at.left}px`
+    overlay.style.top = `${at.top}px`
+    overlay.style.width = `${width}px`
+    overlay.style.height = `${height}px`
+    for (const picture of [far, near]) {
+      picture.style.objectFit = style.objectFit
+      picture.style.objectPosition = style.objectPosition
     }
-    svg.setAttribute("preserveAspectRatio", `${align(x, "x")}${align(y, "Y")} meet`)
-    svg.style.left = `${image.offsetLeft}px`
-    svg.style.top = `${image.offsetTop}px`
-    svg.style.width = `${image.offsetWidth}px`
-    svg.style.height = `${image.offsetHeight}px`
+    const fit = style.objectFit === "cover" ? Math.max : Math.min
+    unit = fit(width / source.units.width, height / source.units.height)
   }
 
   const draw = (clock) => {
@@ -157,10 +180,13 @@ export function pictureRelayPlay(card) {
     const farFromX = ORIGIN_X + (NEAR_X - ORIGIN_X) * smooth(clamp01(FAR_START / NEAR_SETTLE))
     const farT = smooth(clamp01((clock - FAR_START) / (1 - FAR_START)))
     const farX = clock < FAR_START ? nearX : farFromX + (FAR_X - farFromX) * farT
-    near.setAttribute("transform", `translate(${(nearX - NEAR_X).toFixed(3)} 0)`)
-    far.setAttribute("transform", `translate(${(farX - FAR_X).toFixed(3)} 0)`)
-    near.setAttribute("opacity", clock > 0 ? "1" : "0")
-    far.setAttribute("opacity", clamp01((clock - FAR_START) / FAR_FADE).toFixed(3))
+    const shift = (picture, units) => {
+      picture.style.transform = Math.abs(units) > 0.001 ? `translateX(${(units * unit).toFixed(3)}px)` : "none"
+    }
+    shift(near, nearX - NEAR_X)
+    shift(far, farX - FAR_X)
+    near.style.opacity = clock > 0 ? "1" : "0"
+    far.style.opacity = clamp01((clock - FAR_START) / FAR_FADE).toFixed(3)
   }
 
   const tick = (time) => {
@@ -188,7 +214,7 @@ export function pictureRelayPlay(card) {
 }
 
 // The relay's last frame is the complete lockup: hand the picture back to it
-// in the same frame the SVG leaves (both decoded, so the swap is immediate).
+// in the same frame the S forms leave (all decoded, so the swap is immediate).
 function finish(card) {
   const relay = relays.get(card)
   if (!relay) return

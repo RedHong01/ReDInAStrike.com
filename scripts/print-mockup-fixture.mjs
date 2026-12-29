@@ -21,7 +21,8 @@ const output=document.getElementById('results');
 document.getElementById('pitchfork').onclick=()=>{engine=PrintMockup.mountPrintMockup(host,PrintMockup.printPublications.pitchfork)};
 document.getElementById('specimen').onclick=()=>{engine=PrintMockup.mountPrintMockup(host,PrintMockup.printPublications.specimen)};
 const delay=(ms)=>new Promise(r=>setTimeout(r,ms));
-async function settled(){for(let i=0;i<300;i++){if(!engine.getState().turning)return 'loop';await delay(20)}engine.test.advance(3);if(engine.getState().turning)throw new Error('Page turn did not settle');return 'stepped'}
+const moving=()=>{const s=engine.getState();return s.turning||s.gliding};
+async function settled(){for(let i=0;i<300;i++){if(!moving())return 'loop';await delay(20)}engine.test.advance(3);if(moving())throw new Error('Page turn did not settle');return 'stepped'}
 async function ready(){for(let i=0;i<3000;i++){if(engine.getState().ready&&engine.getDiagnostics()?.pendingTextures===0)return;await delay(20)}throw new Error('Page textures did not settle')}
 window.runPrintVerification=async function(){
  const results=[];output.textContent='Running…';document.documentElement.dataset.test='running';
@@ -44,7 +45,7 @@ window.runPrintVerification=async function(){
   const W=host.querySelector('canvas').width,H=host.querySelector('canvas').height;
   const A=PrintMockup.printPublications.pitchfork.aspect;
   const shot=(theta)=>{engine.test.clear();engine.test.pose({direction:1,theta,grip:[1,-A/2],tilt:-0.25});return engine.test.probe(0,0,W,H)};
-  const same=(a,b,x0,y0,x1,y1)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*W+x)*4;if(a[i]!==b[i]||a[i+1]!==b[i+1]||a[i+2]!==b[i+2])return false}return true};
+  const same=(a,b,x0,y0,x1,y1)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*W+x)*4;if(Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]))>(window.__rounding||0))return false}return true};
   const a=shot(1.1),b=shot(1.1);check(same(a,b,0,0,W,H),'Identical pose renders identical pixels');
   const l1=shot(0.7),l2=shot(0.75);check(same(l1,l2,Math.round(W*0.16),Math.round(H*0.3),Math.round(W*0.46),Math.round(H*0.7)),'The page that is not turning does not change while the leaf moves');
   engine.test.clear();
@@ -63,6 +64,18 @@ window.runPrintVerification=async function(){
   const trace=engine.test.drag(path);check(trace&&trace.every((t,i)=>i===0||t.theta>=trace[i-1].theta-1e-6),'Dragging the corner across the spread turns the leaf monotonically');
   engine.test.release();engine.test.advance(2);check(engine.getState().page===5,'Released past the spine, the leaf lands');
   engine.previous();await settled();engine.previous();await settled();check(engine.getState().page===1,'Reverse turns return to the cover');
+  {// The book moves over as its cover opens: softly, past the landing of the page, and it lies still where it is bound for.
+   const at=[],frame=1/60;engine.next();for(let i=0;i<120&&moving();i++){engine.test.advance(frame);at.push(engine.getState())}
+   const step=at.slice(1).map((s,i)=>at[i].center-s.center),land=at.findIndex(s=>!s.turning);
+   check(at[0].center>0.499&&at.at(-1).center===0&&step.every(d=>d>=-1e-9&&d<0.5*1.9/1.1*frame),'The cover opens over a book that glides, never faster than the smoothest way over');
+   const jump=step.slice(1).map((d,i)=>Math.abs(d-step[i]));check(Math.max(...jump)<0.0014,'Its speed never jumps, not as the page lands either');
+   check(land<0||at[land].center<0.12,'It is nearly there when the page has landed');
+   engine.previous();for(let i=0;i<10;i++)engine.test.advance(frame);const mid=engine.getState();check(mid.gliding&&Math.abs(engine.test.camera().center-mid.center)<1e-12,'What is drawn and what lies under the pointer share the place of the book');
+   engine.test.advance(3);check(engine.getState().center===0.5&&engine.getState().page===1,'And back');
+   // A third of a second, from the fore-edge to half a page past the middle of the stage: the book is still on its way.
+   const s=engine.test.stage(),k=engine.test.project([1,0,0])[0]-engine.test.project([0,0,0])[0],p0=engine.test.project([0.93,-0.2,0.01]),quick=[p0];for(let i=1;i<=21;i++){const u=i/21;quick.push([p0[0]+(s.width/2-0.5*k-p0[0])*u*u*(3-2*u),p0[1]])}
+   engine.test.drag(quick);engine.test.release();engine.test.advance(3);check(engine.getState().page===3,'A short, quick drag opens the cover before the book has caught up');
+   engine.previous();engine.test.advance(3);}
   engine.setView('sheet');engine.next();check(engine.getState().page===2,'Sheet mode advances one page');
   engine.setView('book');check(engine.getState().spread===1,'Sheet maps back to correct spread');
   const stock=host.querySelector('[data-setting="stock"]');stock.value='newsprint';stock.dispatchEvent(new Event('input',{bubbles:true}));

@@ -2,6 +2,7 @@
 // Natural sizes of the cards' pictures and of the pictures and videos in the
 // articles, by address.
 export const mediaSizes = new Map([
+  ["assets/booklets/card/enlargements-cover.webp", [1304, 1688]],
   ["assets/booklets/enlargements-01.jpg", [1304, 1688]],
   ["assets/booklets/enlargements-02.jpg", [1304, 1688]],
   ["assets/booklets/enlargements-03.jpg", [1304, 1688]],

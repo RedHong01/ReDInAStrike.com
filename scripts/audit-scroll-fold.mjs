@@ -1,12 +1,18 @@
 // What grows and shrinks with the scroll does so on one path, for the whole
-// site (Red, 2026-12-22; src/scroll-fold.js). Checked here:
+// site, and is in order wherever the scroll stops (Red, 2026-12-22 and 28;
+// src/scroll-fold.js). Checked here:
 //
-//   bars    every state of an open project's bar, painted directly: the edge in
-//           steps of 2px, the inside with it, and behind and ahead of it as far
-//           as it may be. No two parts touch, nothing leaves the bar, nothing
-//           jumps from one step to the next.
-//   header  the site header scrolled in steps of 2px, both ways: no two words
-//           of the menu touch, nothing leaves the header, nothing jumps.
+//   bars    an open project's bar at every height, in steps of 2px, painted
+//           directly. Wherever it stops it is one whole arrangement: its lines on
+//           one left edge, or everything about one axis and level with the bar's
+//           middle; the name over the subtitle and larger; nothing half there,
+//           nothing cut, nothing touching, and nothing near the bar's edges. And
+//           on every way from one arrangement to the next, also with the edge far
+//           ahead, no two parts touch and nothing leaves the bar.
+//   header  the site header scrolled in steps of 4px, both ways, with and without
+//           a chosen word: its menu is a column or a row, never anything between.
+//           On the way from the one to the other no two words touch and nothing
+//           leaves the header.
 //   page    after one step of the page nothing outside the header moves any
 //           more, and an open bar's inside is home soon.
 //   resize  a bar that is open, or folded, stays where it is when the window
@@ -32,20 +38,24 @@ const origin = args.find((arg) => !arg.startsWith("--")) || "http://127.0.0.1:51
 const only = option("only", ["bars", "header", "page", "resize"])
 const sizes = option("sizes", ["1440x900", "1180x820", "834x1194", "390x844"])
 const projects = option("projects", null)
-// Per 2px of scroll. Sideways a line has further to go than the scroll is long.
-const LONGEST_STEP = 24
+// Per step of the scroll, while the arrangement stays the same.
+const LONGEST_STEP = 6
+// What everything keeps to the upper and the lower edge of a bar.
+const LEAST_ROOM = 11.5
 const PAGES = 4
 
-const browser = await playwright.chromium.launch({ headless: true })
+// On the real graphics card: painted in software this takes five times as long.
+const browser = await playwright.chromium.launch({ headless: true, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
 const failures = []
 const say = (good, line) => {
   if (!good) failures.push(line)
   console.log(`${good ? "PASS" : "FAIL"} ${line}`)
 }
 
-async function open(size) {
+// `still`: with reduced motion everything is at once where it comes to rest.
+async function open(size, { still = false } = {}) {
   const [width, height] = size.split("x").map(Number)
-  const page = await browser.newPage({ viewport: { width, height } })
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: still ? "reduce" : "no-preference" })
   page.on("pageerror", (error) => say(false, `${size}: ${error.message}`))
   await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" })
   await page.waitForSelector("[data-project-card]")
@@ -54,9 +64,31 @@ async function open(size) {
   await page.evaluate(() => {
     window.__frames = async (count = 1) => { for (let i = 0; i < count; i += 1) await new Promise((next) => requestAnimationFrame(next)) }
     window.__go = (top) => window.scrollTo({ top, behavior: "instant" })
+    // How much of a line's box lies over and under its letters.
+    const pen = document.createElement("canvas").getContext("2d")
+    window.__ink = (element) => {
+      const style = getComputedStyle(element)
+      pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const text = pen.measureText(style.textTransform === "uppercase" ? element.textContent.toUpperCase() : element.textContent)
+      const all = text.fontBoundingBoxAscent + text.fontBoundingBoxDescent
+      return { over: (text.fontBoundingBoxAscent - text.actualBoundingBoxAscent) / all, under: (text.fontBoundingBoxDescent - text.actualBoundingBoxDescent) / all }
+    }
   })
   return page
 }
+
+// Until the header and an open bar have come to rest, however long that takes
+// on a busy machine.
+const rest = (page) => page.evaluate(async () => {
+  const places = () => [...document.querySelectorAll(".brand-logo, .nav-title, .is-project-preview, .is-project-preview .project-media, .is-project-preview .project-preview-meta-subtitle")]
+    .map((part) => { const box = part.getClientRects()[0]; return box ? [box.left, box.top, box.height] : [] }).join()
+  for (let i = 0, same = 0, last = ""; i < 600 && same < 10; i += 1) {
+    await window.__frames()
+    const now = places()
+    same = now === last ? same + 1 : 0
+    last = now
+  }
+})
 
 async function openPreview(page, index) {
   await page.evaluate(() => window.__go(0))
@@ -69,7 +101,7 @@ async function openPreview(page, index) {
   await page.waitForTimeout(200)
 }
 
-const checkBar = () => (async () => {
+const checkBar = ({ leastRoom }) => (async () => {
   const card = document.querySelector('.is-project-preview[data-project-preview-ready="true"]')
   const name = card.querySelector("h2").textContent.trim()
   const header = () => document.querySelector(".site-header").getClientRects()[0].bottom
@@ -80,9 +112,9 @@ const checkBar = () => (async () => {
     window.scrollBy({ top: Math.max(1, Math.min(distance, 60)), behavior: "instant" })
     await window.__frames()
   }
-  await window.__frames(12)
+  await window.__frames(8)
   window.scrollBy({ top: 60, behavior: "instant" })
-  await window.__frames(30)
+  await window.__frames(20)
   const { projectBarPlan } = await import("/src/project-bar-fold.js")
   const { paintPairedProjectBar } = await import("/src/paired-project-bar.js")
   const { paintStackedProjectBar } = await import("/src/stacked-project-bar.js")
@@ -100,106 +132,180 @@ const checkBar = () => (async () => {
   const image = find(".project-media > img")
   const media = find(".project-media")
   const drawn = (card.dataset.pictureLogo || "").split(" ").map(Number)
+  const named = (card.dataset.pictureName || "").split(" ").map(Number)
+
+  const ink = Object.fromEntries(Object.entries(lines).map(([key, element]) => [key, element && window.__ink(element)]))
   const text = (element) => {
     const range = document.createRange()
     range.selectNodeContents(element)
     const rows = [...range.getClientRects()].filter((row) => row.width > 0)
-    return rows.length ? { l: Math.min(...rows.map((r) => r.left)), r: Math.max(...rows.map((r) => r.right)), t: Math.min(...rows.map((r) => r.top)), b: Math.max(...rows.map((r) => r.bottom)) } : null
+    if (!rows.length) return null
+    const box = { l: Math.min(...rows.map((r) => r.left)), r: Math.max(...rows.map((r) => r.right)), t: Math.min(...rows.map((r) => r.top)), b: Math.max(...rows.map((r) => r.bottom)) }
+    return { ...box, line: Math.min(...rows.map((r) => r.height)) }
   }
-  // The letters themselves, not their line box.
-  const letters = { title: 0.14, subtitle: 0.1, date: 0.1, summary: 0 }
+  // What an element's clip leaves of it, on the screen.
+  const openingOf = (element) => {
+    const cut = /inset\(([^)]+)\)/.exec(element.style.clipPath)?.[1].trim().split(/\s+/)
+    if (!cut) return { l: -1e6, r: 1e6, t: -1e6, b: 1e6 }
+    const box = element.getClientRects()[0]
+    const [top, right = top, bottom = top, left = right] = cut
+    const scale = box.width / (element.offsetWidth || box.width)
+    const px = (value, size) => value.endsWith("%") ? size * Number.parseFloat(value) / 100 : Number.parseFloat(value) * scale
+    return { l: box.left + px(left, box.width), r: box.right - px(right, box.width), t: box.top + px(top, box.height), b: box.bottom - px(bottom, box.height) }
+  }
+  const seenOf = (box, hole) => {
+    const seen = { l: Math.max(box.l, hole.l), r: Math.min(box.r, hole.r), t: Math.max(box.t, hole.t), b: Math.min(box.b, hole.b) }
+    return seen.r - seen.l > 0.5 && seen.b - seen.t > 0.5 ? seen : null
+  }
+
+  // Every part that can be seen, from the bar's corner, and how much of it.
   const read = () => {
     const bar = card.getClientRects()[0]
     const parts = {}
+    const share = {}
+    const tops = {}
+    const put = (key, whole, seen) => {
+      if (!seen) return
+      parts[key] = { l: seen.l - bar.left, r: seen.r - bar.left, t: seen.t - bar.top, b: seen.b - bar.top }
+      share[key] = ((seen.r - seen.l) * (seen.b - seen.t)) / ((whole.r - whole.l) * (whole.b - whole.t))
+    }
     for (const [key, element] of Object.entries(lines)) {
       const box = element && text(element)
       if (!box) continue
-      const pad = (box.b - box.t) * letters[key]
-      parts[key] = { l: box.l - bar.left, r: box.r - bar.left, t: box.t - bar.top + pad, b: box.b - bar.top - pad }
+      const whole = { l: box.l, r: box.r, t: box.t + box.line * ink[key].over, b: box.b - box.line * ink[key].under }
+      tops[key] = box.t
+      put(key, whole, seenOf(whole, openingOf(element)))
     }
-    if (parts.summary) {
-      const cut = Number(/inset\(0(?:px)? [^ ]+ ([\d.]+)%/.exec(lines.summary.style.clipPath)?.[1] || 0) / 100
-      const box = lines.summary.getClientRects()[0]
-      parts.summary.b = Math.min(parts.summary.b, box.bottom - bar.top - box.height * cut)
-      if (parts.summary.b <= parts.summary.t + 0.5) delete parts.summary
-    }
-    const mark = logo?.getClientRects()[0]
+    const mark = logo && getComputedStyle(logo).display !== "none" ? logo.getClientRects()[0] : null
     if (mark?.height > 0.5) {
-      const cut = Number(/inset\(([\d.]+)%/.exec(logo.style.clipPath)?.[1] || 0) / 100
-      const box = { l: mark.left - bar.left, r: mark.right - bar.left, t: mark.top - bar.top + mark.height * cut, b: mark.bottom - bar.top }
-      if (box.b - box.t > 0.5) parts.logo = box
+      const whole = { l: mark.left, r: mark.right, t: mark.top, b: mark.bottom }
+      put("logo", whole, seenOf(whole, openingOf(logo)))
     }
     const box = image.getClientRects()[0]
     const scale = Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight)
-    const w = image.naturalWidth * scale, h = image.naturalHeight * scale
-    const [x, y, dw, dh] = drawn.length === 4 ? drawn : [0, 0, 1, 1]
-    const left = box.left + (box.width - w) / 2 - bar.left + w * x
-    const top = box.top + (box.height - h) / 2 - bar.top + h * y
-    const picture = { l: left, t: top, r: left + w * dw, b: top + h * dh }
-    const cover = /inset\(([\d.]+)px 0px ([\d.]+)px/.exec(media.style.clipPath)
-    if (cover) {
-      const whole = media.getClientRects()[0]
-      const size = whole.height / plan.media.h
-      picture.t = Math.max(picture.t, whole.top - bar.top + cover[1] * size)
-      picture.b = Math.min(picture.b, whole.bottom - bar.top - cover[2] * size)
-    }
-    picture.t = Math.max(0, picture.t)
-    if (picture.b > picture.t + 0.5) parts.picture = picture
-    return parts
+    const w = image.naturalWidth * scale
+    const h = image.naturalHeight * scale
+    const left = box.left + (box.width - w) / 2
+    const top = box.top + (box.height - h) / 2
+    const region = (shares) => shares.length === 4
+      ? { l: left + w * shares[0], r: left + w * (shares[0] + shares[2]), t: top + h * shares[1], b: top + h * (shares[1] + shares[3]) }
+      : { l: left, r: left + w, t: top, b: top + h }
+    const hole = openingOf(media)
+    const seen = seenOf(region(drawn), hole)
+    const only = named.length === 4 && seenOf(region(named), hole)
+    // The ground has closed in on the name that the picture draws.
+    if (only && seen.b - seen.t - (only.b - only.t) < 1.5) put("logo", region(named), only)
+    else put("picture", region(drawn), seen)
+    return { parts, share, tops }
   }
+
   const faults = {}
   const steps = {}
   const note = (box, key, by, at) => { if (!box[key] || by > box[key].by) box[key] = { by, at } }
-  let before = {}
-  for (const behind of [0, -0.22, 0.22, -0.1, 0.1]) {
-    for (let height = Math.round(plan.height); height >= Math.round(plan.compact); height -= 2) {
-      const edge = (plan.height - height) / (plan.height - plan.compact)
-      card.style.setProperty("--project-detail-header-progress", String(edge))
-      paint(card, plan, height, Math.min(1, Math.max(0, edge + behind)))
-      const parts = read()
-      const keys = Object.keys(parts)
-      // On its way after a flick the inside may stand a little closer.
-      const room = behind ? 2 : 0.75
-      for (let i = 0; i < keys.length; i += 1) for (let j = i + 1; j < keys.length; j += 1) {
-        const a = parts[keys[i]], b = parts[keys[j]]
-        const over = Math.min(Math.min(a.r, b.r) - Math.max(a.l, b.l), Math.min(a.b, b.b) - Math.max(a.t, b.t))
-        if (over > room) note(faults, `${keys[i]} and ${keys[j]} touch`, over, height)
-      }
-      // A name that grows under the picture keeps clear of it.
-      const { logo, picture } = parts
-      if (!behind && logo && picture && Math.min(logo.r, picture.r) > Math.max(logo.l, picture.l) && logo.t - picture.b < 3) {
-        note(faults, "logo stands on the picture's edge", 3 - logo.t + picture.b, height)
-      }
-      for (const key of keys) {
-        const part = parts[key]
-        if (key !== "summary" && part.b > height + room) note(faults, `${key} reaches under the bar`, part.b - height, height)
-        if (key !== "picture" && key !== "summary" && part.t < -room) note(faults, `${key} reaches over the bar`, -part.t, height)
-        if (key !== "summary" && (part.l < 2 || part.r > innerWidth - 2)) note(faults, `${key} reaches the side`, Math.max(2 - part.l, part.r - innerWidth + 2), height)
-        if (behind || !before[key]) continue
-        const edges = key === "picture" && (part.t <= 0 || before[key].t <= 0) ? ["l", "r"] : ["l", "t"]
-        note(steps, key, Math.max(...edges.map((side) => Math.abs(part[side] - before[key][side]))), height)
-      }
-      if (!behind) before = parts
+  const show = (height, turns) => {
+    const edge = (plan.height - height) / (plan.height - plan.compact)
+    card.style.setProperty("--project-detail-header-progress", String(edge))
+    paint(card, plan, height, edge, turns)
+    return read()
+  }
+  const touching = (parts, room, where, at) => {
+    const keys = Object.keys(parts)
+    for (let i = 0; i < keys.length; i += 1) for (let j = i + 1; j < keys.length; j += 1) {
+      const a = parts[keys[i]]
+      const b = parts[keys[j]]
+      const over = Math.min(Math.min(a.r, b.r) - Math.max(a.l, b.l), Math.min(a.b, b.b) - Math.max(a.t, b.t))
+      if (over > room) note(faults, `${where}: ${keys[i]} and ${keys[j]} touch`, over, at)
     }
   }
+  const axis = document.documentElement.clientWidth / 2 - card.getClientRects()[0].left
+  const names = plan.turnsAt.length === 1 ? ["open", "mini"] : ["open", "gathered", "mini"]
+
+  // 1. Wherever the scroll may stop, coming from above and from below.
+  let before = null
+  for (let height = Math.floor(plan.height) - 1; height >= Math.ceil(plan.compact); height -= 2) {
+    const down = plan.turnsAt.map((at) => Number(height < at))
+    const up = plan.turnsAt.map((at) => Number(height < at + 12))
+    for (const turns of down.join() === up.join() ? [down] : [up, down]) {
+      const where = names[turns.reduce((sum, turn) => sum + turn, 0)]
+      const at = `${height}px`
+      const { parts, share, tops } = show(height, turns)
+      const keys = Object.keys(parts)
+      const says = (fault, by = 0) => note(faults, `${where}: ${fault}`, by, at)
+      touching(parts, 0.5, where, at)
+      for (const key of keys) if (share[key] < 0.985) says(`only part of the ${key} is there`, 100 * (1 - share[key]))
+      const over = Math.min(...keys.map((key) => parts[key].t))
+      const under = height - Math.max(...keys.map((key) => parts[key].b))
+      if (Math.min(over, under) < leastRoom) says("close to an edge of the bar, px left", Math.min(over, under))
+      for (const key of keys) if (parts[key].l < 8 || parts[key].r > innerWidth - 8) says(`${key} at the side of the window`)
+      const name = parts.title || parts.logo || (plan.drawn && parts.picture)
+      if (where === "open") {
+        if (!parts.picture || (plan.summary && !parts.summary)) says("something is missing")
+        const beside = parts.date && Math.abs(tops.date - tops.subtitle) < 1
+        for (const key of ["title", "date", "summary"]) {
+          const off = parts[key] && !(key === "date" && beside) ? Math.abs(parts[key].l - parts.subtitle.l) : 0
+          if (off > 1) says(`${key} not on the subtitle's left edge`, off)
+        }
+      } else {
+        const row = { l: Math.min(parts.subtitle.l, parts.date?.l ?? Infinity), r: Math.max(parts.subtitle.r, parts.date?.r ?? -Infinity) }
+        for (const [key, part] of [["title", parts.title], ["logo", parts.logo], ["picture", parts.picture], ["subtitle with its date", row]]) {
+          const off = part ? Math.abs((part.l + part.r) / 2 - axis) : 0
+          if (off > 1) says(`${key} off the axis`, off)
+        }
+        if (parts.date && Math.abs(tops.date - tops.subtitle) > 0.6) says("date not on the subtitle's line", Math.abs(tops.date - tops.subtitle))
+        if (parts.summary) says("the summary is still there")
+        if (Math.abs(over - under) > 10) says("not in the middle of the bar", Math.abs(over - under))
+      }
+      if (where === "mini") {
+        if (!plan.drawn && parts.picture) says("the picture is still there")
+        if (!name) says("no name")
+        else if (name.b > parts.subtitle.t) says("the name does not stand over the subtitle", name.b - parts.subtitle.t)
+        else if (name.b - name.t < 1.15 * (parts.subtitle.b - parts.subtitle.t)) says("the name is no larger than the subtitle")
+      }
+      if (turns !== down) continue
+      if (before?.where === where) {
+        for (const key of keys) for (const side of ["l", "t"]) {
+          if (before.parts[key]) note(steps, key, Math.abs(parts[key][side] - before.parts[key][side]), at)
+        }
+      }
+      before = { where, parts }
+    }
+  }
+
+  // 2. Every way from one arrangement to the next: where it begins, with the edge
+  // further and further ahead of it, and back up in a bar that is open again.
+  plan.turnsAt.forEach((begins, turn) => {
+    const heights = [begins + 11, plan.height - 0.5, ...[1, 25, 50, 90, 140, 1000].map((past) => Math.max(plan.compact, begins - past))]
+    const others = plan.turnsAt.length > 1 ? [turn === 1 ? 1 : 0, "together"] : [0]
+    for (const height of new Set(heights)) for (const other of others) for (let step = 0; step <= 58; step += 1) {
+      const way = step / 58
+      const at = `${Math.round(height)}px, ${Math.round(way * 100)}% of the way`
+      const { parts } = show(height, plan.turnsAt.map((_, index) => index === turn || other === "together" ? way : other))
+      touching(parts, 1.5, `turn ${turn + 1}`, at)
+      for (const [key, part] of Object.entries(parts)) {
+        // The summary is on its way out, and the edge may be faster.
+        const out = key === "summary" ? 0 : Math.max(-part.t, part.b - height)
+        if (out > 0.5) note(faults, `turn ${turn + 1}: ${key} leaves the bar`, out, at)
+      }
+    }
+  })
   card.style.removeProperty("--project-detail-header-progress")
   window.scrollBy({ top: -80, behavior: "instant" })
-  return { name, steps, faults: Object.entries(faults).map(([what, { by, at }]) => `${what} by ${by.toFixed(1)}px at ${at}px`) }
+  return { name, steps, faults: Object.entries(faults).map(([what, { by, at }]) => `${what}${by ? ` ${by.toFixed(1)}` : ""} at ${at}`) }
 })()
 
 async function bars(size) {
-  const page = await open(size)
+  const page = await open(size, { still: true })
   const all = projects || await page.locator("[data-project-card]").evaluateAll((cards) => cards.map((card) => card.dataset.index))
   await page.close()
   const queue = [...all]
   await Promise.all(Array.from({ length: PAGES }, async () => {
-    const page = await open(size)
+    const page = await open(size, { still: true })
     for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
       await openPreview(page, index)
-      const { name, steps, faults } = await page.evaluate(checkBar)
+      const { name, steps, faults } = await page.evaluate(checkBar, { leastRoom: LEAST_ROOM })
       const far = Object.entries(steps).sort((a, b) => b[1].by - a[1].by)[0]
-      if (far && far[1].by > LONGEST_STEP) faults.push(`${far[0]} jumps ${far[1].by.toFixed(1)}px at ${far[1].at}px`)
-      say(!faults.length, `${size} ${name}: ${faults.join("; ") || `one way all along, ${far?.[0]} ${far?.[1].by.toFixed(1)}px a step at most`}`)
+      if (far && far[1].by > LONGEST_STEP) faults.push(`${far[0]} jumps ${far[1].by.toFixed(1)}px at ${far[1].at}`)
+      say(!faults.length, `${size} ${name}: ${faults.join("; ") || `in order at every height, ${far?.[0]} ${far?.[1].by.toFixed(1)}px a step at most`}`)
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => !document.documentElement.hasAttribute("data-project-preview-transition") && !document.querySelector(".is-project-preview, .project-preview-exit-ghost"), null, { timeout: 20000 })
     }
@@ -207,46 +313,120 @@ async function bars(size) {
   }))
 }
 
-async function header(size) {
-  const page = await open(size)
-  const result = await page.evaluate(async () => {
-    const range = document.createRange()
-    const read = () => {
-      const edge = document.querySelector(".site-header").getClientRects()[0].bottom
-      const logo = document.querySelector(".brand-logo").getClientRects()[0]
-      const words = [...document.querySelectorAll(".nav-title")].map((title) => {
-        range.selectNodeContents(title)
-        const box = range.getBoundingClientRect()
-        const pad = box.height * 0.16
-        return { name: title.textContent, l: box.left, r: box.right, t: box.top + pad, b: box.bottom - pad }
-      })
-      return { edge, parts: [{ name: "the logo", l: logo.left, r: logo.right, t: logo.top, b: logo.bottom }, ...words] }
-    }
+// The menu as it is painted: its words, a chosen one's line, and the logo.
+const installMenu = (page) => page.evaluate(() => {
+  const range = document.createRange()
+  const inks = {}
+  window.__menu = () => {
+    const edge = document.querySelector(".site-header").getClientRects()[0].bottom
+    const mark = document.querySelector(".brand-logo").getClientRects()[0]
+    const logo = { name: "the logo", l: mark.left, r: mark.right, t: mark.top, b: mark.bottom }
+    const words = [...document.querySelectorAll(".nav-title")].map((title) => {
+      range.selectNodeContents(title)
+      const box = range.getBoundingClientRect()
+      const ink = (inks[title.textContent] ||= window.__ink(title))
+      return { name: title.textContent, l: box.left, r: box.right, t: box.top + box.height * ink.over, b: box.bottom - box.height * ink.under, foot: box.bottom }
+    })
+    const chosen = [...document.querySelectorAll(".nav-detail.is-typewriter-visible")].filter((detail) => detail.textContent).map((detail) => {
+      const box = detail.getBoundingClientRect()
+      const cut = Number(/inset\([^ ]+ ([\d.]+)%/.exec(detail.style.clipPath)?.[1] || 0) / 100
+      const pad = box.height * 0.12
+      return { name: "the chosen line", l: box.left, r: box.right - box.width * cut, t: box.top + pad, b: box.bottom - pad }
+    }).filter((line) => line.r - line.l > 1)
+    const parts = [logo, ...words, ...chosen]
     const faults = []
-    let far = { by: 0 }
-    let before = null
-    for (const way of [1, -1]) for (let i = 0; i <= 80; i += 1) {
-      const y = way > 0 ? i * 2 : 160 - i * 2
-      window.__go(y)
-      await window.__frames(2)
-      const now = read()
-      now.parts.forEach((part, k) => {
-        if (part.t < -0.5 || part.b > now.edge + 0.5) faults.push(`${part.name} leaves the header at ${y}`)
-        for (const other of now.parts.slice(k + 1)) {
-          if (Math.min(Math.min(part.r, other.r) - Math.max(part.l, other.l), Math.min(part.b, other.b) - Math.max(part.t, other.t)) > 0) faults.push(`${part.name} touches ${other.name} at ${y}`)
+    parts.forEach((part, k) => {
+      if (part.t < -0.5 || part.b > edge + 0.5) faults.push(`${part.name} leaves the header`)
+      for (const other of parts.slice(k + 1)) {
+        const over = Math.min(Math.min(part.r, other.r) - Math.max(part.l, other.l), Math.min(part.b, other.b) - Math.max(part.t, other.t))
+        if (over > 2) faults.push(`${part.name} touches ${other.name} by ${over.toFixed(0)}px`)
+      }
+    })
+    const spread = (values) => Math.max(...values) - Math.min(...values)
+    const column = spread(words.map((word) => word.r)) < 1
+    const row = spread(words.map((word) => word.foot)) < 1
+    return { faults, words, layout: column ? "column" : row ? "row" : "neither" }
+  }
+})
+
+async function header(size) {
+  const page = await open(size, { still: true })
+  const moving = await open(size)
+  const [width, height] = size.split("x").map(Number)
+  for (const chosen of ["", "Game", "Graphic"]) {
+    await Promise.all([page, moving].map(async (one) => {
+      await installMenu(one)
+      if (!chosen) return
+      await one.locator(".nav-title", { hasText: chosen }).first().click()
+      await one.mouse.move(width / 2, height - 12)
+      await one.waitForTimeout(1500)
+    }))
+    // Wherever it stops.
+    const stopping = page.evaluate(async () => {
+      const faults = []
+      let far = { by: 0 }
+      let before = null
+      for (const way of [1, -1]) for (let i = 0; i <= 40; i += 1) {
+        const y = way > 0 ? i * 4 : 160 - i * 4
+        window.__go(y)
+        await window.__frames(2)
+        const now = window.__menu()
+        if (now.layout === "neither") faults.push(`neither a column nor a row at ${y}`)
+        faults.push(...now.faults.map((fault) => `${fault} at ${y}`))
+        if (before?.layout === now.layout) now.words.forEach((word, k) => {
+          for (const side of ["l", "t"]) {
+            const by = Math.abs(word[side] - before.words[k][side])
+            if (by > far.by) far = { by, name: word.name, y }
+          }
+        })
+        before = now
+      }
+      return { faults: [...new Set(faults)], far }
+    })
+    // And from the one to the other, at the turn and in one leap. The page's clock
+    // is moved by hand, so that no frame is left out on a busy machine.
+    const going = moving.evaluate(async () => {
+      const { requestAnimationFrame, cancelAnimationFrame } = window
+      const frame = () => new Promise((done) => requestAnimationFrame.call(window, done))
+      const due = new Map()
+      let id = 1e6
+      let time = performance.now()
+      window.requestAnimationFrame = (run) => { due.set(id += 1, run); return id }
+      window.cancelAnimationFrame = (which) => due.delete(which)
+      const tick = () => {
+        const now = [...due.values()]
+        due.clear()
+        time += 1000 / 60
+        now.forEach((run) => run(time))
+      }
+      const faults = []
+      const layouts = []
+      for (const [from, to] of [[30, 100], [100, 30], [0, 400], [400, 0]]) {
+        window.__go(from)
+        await frame()
+        await frame()
+        for (let i = 0; i < 60; i += 1) tick()
+        window.__go(to)
+        await frame()
+        await frame()
+        for (let i = 0; i < 45; i += 1) {
+          tick()
+          faults.push(...window.__menu().faults.map((fault) => `${fault} on the way from ${from} to ${to}, frame ${i}`))
         }
-        if (before) for (const side of ["l", "t"]) {
-          const by = Math.abs(part[side] - before.parts[k][side])
-          if (by > far.by) far = { by, name: part.name, y }
-        }
-      })
-      before = now
-    }
-    return { faults: [...new Set(faults)], far }
-  })
-  if (result.far.by > LONGEST_STEP) result.faults.push(`${result.far.name} jumps ${result.far.by.toFixed(1)}px at ${result.far.y}`)
-  say(!result.faults.length, `${size} header: ${result.faults.slice(0, 4).join("; ") || `one way all along, ${result.far.name} ${result.far.by.toFixed(1)}px a step at most`}`)
+        layouts.push(window.__menu().layout)
+      }
+      Object.assign(window, { requestAnimationFrame, cancelAnimationFrame })
+      due.forEach((run) => window.requestAnimationFrame(run))
+      if (layouts.join() !== "row,column,row,column") faults.push(`it comes to rest as ${layouts.join(", ")}`)
+      return faults
+    })
+    const [stops, ways] = await Promise.all([stopping, going])
+    const faults = [...stops.faults, ...ways]
+    if (stops.far.by > LONGEST_STEP) faults.push(`${stops.far.name} jumps ${stops.far.by.toFixed(1)}px at ${stops.far.y}`)
+    say(!faults.length, `${size} header${chosen ? `, ${chosen} chosen` : ""}: ${faults.slice(0, 4).join("; ") || `a column or a row at every stop, ${stops.far.name} ${stops.far.by.toFixed(1)}px a step at most`}`)
+  }
   await page.close()
+  await moving.close()
 }
 
 async function still(size) {
@@ -267,15 +447,15 @@ async function still(size) {
   }
   await page.waitForTimeout(600)
   const inside = await page.evaluate(async () => {
-    const { projectBarInside } = await import("/src/project-bar-fold.js")
+    const { projectBarInside, projectBarMoment } = await import("/src/project-bar-fold.js")
     const card = document.querySelector(".is-project-preview")
     window.__go(320)
     await window.__frames(2)
     const start = projectBarInside(card)
-    await new Promise((done) => setTimeout(done, 900))
-    return { start, end: projectBarInside(card), edge: Number(card.style.getPropertyValue("--project-detail-header-progress")) }
+    for (let i = 0; i < 300 && (i < 50 || projectBarMoment(card).turns.some((turn) => turn % 1)); i += 1) await window.__frames()
+    return { start, end: projectBarInside(card), turns: projectBarMoment(card).turns, edge: Number(card.style.getPropertyValue("--project-detail-header-progress")) }
   })
-  say(Math.abs(inside.end - inside.edge) < 0.001, `${size} bar: its inside is home with its edge (${inside.edge.toFixed(2)})`)
+  say(Math.abs(inside.end - inside.edge) < 0.001 && inside.turns.every(Number.isInteger), `${size} bar: its inside is home with its edge (${inside.edge.toFixed(2)}), its turns are over (${inside.turns.join(", ")})`)
   await page.close()
 }
 
@@ -347,10 +527,11 @@ async function headerResize([from, to]) {
     await page.waitForTimeout(100)
     await page.setViewportSize({ width: to, height: 850 })
     await page.waitForTimeout(1700)
+    await rest(page)
     const { frames, y } = await page.evaluate(() => ({ frames: window.__film, y: scrollY }))
     const fresh = await open(`${to}x850`)
     await fresh.evaluate((at) => window.__go(at), y)
-    await fresh.waitForTimeout(900)
+    await rest(fresh)
     const want = await read(fresh)
     const off = Math.max(...(await read(page)).map((value, k) => Math.abs(value - want[k])))
     const jump = Math.max(...frames.slice(1).map((frame, k) => Math.max(Math.abs(frame.edge - frames[k].edge), Math.abs(frame.logo - frames[k].logo))))

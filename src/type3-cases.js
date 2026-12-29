@@ -11,7 +11,11 @@ export const type3Projects = [
     path: "/enlargements",
     typeSystem: "enlargements",
     navHash: "graphic",
-    image: "assets/booklets/enlargements-01.jpg",
+    // The booklet itself, rice paper over newsprint as it lies closed, drawn by
+    // the print engine: it opens on the card (scripts/make-card-pages.mjs).
+    image: "assets/booklets/card/enlargements-cover.webp",
+    // The bar's, as it was: on its own paper's tone the cover lost its edges.
+    mediaBackground: "#ffffff",
     titleLogo: "assets/case-study/title-logos/enlargements.svg",
     imagePosition: "center bottom",
     // Print pieces sit whole on the card's ground instead of being cropped to
@@ -25,13 +29,15 @@ export const type3Projects = [
     date: "12/12/2026",
     path: "/off-screen",
     navHash: "graphic",
-    image: "assets/case-study/type3/offscreen-poster.jpg",
+    // The brochure, not the poster: it opens on the card (Red, 2026-12-28). The
+    // poster is the first thing under the booklet in the article.
+    image: "assets/booklets/offscreen-01.jpg",
     titleLogo: "assets/case-study/title-logos/off-screen.svg",
     imagePosition: "center top",
-    // Red's picks (13 Dec): the card, and the drawer's lead, wear the red PET
+    // Red's picks (13 Dec): the bar, and the drawer's lead, wear the red PET
     // film of the print mockup: the bare film red of the film pages
-    // (offscreen-film-*.jpg), not the paper poster's brighter red. The drawer
-    // under it is the poster's own light grey.
+    // (offscreen-film-*.jpg), not the paper's brighter red. The drawer under it
+    // is the poster's own light grey. The card has no ground (projectBooklet).
     mediaBackground: "#b0141f",
     drawerSurface: "#dadada",
     imageFit: "contain",
@@ -45,6 +51,7 @@ export const type3Projects = [
     typeSystem: "hohhot",
     navHash: "graphic",
     image: "assets/booklets/hohhot-01.jpg",
+    mediaBackground: "#000000",
     imagePosition: "center top",
     imageFit: "contain",
     imageScale: 0.86,

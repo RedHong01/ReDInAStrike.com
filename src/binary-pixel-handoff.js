@@ -345,7 +345,9 @@ function waitForBinary(card, direction, startedAt = performance.now()) {
     if (
       finalCanvas?.dataset.active === "true" &&
       finalCanvas.width > 1 &&
-      finalCanvas.height > 1
+      finalCanvas.height > 1 &&
+      // A booklet that is still closing on it (print-card.js) comes first.
+      !card.hasAttribute("data-booklet-live")
     ) {
       clearPending(card)
       startHandoff(card, "in", finalCanvas)

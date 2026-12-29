@@ -1084,7 +1084,8 @@ function generatedCanvasMutationOnly(mutation) {
       node.classList.contains("dither-reveal-canvas") ||
       node.classList.contains("active-color-snow-canvas") ||
       node.classList.contains(DITHER_RESIZE_SNOW_CLASS) ||
-      node.classList.contains("dither-hover-return-snow-canvas")
+      node.classList.contains("dither-hover-return-snow-canvas") ||
+      node.classList.contains("card-book")
     )
   )
 }

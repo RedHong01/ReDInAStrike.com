@@ -8,7 +8,7 @@ let chromium
 try { ({ chromium } = require("playwright")) } catch {
   ({ chromium } = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")))
 }
-const origin = process.argv[2] || "http://127.0.0.1:5174"
+const origin = process.argv[2] || "http://127.0.0.1:5173"
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 932 } })

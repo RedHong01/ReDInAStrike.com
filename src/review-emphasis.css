@@ -75,6 +75,8 @@
    box every frame. As the bar folds it goes with the picture's box. */
 .project-media > .picture-relay {
   position: absolute;
+  top: 0;
+  left: 0;
   display: block;
   pointer-events: none;
 }

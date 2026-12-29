@@ -28,6 +28,7 @@ MIME = {
     ".mjs": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".wasm": "application/wasm",
     ".svg": "image/svg+xml",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -41,6 +42,7 @@ MIME = {
     ".woff2": "font/woff2",
     ".mp4": "video/mp4",
     ".webm": "video/webm",
+    ".mov": "video/quicktime",
     ".pdf": "application/pdf",
     ".txt": "text/plain; charset=utf-8",
 }
@@ -170,6 +172,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_unityweb(target, head_only)
             return
 
+        if target.lower().endswith((".mp4", ".webm", ".mov")):
+            self.send_video(target, head_only)
+            return
+
         try:
             with open(target, "rb") as fh:
                 content = fh.read()
@@ -206,6 +212,49 @@ class Handler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+
+    def send_video(self, path, head_only=False):
+        """Videos with byte ranges: Safari will not play one without them."""
+        size = os.path.getsize(path)
+        start, end, status = 0, size - 1, 200
+        asked = self.headers.get("Range")
+        if asked:
+            match = re.match(r"^bytes=(\d*)-(\d*)$", asked.strip())
+            first, last = match.groups() if match else ("", "")
+            if first:
+                start = int(first)
+                end = min(int(last), size - 1) if last else size - 1
+            elif last:
+                start = max(0, size - int(last))
+            if not (first or last) or start > end or start >= size:
+                self.send_response(416)
+                self.send_header("content-range", "bytes */%d" % size)
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            status = 206
+        self.send_response(status)
+        self.send_header("content-type", MIME[os.path.splitext(path)[1].lower()])
+        self.send_header("accept-ranges", "bytes")
+        if status == 206:
+            self.send_header("content-range", "bytes %d-%d/%d" % (start, end, size))
+        self.send_header("content-length", str(end - start + 1))
+        self.send_header("cache-control", "no-store")
+        self.end_headers()
+        if head_only:
+            return
+        left = end - start + 1
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(start)
+                while left > 0:
+                    chunk = fh.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True  # the player asked for another part
 
     def send_bytes(self, body, content_type, head_only=False, status=200):
         self.send_response(status)

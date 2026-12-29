@@ -1,0 +1,345 @@
+// The booklets on the catalogue's cards (src/print-card.js, print-mockup-entry.js):
+// no ground behind the cover, and a booklet that opens in the cover's place while
+// a mouse rests on it.
+//
+//   npm run audit:print-cards
+//   npm run audit:print-cards -- --parts=hover,click --engines=webkit
+//   BASE=http://127.0.0.1:5199     a server that is already running
+//
+// Parts: ground, hover, room, tone, click, dots, category, quiet. They do not
+// depend on each other, so they can run side by side, each in a process of its
+// own; that is also the fastest way.
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { createRequire } from "node:module"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { printPublications } from "../src/print-mockup-data.js"
+
+const require = createRequire(import.meta.url)
+let playwright
+try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
+const flag = (name, fallback) => (process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] || fallback).split(",")
+const parts = flag("parts", "ground,hover,room,tone,click,dots,category,quiet"), engines = flag("engines", "chromium,webkit")
+const BOOKS = Object.keys(printPublications).filter((id) => printPublications[id].preview)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+let base = process.env.BASE, server = null
+if (!base) {
+  server = spawn(process.execPath, ["server.mjs", ".", "5237"], { stdio: "ignore" })
+  base = "http://127.0.0.1:5237"
+  for (let i = 0; i < 60; i += 1) { try { if ((await fetch(base)).ok) break } catch { await sleep(100) } }
+}
+
+// Runs in the page. A watch on one card, once a frame: who shows the picture.
+const helpers = () => {
+  window.__card = (id) => document.querySelector(`.project-card[data-booklet="${id}"]`)
+  window.__books = null
+  // A full address: Safari does not know where a script like this one lies.
+  window.__load = async () => (window.__books ||= await import(new URL("/src/print-card.js", location.href).href))
+  window.__watch = (id) => {
+    const card = window.__card(id), img = card.querySelector(".project-media > img"), log = []
+    const box = card.querySelector(".project-media").getBoundingClientRect(), t0 = performance.now()
+    let on = true
+    const look = () => {
+      const book = card.querySelector(".card-book"), state = window.__books.cardTest.state(card), now = card.querySelector(".project-media").getBoundingClientRect()
+      log.push({
+        at: Math.round(performance.now() - t0),
+        picture: getComputedStyle(img).visibility !== "hidden" && Number(getComputedStyle(img).opacity) > 0.99,
+        book: book ? Number(book.style.opacity) : 0, spread: state?.spread ?? 0, turning: Boolean(state?.turning), live: Boolean(state),
+        moved: Math.max(Math.abs(now.left - box.left), Math.abs(now.top - box.top), Math.abs(now.width - box.width)),
+      })
+      if (on) requestAnimationFrame(look)
+    }
+    look()
+    return () => { on = false; return log }
+  }
+}
+async function open(engine, hash, { width = 1512, height = 860, dpr = 1, ...context } = {}) {
+  const browser = engine === "webkit" ? await playwright.webkit.launch() : await playwright.chromium.launch({ args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+  const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...context })).newPage(), errors = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()) })
+  await page.addInitScript(helpers)
+  await page.goto(`${base}/${hash}`, { waitUntil: "load" })
+  await page.waitForFunction(() => document.querySelector(".project-card[data-booklet]") && !document.querySelector(".catalog")?.dataset.filterPhase)
+  await sleep(1500)
+  await page.evaluate(() => window.__load())
+  return { browser, page, errors }
+}
+const centre = (page, id) => page.evaluate(async (id) => {
+  const card = window.__card(id)
+  card.scrollIntoView({ block: "center", behavior: "instant" })
+  await new Promise((r) => setTimeout(r, 700))
+  const box = card.querySelector(".project-media").getBoundingClientRect()
+  return [box.left + box.width / 2, box.top + box.height / 2]
+}, id)
+const rest = async (page, [x, y]) => { await page.mouse.move(x - 24, y - 6); await page.mouse.move(x, y) }
+const until = (page, check, id, timeout = 15000) => page.waitForFunction(check, id, { timeout })
+
+const audits = {
+  // The cover lies on the page's paper; the colour is the bar's.
+  async ground(engine) {
+    const { browser, page, errors } = await open(engine, "")
+    try {
+      const cards = await page.evaluate(() => [...document.querySelectorAll(".project-card[data-booklet]")].map((card) => {
+        const media = card.querySelector(".project-media"), probe = document.createElement("i")
+        probe.style.color = "var(--paper)"; document.body.append(probe)
+        const paper = getComputedStyle(probe).color; probe.remove()
+        return { id: card.dataset.booklet, ground: getComputedStyle(media).backgroundColor, paper, bar: card.style.getPropertyValue("--preview-media-bg"), own: media.classList.contains("has-media-background"), books: card.querySelectorAll(".card-book").length }
+      }))
+      assert.deepEqual(cards.map((card) => card.id).sort(), [...BOOKS].sort(), "every project with a booklet, and no other")
+      for (const card of cards) {
+        assert.ok(card.ground === card.paper || card.ground === "rgba(0, 0, 0, 0)", `${card.id}: no ground of its own (${card.ground})`)
+        assert.ok(/^#[\da-f]{6}$/i.test(card.bar) && !card.own, `${card.id}: its colour is said for the bar (${card.bar})`)
+        assert.equal(card.books, 0, `${card.id}: a plain picture at rest`)
+      }
+      for (const id of BOOKS) {
+        await page.evaluate((id) => { window.__card(id).scrollIntoView({ block: "center", behavior: "instant" }) }, id)
+        await sleep(250)
+        await page.evaluate((id) => window.__card(id).click(), id)
+        await until(page, (id) => window.__card(id).classList.contains("is-project-preview") && !document.documentElement.dataset.projectPreviewTransition, id)
+        const { bar, half } = await page.evaluate((id) => ({ bar: getComputedStyle(window.__card(id)).backgroundColor, half: getComputedStyle(window.__card(id).querySelector(".project-media")).backgroundColor }), id)
+        const want = await page.evaluate((id) => { const probe = document.createElement("i"); probe.style.color = window.__card(id).style.getPropertyValue("--preview-media-bg"); document.body.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color }, id)
+        const seen = [bar, half].filter((color) => color !== "rgba(0, 0, 0, 0)")
+        assert.ok(seen.length && seen.every((color) => color === want), `${id}: the open bar is ${want} (${seen})`)
+        await page.keyboard.press("Escape")
+        await until(page, () => !document.querySelector(".project-card.is-project-preview") && !document.documentElement.dataset.projectPreviewTransition)
+        await sleep(150)
+      }
+      assert.deepEqual(errors, [])
+      return `${cards.length} covers on the page's paper, their bars in their own colour`
+    } finally { await browser.close() }
+  },
+
+  // A real mouse: it opens, turns its pages, closes, and leaves nothing behind.
+  async hover(engine) {
+    const { browser, page, errors } = await open(engine, "#graphic"), out = []
+    try {
+      for (const id of BOOKS) {
+        const at = await centre(page, id), spreads = printPublications[id].preview.spreads
+        await page.evaluate((id) => { window.__stop = window.__watch(id); window.__ticks = 0 }, id)
+        await rest(page, at)
+        await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.spread > 0, id)
+        await sleep(300)
+        await page.mouse.move(at[0], 3)
+        await until(page, (id) => !window.__books.cardIsLive(window.__card(id)), id, 6000)
+        await sleep(120)
+        const log = await page.evaluate(() => window.__stop())
+        const bare = log.filter((frame) => !frame.picture && frame.book < 0.999)
+        assert.equal(bare.length, 0, `${id}: the picture or the booklet is there in every frame (${JSON.stringify(bare[0])})`)
+        assert.ok(log.every((frame) => frame.moved < 0.6), `${id}: the card does not move`)
+        assert.ok(log.some((frame) => frame.spread === spreads[0] && frame.book === 1 && !frame.picture), `${id}: it opened at its first spread`)
+        const first = log.find((frame) => frame.turning).at
+        const last = log.at(-1)
+        assert.ok(!last.live && last.picture && last.book === 0, `${id}: closed, it is a picture again`)
+        assert.deepEqual(await page.evaluate((id) => [document.querySelectorAll(".card-book").length, window.__card(id).hasAttribute("data-booklet-live"), window.__card(id).querySelector("img").style.visibility], id), [0, false, ""], `${id}: nothing is left behind`)
+        out.push(`${id} ${first} ms`)
+      }
+      // The clock runs once a frame, whoever asks for the next one.
+      const id = BOOKS[0], at = await centre(page, id)
+      const rate = page.evaluate(async (id) => {
+        const real = window.requestAnimationFrame
+        let asked = 0, frames = 0, on = true
+        window.requestAnimationFrame = (run) => { if (/\btick\b/.test(run.name)) asked += 1; return real(run) }
+        const count = () => { frames += 1; if (on) real(count) }
+        real(count)
+        await new Promise((r) => setTimeout(r, 1800))
+        on = false; window.requestAnimationFrame = real
+        return { asked, frames }
+      }, id)
+      await rest(page, at)
+      const { asked, frames } = await rate
+      assert.ok(asked > 5 && asked <= frames + 2, `one step a frame, not more (${asked} in ${frames} frames)`)
+      assert.deepEqual(errors, [])
+      return `first page lifts after ${out.join(", ")}; ${asked} steps in ${frames} frames`
+    } finally { await browser.close() }
+  },
+
+  // A lifted page and its shadow stay between the rules: the canvas ends there.
+  async room(engine) {
+    const out = []
+    for (const [width, height] of [[1024, 700], [1512, 860], [2560, 1300], [834, 1112]]) {
+      const { browser, page } = await open(engine, "#graphic", { width, height })
+      try {
+        const worst = await page.evaluate(async (ids) => {
+          const { openCard, closeCard, cardTest } = window.__books, found = []
+          cardTest.hold(true)
+          for (const id of ids) {
+            const card = window.__card(id)
+            card.scrollIntoView({ block: "center", behavior: "instant" })
+            await new Promise((r) => setTimeout(r, 350))
+            if (!openCard(card)) throw new Error(`${id} did not open`)
+            for (let i = 0; i < 400 && !cardTest.state(card).ready; i++) { cardTest.advance(1 / 60); await new Promise((r) => setTimeout(r, 15)) }
+            const canvas = card.querySelector(".card-book"), copy = document.createElement("canvas")
+            copy.width = canvas.width; copy.height = canvas.height
+            const paint = copy.getContext("2d", { willReadFrequently: true })
+            const edge = { top: 0, bottom: 0 }
+            const read = () => {
+              paint.clearRect(0, 0, copy.width, copy.height); paint.drawImage(canvas, 0, 0)
+              for (const [name, y] of [["top", 0], ["bottom", copy.height - 2]]) { const { data } = paint.getImageData(0, y, copy.width, 2); for (let i = 3; i < data.length; i += 4) if (data[i] > edge[name]) edge[name] = data[i] }
+            }
+            for (let i = 0; i < 75; i++) { cardTest.advance(1 / 30); read() }
+            closeCard(card)
+            for (let i = 0; i < 60 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
+            const rows = card.closest(".project-row").getClientRects()[0]
+            found.push([id, edge.top, edge.bottom, rows ? 1 : 0])
+          }
+          return found
+        }, BOOKS)
+        for (const [id, top, bottom] of worst) {
+          assert.ok(top <= 3, `${width}px ${id}: no page is cut at the upper rule (alpha ${top})`)
+          assert.ok(bottom <= 16, `${width}px ${id}: its shadow has faded at the lower rule (alpha ${bottom})`)
+        }
+        out.push(`${width}: ${Math.max(...worst.map((w) => w[1]))}/${Math.max(...worst.map((w) => w[2]))}`)
+      } finally { await browser.close() }
+    }
+    return `strongest alpha at the canvas's upper/lower edge, of 255: ${out.join("  ")}`
+  },
+
+  // The closed booklet looks like the picture it stands in for.
+  async tone(engine) {
+    const { browser, page } = await open(engine, "#graphic", { dpr: 2 })
+    try {
+      const rows = await page.evaluate(async (ids) => {
+        const { openCard, closeCard, cardTest } = window.__books, found = []
+        cardTest.hold(true)
+        for (const id of ids) {
+          const card = window.__card(id), img = card.querySelector(".project-media > img")
+          card.scrollIntoView({ block: "center", behavior: "instant" })
+          await img.decode(); await new Promise((r) => setTimeout(r, 300))
+          openCard(card)
+          for (let i = 0; i < 400 && !cardTest.state(card).ready; i++) { cardTest.advance(1 / 60); await new Promise((r) => setTimeout(r, 15)) }
+          cardTest.advance(0.12)
+          const canvas = card.querySelector(".card-book"), box = canvas.getBoundingClientRect(), r = img.getBoundingClientRect(), k = canvas.width / box.width
+          // Both at the size they are seen, then the mean of every 12 pixels square.
+          const wide = r.height * img.naturalWidth / img.naturalHeight, x = r.left + (r.width - wide) / 2, W = Math.round(wide * k), H = Math.round(r.height * k), cell = 12
+          const seen = (draw) => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d", { willReadFrequently: true }); g.imageSmoothingQuality = "high"; g.fillStyle = "#f8f7f5"; g.fillRect(0, 0, W, H); draw(g); return g.getImageData(0, 0, W, H).data }
+          const a = seen((g) => g.drawImage(img, 0, 0, W, H)), b = seen((g) => g.drawImage(canvas, -(x - box.left) * k, -(r.top - box.top) * k))
+          let sum = 0, n = 0
+          // Not the first tenth: there the booklet dips into its binding.
+          for (let cy = cell; cy + cell * 2 < H; cy += cell) for (let cx = Math.round(W * 0.1); cx + cell * 2 < W; cx += cell) {
+            const means = [0, 0, 0]
+            for (let y = 0; y < cell; y++) for (let q = 0; q < cell; q++) { const o = ((cy + y) * W + cx + q) * 4; for (let i = 0; i < 3; i++) means[i] += a[o + i] - b[o + i] }
+            sum += means.reduce((all, v) => all + Math.abs(v), 0) / 3 / cell ** 2; n++
+          }
+          found.push([id, sum / n])
+          closeCard(card); cardTest.advance(3)
+        }
+        return found
+      }, BOOKS)
+      for (const [id, off] of rows) assert.ok(off < 5, `${id}: the booklet comes in the picture's own tones (${off.toFixed(1)} levels off)`)
+      return rows.map(([id, off]) => `${id} ${off.toFixed(1)}`).join(", ") + " levels from the picture"
+    } finally { await browser.close() }
+  },
+
+  // A click while a page is in the air: the row goes out with it, and it lands.
+  async click(engine) {
+    const { browser, page, errors } = await open(engine, "#graphic")
+    try {
+      const id = "hohhot", at = await centre(page, id)
+      await rest(page, at)
+      await until(page, (id) => { const s = window.__books.cardTest.state(window.__card(id)); return s?.turning && s.spread > 0 }, id)
+      await page.evaluate((id) => {
+        window.__copies = []
+        const seen = () => { const copy = document.querySelector("body > .project-preview-source-layer .card-book"); if (copy) { const c = document.createElement("canvas"); c.width = 60; c.height = 40; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(copy, 0, 0, 60, 40); window.__copies.push([...g.getImageData(0, 0, 60, 40).data].reduce((a, b, i) => (a * 31 + b * (i % 97)) % 1000003, 7)) } requestAnimationFrame(seen) }
+        seen()
+      }, id)
+      await page.mouse.down(); await page.mouse.up()
+      await until(page, (id) => window.__card(id).classList.contains("is-project-preview"), id)
+      const now = await page.evaluate((id) => ({ live: window.__books.liveCards().length, books: window.__card(id).querySelectorAll(".card-book").length, picture: window.__card(id).querySelector("img").style.visibility }), id)
+      assert.deepEqual(now, { live: 0, books: 0, picture: "" }, "the bar's picture is its own")
+      await until(page, () => document.querySelector(".project-card.is-project-preview")?.dataset.projectPreviewReady === "true")
+      const copies = await page.evaluate(() => window.__copies)
+      assert.ok(copies.length > 5 && new Set(copies).size > 3, `the page comes down in the copy (${new Set(copies).size} pictures in ${copies.length} frames)`)
+      await sleep(300)
+      assert.equal(await page.evaluate(() => document.querySelectorAll(".card-book").length), 0, "no canvas is left")
+      // Closed with the hand where it is: the booklet waits until it has been away.
+      await page.keyboard.press("Escape")
+      await until(page, () => !document.querySelector(".project-card.is-project-preview") && !document.documentElement.dataset.projectPreviewTransition)
+      await sleep(900)
+      assert.equal(await page.evaluate(() => window.__books.liveCards().length), 0, "a still hand opens nothing after a project has closed")
+      assert.deepEqual(errors, [])
+      return "the open booklet goes out with its row, its page lands on the way"
+    } finally { await browser.close() }
+  },
+
+  // A card shown as dots: colour, booklet, picture, dots, in this order.
+  async dots(engine) {
+    const { browser, page, errors } = await open(engine, "#game")
+    try {
+      const id = "pitchfork", at = await centre(page, id)
+      await sleep(900)
+      await page.evaluate((id) => {
+        const card = window.__card(id), log = window.__order = []
+        const look = () => {
+          const now = card.querySelector(".card-book") ? "booklet" : card.hasAttribute("data-active-color-return") ? "to dots" : card.hasAttribute("data-active-color-motion") ? "to colour" : card.classList.contains("is-muted-restore-intent") ? "colour" : "dots"
+          if (log.at(-1) !== now) log.push(now)
+          requestAnimationFrame(look)
+        }
+        look()
+      }, id)
+      await rest(page, at)
+      await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.spread > 0, id)
+      await page.mouse.move(at[0], 3)
+      await until(page, (id) => !window.__books.cardIsLive(window.__card(id)), id)
+      await until(page, (id) => { const c = window.__card(id); return !c.hasAttribute("data-active-color-return") && !c.hasAttribute("data-active-color-motion") && !c.classList.contains("is-muted-restore-intent") }, id)
+      const order = (await page.evaluate(() => window.__order)).filter((name, i, all) => !(name === "to colour" && all[i - 1] === "to dots"))
+      const at2 = order.indexOf("booklet")
+      assert.ok(at2 > 0 && order.slice(0, at2).includes("to colour") && order.slice(at2 + 1).includes("to dots") && !order.slice(at2 + 1, order.indexOf("to dots", at2)).includes("dots"), `colour first, then the booklet, then home, then dots (${order.join(" > ")})`)
+      assert.equal(order.at(-1), "dots")
+      assert.deepEqual(errors, [])
+      return order.join(" > ")
+    } finally { await browser.close() }
+  },
+
+  // A category chosen while a booklet is open waits until it has closed.
+  async category(engine) {
+    const { browser, page, errors } = await open(engine, "#graphic")
+    try {
+      const id = "hohhot", at = await centre(page, id)
+      await rest(page, at)
+      await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.spread > 0, id)
+      const seen = page.evaluate(() => new Promise((resolve) => {
+        const catalog = document.querySelector(".catalog"), t0 = performance.now()
+        new MutationObserver(() => { if (catalog.dataset.filterPhase) resolve({ live: document.querySelectorAll(".card-book").length, after: Math.round(performance.now() - t0) }) }).observe(catalog, { attributes: true, attributeFilter: ["data-filter-phase"] })
+        document.querySelector('.nav-item[data-nav-category="game"]').click()
+      }))
+      const { live, after } = await seen
+      assert.equal(live, 0, "no booklet is on a card when the snow begins")
+      assert.ok(after < 1100, `and the catalogue did not wait long (${after} ms)`)
+      await until(page, () => !document.querySelector(".catalog").dataset.filterPhase)
+      assert.equal(await page.evaluate(() => document.querySelector(".catalog").dataset.activeFilter), "game")
+      assert.deepEqual(errors, [])
+      return `closed first, the category followed after ${after} ms`
+    } finally { await browser.close() }
+  },
+
+  // No motion where none is wanted, and none for a finger.
+  async quiet(engine) {
+    const still = await open(engine, "#graphic", { reducedMotion: "reduce" })
+    try {
+      await rest(still.page, await centre(still.page, "hohhot"))
+      await sleep(900)
+      assert.equal(await still.page.evaluate(() => document.querySelectorAll(".card-book").length), 0, "reduced motion: the cover stays a picture")
+    } finally { await still.browser.close() }
+    const phone = await open(engine, "#graphic", { width: 390, height: 844, hasTouch: true })
+    try {
+      const [x, y] = await centre(phone.page, "hohhot")
+      await phone.page.evaluate(([x, y]) => { const target = document.elementFromPoint(x, y); for (const type of ["pointerover", "pointerenter", "pointerdown"]) target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch", clientX: x, clientY: y })) }, [x, y])
+      await sleep(700)
+      assert.equal(await phone.page.evaluate(() => document.querySelectorAll(".card-book").length), 0, "a finger opens no booklet")
+    } finally { await phone.browser.close() }
+    return "a plain picture with reduced motion and under a finger"
+  },
+}
+
+let failed = 0
+try {
+  for (const engine of engines) for (const part of parts) {
+    if (engine === "webkit" && part === "room") continue // the same geometry, read slowly
+    const from = Date.now()
+    try { console.log(`PASS ${engine} ${part}: ${await audits[part](engine)} (${((Date.now() - from) / 1000).toFixed(0)} s)`) } catch (error) { failed += 1; console.error(`FAIL ${engine} ${part}: ${error.message.split("\n").slice(0, 3).join(" ")}`) }
+  }
+} finally { server?.kill() }
+process.exit(failed ? 1 : 0)

@@ -145,6 +145,8 @@ export function enhancePrintMockups(root = document) {
       record.observer.observe(host)
     } else start()
   })
+  // The article needs the graphics memory the cards had.
+  books?.dropAllCards({ free: true })
   root.querySelectorAll("[data-print-mockup]").forEach((host) => {
     if (mounted.has(host)) { mounted.get(host).engine?.start(); return }
     const record = { observer: null, engine: null, cancelled: false }
@@ -177,6 +179,171 @@ export function destroyPrintMockups(root) {
     record.engine?.destroy()
     mounted.delete(host)
   }
+}
+
+/* ---------- the booklets on the catalogue's cards ---------- */
+// A card whose project has a booklet carries its name (data-booklet, main.js).
+// While a mouse rests on such a card, print-card.js opens the booklet in the
+// place of its picture; when the mouse leaves, it closes. Here is only when:
+// what the paper does is over there.
+//
+// Resting means: the pointer has been on the card for a moment and the page
+// lies still, so nothing opens on the way across a row or under a scroll. And
+// the picture has to be the card's own, in colour: a card shown as dots first
+// comes back (active-color-snow.js), and goes back to dots only once the
+// booklet has closed, so its own "leave" is held back until then.
+const REST_MS = 90, STILL_MS = 140
+const mouse = matchMedia("(hover: hover) and (pointer: fine)"), stillness = matchMedia("(prefers-reduced-motion: reduce)")
+let books = null, booksPromise = null
+const on = { card: null, since: 0, timer: 0, clicked: null, still: false, x: -1, y: -1, scrolled: -1e4, scroll: 0, held: new Set() }
+const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
+
+function loadCardBooks() {
+  booksPromise ||= import("./print-card.js").then((module) => (books = module), (error) => { booksPromise = null; throw error })
+  return booksPromise
+}
+// It is a bar, or in a change of category: no card any more.
+const cardIsGone = (card) => !card.isConnected || card.matches(".is-project-preview, .project-preview-exit-ghost, .is-project-preview-exit-source-card") || Boolean(card.closest(".catalog")?.dataset.filterPhase)
+// Its picture is dots, or on its way from or to them.
+const cardIsDots = (card) => card.hasAttribute("data-active-color-motion") || card.hasAttribute("data-active-color-return") ||
+  (card.classList.contains("is-filter-muted") && !(card.classList.contains("is-muted-restore-intent") && card.getAttribute("data-active-color-restore-ready") === "true"))
+// A project opens or closes. (The page glides to a clicked card first.)
+const projectMoves = () => { const { projectPreviewTransition, projectPreviewScrollMotion } = document.documentElement.dataset; return Boolean(projectPreviewTransition || projectPreviewScrollMotion) }
+const cardIsFree = (card) => !cardIsGone(card) && !cardIsDots(card) && !projectMoves() && !document.querySelector(".project-detail-drawer")
+function consider() {
+  clearTimeout(on.timer); on.timer = 0
+  const { card } = on
+  if (!card || card === on.clicked || on.still || stillness.matches) return
+  const wait = Math.max(on.since + REST_MS, on.scrolled + STILL_MS) - performance.now()
+  if (wait > 0) { on.timer = setTimeout(consider, wait); return }
+  // Not yet: the observer below asks again when that changes.
+  if (!cardIsFree(card)) return
+  // Things may have moved under a hand that has not.
+  if (bookletCard(document.elementFromPoint(on.x, on.y)) !== card) { leaveCard(); return }
+  // Two others are still closing, or its picture has not come yet: in a moment.
+  if (books) { if (!books.openCard(card)) on.timer = setTimeout(consider, 160) }
+  else loadCardBooks().then(consider, () => {})
+}
+function enterCard(card) {
+  Object.assign(on, { card, since: performance.now(), clicked: null })
+  consider()
+}
+function leaveCard() {
+  const { card, clicked } = on
+  clearTimeout(on.timer)
+  Object.assign(on, { card: null, timer: 0, clicked: null })
+  // Clicked, it is carried away to become the bar: it goes as it lies. (Should
+  // the opening be called off, the observer below sends it home.)
+  if (card && !(card === clicked && projectMoves())) sendHome(card)
+}
+function sendHome(card, how) {
+  if (books?.cardIsLive(card)) books.closeCard(card, how).then(() => letGo(card))
+}
+// The way back to dots that was held up, now that the card is a picture again.
+function letGo(card) {
+  if (!on.held.delete(card) || on.card === card || !card.classList.contains("is-muted-restore-intent")) return
+  window.__RED_ACTIVE_COLOR_SNOW__?.returnHover?.(card)
+}
+
+const capture = { capture: true, passive: true }
+document.addEventListener("pointerover", (event) => {
+  if (event.pointerType === "touch") return
+  on.x = event.clientX; on.y = event.clientY
+  const card = bookletCard(event.target)
+  if (card === on.card) return
+  if (on.card) leaveCard()
+  if (card) enterCard(card)
+}, capture)
+document.addEventListener("pointermove", (event) => {
+  if (event.pointerType === "touch") return
+  const moved = event.clientX !== on.x || event.clientY !== on.y
+  on.x = event.clientX; on.y = event.clientY
+  if (!booksPromise) whenIdle(warmCardBooks)
+  if (moved && on.still && !projectMoves()) { on.still = false; if (on.card) { on.since = performance.now(); consider() } }
+}, capture)
+document.addEventListener("pointerleave", (event) => {
+  if (!event.isTrusted) return
+  if (event.target === document || event.target === document.documentElement) { if (on.card) leaveCard(); return }
+  if (event.target !== on.card) return
+  const card = on.card
+  if (books?.cardIsLive(card) && card.classList.contains("is-filter-muted")) { on.held.add(card); event.stopImmediatePropagation() }
+  leaveCard()
+}, { capture: true })
+// Back before the booklet has closed: the card is in colour already.
+document.addEventListener("pointerenter", (event) => {
+  if (event.isTrusted && on.held.has(event.target)) event.stopImmediatePropagation()
+}, { capture: true })
+// A click opens the project. The booklet turns no further page: it stays as it
+// lies, and is pushed out with its row (main.js, setProjectPreview). It does not
+// open again until the pointer has been away.
+document.addEventListener("click", (event) => {
+  const card = bookletCard(event.target)
+  if (!card || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return
+  if (card === on.card) on.clicked = card
+  clearTimeout(on.timer)
+  books?.holdCard(card)
+}, { capture: true })
+// A scroll carries cards away from under a pointer that does not move; not
+// every browser says so.
+addEventListener("scroll", () => {
+  on.scrolled = performance.now()
+  // Asked only while a booklet is open; before that, consider() looks.
+  if (on.scroll || !on.card || !books?.cardIsLive(on.card)) return
+  on.scroll = requestAnimationFrame(() => {
+    on.scroll = 0
+    if (!on.card || !books.cardIsLive(on.card) || bookletCard(document.elementFromPoint(on.x, on.y)) === on.card) return
+    if (on.card.classList.contains("is-filter-muted")) on.held.add(on.card)
+    leaveCard()
+  })
+}, { passive: true })
+// The catalogue changes round the cards. One that is no card any more has lost
+// its booklet by now; one that turns to dots because another project opens
+// closes first (binary-pixel-handoff.js waits for it). And a picture may have
+// just become free. After a project has opened or closed, whatever has come to
+// lie under a hand waits until that hand has moved.
+new MutationObserver(() => {
+  const moves = projectMoves()
+  if (moves) on.still = true
+  for (const card of books?.liveCards() || []) {
+    if (cardIsGone(card)) { books.dropCard(card); on.held.delete(card) }
+    else if (cardIsDots(card)) sendHome(card, { quick: true })
+    else if (card !== on.card && !moves) sendHome(card)
+  }
+  if (on.card && !books?.cardIsLive(on.card)) consider()
+}).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["data-filter-phase", "data-project-preview-transition", "data-project-preview-scroll-motion", "data-active-color-restore-ready", "data-active-color-motion", "data-active-color-return"] })
+
+const whenIdle = (run) => ("requestIdleCallback" in window ? requestIdleCallback(run, { timeout: 1500 }) : setTimeout(run, 200))
+// Once a mouse has moved: the engine, its programs, and the first pages of the
+// booklets in sight, so that a card answers when it is asked.
+function warmCardBooks() {
+  if (booksPromise || !mouse.matches || stillness.matches || navigator.connection?.saveData) return
+  const seen = [...document.querySelectorAll(".project-card[data-booklet]")].filter((card) => {
+    const box = card.getBoundingClientRect()
+    return box.bottom > -200 && box.top < innerHeight + 200
+  })
+  if (seen.length) loadCardBooks().then((module) => module.warmCards([...new Set(seen.map((card) => card.dataset.booklet))])).catch(() => {})
+}
+
+// The catalogue is about to be arranged anew. A promise for when the booklets
+// that are open have closed, or null if none is.
+export function closeCardBooklets() {
+  const open = books?.liveCards() || []
+  if (!open.length) return null
+  on.clicked = on.card
+  return Promise.all(open.map((card) => books.closeCard(card, { quick: true }).then(() => letGo(card))))
+}
+
+// The card becomes the project's bar now: its picture is its own again. Its row
+// has been copied and goes out (main.js, `layer`); a page still in the air
+// comes down over there.
+export function passCardBooklet(card, layer) {
+  books?.passCard(card, layer?.querySelector(".card-book"))
+  on.held.delete(card)
+}
+// The cards are taken apart.
+export function dropCardBooklets() {
+  books?.dropAllCards()
+  on.held.clear()
 }
 
 let workbench

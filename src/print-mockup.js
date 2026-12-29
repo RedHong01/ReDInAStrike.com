@@ -2,7 +2,7 @@ import { printPublications, paperStocks } from "./print-mockup-data.js"
 import { PaperRenderer, pageTextureFit, primeFibre } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  turnCenter, springStep, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep, wrapperFaces, stackFoldAt,
+  turnCenter, glide, glideAt, stepLeaf, liftGoal, LIFT_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep, wrapperFaces, stackFoldAt,
 } from "./print-paper-model.js"
 export { printPublications }
 
@@ -23,8 +23,12 @@ const LOUPE_SCROLL_ROOM = 0.35
 // the page takes to wrap round behind it, and one takes to come back round
 // before a turn back.
 const WRAP_SECONDS = 0.42, UNWRAP_SECONDS = 0.36
+// How long the book takes to move over when its cover opens or closes (glide,
+// print-paper-model.js): on a click, together with the page and a little after
+// it has landed; with a page in the hand, this far behind the hand; the rest of
+// the way once that page is let go.
+const GLIDE_SECONDS = { auto: 1.1, held: 0.8, free: 0.95 }
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
-const toLinear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
 const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
 const stockKeys = ["grain", "curl", "roughness", "inkGloss", "showThrough", "caliper", "gsm"]
 const ranges = [["grain", 0, 1], ["curl", 0, 1], ["light", -1, 1], ["tilt", 0, 35], ["gsm", 40, 350], ["caliper", 50, 400], ["roughness", 0.18, 1], ["inkGloss", 0, 1], ["showThrough", 0, 0.2], ["lightElevation", 25, 85], ["softness", 0, 1], ["exposure", 0.7, 1.3]]
@@ -85,6 +89,10 @@ export function mountPrintMockup(host, publication, options = {}) {
   let settings = { ...defaults, stock: versionStock(variant), ...stockSettings(versionStock(variant)) }
   let layout = bookLayout(book, settings, paperStocks[settings.stock])
   let view = "book", spread = 0, sheet = 0, turn = null, pointer = null
+  // Where the book lies: the place the camera looks at, in page widths from the
+  // spine. It moves on its own (stepPlace), during a turn and for a moment after
+  // it, so what is drawn and what lies under the pointer both ask here.
+  const place = glideAt(0)
   let zoom = { s: 1, x: 0, y: 0 }, zoomGoal = null, pinch = null, gesture = null, zoomSettle = 0, lastClip = ""
   const touches = new Map()
   let frame = 0, lastTime = 0, visible = true, destroyed = false, renderer = null, renderCount = 0, stage = { width: 0, height: 0 }
@@ -641,16 +649,11 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
 
   /* ---------------- camera & lighting ---------------- */
-  function cameraFor(theta = turn?.theta ?? 0) {
-    const center = view === "sheet" ? 0.5 : turn ? turnCenter(turn.scene, theta) : centerOf(spread)
+  function cameraFor() {
+    const center = view === "sheet" ? 0.5 : place.x
     return bookCamera({ stageWidth: stage.width, stageHeight: stage.height, aspect, center, tilt: settings.tilt, overscan, single: view === "sheet", fold: view === "book" && layout.fold, zoom })
   }
-  function lighting() {
-    const elevation = settings.lightElevation * PI / 180, azimuth = settings.light * 1.35
-    const direction = [Math.sin(azimuth) * Math.cos(elevation), Math.cos(azimuth) * Math.cos(elevation), Math.sin(elevation)]
-    // Normalised so a flat page at rest shows the artwork's own values.
-    return { direction, ambient: 0.45, key: 0.55 / direction[2], specular: 2.5, tint: stock().tint.map(toLinear) }
-  }
+  const lighting = () => studioLight(settings, stock().tint)
   /* ---------------- zoom ---------------- */
   // A loupe over the book: pinch on a trackpad or a touch screen, or hold
   // Ctrl/⌘ and scroll, about the point under the pointer; + − 0 on the keys.
@@ -718,7 +721,22 @@ export function mountPrintMockup(host, publication, options = {}) {
     return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }
   }
   const stagePoint = (event) => { const r = stageEl.getBoundingClientRect(); return [event.clientX - r.left, event.clientY - r.top] }
-  const rayAt = (x, y, theta) => cameraRay(cameraFor(theta), x, y, stage.width, stage.height)
+  const rayAt = (x, y) => cameraRay(cameraFor(), x, y, stage.width, stage.height)
+
+  /* ---------------- the book moving over ---------------- */
+  // See turnCenter and glide. A click or a page let go sends the book off to
+  // where it will lie (or, falling back, to where it lay); a page in the hand
+  // takes it along.
+  function placeGoal() {
+    if (!turn) return centerOf(spread)
+    const bound = turn.mode === "auto" ? 1 : turn.mode === "free" ? (turn.target === PI ? 1 : -1) : 0
+    return turnCenter(turn.scene, turn.theta, bound)
+  }
+  const stepPlace = (dt) => glide(place, placeGoal(), dt, GLIDE_SECONDS[turn?.mode] ?? GLIDE_SECONDS.free)
+  const gliding = () => place.left > 0
+  // At once, where nothing is to be seen moving: another view, another layout,
+  // a new size, reduced motion.
+  const seatPlace = () => { Object.assign(place, glideAt(placeGoal())) }
 
   /* ---------------- turn physics ---------------- */
   // A turn owns one leaf from lift to landing. Modes:
@@ -741,14 +759,15 @@ export function mountPrintMockup(host, publication, options = {}) {
     const t = turn, mech = layout.mechanicsFor(t.leaf.leafIndex)
     if (!t.screen) return t.goal
     // Read the pointer on the table plane through the camera of this exact
-    // frame, then invert the grip path. The camera centre is part of that
-    // path, so opening the cover keeps the page in hand.
-    const ray = rayAt(t.screen[0], t.screen[1], t.theta)
+    // frame, then invert the grip path. The leaf comes to the hand a moment
+    // later (omegaFollow), so it aims for where the book will have moved to by
+    // then: the page stays in hand while the book moves over under it.
+    const ray = rayAt(t.screen[0], t.screen[1])
     const point = rayAtHeight(ray, t.leaf.startTop)
     if (!point) return t.goal
     t.drag = [t.leaf.side * point[0], point[1]]
     const tilt = foldTilt(t.grip, aspect, mech, t.theta, t.drag)
-    return solveGrip(t.leaf, layout, t.scene, t.grip, tilt, point[0] - turnCenter(t.scene, t.theta))
+    return solveGrip(t.leaf, layout, t.grip, tilt, point[0] + place.v * 2 / mech.omegaFollow)
   }
   function stepTurn(dt) {
     const t = turn, mech = layout.mechanicsFor(t.leaf.leafIndex)
@@ -758,30 +777,12 @@ export function mountPrintMockup(host, publication, options = {}) {
     else if (t.mode === "hover") { goal = t.goal; omega = 15 }
     else if (t.mode === "auto") {
       t.clock += dt
-      const u = clamp(t.clock / 0.36)
-      goal = PI * 0.62 * u * u * (3 - 2 * u); omega = 26
-      if (u >= 1) { t.mode = "free"; t.target = PI }
+      goal = liftGoal(t.clock); omega = 26
+      if (t.clock >= LIFT_SECONDS) { t.mode = "free"; t.target = PI }
     } else { goal = t.target; omega = mech.omegaRelease }
-    ;[t.theta, t.thetaVel] = springStep(t.theta, t.thetaVel, goal, omega, 1, dt)
-    if (t.theta <= 0) { t.theta = 0; if (t.thetaVel < 0) t.thetaVel = 0 }
-    if (t.theta >= PI) { t.theta = PI; if (t.thetaVel > 0) t.thetaVel = 0 }
-    // Bend: held paper leads with the hand (more curl the faster it is
-    // pulled); free paper trails its own motion through the air, then
-    // relaxes flat as it lands. Stiffness and weight set the response; a
-    // sheet that drapes (rice paper) is caught by the air three times as much.
     const held = t.mode !== "free"
-    const base = restingBend(t.theta, mech)
-    const air = 1 + 2 * (mech.drape || 0)
-    let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
-    if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
-    ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex, mech.zetaFlex, dt)
-    const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, t.mode === "held" ? t.drag : null) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
-    ;[t.tilt, t.tiltVel] = springStep(t.tilt, t.tiltVel, tiltGoal, 14, 1, dt)
-    const still = Math.abs(t.thetaVel) < 0.02 && Math.abs(t.bendVel) < 0.02 && Math.abs(t.tiltVel) < 0.02 && Math.abs(t.theta - goal) < 0.0015
+    const { still, settled } = stepLeaf(t, { goal, omega, held, drag: t.mode === "held" ? t.drag : null }, mech, aspect, dt)
     t.resting = held && still && t.mode !== "auto"
-    // A turn hands over to the resting book only once what is left of the
-    // motion is smaller than one frame of it, so the hand-over is not a step.
-    const settled = Math.abs(t.theta - goal) < 2e-4 && Math.abs(t.bend) < 1.5e-4 && Math.abs(t.thetaVel) < 0.01 && Math.abs(t.bendVel) < 0.01 && Math.abs(t.tiltVel) < 0.02
     // Folded, a leaf that lies flat beside the page (landed, or a turn back
     // let go) goes round behind it (stepFold).
     const rounds = t.scene.wrap && t.target === PI ? PI : t.scene.unwrap && t.target === 0 ? 0 : null
@@ -811,7 +812,11 @@ export function mountPrintMockup(host, publication, options = {}) {
   // only a quick flick carries it over.
   function release(t, cancel = false) {
     const grip = leafPoint(poseOf(t), t.grip[0], t.grip[1], [0, 0, 0])
-    const travel = clamp((t.grip[0] - t.leaf.side * grip[0]) / (2 * t.grip[0]))
+    // A book that moves over is still behind the hand after a quick drag. The
+    // page counts as far over as it will be once the book has caught up, so a
+    // short, quick drag opens the cover as easily as a slow one.
+    const behind = place.x - placeGoal()
+    const travel = clamp((t.grip[0] - t.leaf.side * (grip[0] - behind)) / (2 * t.grip[0]))
     // A flick is judged as the hand made it, on the screen: zoomed, the same
     // flick moves the page less, so its speed counts that many times more.
     const v = t.thetaVel * Math.max(1, zoom.s)
@@ -843,10 +848,10 @@ export function mountPrintMockup(host, publication, options = {}) {
     lastTime = time
     advance(dt)
     render()
-    if ((turn && !turn.resting) || zoomGoal) invalidate()
+    if ((turn && !turn.resting) || gliding() || zoomGoal) invalidate()
     else lastTime = 0
   }
-  function advance(dt) { if (turn) stepTurn(dt); stepZoom(dt) }
+  function advance(dt) { stepPlace(dt); if (turn) stepTurn(dt); stepZoom(dt) }
   function preloadList() {
     if (!calm) return variantWanted()
     const base = view === "sheet" ? sheet : spread * 2
@@ -962,11 +967,11 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (view !== "sheet" && notYet(direction)) return
     // The sheet view passes over blank faces (a wrapper's insides).
     if (view === "sheet") { sheet += direction; while (pages[sheet]?.blank) sheet += direction; announce(); invalidate(); return }
-    if (reduced.matches || !renderer || !turnReady(direction)) { turn = null; spread += direction; announce(); invalidate(); return }
+    if (reduced.matches || !renderer || !turnReady(direction)) { turn = null; spread += direction; seatPlace(); announce(); invalidate(); return }
     const hovering = turn?.mode === "hover" && turn.direction === direction ? turn : null
     const t = hovering || beginTurn(direction, grip || [0.97, -aspect * 0.32], "auto")
     t.mode = "auto"
-    t.clock = 0.36 * clamp(Math.sqrt(t.theta / (PI * 0.62)))
+    t.clock = LIFT_SECONDS * clamp(Math.sqrt(t.theta / (PI * 0.62)))
     t.resting = false
     invalidate()
   }
@@ -978,6 +983,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (next === "sheet") { sheet = Math.min(spread * 2, pages.length - 1); if (pages[sheet]?.blank) sheet-- }
     else spread = Math.floor((sheet + 1) / 2)
     view = next
+    seatPlace()
     root.querySelectorAll("[data-view]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.view === view)))
     announce()
     invalidate()
@@ -986,7 +992,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   /* ---------------- input ---------------- */
   function hitAt(x, y) {
     if (!renderer || root.dataset.ready !== "true" || view !== "book") return null
-    const ray = rayAt(x, y, 0), stacks = sceneFor(spread).stacks
+    const ray = rayAt(x, y), stacks = sceneFor(spread).stacks
     // Folded, the pages behind the page are out of reach: the curl beside it
     // takes a press as a turn back (hit.curl), the page as a turn on.
     const hit = hitStack(ray, stacks.filter((s) => !(s.fold > 0)), aspect, layout.inner)
@@ -1058,6 +1064,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       pointer = null
       if (view === "sheet") sheet = event.key === "Home" ? 0 : pages.length - 1
       else spread = event.key === "Home" ? 0 : layout.maxSpread
+      if (reduced.matches) seatPlace()
       announce()
       invalidate()
     }
@@ -1252,6 +1259,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (turn && turn.mode !== "hover" && turn.theta > PI / 2) spread += turn.direction
     turn = null
     pointer = null
+    seatPlace()
     announce()
     invalidate()
   })
@@ -1261,7 +1269,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   const resize = new ResizeObserver((entries) => {
     for (const entry of entries) if (entry.target === stageEl) stage = { width: entry.contentRect.width, height: entry.contentRect.height }
     // A stage turning narrow or wide folds the book or opens it, on its spread.
-    if (foldWanted() !== layout.fold) { rebuildLayout(); pointer = null; announce() }
+    if (foldWanted() !== layout.fold) { rebuildLayout(); pointer = null; announce(); seatPlace() }
+    else if (!turn && !gliding()) seatPlace()
     layoutCanvas()
     invalidate()
   })
@@ -1297,6 +1306,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       if (Object.hasOwn(backgrounds, preset.background)) settings.background = preset.background
       if (["auto", "high", "economy"].includes(preset.quality)) settings.quality = preset.quality
       rebuildLayout()
+      seatPlace()
       layoutCanvas()
       if (preset.view) setView(preset.view)
       if (versions && versionOf(preset.variant) && preset.variant !== variant) setVariant(preset.variant, true)
@@ -1315,6 +1325,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     getState: () => ({
       view, variant, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
       mode: turn?.mode ?? null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,
+      center: place.x, gliding: gliding(),
       zoom: { ...zoom }, zooming: !!zoomGoal,
       fold: layout.fold, phase: turn?.phase ?? null, folding: turn?.fold ?? 0,
     }),
@@ -1322,7 +1333,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     // Deterministic hooks for audits and for driving the engine when the
     // page is in a background tab, where animation frames are throttled.
     test: {
-      advance(seconds, stepSize = 1 / 120) { for (let t = 0; t < seconds && turn; t += stepSize) advance(stepSize); render(); return api.getState() },
+      advance(seconds, stepSize = 1 / 120) { for (let t = 0; t < seconds && (turn || gliding()); t += stepSize) advance(stepSize); render(); return api.getState() },
       renderNow() { render(); return renderer?.getStats() || null },
       snapshot(type = "image/png") { render(); return canvas.toDataURL(type) },
       probe(x, y, width, height) { render(); return renderer?.readPixels(x, y, width, height) || null },
@@ -1332,6 +1343,7 @@ export function mountPrintMockup(host, publication, options = {}) {
         Object.assign(t, { theta: state.theta ?? 0, bend: state.bend ?? restingBend(state.theta ?? 0, layout.mechanicsFor(t.leaf.leafIndex)), tilt: state.tilt ?? t.tilt, resting: true })
         // Folded: { phase: "wrap" | "unwrap", fold } poses a leaf going round.
         if (state.phase) Object.assign(t, { phase: state.phase, fold: state.fold ?? (state.phase === "unwrap" ? 1 : 0) })
+        seatPlace()
         render()
         return api.getState()
       },
@@ -1349,7 +1361,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       // Loupe: zoom({ s, x, y }) sets it at once; zoomAt(factor, clientX, clientY) as a pinch would.
       zoom(state) { if (state) setZoom(clampZoom({ ...identityZoom, ...state }), true); render(); return { ...zoom } },
       zoomAt(factor, clientX, clientY) { zoomAround(factor, clientX, clientY, true); render(); return { ...zoom } },
-      clear() { turn = null; render() },
+      clear() { turn = null; seatPlace(); render() },
       camera: () => cameraFor(),
       stage: () => ({ ...stage }),
       // World point [x, y, z] (page widths) to stage-relative px.
@@ -1389,6 +1401,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   const start = Math.round(Number(options.start) || 0)
   if (view === "sheet") sheet = clamp(Number(options.sheet ?? start * 2), 0, pages.length - 1)
   else spread = clamp(start, 0, layout.maxSpread)
+  seatPlace()
   opened = lying()
   if (still && still.hasAttribute("data-folded") !== Boolean(layout.fold)) dropStill()
   if (options.hold) root.dataset.renderer = "held"

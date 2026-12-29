@@ -16,6 +16,7 @@ From the terminal:
 
 ```bash
 ./scripts/serve-local.sh            # start/reuse the server, then open the window
+./scripts/serve-local.sh --ensure   # start it only if it is not running (agents: use this)
 ./scripts/serve-local.sh --status   # what is running right now
 ./scripts/serve-local.sh --stop     # stop every local server for this project
 ./scripts/make-mac-app.sh           # rebuild the .app (after moving the project

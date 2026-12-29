@@ -11,6 +11,12 @@ try { playwright = require("playwright") } catch {
   playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"))
 }
 const output = process.env.AUDIT_OUTPUT_DIR || "/tmp/red-print-mockup"
+// AUDIT_GPU=1 draws on the real GPU, many times faster than the software one
+// (which rounds the same way every time; a real one may be off by a level or two).
+// AUDIT_PARTS runs some of it (a width, or "rest": what comes after the
+// widths), so that the parts can run side by side.
+const parts = (process.env.AUDIT_PARTS || "1440,390,320,rest").split(",")
+const gpu = process.env.AUDIT_GPU ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {}
 const file = await createPrintFixture(join(output, "preview.html"))
 const html = await readFile(file,"utf8")
 // An isolated served response exercises ordinary browser origin semantics
@@ -20,14 +26,14 @@ async function openFixture(page){
   await page.route(fixtureUrl,route=>route.fulfill({status:200,contentType:"text/html; charset=utf-8",body:html}))
   await page.goto(fixtureUrl)
 }
-const browser = await playwright.chromium.launch({ headless: true })
+const browser = await playwright.chromium.launch({ headless: true, ...gpu })
 try {
-  for (const width of [1440, 390, 320]) {
+  for (const width of parts.map(Number).filter(Boolean)) {
     const page = await browser.newPage({ viewport: { width, height: 1050 } })
     const errors = []
     page.on("pageerror", (error) => errors.push(error.message))
     await openFixture(page)
-    await page.evaluate(() => window.runPrintVerification())
+    await page.evaluate((levels) => { window.__rounding = levels; return window.runPrintVerification() }, process.env.AUDIT_GPU ? 2 : 0)
     assert.equal(await page.locator("html").getAttribute("data-test"), "passed")
     assert.deepEqual(errors, [])
     // Repeat the identical material and geometry after all assets are loaded.
@@ -44,6 +50,9 @@ try {
     console.log(`PASS ${width}px: ${await page.locator("#results").innerText()}`)
     await page.close()
   }
+  if (parts.includes("rest")) await rest()
+} finally { await browser.close() }
+async function rest() {
   // Force a real WebGL failure and confirm navigation and source access still
   // work, rather than merely checking that a fallback element exists.
   const fallback = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -150,4 +159,4 @@ try {
   assert.equal(await chrome.evaluate(() => !!document.querySelector(".pm-lift")), false, "destroy removes the lifted layer")
   console.log("PASS chrome: lifted over a sticky header at rest and while turning; lifts and returns with its drawer without a pixel changing that nothing covers")
   await chrome.close()
-} finally { await browser.close() }
+}

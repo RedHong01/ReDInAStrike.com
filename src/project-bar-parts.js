@@ -123,30 +123,107 @@ export function placePart(element, from, x, y, scale) {
   )
 }
 
-/**
- * The title logo, `scale` times its size in the mini bar (`name`). It grows on
- * its line and is whole at every size: half of one, cut by an edge that cannot
- * be seen, looked like a mistake wherever the scroll stopped.
- */
-export function placeLogo(logo, copy, name, x, y, scale) {
+/** The title logo, `w` by `h`, `hidden` of it still to come. */
+export function placeLogo(logo, copy, { x, y, w, h }, hidden) {
   if (!logo) return
-  if (!(scale > 0)) {
+  if (hidden >= 1) {
     logo.style.removeProperty("display")
     return
   }
+  // At its real size, not scaled: its edges stay sharp.
   logo.style.setProperty("display", "block")
-  logo.style.setProperty("width", `${name.w.toFixed(2)}px`)
-  logo.style.setProperty("height", `${name.h.toFixed(2)}px`)
+  logo.style.setProperty("width", `${w.toFixed(2)}px`)
+  logo.style.setProperty("height", `${h.toFixed(2)}px`)
   // It lies in the copy's corner, which holds whether or not the copy is itself
   // being carried off by a closing edge.
-  placePart(logo, copy, x, y, scale)
+  placePart(logo, copy, x, y, 1)
+  wipePart(logo, hidden)
 }
 
-/** Show only a band of the picture's box: the ground closes in on the rest. */
-export function coverPicture(media, box, y, scale, top, bottom) {
-  const above = Math.max(0, (top - y) / scale)
-  const below = Math.max(0, box.h - (bottom - y) / scale)
-  media.style.setProperty("clip-path", `inset(${above.toFixed(2)}px 0px ${below.toFixed(2)}px 0px)`)
+/**
+ * The arrangement a bar ends in: the project's name in the middle, subtitle and
+ * date in one line under it, all of it about one axis and level with the bar's
+ * middle. At `compact` it is the mini bar. In a bar that is higher it is the
+ * same, larger: the name leads for as long as there is room for it.
+ *
+ * `mini`: `compact`, `from` (the bar's height where it is largest), `centre`,
+ * `name` (`w`, `h`; `line`: how much of `h` its letters fill) and `gap` and
+ * `metaScale` in the mini bar; `lead`, `gapLead`, `metaLead` where it is largest;
+ * `meta` (`subtitle` and `date` wide and `h` high as set; `line`), `dateGap`.
+ */
+export function miniBarAt(mini, bar) {
+  const open = clamp((bar - mini.compact) / Math.max(1, mini.from - mini.compact), 0, 1)
+  const size = lerp(1, mini.lead, open)
+  const name = mini.name ? { w: mini.name.w * size, h: mini.name.h * size } : { w: 0, h: 0 }
+  const metaScale = lerp(mini.metaScale, mini.metaLead, open)
+  const metaHeight = mini.meta.h * metaScale
+  const nameLine = name.h * (mini.name?.line ?? 1)
+  const metaLine = metaHeight * mini.meta.line
+  const gap = mini.name ? lerp(mini.gap, mini.gapLead, open) : 0
+  const top = (bar - nameLine - gap - metaLine) / 2
+  // The mini bar itself stands on whole pixels.
+  const y = open > 0 ? top : Math.round(top)
+  const row = (mini.meta.subtitle + mini.meta.date) * metaScale + (mini.meta.date ? mini.dateGap : 0)
+  const x = mini.centre - row / 2
+  return {
+    size,
+    name: { ...name, x: mini.centre - name.w / 2, y: y - (name.h - nameLine) / 2 },
+    meta: { x, y: y + nameLine + gap - (metaHeight - metaLine) / 2, scale: metaScale },
+  }
+}
+
+/**
+ * Between two places of a part: `x`, `y` and, where it has one, `scale`. Its size
+ * goes with its height on the bar (`along`): that is where parts stand close.
+ */
+export const between = (from, to, across, along = across) => ({
+  x: lerp(from.x, to.x, across),
+  y: lerp(from.y, to.y, along),
+  scale: lerp(from.scale ?? 1, to.scale ?? 1, along),
+})
+
+/**
+ * How far the edge itself takes a turn along, when it is so fast that the bar is
+ * already lower than where it turns (`at`): the parts have to be where there is
+ * room for them.
+ */
+export const edgeAhead = (at, bar, compact) => span(at - bar, 0, Math.max(1, at - compact))
+
+/**
+ * What the clock and the edge have each done of one way, together. The larger of
+ * the two would not do: a part the edge has taken half way stood still there until
+ * the clock had caught up.
+ */
+export const either = (clock, edge) => 1 - (1 - clock) * (1 - edge)
+
+/**
+ * Wipe a part away in its place, by the hard edge it came with
+ * (project-bar-print.js): `share` of it is gone. `from`: the side at which the
+ * last of it stands. `edge`, `width`: what is drawn begins there and is so wide,
+ * as shares of the element, seen from that side.
+ */
+export function wipePart(element, share, { from = "left", edge = 0, width = 1 } = {}) {
+  if (!element) return
+  if (!(share > 0)) {
+    element.style.removeProperty("clip-path")
+    return
+  }
+  // Nothing of it: a clip that ends on an edge leaves a hair of it.
+  if (share >= 1) {
+    element.style.setProperty("clip-path", "inset(50%)")
+    return
+  }
+  const covered = `${(100 * (1 - edge - width * (1 - share))).toFixed(3)}%`
+  element.style.setProperty("clip-path", from === "right" ? `inset(-20% -2% -20% ${covered})` : `inset(-20% ${covered} -20% -2%)`)
+}
+
+/** The picture goes towards the side its card stands on, as it came. */
+export function wipePicture(media, box, picture, side, share) {
+  wipePart(media, share, {
+    from: side,
+    edge: (side === "right" ? box.x + box.w - picture.x - picture.w : picture.x - box.x) / box.w,
+    width: picture.w / box.w,
+  })
 }
 
 /** Back to the bar at rest: nothing is left on its parts. */
@@ -159,6 +236,6 @@ export function clearProjectBarParts(card) {
   part.media?.style.removeProperty("clip-path")
   part.summary?.style.removeProperty("clip-path")
   if (part.logo) {
-    for (const name of ["display", "width", "height"]) part.logo.style.removeProperty(name)
+    for (const name of ["display", "width", "height", "clip-path"]) part.logo.style.removeProperty(name)
   }
 }

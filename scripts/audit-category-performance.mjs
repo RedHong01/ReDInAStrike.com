@@ -12,7 +12,7 @@ try { ({ chromium } = require("playwright")) } catch {
   )))
 }
 
-const origin = process.argv[2] || "http://127.0.0.1:5174"
+const origin = process.argv[2] || "http://127.0.0.1:5173"
 const browser = await chromium.launch({ headless: true })
 
 try {

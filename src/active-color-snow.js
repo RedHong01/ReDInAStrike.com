@@ -294,7 +294,8 @@ function suppressHoverSnowDuringScroll(event) {
         `.project-card.is-filter-muted[${RESTORE_READY_ATTRIBUTE}="true"]`,
     )
     .forEach((card) => {
-      if (card === retainedHoverCard) return
+      // An open booklet closes first (print-mockup-entry.js); then returnHover.
+      if (card === retainedHoverCard || card.hasAttribute("data-booklet-live")) return
       if (cardStates.has(card)) return
       returnMutedHoverFromScroll(card)
   })
@@ -3129,5 +3130,6 @@ window.__RED_ACTIVE_COLOR_SNOW__ = {
   // that will need it (e.g. a preview retracting into a category exit).
   prewarmCard: (card) => prewarmCard(card),
   hoverSuppressed: hoverSnowSuppressedByScroll,
+  returnHover: (card) => returnMutedHoverFromScroll(card),
   getConfig: () => runtimeConfig,
 }

@@ -388,7 +388,9 @@ export function artworkSize(width, height, maxSize, budget = TEXTURE_BUDGET / TE
 }
 
 export class PaperRenderer {
-  constructor(canvas, { resolveUrl, invalidate, onError }) {
+  // preserve: keep the last frame readable after it has been shown (a catalogue
+  // card's canvas is copied with its card, see print-card.js).
+  constructor(canvas, { resolveUrl, invalidate, onError, preserve = false }) {
     Object.assign(this, { canvas, resolveUrl, invalidate, onError })
     this.textures = new Map()
     this.urls = new Map()
@@ -402,7 +404,7 @@ export class PaperRenderer {
     this.stats = { drawCalls: 0, triangles: 0, textureBytes: 0, loadedTextures: 0, pendingTextures: 0, maskPasses: 0, pixels: 0, ready: false, cpuMs: 0 }
     this.maskPasses = 0
     this.totalUploads = 0
-    const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: true, depth: true, stencil: false, powerPreference: "default", preserveDrawingBuffer: false })
+    const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: true, depth: true, stencil: false, powerPreference: "default", preserveDrawingBuffer: preserve })
     if (!gl) throw new Error("WebGL2 is unavailable")
     this.gl = gl
     this.maxTextureSize = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE))
@@ -801,8 +803,11 @@ export class PaperRenderer {
     // the book (light.y > 0), so shadows only fall towards the foot: the mask
     // reaches well below the book, where the canvas does, and only a little
     // above it.
-    const span = 1.9, below = aspect / 2 + 1.35, above = aspect / 2 + 0.35
-    frame.mask = { on: false, min: [frame.camera.center - span, -below], size: [span * 2, below + above], texel: span * 2 / MASK_SIZE, z: 1.25, penumbra: 0.06 + settings.softness * 0.42, strength: 0.42 + 0.2 * (1 - settings.softness) }
+    // It goes along with a book that moves over in whole blocks of its coarsest
+    // blur level (64 texels): its texels stay where they were on the paper, so
+    // the edge of a shadow does not crawl while the book glides.
+    const span = 1.9, below = aspect / 2 + 1.35, above = aspect / 2 + 0.35, block64 = span * 2 / MASK_SIZE * 64
+    frame.mask = { on: false, min: [Math.round((frame.camera.center - span) / block64) * block64, -below], size: [span * 2, below + above], texel: span * 2 / MASK_SIZE, z: 1.25, penumbra: 0.06 + settings.softness * 0.42, strength: 0.42 + 0.2 * (1 - settings.softness) }
     // A see-through leaf (rice paper) lets much of the light through: a paler shadow.
     const leafLook = frame.leaf ? frame.leaf.up?.paper || frame.leaf.down?.paper || stock : null
     if (leafLook?.seeThrough) frame.mask.strength *= 1 - 0.6 * (leafLook.transmit ?? 0.5)
@@ -878,23 +883,25 @@ export class PaperRenderer {
     // The turning leaf: one surface, its two faces culled apart.
     const drawLeaf = () => {
       const leaf = frame.leaf
-      const own = leaf.up?.paper || leaf.down?.paper || null
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2)
       gl.frontFace(leaf.side > 0 ? gl.CCW : gl.CW)
-      this.bind(p, this.leafBuffer); paperCommon(own)
-      const thin = (own || settings).showThrough * (leaf.cover ? 0.2 : 1)
+      this.bind(p, this.leafBuffer)
       // The binding shade belongs to a leaf lying in the binding, on either
       // side: full at the start and the end of a turn, as on the stacks.
       const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
       const spine = Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6)
-      gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, spine * valley.leaf); gl.uniform1f(u.Inset, 0)
-      // A see-through leaf shows the page under it only where it still lies on
-      // it, on a side of the spine that has pages.
-      gl.uniform1f(u.Rest, leafRest(leaf, frame.leafPose.theta))
-      gl.uniform2f(u.Under, frame.stacks.some((s) => s.side < 0 && !(s.fold > 0)) ? 1 : 0, frame.stacks.some((s) => s.side > 0) ? 1 : 0)
       for (const [cull, face, reverse, flip, sign] of [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]) {
+        // Each face is drawn as its own paper: they are the same sheet's, but
+        // for several leaves turned as one, whose outside may be a wrapper's.
+        const own = face?.paper || null, thin = (own || settings).showThrough * (leaf.cover ? 0.2 : 1)
+        paperCommon(own)
+        gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, spine * valley.leaf); gl.uniform1f(u.Inset, 0)
+        // A see-through leaf shows the page under it only where it still lies on
+        // it, on a side of the spine that has pages.
+        gl.uniform1f(u.Rest, leafRest(leaf, frame.leafPose.theta))
+        gl.uniform2f(u.Under, frame.stacks.some((s) => s.side < 0 && !(s.fold > 0)) ? 1 : 0, frame.stacks.some((s) => s.side > 0) ? 1 : 0)
         gl.cullFace(cull)
         this.faceUniforms(u, face, reverse, aspect)
         gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip, own)

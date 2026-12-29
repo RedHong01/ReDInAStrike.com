@@ -4,7 +4,7 @@
 //
 //   npm run audit:print-cards
 //   npm run audit:print-cards -- --parts=hover,click --engines=webkit
-//   BASE=http://127.0.0.1:5199     a server that is already running
+//   BASE=http://127.0.0.1:5173     the one that is always running
 //
 // Parts: ground, hover, room, tone, click, pair, undo, dots, category, quiet. They do not
 // depend on each other, so they can run side by side, each in a process of its
@@ -280,11 +280,26 @@ const audits = {
   async pair(engine) {
     const { browser, page, errors } = await open(engine, "#graphic")
     try {
-      const left = "hohhot", right = "offscreen"
-      await rest(page, await centre(page, left))
-      await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.spread > 0, left)
-      await rest(page, await middle(page, right))
-      await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.turning, right)
+      const left = "hohhot", right = "offscreen", at = await centre(page, left)
+      // Both have a page in the air when the click comes: their clock is stopped
+      // there. (On a slow machine the first may have closed by then: once more.)
+      let both = false
+      for (let i = 0; i < 4 && !both; i++) {
+        await rest(page, at)
+        await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.spread > 0, left)
+        await rest(page, await middle(page, right))
+        both = await page.evaluate(([left, right]) => new Promise((resolve) => {
+          const state = (id) => window.__books.cardTest.state(window.__card(id))
+          const look = () => {
+            if (!state(left)) resolve(false)
+            else if (state(right)?.turning && state(left).turning) { window.__books.cardTest.hold(true); resolve(true) }
+            else requestAnimationFrame(look)
+          }
+          look()
+        }), [left, right])
+        if (!both) { await page.mouse.move(at[0], 3); await until(page, () => !window.__books.liveCards().length) }
+      }
+      assert.ok(both, "two booklets of a row can be under way together")
       await page.evaluate(([left, right]) => {
         const log = window.__pair = { [left]: [], [right]: [] }, small = document.createElement("canvas")
         small.width = 40; small.height = 30
@@ -304,6 +319,8 @@ const audits = {
         look()
       }, [left, right])
       await page.mouse.down(); await page.mouse.up()
+      await until(page, (id) => window.__card(id).classList.contains("is-project-preview"), right)
+      await page.evaluate(() => window.__books.cardTest.hold(false))
       await until(page, (id) => window.__card(id).dataset.projectPreviewReady === "true", right)
       const seen = await page.evaluate(() => window.__pair)
       // OFF SCREEN is the red one.

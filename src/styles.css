@@ -373,8 +373,14 @@ a {
   text-decoration: none;
 }
 
+/* Whatever has no ring of its own takes this one, not the browser's (3px in
+   Safari). */
+:where(:focus-visible) {
+  outline: var(--rule-weight) solid currentColor;
+}
+
 a:focus-visible {
-  outline: 1px solid currentColor;
+  outline: var(--rule-weight) solid currentColor;
   outline-offset: 5px;
 }
 
@@ -2064,6 +2070,11 @@ body[data-layout-transition="true"] .about-section {
   --drawer-clip-start: 0 0 calc((1 - var(--about-info-reveal, 1)) * 100%) 0;
 }
 
+/* The lines under its links and their focus rings lie a little outside. */
+.contact-copy {
+  --drawer-clip-start: 0 -8px calc((1 - var(--about-info-reveal, 1)) * (100% + 8px) - 8px) -8px;
+}
+
 .about-copy,
 .contact-copy,
 .profile-portrait,
@@ -2190,6 +2201,13 @@ body[data-layout-transition="true"] .about-section {
 
 .project-detail-drawer[data-drawer-motion]::after {
   content: none;
+}
+
+/* Where About begins, its upper rule is the article's lower one (main.js,
+   syncArticleAboutSeam). */
+.project-detail-drawer[data-meets-about]::after,
+.project-detail-drawer[data-meets-about] > .project-detail-drawer-edge {
+  opacity: 0;
 }
 
 .project-detail-drawer[data-drawer-motion] > .project-detail-drawer-inner {
@@ -2713,8 +2731,8 @@ body[data-layout-transition="true"] .about-section {
 .profile-actions a {
   display: block;
   flex: 0 0 auto;
-  padding-bottom: 2px;
-  border-bottom: var(--rule-weight) solid var(--ink);
+  /* (One line under it, as under every link: it had a border as well.) */
+  padding-bottom: calc(2px + var(--rule-weight));
   font-family: var(--mono);
   font-size: var(--about-action-size);
   line-height: calc(1em + 2px);
@@ -3888,7 +3906,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    catalogue's existing transition choreography. */
 .project-card:focus-visible,
 .footer-gallery-tile:focus-visible {
-  outline: 1px solid currentColor;
+  outline: var(--rule-weight) solid currentColor;
   outline-offset: 7px;
 }
 
@@ -4767,10 +4785,9 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 .print-lead-still[data-folded] {
   --pm-page: min(calc(max(240px, var(--pm-lead-height)) / (1.1 * var(--pm-aspect) + .04)), calc(var(--pm-lead-width) / 1.2));
-  --side: .6;
-  --half: .5;
-  --above: .06;
-  --below: .2;
+  --side: .72;
+  --above: .12;
+  --below: .28;
 }
 
 /* As the live book takes its place: the paper alone, without its shadow. */
@@ -4782,7 +4799,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   );
 }
 
-/* A phone folds the book: one page faces the viewer, the others are folded
+/* Folded, the paper is no rectangle: a page, the roll beside it and the heads of
+   the pages behind it. Its outline comes with the picture (print-stills.js). */
+.print-lead-still[data-folded][data-yielding] {
+  clip-path: var(--pm-paper);
+}
+
+/* A phone folds the book: one page faces the viewer, the others are rolled back
    round the spine behind it (foldWanted in print-mockup.js, which folds a
    stage about as tall as it is wide or more). So a phone's stage is portrait. */
 @media (max-width: 640px) {
@@ -4847,7 +4870,8 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   height: auto;
   overflow: hidden;
   background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 17, 34, 0.14), 0 8px 20px -14px rgba(0, 17, 34, 0.4);
+  /* Lit from the upper left, as every mockup on the site is. */
+  box-shadow: 0 0 1px rgba(0, 17, 34, 0.2), 1px 1px 2px rgba(0, 17, 34, 0.12), 4px 5px 10px -2px rgba(0, 17, 34, 0.12), 8px 10px 24px -8px rgba(0, 17, 34, 0.14);
 }
 
 .gdd-plate .project-media > img {
@@ -4884,7 +4908,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 .gdd-plate:hover .project-media,
 .gdd-plate:focus-within .project-media {
-  box-shadow: 0 2px 6px rgba(0, 17, 34, 0.18), 0 26px 60px -22px rgba(0, 17, 34, 0.55);
+  box-shadow: 0 0 1px rgba(0, 17, 34, 0.14), 3px 4px 6px -1px rgba(0, 17, 34, 0.1), 12px 15px 28px -6px rgba(0, 17, 34, 0.18), 28px 34px 64px -18px rgba(0, 17, 34, 0.26);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -155,8 +155,12 @@ function takeStage(book) {
   if (unavailable) return null
   const free = [...stages].filter((stage) => !stage.live)
   let stage = free.find((entry) => entry.book === book) || free[0]
-  // Both are taken: nobody is cut short, the card is asked again in a moment.
-  if (!stage && stages.size >= STAGES) return null
+  // Both are taken: nobody is cut short, but whoever is on the way home hurries,
+  // and the card is asked again in a moment.
+  if (!stage && stages.size >= STAGES) {
+    for (const it of live.values()) if (it.leaving) it.quick = true
+    return null
+  }
   try { stage ||= createStage() } catch { unavailable = true; return null }
   clearTimeout(stage.idle)
   stage.book = book
@@ -284,7 +288,9 @@ function decide(it) {
   const to = nextSpread(it)
   if (to === null) return null
   if (it.looked < LOOK_SECONDS && it.spread > 0) return LOOK_SECONDS - it.looked
-  if (!it.stage.renderer.areReady(pagesOf(sceneOf(it.book, it.spread, to)))) return null
+  const pages = pagesOf(sceneOf(it.book, it.spread, to))
+  // (One that could not be loaded would be an empty sheet: it stays as it lies.)
+  if (!it.stage.renderer.areReady(pages) || pages.some((page) => it.stage.renderer.entry(page)?.state === "failed")) return null
   turnTo(it, to)
   return null
 }
@@ -308,10 +314,14 @@ function step(it, dt) {
     angle = liftGoal(t.clock); omega = 26
     if (t.clock >= LIFT_SECONDS) { t.mode = "free"; t.target = PI }
   }
+  // Rice paper lets through what it touches: there the last hundredth of a page
+  // is to be seen as well, and is gone through a little faster.
+  const sheer = it.leaving && t.mode === "free" && (t.leaf.up?.paper || t.leaf.down?.paper)?.seeThrough > 0, seen = sheer ? 0.1 : 1
+  if (sheer && Math.abs(t.theta - t.target) < 0.03) omega *= 1.9
   const { settled } = stepLeaf(t, { goal: angle, omega, held: t.mode === "auto" }, t.mech, it.book.aspect, dt)
   if (t.mode === "free" && Math.abs(t.theta - t.target) < 0.05) t.landed += dt
   // Going home the next move begins as soon as nothing of this one is to be seen.
-  const near = it.leaving && t.mode === "free" && Math.abs(t.theta - t.target) < 0.01 && Math.abs(t.bend) < 0.02 && Math.abs(t.thetaVel) < 0.25
+  const near = it.leaving && t.mode === "free" && Math.abs(t.theta - t.target) < 0.01 * seen && Math.abs(t.bend) < 0.02 * seen && Math.abs(t.thetaVel) < 0.25 * seen
   if (t.mode === "free" && (settled || near)) {
     if (t.target === PI) it.spread = t.to
     it.looked = t.landed
@@ -358,7 +368,7 @@ function tick(time) {
     const wait = it.ready ? decide(it) : null
     // The picture is back before the booklet begins to go.
     if (it.home) { trimPicture(it, it.alpha); hidePicture(it, false); it.beforeSwap?.(); it.beforeSwap = null }
-    draw(it)
+    try { draw(it) } catch { giveUp(); return }
     if (it.paint && !it.turn && !(it.place.left > 0)) { end(it); continue }
     if (it.turn || it.place.left > 0 || it.alpha !== (it.home ? 0 : 1)) again = true
     else if (wait !== null) pause = Math.min(pause, wait)
@@ -372,6 +382,8 @@ function tick(time) {
   if (pause < Infinity) timer = setTimeout(() => { for (const it of live.values()) if (!it.turn) it.looked = Math.max(it.looked, LOOK_SECONDS); wake() }, pause * 1000)
 }
 document.addEventListener("visibilitychange", () => { last = 0; if (document.hidden) { cancelAnimationFrame(frame); frame = 0; clearTimeout(timer) } else wake() })
+// Less motion wanted, from now on.
+reduced.addEventListener("change", () => { if (reduced.matches) dropAllCards() })
 // A window that gets another size lays its cards out anew: the booklet is not
 // carried through that.
 addEventListener("resize", () => { for (const it of [...live.values()]) end(it) })
@@ -383,12 +395,18 @@ const grown = new ResizeObserver((entries) => {
   for (const { target, contentRect } of entries) for (const it of live.values()) if (it.picture === target && !it.paint && Math.max(Math.abs(contentRect.width - it.size.width), Math.abs(contentRect.height - it.size.height)) > 0.02) { if (seat(it)) draw(it) }
 })
 
+// This machine cannot draw paper after all: the cards stay pictures.
+function giveUp() {
+  unavailable = true
+  dropAllCards({ free: true })
+}
 // The booklet is gone and the picture is back, now.
 function end(it) {
   if (live.get(it.card) !== it) return
   live.delete(it.card)
   grown.unobserve(it.picture)
-  hidePicture(it, false); trimPicture(it, 0)
+  // (In a copied row it is done with its picture, which is the bar's by now.)
+  if (!it.paint) { hidePicture(it, false); trimPicture(it, 0) }
   delete it.card.dataset.bookletLive
   restStage(it.stage)
   it.done.forEach((resolve) => resolve())
@@ -510,7 +528,8 @@ export function warmCards(ids) {
   let tries = 0
   const go = () => {
     if (stage.live || !stages.has(stage) || document.hidden || tries++ > 600) return
-    const ready = stage.renderer.render({ camera, aspect: book.aspect, stacks: scene.stacks, leaf: null, leafPose: null, leafFold: null, fold: false, single: false, loupe: false, leafKey: "", mech: book.layout.inner, settings: book.settings, stock: book.stock, light, lighting: light, detail: null, preload: [] })
+    let ready
+    try { ready = stage.renderer.render({ camera, aspect: book.aspect, stacks: scene.stacks, leaf: null, leafPose: null, leafFold: null, fold: false, single: false, loupe: false, leafKey: "", mech: book.layout.inner, settings: book.settings, stock: book.stock, light, lighting: light, detail: null, preload: [] }) } catch { giveUp(); return }
     if (!ready) setTimeout(go, 30)
   }
   go()

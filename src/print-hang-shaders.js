@@ -5,6 +5,8 @@
 // that varies across a surface is attached to its own coordinates, never to
 // the screen, so nothing crawls when a badge swings.
 
+import { KEY_RAYS } from "./print-paper-model.js"
+
 const common = `#version 300 es
 precision highp float;
 precision highp int;
@@ -280,11 +282,13 @@ void main() {
 }`
 
 // The wall (the page) behind the badges: only their shadow is drawn, so the
-// site's own background shows through. A soft mask, as the book's floor: the
-// casters are splatted along the light into a coverage and height map whose
-// mip chain is the blur; a receiver estimates the blocker's height at a
-// coarse level and reads coverage at the level matching its penumbra, so a
-// shadow is crisp where a cord nearly touches and wide under a badge.
+// site's own background shows through. As the book's (print-paper-shaders.js):
+// everything that hangs there is laid down on the wall along every ray of a light
+// of a certain size (lightRays), so its shadow has its own shape, softer the
+// further it hangs from the wall. The mask holds the share of the key light kept
+// from each place (R) and how high what keeps it hangs (G, as a share of R). The
+// room's light is left out: so far off the wall what is missing of it is a faint
+// grey all over, and the stage's edge would cut it to a frame.
 export const wallVertex = `${common}
 in vec3 aPosition;
 in vec3 aNormal;
@@ -302,40 +306,50 @@ in vec3 vWorld;
 out vec4 outColor;
 uniform sampler2D uMask;
 uniform vec2 uMaskMin, uMaskSize;
-uniform float uMaskZ, uMaskTexel, uPenumbra, uStrength;
-uniform vec3 uShadowColor;
+uniform float uMaskCells, uMaskSoft, uKeyShare;
+${color}
+// The mask, or a coarser copy of it, between its texels as one smooth curve (a
+// cubic B-spline in four reads).
+float maskCurve(vec2 at, float level) {
+  float cells = uMaskCells / exp2(level);
+  vec2 st = at * cells - 0.5, i = floor(st), f = st - i, g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0, w1 = (4.0 + f * f * (3.0 * f - 6.0)) / 6.0, w3 = f * f * f / 6.0;
+  vec2 a = w0 + w1, b = 1.0 - a, p0 = (i - 0.5 + w1 / a) / cells, p1 = (i + 1.5 + w3 / b) / cells;
+  return a.y * (a.x * textureLod(uMask, p0, level).r + b.x * textureLod(uMask, vec2(p1.x, p0.y), level).r)
+       + b.y * (a.x * textureLod(uMask, vec2(p0.x, p1.y), level).r + b.x * textureLod(uMask, p1, level).r);
+}
 void main() {
-  vec2 uv = (vWorld.xy - uMaskMin) / uMaskSize;
-  float a = 0.0;
-  if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0) {
-    vec2 blocker = textureLod(uMask, uv, 4.0).rg;
-    if (blocker.r > 0.002) {
-      float height = blocker.g / blocker.r * uMaskZ;
-      float radius = height * uPenumbra + 0.6;
-      float lod = clamp(log2(radius / uMaskTexel), 0.0, 7.0);
-      float coverage = textureLod(uMask, uv, lod).r;
-      a = coverage * uStrength * (0.65 + 0.35 * exp(-height / 40.0));
-    }
-  }
-  outColor = vec4(uShadowColor * a, a);
+  vec2 at = (vWorld.xy - uMaskMin) / uMaskSize;
+  outColor = vec4(0.0);
+  if (at.x <= 0.0 || at.y <= 0.0 || at.x >= 1.0 || at.y >= 1.0) return;
+  vec2 near = textureLod(uMask, at, 5.0).rg;
+  if (near.r <= 0.0) return;
+  // The rays lie apart by a part of the soft edge they make: the mask is read as
+  // much coarser as makes them one.
+  float level = clamp(log2(max(near.g / near.r * uMaskSoft, 1.0)), 0.0, 4.0), low = min(floor(level), 3.0);
+  float key = mix(maskCurve(at, low), maskCurve(at, low + 1.0), level - low);
+  // Half a level to and fro, so that no rings show where a level ends.
+  outColor = vec4(vec3(0.0), 1.0 - toSRGB(vec3(1.0 - key * uKeyShare)).g + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0);
 }`
 
+// One caster along one ray (an instance each), its share added to what it covers
+// and never twice: rays are drawn nearer and nearer, and each caster nearer than
+// the last (uDepth), so that a caster lying over itself fails the depth test.
 export const maskVertex = `${common}
 in vec3 aPosition;
 uniform mat4 uModel;
-uniform vec3 uLight;
-uniform vec2 uMaskMin, uMaskSize;
-uniform float uWall, uMaskZ;
-out float vHeight;
+uniform vec2 uRays[${KEY_RAYS}], uMaskMin, uMaskSize, uDepth;
+uniform float uWall, uMaskCells, uMaskZ;
+out float vHigh;
 void main() {
   vec3 p = (uModel * vec4(aPosition, 1.0)).xyz;
-  float h = max(p.z - uWall, 0.0);
-  vec2 q = p.xy - uLight.xy / uLight.z * h;
-  vHeight = h / uMaskZ;
-  gl_Position = vec4((q - uMaskMin) / uMaskSize * 2.0 - 1.0, 0.0, 1.0);
+  float high = max(p.z - uWall, 0.0), i = float(gl_InstanceID);
+  vec2 q = p.xy + uRays[gl_InstanceID] * high, shake = fract(vec2(i) * vec2(1.7320508, 2.6457513)) - 0.5;
+  vHigh = high / uMaskZ - fract(i * 2.2360680 + 0.5);
+  gl_Position = vec4(((q - uMaskMin) / uMaskSize + shake / uMaskCells) * 2.0 - 1.0, uDepth.x - uDepth.y * i, 1.0);
 }`
 
 export const maskFragment = `${common}
-in float vHeight;
+in float vHigh;
 out vec4 outColor;
-void main() { outColor = vec4(1.0, clamp(vHeight, 0.0, 1.0), 0.0, 1.0); }`
+void main() { outColor = vec4(1.0, vHigh > 0.0 ? 1.0 : 0.0, 0.0, 0.0) * ${(1 / KEY_RAYS).toFixed(8)}; }`

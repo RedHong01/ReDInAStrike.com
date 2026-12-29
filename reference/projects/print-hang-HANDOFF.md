@@ -26,6 +26,14 @@ On the same day Red asked for the book's zoom to bleed out with no invisible fra
 
 ## Status
 
+### The badges' shadows (29 Dec)
+
+They had the book's old fault: a blurred mask, so a cord's shadow was a square-edged bar and a turned badge's shadow had steps in it. They are counted ray by ray now, as the book's are (`print-mockup-HANDOFF.md`, 29 Dec; `lightRays()` is shared).
+- `wall` in `print-hang-scenes.js`: `softBox` is the light's size, `dark` how much of the shadow the page takes on.
+- Thin parts cast through simple shapes: a flat strip along each cord or strap, a box for the clip (`stripMesh`, `boxMesh`). The eyelets lie on the card and cast nothing.
+- Only the key light counts. The room's shadow was tried and dropped: a faint grey everywhere, cut to a frame by the stage's edge.
+- Checked: `audit:print-shadows`, and all of `audit-print-hang` on the real GPU. There the first lifted frame differs at a few card edges, on the old engine just as much (89 levels at 201 pixels, 88 now), so leave that audit to the software renderer.
+
 ### A press beside the pole (13 Dec, about 22:00 PST)
 
 Red: 「把旗帜点空白处不再慢转的问题修了」. A press on empty stage space (not on the pole or a banner) left the pole still for good after the pointer left:
@@ -88,7 +96,7 @@ Materials:
   - Pole pockets wrap the arms, with stitched hems.
   - From behind, the print shows through mirrored.
 - **Light:** a studio softbox from the upper left, near the camera axis.
-  - Soft shadows on the wall are drawn premultiplied over the page.
+  - Soft shadows on the wall are drawn premultiplied over the page (since 29 Dec counted ray by ray, above).
   - Metal reflects an analytic studio rather than the key light.
 
 ### How it moves

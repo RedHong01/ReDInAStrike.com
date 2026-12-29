@@ -41,7 +41,7 @@
 }
 .case-study-prototype-arrow { width: .8em; height: .8em; fill: none; stroke: currentColor; stroke-width: .8; vertical-align: -.02em; }
 .case-study-prototype-actions :is(a, button):hover { text-decoration: underline; }
-.case-study-prototype-actions :is(a, button):focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
+.case-study-prototype-actions :is(a, button):focus-visible { outline: var(--rule-weight) solid currentColor; outline-offset: 4px; }
 .case-study-prototype-status:empty { display: none; }
 .case-study-prototype-status { font-size: 13px; line-height: 1.5; }
 .case-study-prototype:fullscreen {

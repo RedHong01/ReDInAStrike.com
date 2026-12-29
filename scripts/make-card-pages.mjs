@@ -1,15 +1,21 @@
 // The pages a catalogue card's booklet shows (src/print-card.js), at the size a
 // card shows them: public/assets/booklets/card/. A card's page is two or three
 // hundred pixels wide; the project's own page images are 250 to 500 KB each.
+// And the heads of all the pages in one picture, for the pages that show behind a
+// booklet folded back on itself, on a phone: public/assets/booklets/fan/.
 //
 //   node scripts/make-card-pages.mjs [base URL] [publication,...]
 //
 // Run it with the dev server up after changing a booklet's pages or its
-// `preview` (src/print-mockup-data.js). It asks print-card.js which pages it needs.
+// `preview` (src/print-mockup-data.js). It asks print-card.js which pages it needs,
+// and print-paper-model.js where a head goes (fanStrip).
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { paperStocks, printPublications } from "../src/print-mockup-data.js"
+import { wrapperFaces } from "../src/print-paper-model.js"
+import { headsStamp } from "./page-heads.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -22,6 +28,7 @@ const only = process.argv[3]?.split(",")
 const HEIGHT = 1040, QUALITY = 0.82
 const folder = new URL("../public/assets/booklets/card/", import.meta.url)
 await mkdir(folder, { recursive: true })
+await mkdir(new URL("../public/assets/booklets/fan/", import.meta.url), { recursive: true })
 const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
 try {
   const page = await browser.newPage()
@@ -75,4 +82,52 @@ try {
     console.log(name.padEnd(32), shot.size.join(" × ").padEnd(12), `${Math.round(file.length / 1024)} KB`)
   }
   console.log(`${wanted.length} pages, ${Math.round(total / 1024)} KB`)
+  // The heads, each with its own edges carried on round it (FAN_STRIP.pad).
+  const heads = await page.evaluate(async ({ only, QUALITY }) => {
+    const { printPublications, paperStocks } = await import("/src/print-mockup-data.js")
+    const { wrapperFaces, fanStrip } = await import("/src/print-paper-model.js")
+    const { pageTextureFit } = await import("/src/print-paper-renderer.js")
+    const out = []
+    for (const [id, book] of Object.entries(printPublications)) {
+      if (only && !only.includes(id)) continue
+      for (const [at, version] of (book.versions || [null]).entries()) {
+        const path = version?.fan ?? book.fan
+        if (!path) continue
+        const pages = wrapperFaces(version?.pages || book.pages, book.wrapper, book.wrapper && paperStocks[book.wrapper.stock])
+        const canvas = document.createElement("canvas"); [canvas.width, canvas.height] = fanStrip(0, pages.length).sheet
+        const context = canvas.getContext("2d")
+        context.imageSmoothingQuality = "high"
+        context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height)
+        for (const [index, face] of pages.entries()) {
+          if (!face.src) continue
+          const image = new Image()
+          image.src = `/${face.hd || face.src}`
+          await image.decode()
+          const { x, y, width, height, pad } = fanStrip(index, pages.length), high = width * book.aspect, [from, share] = face.crop || [0, 1]
+          const [fx, fy] = pageTextureFit(image.naturalWidth, image.naturalHeight, face.crop, book.aspect)
+          context.save()
+          context.beginPath(); context.rect(x, y, width, height); context.clip()
+          context.drawImage(image, from * image.naturalWidth, 0, share * image.naturalWidth, image.naturalHeight, x + width * (1 - fx) / 2, y + high * (1 - fy) / 2, width * fx, high * fy)
+          context.restore()
+          context.imageSmoothingEnabled = false
+          context.drawImage(canvas, x, y, 1, height, x - pad, y, pad, height); context.drawImage(canvas, x + width - 1, y, 1, height, x + width, y, pad, height)
+          context.drawImage(canvas, x - pad, y, width + pad * 2, 1, x - pad, y - pad, width + pad * 2, pad); context.drawImage(canvas, x - pad, y + height - 1, width + pad * 2, 1, x - pad, y + height, width + pad * 2, pad)
+          context.imageSmoothingEnabled = true
+        }
+        const bytes = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", QUALITY))).arrayBuffer())
+        let text = ""
+        for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
+        out.push({ id, version: at, path, data: btoa(text), size: [canvas.width, canvas.height] })
+      }
+    }
+    return out
+  }, { only, QUALITY })
+  const made = new URL("../public/assets/booklets/fan/made-from.json", import.meta.url), stamps = JSON.parse(await readFile(made, "utf8").catch(() => "{}"))
+  for (const { id, version, path, data, size } of heads) {
+    const file = Buffer.from(data, "base64"), book = printPublications[id]
+    await writeFile(new URL(`../public/${path}`, import.meta.url), file)
+    stamps[path] = await headsStamp(wrapperFaces(book.versions?.[version]?.pages || book.pages, book.wrapper, book.wrapper && paperStocks[book.wrapper.stock]), book.aspect)
+    console.log(path.split("/").slice(-2).join("/").padEnd(32), size.join(" × ").padEnd(12), `${Math.round(file.length / 1024)} KB`)
+  }
+  await writeFile(made, `${JSON.stringify(stamps, null, 2)}\n`)
 } finally { await browser.close() }

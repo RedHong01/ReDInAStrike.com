@@ -7,14 +7,54 @@
 
 ## Status
 
+### Shadows counted ray by ray (29 Dec)
+
+Red: 「优化一下当前每一个 mock up 的阴影，主要是 booklet mock up 在翻页的时候的阴影不是特别自然，看起来很糊」.
+
+**What was wrong** (measured on blank paper against a ray tracer):
+- The shadow was a 512 px mask, blurred by reading its small copies (mips). It had no shape of its own: a smudge with square corners, as soft at the spine, where the paper touches, as at the fore-edge.
+- The same shadow was about 13 % darker than its surroundings on a page and 33 to 40 % on the table, so it broke in two at the book's edge.
+- The dark side of a standing leaf got no light from the white paper beside it: a flat, dull grey.
+
+**Now:**
+- **The light has a size.** `lightRays()` in `print-paper-model.js` takes the key light as a soft box of 51 rays and the room as 51 more. `maskVertex` lays the leaf down along every ray, one instance each, in a single draw. A place is as dark as the share of rays the leaf stops. A shadow has the leaf's shape, clear at the spine and soft high up, without any blur.
+- **No ray counts twice** where a curled leaf lies over itself: each instance is nearer than the last, and the depth test (`LESS`) refuses the second hit.
+- **The mask** (`MASK_SIZE` 1024) lies on the paper, wherever the book is on the stage. R: the key light kept from the pages. A: from the table, which is lower (the key's rays are followed twice). G: the room's light. B / R: how high up what stops the light is.
+- **Reading it.** A cubic B-spline between texels. High up the rays lie far apart, so there a coarser copy is read (`keptKey`), or each ray shows as a faint line. The last levels on the table are dithered by half a level, or rings show on a grey page (Hohhot).
+- **Page and table are lit alike:** `uKeyShare` of the light is the key's on both.
+- **The standing leaf** is lit by the pages and the table beside it, as brightly as they are lit themselves (`upright` in the paper shader). Lying down, nothing has changed: all pages at rest are pixel for pixel what they were.
+- **The resting book's own shadow** stays worked out in the table's shader (`box`, `beside`), soft as before. While a leaf has only come up a little (`leafLoose`, a hovered corner), its shadow is as soft and light as the pile's; otherwise it read as one more sheet lying under the page.
+- **Light through the sheet:** thin paper throws a paler shadow (`uThrough`), rice paper much paler, and red film one with a little red in it.
+- **`softness`** is now the soft box's size (`softBox()`).
+
+**Measured:**
+- 17.8 levels of 255 from the ray-traced pictures before, 7.8 now (seven poses).
+- Page and table differ by 1 or 2 levels where the shadow runs off the page. Its edge is 2.4 % of a page wide near the paper and 23.6 % high up. No step over 2 levels from pixel to pixel.
+- A turning frame of 9 megapixels takes 0.5 to 0.8 ms more on an M3 Max (about 1.5 to 2 ms in all). A resting one costs the same as before.
+- Same picture in the engines of Safari and Firefox.
+
+**Tools:**
+- `npm run audit:print-shadows` (`AUDIT_GPU=1` for the real GPU, half a minute) holds the engine against the pictures in `scripts/shadow-reference/`. Its `render.py` (Blender, Cycles) makes them again if the light or the leaf's shape changes.
+- The ten opening stills were taken again (`capture-print-stills.mjs`). Do so after any change to a resting shadow.
+- The hanging badges use the same rays (`print-hang-HANDOFF.md`). The bus shelter's shadows come baked from Blender and were left alone. The flat prints (`.gdd-plate`) are lit from the upper left too now.
+
+**Do not** give the wall behind the badges the room's shadow: it is a faint grey everywhere, and the stage's edge cuts it to a frame. On the table it ends below one level for the same reason.
+
+Not committed; `docs/` not rebuilt.
+
 ### The book moves over softly; the booklets on the catalogue's cards (28 Dec)
 
 **1. The book moving over.** Red: 「它左右 shift its location 来 fit 这个 page flipping 的 reaction 太 immediate 了」. Its place was a function of the leaf's angle: half a page width in 0.3 s, up to 1,700–2,800 px/s after a quick drag.
 - Now the place is a state of its own (`place` in `print-mockup.js`), moved by `glide()` in `print-paper-model.js`: a fifth-order curve from rest to rest (least jerk). `turnCenter(scene, theta, bound)` says where the book is bound for: a click or a page let go sends it off at once, a page in the hand takes it along, a wrapper's sheet has to be clear of its cover first (13 Dec rule). `GLIDE_SECONDS`: 1.1 on a click, 0.8 behind the hand, 0.95 once let go.
 - What is drawn and what lies under the pointer both read `place`. A held page stays in hand while the book moves under it (the leaf aims for where the book will be, `heldGoal`).
 - `release()`: on a turn that moves the book, both the heavy cover and the book are still behind the hand when a quick drag ends. It judges what the hand asked for (`t.goal`, its speed, and where that page lies once the book has caught up), so a cover turns as easily as any page. Flicks from 0.05 to 0.1 of a page wide do it (0.1 to 0.35 on the old engine); on a phone the back cover no longer goes over at the slightest touch, and takes a shorter drag than an inner page. Inner pages are judged as before.
+- **In a window that is not wide** the page needs the room the book still lies in: with a slower book it came down past the window's edge (60 px at 1024 px, 80 on an iPad, two thirds of a phone's screen on the back cover). `landingAngle()` lets a page down only as far as its outer edge stays inside, and the rest of the way as the book clears it. In a wide window it never waits. On a phone, where the back cover takes the book over by a whole page, the book also stays closer to its page (`FOLDED_GLIDE_SECONDS`) and starts once the sheet is up (`centerSpan` in `scene()`). Where a page has to wait it has lost its speed by the time it is there (`landingBrake`), sinks a little meanwhile (`SINK`) and never rises again (`t.laid`). Now 0 to 5 px outside at any size. `audit:print-physics` goes through it at four window sizes.
+- On a phone's back cover the book has moved by a whole page by the time a hand brings the page back, so the leaf's angle says nothing about what the hand wants: back within a tenth of a page of where it took the page, it gives it back (`givenBack` in `release()`).
+- `getState()` says which way a page is being turned (`direction`: 1, -1, or 0); the page map's marks go along with it.
+- Home and End put the book in its place at once: its pages change in one frame anyway. A window that gets another size during a turn gives the book another place (`astray`).
+- The enlarged book takes the pointer on two surfaces (`.pm-hit`, `.pm-lift-hit`) that move with it. A press on the one let go over the other is a click on their common parent, the page, and closed the project; such a click is stopped. Older than this work, but met more easily now that the book moves for longer.
 - Measured at 1512 px: 385 px/s at most (was 920 on a click), about 1,000 px/s² (was 10,000 to 30,000). Type keeps its sharpness within 1 %.
-- The leaf's shadow mask goes along in whole blocks, so its edge does not crawl. Everything else is pixel for pixel as before.
+- The leaf's shadow mask went along in whole blocks, so its edge did not crawl (since 29 Dec it lies on the paper: above). Everything else is pixel for pixel as before.
 
 **2. The booklets on the cards.** Red: 「在我 hover 在上面的时候，可以翻开几页，给人一种预览感」, 「每一个有 booklet 的都这么做，海报的话就不用」, and no ground behind the cover.
 - Which: every project whose page has a `book` (`project-pages.js`). `projectBooklet()` in `main.js` writes `data-booklet` on the card and keeps its colour for the bar (`--preview-media-bg`).
@@ -30,7 +70,8 @@
 - On a card the ink is the artwork's own (`PLAIN`), or the closed booklet would not look like its picture. Enlargements is the exception: there the picture is a picture of the booklet (`preview.cover`).
 - Lesson: the renderer's `invalidate` and the end of the frame both asked for the next one; the frames doubled until Safari stood still. One clock, one request: the audit counts them.
 - The canvas ends at the row's rules, so two things follow the room a card has (`seat`): the lens (a page standing up stays a tenth below the upper rule) and the light's height (its shadow is gone before the lower one). `audit:print-cards --parts=room` looks at all four edges at four window sizes.
-- After a project has opened or closed, the card that has come to lie under a still hand waits until that hand moves (`on.still`).
+- When it opens: 90 ms after the hand has slowed down on the card (`REST_MS`, `QUICK`: above 700 px/s it is on its way somewhere) and 140 ms after the last scroll. After a project has opened or closed, or a category has changed, the card that has come to lie under a still hand waits until that hand moves or scrolls (`on.still`). With both renderers busy closing, those hurry.
+- Rice paper lets through what it touches, so the last hundredth of a page of Enlargements' wrapper coming down is to be seen: it is not cut short (`sheer` in `step`), or the text under it comes in one frame.
 - Checks: `audit:print-cards` (ground, hover, room, tone, click, pair, undo, dots, category, quiet; `--parts=`, `--engines=`; the parts can run side by side), `audit:print-physics`, `audit:print-mockup`. `AUDIT_PARTS=390` or `rest` runs a part of the last one. Leave its widths to the software renderer: with `AUDIT_GPU=1` 「A turn starts without a pixel changing」 fails by a few levels, on the engine of 20 Dec too, while the real page shows no difference.
 - **Open for Red:** OFF SCREEN's bar now shows the brochure's cover, which reads only 「off」; the poster read 「off screen」.
 

@@ -14,7 +14,7 @@ export const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
 export const mix = (a, b, t) => a + (b - a) * t
 export const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
 const PI = Math.PI
-const GUTTER = 0.11          // width of the gutter curve, page widths
+export const GUTTER = 0.11   // width of the gutter curve, page widths
 const SPINE_GUARD = 0.035    // the fold may never come closer than this to the spine
 const LUT = 72               // base-curve samples per pose
 
@@ -209,12 +209,12 @@ export function wrapperFaces(pages, wrapper, paper) {
 // Leaves, not images: leaf k carries page 2k on its recto and 2k+1 on its
 // verso. Spread n shows page 2n-1 on the left and 2n on the right.
 // options.fold: the booklet folded back on itself, one page facing the
-// viewer (a phone, as Paper Mono does it): the right-hand page lies flat and
-// the left-hand pages are folded round the spine behind it (stacks carry a
-// fold, see foldPoint), the binding is flat, and the camera stays on that
-// page. A turn lands its leaf beside the page, then wraps it round behind
-// (scene.wrap); a turn back first brings the leaf round (scene.unwrap). Only a
-// book closed on its back cover lies open, on the left: the turn onto it
+// viewer (a phone, as Paper Mono does it): the right-hand page lies flat, the
+// left-hand pages are rolled back round the spine behind it, a fan of sheets
+// whose heads stand out above it (fan(), see "Folded book" below), and the
+// binding is flat. A turn lands its leaf beside the page, then wraps it round
+// behind (scene.wrap); a turn back first brings the leaf round (scene.unwrap).
+// Only a book closed on its back cover lies open, on the left: the turn onto it
 // unfolds the pages behind as it goes, the turn from it folds them back.
 export function bookLayout(publication, settings, stock, options = {}) {
   const pages = publication.pages, aspect = publication.aspect
@@ -259,24 +259,45 @@ export function bookLayout(publication, settings, stock, options = {}) {
   // page it lay on, and re-centres only when that cover turns.
   const wrapFront = wrapped && paperOf(0) ? 1 : 0, wrapBack = wrapped && leafCount > 1 && paperOf(leafCount - 1) ? 1 : 0
   const closedBack = (spread) => spread === maxSpread && pages.length % 2 === 0
+  // Folded, it centres the page and the roll beside it.
+  const rolled = foldRoll(inner, aspect), foldCenter = 0.5 - rolled.head / 2
+  // It looks a little above the middle of the page then, so that the fan above
+  // its head and the page are framed as one. A function of where the book lies,
+  // so it goes with the book when that moves.
+  const crest = foldPoint(shareRoll(rolled, 1, aspect), 1, 0, 1, aspect / 2, [0, 0, 0]), rise = (crest[1] * (1 + crest[2] / 2.8) - aspect / 2) / 2
+  const riseFor = fold ? (x) => FOLD_LOWER + rise * (x > foldCenter ? clamp((0.5 - x) / (0.5 - foldCenter)) : clamp((x + 0.5) / (foldCenter + 0.5))) : () => 0
   const centerFor = fold
-    ? (spread) => (closedBack(spread) ? -0.5 : 0.5)
+    ? (spread) => (closedBack(spread) ? -0.5 : spread === 0 ? 0.5 : foldCenter)
     : (spread) => (spread <= wrapFront && leafCount > 0 ? 0.5 : spread >= maxSpread - wrapBack && pages.length % 2 === 0 ? -0.5 : 0)
   const stack = (side, page, from, to) => {
     if (!pages[page] || to <= from) return null
     const h = top(from, to)
     return { side, page: pages[page], pageIndex: page, leaves: to - from, top: h, ...profile(h) }
   }
-  // Folded, the left-hand stack curls round the spine from the right-hand
-  // page's height (foldTop) behind it, its curl the radius of the pages in it
-  // (foldRadius); see foldPoint. It lies open only on a closed back cover: a
-  // turn onto that unfolds it as it goes (fold 1 to foldTo 0) and a turn from
-  // it folds it (stackFoldAt).
+  // Folded, the left-hand pages are rolled round the spine from the right-hand
+  // page's height (foldTop) behind it (fan). They lie open only on a closed back
+  // cover: a turn onto that unfolds them as it goes (fold 1 to foldTo 0) and a
+  // turn from it folds them (stackFoldAt).
   const folded = (spread) => fold && !closedBack(spread)
-  const leftStack = (spread, from, to, foldTop) => {
+  // (foldTops: that height before a turn and after it, one leaf more or less.)
+  const leftStack = (spread, from, to, before, after = before) => {
     const s = stack(-1, spread * 2 - 1, 0, spread)
     if (!s || !fold) return s
-    return { ...s, fold: from, foldTo: to, foldTop, radius: foldRadius(depth(0, spread)) }
+    return { ...s, fold: from, foldTo: to, foldTop: before, foldTops: [before, after] }
+  }
+  // The `count` sheets behind the page, the front cover first, which lies
+  // inside, right behind the page: their two faces (up: the one that is up
+  // while the sheet lies open on the left), their rolls, and how much lower than
+  // the outermost each begins at the spine (drop: a hair, pressed as they are in
+  // the binding; more, and they would cross at the foot, where the rolls are
+  // narrow). more: how far one more sheet has come round outside them (0..1):
+  // they close up.
+  function fan(count, more = 0) {
+    const now = fanShares(count), then = more > 0 ? fanShares(count + 1) : now
+    return now.map((share, leaf) => {
+      const turned = mix(share, then[leaf], more)
+      return { leafIndex: leaf, up: pages[leaf * 2 + 1], down: pages[leaf * 2], upIndex: leaf * 2 + 1, downIndex: leaf * 2, cover: isCover(leaf), share: turned, roll: shareRoll(rolled, turned, aspect), drop: (count - 1 - leaf + more) * 0.0004 }
+    })
   }
   // turn: { direction, to }. to: the spread it lands on, the next one unless
   // said otherwise. Several leaves turned together (a book opened in the
@@ -296,85 +317,220 @@ export function bookLayout(publication, settings, stock, options = {}) {
       // Folded, the leaf lands level with the page it leaves, beside it, and
       // then wraps round behind it (wrap).
       const start = top(index, leafCount), end = folded(next) ? top(next, leafCount) : top(0, next)
-      stacks = [leftStack(spread, foldOf(spread), foldOf(next), top(next, leafCount)), stack(1, next * 2, next, leafCount)]
+      stacks = [leftStack(spread, foldOf(spread), foldOf(next), start, top(next, leafCount)), stack(1, next * 2, next, leafCount)]
       leaf = { side: 1, leafIndex: index, up: pages[index * 2], down: pages[next * 2 - 1], upIndex: index * 2, downIndex: next * 2 - 1, cover: isCover(index),
         rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
-      if (folded(next)) folding = { wrap: true, foldRadius: foldRadius(depth(0, next)), foldTop: end }
+      if (folded(next)) folding = { wrap: true, foldTop: end }
     } else {
       const index = next
       // Folded, the leaf first comes round from behind (unwrap) to lie beside
       // the page, level with it, then turns back onto it.
       const start = folded(spread) ? top(spread, leafCount) : top(0, spread), end = top(index, leafCount)
-      stacks = [leftStack(next, foldOf(spread), foldOf(next), folded(spread) ? start : end), stack(1, spread * 2, spread, leafCount)]
+      stacks = [leftStack(next, foldOf(spread), foldOf(next), top(spread, leafCount), end), stack(1, spread * 2, spread, leafCount)]
       leaf = { side: -1, leafIndex: index, up: pages[spread * 2 - 1], down: pages[index * 2], upIndex: spread * 2 - 1, downIndex: index * 2, cover: isCover(index),
         rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
-      if (folded(spread)) folding = { unwrap: true, foldRadius: foldRadius(depth(0, spread)), foldTop: start }
+      if (folded(spread)) folding = { unwrap: true, foldTop: start }
     }
     // A wrapper leaf's turn moves the book (where the stage needs it to, see
     // the mockup's centerOf) only while the sheet is clear of its cover: late
     // in a turn that lifts it off the cover, early in one that lays it down.
     const coverSide = leaf.leafIndex === 0 ? 1 : -1
-    const span = wrapped && paperOf(leaf.leafIndex) ? { centerSpan: leaf.side === coverSide ? [0.55, 0.95] : [0.05, 0.45] } : {}
+    // Folded, one page is all a phone shows: there the book goes once its sheet is
+    // up (a soft one later), or it would carry it off the screen.
+    const soft = wrapped && paperOf(leaf.leafIndex)
+    const span = fold ? { centerSpan: soft ? [0.3, 0.9] : [0.12, 0.88] } : soft ? { centerSpan: leaf.side === coverSide ? [0.55, 0.95] : [0.05, 0.45] } : {}
     return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf, ...span, ...folding }
   }
-  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover, fold }
+  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover, fold, fan, rolled, riseFor }
 }
 
 /* ------------------------------------------------------------------ */
 /* Folded book                                                         */
 /* ------------------------------------------------------------------ */
 
-// A sheet folded back round the spine (a folded book, bookLayout's fold):
-// from the spine, at height z0, it runs out to the left and curls down round
-// a cylinder of radius r through fold·π, then runs on straight. At fold 0 it
-// lies flat on the left; at fold 1 it lies face down under the right-hand
-// page, 2r below, and the curl stands out r to the left of the spine. s is the
-// distance from the spine, y the height on the page. The normal is that of
-// the face that is up while the sheet lies flat on the left.
-export function foldPoint(fold, radius, z0, s, y, out, normal) {
-  const a = clamp(fold) * PI, r = Math.max(1e-4, radius), arc = a * r
-  let x, z, psi
-  if (s <= arc) { const t = s / r; x = -r * Math.sin(t); z = z0 - r * (1 - Math.cos(t)); psi = t }
-  else { const rest = s - arc; x = -r * Math.sin(a) - rest * Math.cos(a); z = z0 - r * (1 - Math.cos(a)) - rest * Math.sin(a); psi = a }
-  out[0] = x; out[1] = y; out[2] = z
-  if (normal) { normal[0] = -Math.sin(psi); normal[1] = 0; normal[2] = Math.cos(psi) }
+// A folded book (bookLayout's fold) shows one page; the pages before it are
+// folded back round the spine behind it, as a hand folds a booklet over to read
+// it and as Paper Mono's lies on a phone: loosely, never square. Each sheet is
+// rolled round a cone whose tip lies on the line of the spine below the foot, so
+// its roll is wide at the head and narrow at the foot, and what comes out of it
+// behind the page is turned about that tip by as much of the sheet as the roll
+// takes: its head stands out above the page's. The sheets lie one round the
+// other, so each is turned a little further than the one inside it, and they
+// fan. A sheet is only bent, never stretched (a cone is flat paper rolled up).
+//
+// Everything about a cone is the same at every distance from its tip, so a
+// roll is a curve on the unit sphere round that tip: g (where a line of the
+// paper from the tip points), t (the way the sheet goes on), b (its face). It is
+// made of three bends of even curvature: over the top of the roll, round its
+// left edge, back under. curvature: 0..1, how far it is closed (fold).
+const along = ([g, t, b], k, length) => {
+  const sa = 1 / Math.hypot(1, k), ca = k * sa, w = length / sa, c = Math.cos(w), d = Math.sin(w), out = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  for (let i = 0; i < 3; i++) {
+    const axis = ca * g[i] - sa * b[i], u = sa * g[i] + ca * b[i], v = c * u + d * t[i]
+    out[0][i] = ca * axis + sa * v; out[1][i] = c * t[i] - d * u; out[2][i] = ca * v - sa * axis
+  }
   return out
 }
-// The curl of the pages folded behind: a loose fold, about 15 mm across on a
-// letter page, growing with the pages in it (so a leaf wrapped round the
-// others lies outside them).
-const FOLD_R0 = 0.075
-export const foldRadius = (depth) => FOLD_R0 + depth
-// How far a folded sheet reaches to the left of the spine (page widths).
-export function foldReach(fold, radius) {
-  const a = clamp(fold) * PI
-  return a <= PI / 2 ? radius * Math.sin(a) + Math.max(0, 1 - a * radius) * Math.cos(a) : radius
+// Where a sheet starts from the spine: out to the left, lying flat, or standing
+// off by `lift` (radians).
+const spineFrame = (lift = 0) => [[0, 1, 0], [-Math.cos(lift), 0, Math.sin(lift)], [Math.sin(lift), 0, Math.cos(lift)]]
+// How far the paper has turned where the tight bend at the left edge begins.
+const ROLL_SHOULDER = 25 * PI / 180
+// A roll that stands out `foot` and `head` page widths to the left of the spine
+// at the foot and at the head of the page, and is `depth` times as deep as it is
+// wide (2 a round one, less one that is pressed flatter).
+export function sheetRoll({ foot, head, depth = 0.95, aspect }) {
+  const reach = (head - foot) / aspect, tip = foot / reach + aspect / 2
+  const c = Math.cos(ROLL_SHOULDER), d = Math.sin(ROLL_SHOULDER), det = d * c - (1 - d) * (1 - c)
+  const over = (c - (1 - d) * depth / 2) / det, round = (d * depth / 2 - (1 - c)) / det
+  let size = reach, bends = null
+  // On the sphere the three bends come out a hair narrower than on the flat.
+  for (let i = 0; i < 3; i++) {
+    const k1 = 1 / (over * size), k2 = 1 / (round * size), l1 = ROLL_SHOULDER / k1
+    const f = along(spineFrame(), k1, l1)
+    // The left edge, where the sheet points straight down: half way.
+    const sa = 1 / Math.hypot(1, k2), ca = k2 * sa, l2 = 2 * sa * Math.atan2(f[1][0], sa * f[0][0] + ca * f[2][0])
+    const span = l2 < 0 ? l2 + 2 * sa * PI : l2
+    bends = [[k1, l1], [k2, span], [k1, l1]]
+    size *= reach / -along(f, k2, span / 2)[0][0]
+  }
+  return { foot, head, aspect, tip, bends, taken: bends.reduce((sum, [, l]) => sum + l, 0) }
 }
-// A stack's fold at this point of a turn (stack.fold to stack.foldTo): pages
-// unfold early in a turn onto them, while the leaf rises; they fold back late
-// in a turn from them, once the leaf has left them.
+// The sheet's frame at `angle` from the spine, seen from the tip.
+export function rollFrame(roll, fold, angle, lift = 0) {
+  let frame = spineFrame(lift), left = Math.max(0, angle)
+  for (const [k, length] of roll.bends) {
+    if (left <= length) return along(frame, k * fold, left)
+    frame = along(frame, k * fold, length); left -= length
+  }
+  return along(frame, 0, left)
+}
+// The point (s, y) of a sheet rolled back by `fold` (0 lying flat on the left at
+// height z0, 1 behind the page), and the normal of the face that is up while it
+// lies flat on the left. lift: a leaf on its way down there still stands off that
+// far, and one on its way back already does, while it goes round.
+export function foldPoint(roll, fold, z0, s, y, out, normal, lift = 0) {
+  const up = y + roll.tip, far = Math.hypot(s, up), [g, , b] = rollFrame(roll, clamp(fold), Math.atan2(s, up), lift)
+  out[0] = far * g[0]; out[1] = far * g[1] - roll.tip; out[2] = z0 + far * g[2]
+  if (normal) { normal[0] = b[0]; normal[1] = b[1]; normal[2] = b[2] }
+  return out
+}
+// How far a roll stands out to the left of the spine at height y of the page.
+export const rollReach = (roll, y) => mix(roll.foot, roll.head, clamp(y / roll.aspect + 0.5))
+
+// How much lower than the middle of its stage a folded book lies (page widths): its
+// caption leaves it more room below than the project's bar does above.
+export const FOLD_LOWER = 0.03
+// The outermost sheet's roll, in page widths, at the foot and at the head: as wide
+// as Paper Mono's on a letter page, wider on a taller one, or its fan would hardly
+// show. A stiffer sheet (a longer bending length) rolls a little wider.
+export const foldRoll = (mech, aspect) => ({ foot: 0.048, head: 0.2 * mix(1, aspect / 1.3, 0.5) * (0.9 + 0.15 * smoothstep(0.2, 0.8, mech.bendLength)) })
+// How far each of the n sheets behind is turned, as a share of the outermost
+// one's turn, from the inside (the front cover) out. However many there are,
+// they share the same fan: each new sheet takes the outside, and those inside
+// close up towards the page. Not evenly: a folded booklet's pages never are.
+const unevenness = (i) => { const h = Math.sin((i + 1) * 12.9898) * 43758.5453; return (h - Math.floor(h) - 0.5) * 0.9 }
+export function fanShares(n) {
+  if (n < 2) return n ? [1] : []
+  const inside = clamp(0.5 - 0.045 * (n - 2), 0.14, 0.5), step = (1 - inside) / (n - 1)
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? 1 : inside + step * (i + unevenness(i) * (i ? 1 : 0.5))))
+}
+// Only the head of a sheet behind the page is ever seen, and never more than
+// about 0.16 page widths of it. So those sheets are printed from one picture of
+// all the pages' heads (publication.fan, scripts/make-card-pages.mjs) rather than
+// from a full picture each: two pages to a row in reading order, `page` px wide,
+// this much of each, with `pad` px round it of the same colours, so that none
+// runs into the next as the picture is drawn smaller.
+export const FAN_STRIP = { page: 680, head: 0.2, pad: 8 }
+export function fanStrip(pageIndex, pageCount) {
+  const { page, head, pad } = FAN_STRIP, high = Math.round(page * head), row = high + pad * 2, column = page + pad * 2
+  return { x: (pageIndex % 2) * column + pad, y: Math.floor(pageIndex / 2) * row + pad, width: page, height: high, pad, sheet: [column * 2, Math.ceil(pageCount / 2) * row] }
+}
+// The most sheets behind a page whose shadows are worked out one by one.
+export const FAN_SHEETS = 12
+// The roll of a sheet with that share.
+export const shareRoll = (outer, share, aspect) => sheetRoll({ foot: outer.foot * mix(0.4, 1, share), head: outer.foot * mix(0.4, 1, share) + (outer.head - outer.foot) * share, aspect })
+// The sheets' fold at this point of a turn onto the closed back cover or from
+// it (stack.fold to stack.foldTo): they unfold early in a turn onto it, while
+// the leaf rises; they fold back late in a turn from it, once the leaf has
+// left them.
 export function stackFoldAt(stack, theta) {
   const from = stack.fold ?? 0, to = stack.foldTo ?? from
   if (from === to) return from
   const u = clamp(theta / PI)
   return from > to ? 1 - smoothstep(0.05, 0.55, u) : smoothstep(0.45, 0.95, u)
 }
-// The pose fillFold takes for a stack at fold f: a stack lies at its own
-// height open and curls from the right-hand page's height folded.
-export const stackFoldPose = (stack, f, aspect) => ({ fold: f, radius: stack.radius, z0: mix(stack.top, stack.foldTop ?? stack.top, f), aspect })
-// flip: write the normal of the other face (a leaf whose recto faces down
-// while it lies on the left, so that its faces cull as on a turning leaf).
-export function fillFold(grid, pose, flip = false) {
-  const { columns, rows, vertices } = grid
-  const p = [0, 0, 0], n = [0, 0, 0], k = flip ? -1 : 1
+
+// A sheet's mesh runs along the lines of its cone: those are straight, so a few
+// rows are enough and the bends get the columns. turn: columns over the bends.
+export const FOLD_GRID = [44, 3], FOLD_BENDS = 38
+// from: how far down from the head the mesh goes, in page widths (all of it, else).
+export function fillFold(grid, { roll, fold, z0, lift = 0, from = roll.aspect }) {
+  const { columns, rows, vertices } = grid, { tip, bends, taken, aspect } = roll, f = clamp(fold)
+  const lines = []
+  for (let c = 0; c <= FOLD_BENDS; c++) {
+    // More of them round the tight bend, where the paper turns fastest. The
+    // first lies a hair beyond the spine, under the page: two edges that only met
+    // there would let the table shine through.
+    const u = c / FOLD_BENDS, [a, m, z] = bends.map(([, l]) => l), q = 0.16
+    const angle = c === 0 ? -0.0015 : u < q ? a * u / q : u > 1 - q ? taken - z * (1 - u) / q : a + m * (u - q) / (1 - 2 * q)
+    lines.push([angle, c === 0 ? along(spineFrame(lift), bends[0][0] * f, angle) : rollFrame(roll, f, angle, lift)])
+  }
+  const [g, t, b] = lines[FOLD_BENDS][1], ct = Math.cos(taken), st = Math.sin(taken)
   for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) {
-    const s = columnAt(c, columns), v = r / rows, i = (r * (columns + 1) + c) * 8
-    foldPoint(pose.fold, pose.radius, pose.z0, s, (v - 0.5) * pose.aspect, p, n)
-    vertices[i] = p[0]; vertices[i + 1] = p[1]; vertices[i + 2] = p[2]
-    vertices[i + 3] = n[0] * k; vertices[i + 4] = n[1] * k; vertices[i + 5] = n[2] * k
+    const v = 1 - (1 - r / rows) * from / aspect, up = (v - 0.5) * aspect + tip, i = (r * (columns + 1) + c) * 8
+    let s, n = b
+    if (c <= FOLD_BENDS) {
+      const [angle, [e, , face]] = lines[c], far = up / Math.cos(angle)
+      s = up * Math.tan(angle); n = face
+      vertices[i] = far * e[0]; vertices[i + 1] = far * e[1] - tip; vertices[i + 2] = z0 + far * e[2]
+    } else {
+      s = mix(up * Math.tan(taken), 1, (c - FOLD_BENDS) / (columns - FOLD_BENDS))
+      const p = s * st + up * ct, q = s * ct - up * st
+      vertices[i] = p * g[0] + q * t[0]; vertices[i + 1] = p * g[1] + q * t[1] - tip; vertices[i + 2] = z0 + p * g[2] + q * t[2]
+    }
+    vertices[i + 3] = n[0]; vertices[i + 4] = n[1]; vertices[i + 5] = n[2]
     vertices[i + 6] = s; vertices[i + 7] = v
   }
   return grid
+}
+
+// A roll has no edge at the left, only a place where the paper turns away from
+// the eye. All of a cone's normals along one of its lines are the same, so that
+// place is one of these lines, straight on any picture of it: its two ends at the
+// foot and at the head. null: no such place, the sheet is seen as far as it goes.
+export function rollOutline({ roll, fold, z0, lift = 0 }, eye) {
+  const from = [eye[0], eye[1] + roll.tip, eye[2] - z0], facing = (angle) => { const b = rollFrame(roll, fold, angle, lift)[2]; return b[0] * from[0] + b[1] * from[1] + b[2] * from[2] }
+  if (facing(roll.taken) >= 0) return null
+  let lo = 0, hi = roll.taken
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (facing(mid) > 0) lo = mid; else hi = mid }
+  const [g] = rollFrame(roll, fold, lo, lift)
+  return [-roll.aspect / 2, roll.aspect / 2].map((y) => { const far = (y + roll.tip) / Math.cos(lo); return [far * g[0], far * g[1] - roll.tip, z0 + far * g[2]] })
+}
+// How a sheet lies behind the page: its height at the middle of the page, and
+// how much that changes per page width up.
+export function sheetLies({ roll, fold, z0 }) {
+  const [g] = rollFrame(roll, clamp(fold), roll.taken), slope = g[2] / g[1]
+  return [z0 + slope * roll.tip, slope]
+}
+// The outline of what lies behind the page (a fan as the renderer takes it), as
+// far as it shows: down along the roll, and over the heads of the sheets.
+export function fanOutline(fan) {
+  const { roll } = fan.at(-1), h = roll.aspect / 2
+  return [...fan.map((sheet) => foldPoint(sheet.roll, sheet.fold, sheet.z0, 1, h, [0, 0, 0])), [-roll.head * 0.5, h, fan.at(-1).z0], [-roll.head, h, fan.at(-1).z0], [-roll.foot, -h, fan.at(-1).z0]]
+}
+// Whether a ray meets one of those sheets, on its roll or where its head stands
+// out: the point it meets, else null.
+export function hitFan(ray, fan) {
+  const outer = fan.at(-1), h = outer.roll.aspect / 2, by = rayAtHeight(ray, outer.z0 - outer.roll.head * 0.5)
+  if (by && Math.abs(by[1]) < h + 0.02 && by[0] < 0.01 && by[0] > -rollReach(outer.roll, by[1]) - 0.03) return by
+  for (const { roll, fold, z0 } of fan) {
+    const [g, t, b] = rollFrame(roll, fold, roll.taken), tip = [0, -roll.tip, z0], dot = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2]
+    const k = dot(tip.map((v, i) => v - ray.origin[i]), b) / dot(ray.direction, b), point = ray.origin.map((v, i) => v + ray.direction[i] * k), q = point.map((v, i) => v - tip[i])
+    const p = dot(q, g), r = dot(q, t), s = p * Math.sin(roll.taken) + r * Math.cos(roll.taken), y = p * Math.cos(roll.taken) - r * Math.sin(roll.taken) - roll.tip
+    if (s > 0 && s < 1.02 && Math.abs(y) < h + 0.02) return point
+  }
+  return null
 }
 
 /* ------------------------------------------------------------------ */
@@ -386,6 +542,10 @@ export function fillFold(grid, pose, flip = false) {
 // sides of that hand-over use this weight, so neither shadow can switch on or
 // off in one frame when a turn starts or ends.
 export const LIFT_START = 0.002, LIFT_FULL = 0.03
+// How far a leaf is lifted off its bed when its own shadow begins, and when the
+// whole of the light it stops is counted (maskVertex): 0.3 to 2 mm on a letter
+// page, where that shadow is still less than a line wide.
+export const CAST_START = 0.0015, CAST_FULL = 0.009
 export const liftWeight = (lift) => smoothstep(LIFT_START, LIFT_FULL, lift)
 // Height of the surface the leaf would lie on at this point of the turn.
 export const leafRest = (leaf, theta) => mix(leaf.startZ, leaf.endZ, clamp(theta / PI))
@@ -402,6 +562,17 @@ export function leafLanding(pose, leaf) {
     else to += 1 - liftWeight(p[2] - leaf.endZ)
   }
   return { from: from / LANDING_SAMPLES.length, to: to / LANDING_SAMPLES.length }
+}
+// How far a turning leaf is out of its pile, 0 to 1: a corner that has only come
+// up a little still belongs to it, and so does its shadow on the table.
+export function leafLoose(pose, leaf) {
+  const p = [0, 0, 0]
+  let most = 0
+  for (const [s, v] of LANDING_SAMPLES) {
+    leafPoint(pose, s, (v - 0.5) * pose.aspect, p)
+    most = Math.max(most, p[2] - (leaf.side * p[0] > 0 ? leaf.startZ : leaf.endZ))
+  }
+  return smoothstep(0.08, 0.45, most)
 }
 
 // A book has to move over when its cover opens or closes: a closed one lies in
@@ -525,6 +696,43 @@ export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt
 export const LIFT_SECONDS = 0.36
 export const liftGoal = (clock) => PI * 0.62 * smoothstep(0, LIFT_SECONDS, clock)
 
+// A page that comes down beside a book which is still moving over needs the
+// room that book lies in. In a wide window there is enough for both; in a
+// narrow one the page would come down past the window's edge. So it comes down
+// only as far as its outer edge is inside, and the rest of the way as the book
+// clears it. Answers that angle: PI (or 0, falling back) once there is room.
+// place: where the book is, lies: where it will lie. (A page that reaches past
+// the edge even then may do so on its way as well.)
+// room: { left, right, distance }, from the middle of the window to its edges
+// in page widths, and how far away the eye is.
+// It has lost its speed by the time it is there (landingBrake, for its spring),
+// or it would swing past that angle and come up again.
+export const landingBrake = (omega, speed, left) => (speed > 0 ? clamp(speed / Math.max(1e-3, left), omega, 40) : omega)
+const LANDING_STEPS = 12
+export function landingAngle(leaf, layout, grip, on, place, lies, room) {
+  const down = on ? -leaf.side : leaf.side, flat = on ? PI : 0, p = [0, 0, 0], mech = layout.mechanicsFor(leaf.leafIndex)
+  // How far towards that edge it reaches, in the shape it has in the air (stepLeaf).
+  const reach = (theta, center) => {
+    const pose = heldPose(leaf, layout, grip, 0, theta, -0.55 * restingBend(theta, mech))
+    let far = -Infinity
+    for (const y of [layout.aspect / 2, -layout.aspect / 2]) {
+      leafPoint(pose, 1, y, p)
+      far = Math.max(far, down * (p[0] - center) / (1 - p[2] / room.distance))
+    }
+    return far
+  }
+  const angle = (i) => mix(PI / 2, flat, i / LANDING_STEPS), edge = (down < 0 ? room.left : room.right) + 0.02
+  // What there is left at an angle; less than nothing: too far.
+  const left = (i) => Math.max(edge, reach(angle(i), lies) + 0.08) - reach(angle(i), place)
+  let before = left(0)
+  for (let i = 1; i <= LANDING_STEPS; i++) {
+    const now = left(i)
+    if (now < 0) return angle(i - 1 + clamp(before / (before - now)))
+    before = now
+  }
+  return flat
+}
+
 /* ------------------------------------------------------------------ */
 /* Light                                                               */
 /* ------------------------------------------------------------------ */
@@ -538,6 +746,58 @@ export function studioLight({ light, lightElevation }, tint) {
   const linear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
   return { direction, ambient: 0.45, key: 0.55 / direction[2], specular: 2.5, tint: tint.map(linear) }
 }
+
+/* ------------------------------------------------------------------ */
+/* Shadows                                                             */
+/* ------------------------------------------------------------------ */
+
+// The light a turning leaf keeps from the paper and the table under it comes
+// from two places: the key light, a soft box of a certain size, and the room,
+// from all round. Each is taken as a number of rays spread evenly over it, and
+// a point is as dark as the share of them the leaf stops. So a shadow has the
+// leaf's own shape, clear where the paper touches and softer the higher it is
+// lifted, as a ray tracer draws it (scripts/shadow-reference).
+// The numbers divide 255, so that every ray adds a whole level to the mask. The
+// key's rays are followed twice, down to the pages and down to the table.
+export const KEY_RAYS = 51, ROOM_RAYS = 51
+// Half the soft box as seen from the table, in radians: the setting "Shadow
+// softness" from a window's sun to an overcast one.
+export const softBox = (softness) => 0.02 + 0.2 * softness
+// Rays as [x, y] pairs: how far each carries a point sideways for every unit
+// that point stands above the ground, the key's first.
+export function lightRays(direction, radius) {
+  const rays = new Float32Array((KEY_RAYS + ROOM_RAYS) * 2), [x, y, z] = direction
+  // Two directions across the key's, to lay its disc out in.
+  const l = Math.hypot(x, y), a = l > 1e-4 ? [-y / l, x / l, 0] : [1, 0, 0]
+  const b = [y * a[2] - z * a[1], z * a[0] - x * a[2], x * a[1] - y * a[0]]
+  const spiral = (i, n) => { const r = Math.sqrt((i + 0.5) / n), t = i * 2.399963229728653; return [r * Math.cos(t), r * Math.sin(t)] }
+  for (let i = 0; i < KEY_RAYS; i++) {
+    const [u, v] = spiral(i, KEY_RAYS).map((c) => c * radius)
+    const dz = Math.max(0.12, z + u * a[2] + v * b[2])
+    rays[i * 2] = -(x + u * a[0] + v * b[0]) / dz; rays[i * 2 + 1] = -(y + u * a[1] + v * b[1]) / dz
+  }
+  // The room is as bright everywhere: a ray counts for the cosine it falls at.
+  for (let i = 0; i < ROOM_RAYS; i++) {
+    const [u, v] = spiral(i, ROOM_RAYS), up = Math.sqrt(1 - u * u - v * v), k = (KEY_RAYS + i) * 2
+    rays[k] = u / up; rays[k + 1] = v / up
+  }
+  return rays
+}
+// The part of the ground a leaf's shadow can fall on, spine at x = 0: a leaf
+// is one page width long, so it reaches as far as its longest ray throws a
+// point of it (and a little further, where the room's shadow ends).
+const FIELD_MARGIN = 0.3
+export function shadowField(rays, aspect) {
+  let x0 = 0, x1 = 0, y0 = 0, y1 = 0
+  for (let i = 0; i < KEY_RAYS; i++) { const x = rays[i * 2], y = rays[i * 2 + 1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+  const far = (v) => Math.min(1.7, v)
+  const left = Math.hypot(1, far(-x0)) + FIELD_MARGIN, right = Math.hypot(1, far(x1)) + FIELD_MARGIN
+  const below = aspect / 2 + far(-y0) + FIELD_MARGIN, above = aspect / 2 + far(y1) + FIELD_MARGIN
+  return { min: [-left, -below], size: [left + right, below + above] }
+}
+// The table lies this far under the last leaf (page widths), so that even one
+// sheet of white paper stands out from a white page.
+export const TABLE = 0.02
 
 /* ------------------------------------------------------------------ */
 /* Camera                                                              */
@@ -591,18 +851,21 @@ const mat = {
 // hits and projections all go through stageViewProjection, so they follow.
 // reach: half the height the stage shows on the table, in page widths, for a
 // book that has to lie on an exact place (a catalogue card); else it is framed.
-export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false, fold = false, zoom = null, reach = 0 }) {
+// rise: how far above the middle of the page it looks (bookLayout's riseFor),
+// but never so far that the page's foot would leave the stage.
+export function bookCamera({ stageWidth, stageHeight, aspect, center = 0, rise = 0, tilt = 0, fov = 32, overscan = null, overscanX = 0, overscanY = 0, single = false, fold = false, zoom = null, reach = 0 }) {
   const o = overscan || { left: overscanX, right: overscanX, top: overscanY, bottom: overscanY }
   const ratio = stageWidth / Math.max(1, stageHeight)
-  // Folded (bookLayout's fold), one page and the curl beside it.
+  // Folded (bookLayout's fold), one page and the roll beside it.
   const halfBookW = single ? 0.68 : fold ? 0.6 : 1.12
   const halfBookH = aspect / 2 * 1.1 + 0.02
   const halfH = reach || Math.max(halfBookH, halfBookW / ratio)
   const fovy = fov * PI / 180
   const distance = halfH / Math.tan(fovy / 2)
   const angle = tilt * PI / 180
-  const target = [single ? 0.5 : center, 0, 0]
-  const eye = [target[0], -distance * Math.sin(angle), distance * Math.cos(angle)]
+  const up = Math.min(rise, Math.max(0, halfH - aspect / 2))
+  const target = [single ? 0.5 : center, up, 0]
+  const eye = [target[0], up - distance * Math.sin(angle), distance * Math.cos(angle)]
   const projection = mat.perspective(fovy, ratio, distance * 0.25, distance * 4)
   const view = mat.lookAt(eye, target, [0, 1, 0])
   let stageViewProjection = mat.multiply(projection, view)

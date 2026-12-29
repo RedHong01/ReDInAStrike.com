@@ -6,7 +6,8 @@ import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
-  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, foldReach, foldRadius, stackFoldAt, stackFoldPose, fillFold, glide, glideAt, smoothstep,
+  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, rollReach, rollFrame, rollOutline, sheetRoll, sheetLies, fanShares, fanOutline, hitFan, fanStrip, FAN_STRIP, FOLD_GRID, stackFoldAt, fillFold, glide, glideAt, smoothstep,
+  landingAngle, landingBrake, stepLeaf, liftGoal, LIFT_SECONDS,
 } from "../src/print-paper-model.js"
 import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
 
@@ -160,6 +161,38 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
     if (t > 0.9) slip = Math.max(slip, Math.abs(p[0] - book.x - pointer))
   }
   assert(slip < 0.008, `A page held still stays under the hand while the book moves over (worst ${slip.toFixed(4)} page widths)`)
+  // In a window that is not wide the page needs the room the book still lies in:
+  // it comes down as the book clears it, and stays inside the window.
+  const F = 1 / 60, sizes = { "1512": [1337, 660, 87], "1024": [877, 501, 73], "820": [760, 434, 30], "a phone": [354, 443, 18] }
+  let farthest = 0, latest = 0
+  for (const [name, [width, height, bleed]] of Object.entries(sizes)) for (const id of Object.keys(printPublications)) {
+    const book = printPublications[id], version = book.versions?.[0], stock = paperStocks[version?.stock || book.stock], fold = height >= width * 0.9
+    const pages = wrapperFaces(version?.pages || book.pages, book.wrapper, book.wrapper && paperStocks[book.wrapper.stock]), layout = bookLayout({ ...book, pages }, stock, stock, { fold }), { aspect, maxSpread } = layout
+    const camera = bookCamera({ stageWidth: width, stageHeight: height, aspect, fold }), half = camera.halfH * width / height * (1 + 2 * bleed / width), room = { left: half, right: half, distance: camera.distance }
+    for (const [spread, direction] of fold ? [[maxSpread - 1, 1], [maxSpread, -1]] : book.wrapper ? [[1, 1], [maxSpread - 1, -1]] : [[0, 1], [maxSpread, -1]]) for (const flick of [false, true]) {
+      const scene = layout.scene(spread, { direction }), { leaf } = scene, own = layout.mechanicsFor(leaf.leafIndex), grip = [0.95, -aspect * 0.3], place = glideAt(scene.center)
+      const t = { theta: flick ? 0.5 : 0, thetaVel: flick ? 9 : 0, bend: 0, bendVel: 0, tilt: 0, tiltVel: 0, grip, target: PI }
+      let clock = flick ? 1 : 0, time = 0, out = 0, laid = 0, rose = 0
+      for (; time < 4 && t.theta < PI * 0.99; time += F) {
+        glide(place, turnCenter(scene, t.theta, 1), F, fold ? (flick ? 0.7 : 0.8) : flick ? 0.95 : 1.1)
+        clock += F
+        const held = clock < LIFT_SECONDS
+        if (!held) laid = Math.max(laid, t.theta)
+        const down = Math.max(landingAngle(leaf, layout, grip, true, place.x, scene.centerTo, room), laid, Math.min(PI, PI * ((scene.centerSpan?.[0] ?? 0) + 0.05)))
+        const omega = held ? 26 : down === PI ? own.omegaRelease : landingBrake(own.omegaRelease, t.thetaVel, down - t.theta)
+        stepLeaf(t, { goal: held ? Math.min(liftGoal(clock), down) : down, omega, held }, own, aspect, F)
+        if (!held) rose = Math.max(rose, laid - t.theta)
+        const pose = leafPose({ theta: t.theta, bend: t.bend, tilt: t.tilt, grip, aspect, mech: own, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
+        for (const y of [aspect / 2, -aspect / 2]) { leafPoint(pose, 1, y, p); out = Math.max(out, Math.abs(p[0] - place.x) / (1 - p[2] / camera.distance) - half) }
+      }
+      assert(rose < 0.02, `${id}, ${name}: a page that has come down does not rise again (${(rose * 180 / PI).toFixed(0)}°)`)
+      assert(time < 2.2, `${id}, ${name}: the page and its book do not wait for each other for ever (${time.toFixed(2)} s)`)
+      // (Rice paper swings a little wider.)
+      assert(out < (own.drape ? 0.2 : 0.07), `${id}, ${name}, ${flick ? "flick" : "click"} at spread ${spread}: the page stays inside the window (${(out * 100).toFixed(0)} % of a page outside)`)
+      farthest = Math.max(farthest, out); latest = Math.max(latest, time)
+    }
+  }
+  console.log(`PASS a page comes down as its book makes room for it: at four window sizes never more than ${(farthest * 100).toFixed(0)} % of a page past the edge, down after ${latest.toFixed(1)} s at the latest`)
   console.log(`PASS the book moves over softly: peak ${(peak(v)).toFixed(2)} page widths/s, the same at every refresh rate, no swing, no shake; a held page slips ${slip.toFixed(4)} page widths at most while it moves`)
 }
 
@@ -306,47 +339,113 @@ assert.deepEqual(makeKozoFibre(64), makeKozoFibre(64), "Kozo fibre is determinis
 console.log("PASS native-pixel framebuffer within budget (no fractional resample), overscan fitted to the budget, bounded artwork textures, deterministic fibre (pulp, kozo, groundwood and rice), newsprint pits and specks in range, rice paper wrapper, French-folded leaves")
 
 {
-  // A folded book (bookLayout's fold: a phone). The curl: flat on the left at
-  // fold 0, face down under the page at 1, standing out its radius at the spine.
-  const p = [0, 0, 0], n = [0, 0, 0], r = 0.08, z0 = 0.01, near = (a, b, e = 1e-9) => Math.abs(a - b) < e
-  foldPoint(0, r, z0, 0.7, 0.2, p, n)
-  assert(near(p[0], -0.7) && near(p[2], z0) && near(n[2], 1), "Unfolded, the sheet lies flat on the left, face up")
-  foldPoint(1, r, z0, 1, 0, p, n)
-  assert(near(p[0], 1 - PI * r) && near(p[2], z0 - 2 * r) && near(n[2], -1), "Folded, it lies face down under the page, short by the curl")
-  foldPoint(0.5, r, z0, PI * r / 2, 0, p, n)
-  assert(near(p[0], -r) && near(n[0], -1) && near(foldReach(1, r), r) && near(foldReach(0, r), 1), "The curl stands out its radius from the spine")
-  for (let i = 1; i <= 64; i++) { const s = i / 64, h = 1e-6, q = [0, 0, 0]; foldPoint(0.6, r, z0, s, 0, q); foldPoint(0.6, r, z0, s - h, 0, p); assert(Math.abs(Math.hypot(q[0] - p[0], q[2] - p[2]) / h - 1) < 1e-4, "Folding never stretches the sheet") }
-  assert(stackFoldAt({ fold: 1, foldTo: 0 }, 0) === 1 && stackFoldAt({ fold: 1, foldTo: 0 }, PI * 0.6) === 0 && stackFoldAt({ fold: 0, foldTo: 1 }, PI * 0.4) === 0 && stackFoldAt({ fold: 0, foldTo: 1 }, PI) === 1, "The pages behind unfold early in a turn onto the back cover and fold late in one from it")
-  for (const [id, stock] of [["pitchfork", "laserBond"], ["enlargements", "newsprintRough"], ["offscreen", "inkjetMatte"], ["hohhot", "uncoated"]]) {
+  // A folded book (bookLayout's fold: a phone). The pages before the one that
+  // faces the viewer are rolled back round the spine, loosely: each comes out
+  // behind that page turned a little further than the one inside it.
+  const p = [0, 0, 0], q = [0, 0, 0], n = [0, 0, 0], near = (a, b, e = 1e-9) => Math.abs(a - b) < e, A = 1.3, z0 = 0.01
+  const roll = sheetRoll({ foot: 0.05, head: 0.19, aspect: A })
+  foldPoint(roll, 0, z0, 0.7, 0.2, p, n)
+  assert(near(p[0], -0.7) && near(p[1], 0.2) && near(p[2], z0) && near(n[2], 1), "Unfolded, the sheet lies flat on the left, face up")
+  foldPoint(roll, 1, z0, 1, A / 2, p, n)
+  assert(n[2] < -0.98 && near(n[0], 0, 1e-6) && p[2] < z0 - 0.1 && p[1] > A / 2 + 0.12 && p[0] > 0.3 && p[0] < 0.7, "Folded, it lies face down behind the page, its head above the page's")
+  foldPoint(roll, 1, z0, 1, -A / 2, p)
+  assert(p[1] > -A / 2 + 0.1, "At the foot nothing of it shows")
+  for (const [y, asked] of [[-A / 2, 0.05], [A / 2, 0.19]]) {
+    let far = 0
+    for (let i = 0; i <= 800; i++) { foldPoint(roll, 1, z0, i / 800, y, p); far = Math.max(far, -p[0]) }
+    assert(near(far, asked, 0.004) && near(rollReach(roll, y), asked), `The roll stands out as far as asked, narrow at the foot and wide at the head (${far.toFixed(3)})`)
+  }
+  let stretch = 0
+  for (const fold of [0, 0.3, 0.55, 1]) for (const lift of [0, 0.4]) for (let i = 0; i < 1500; i++) {
+    const h = 1e-5, s = 0.02 + 0.96 * ((i * 0.618034) % 1), y = (((i * 0.414214) % 1) - 0.5) * A * 0.98, t = i * 2.4
+    foldPoint(roll, fold, z0, s, y, p, null, lift); foldPoint(roll, fold, z0, s + Math.cos(t) * h, y + Math.sin(t) * h, q, null, lift)
+    stretch = Math.max(stretch, Math.abs(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / h - 1))
+  }
+  assert(stretch < 1e-6, `Rolling never stretches the sheet (${stretch.toExponential(1)})`)
+  {
+    // A leaf that comes down beside the page goes on into its roll: near the spine
+    // the two are the same sheet, however far it still stands off the page.
+    const m = paperMechanics({ ...paperStocks.laserBond })
+    for (const [side, theta] of [[1, PI - 0.45], [1, PI - 0.1], [-1, 0.3]]) for (const s of [0, 0.1, 0.3]) for (const y of [-0.6, 0, 0.6]) {
+      const pose = leafPose({ theta, aspect: A, mech: m, side, rise0: 0, rise1: 0, base0: z0, base1: z0 })
+      leafPoint(pose, s, y, p); foldPoint(roll, 0, z0, s, y, q, null, side > 0 ? PI - pose.alpha : pose.alpha)
+      assert(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-9, "The leaf goes over into its roll without a step")
+    }
+    // Its outline on the screen is one line of the cone, where it faces past the eye.
+    const eye = [0.4, 0.09, 2.7], line = rollOutline({ roll, fold: 1, z0 }, eye), at = (k) => line[0].map((v, i) => v + (line[1][i] - v) * k)
+    assert(rollOutline({ roll, fold: 0.2, z0 }, eye) === null, "A sheet that has hardly begun to fold has no outline but its edges")
+    for (const k of [0, 0.4, 1]) { const v = at(k); let best = 1; for (let i = 0; i <= 4000; i++) { foldPoint(roll, 1, z0, i / 4000 * 0.5, -A / 2 + A * k, p, n); if (Math.hypot(p[0] - v[0], p[1] - v[1], p[2] - v[2]) < 0.004) best = Math.min(best, Math.abs(n[0] * (eye[0] - p[0]) + n[1] * (eye[1] - p[1]) + n[2] * (eye[2] - p[2])) / Math.hypot(...eye.map((e, j) => e - p[j]))) } assert(best < 0.02, "The roll's outline is where the paper turns away from the eye") }
+  }
+  for (let count = 0; count <= 14; count++) {
+    const now = fanShares(count), then = fanShares(count + 1)
+    assert(now.length === count && (!count || now.at(-1) === 1) && now.every((v, i) => v > 0.05 && v <= 1 && (!i || v > now[i - 1] + 0.005)), `${count} sheets: each turned further than the one inside it, the outermost all the way`)
+    assert(now.every((v, i) => then[i] < v), "A new sheet takes the outside, and those inside close up")
+  }
+  assert(stackFoldAt({ fold: 1, foldTo: 0 }, 0) === 1 && stackFoldAt({ fold: 1, foldTo: 0 }, PI * 0.6) === 0 && stackFoldAt({ fold: 0, foldTo: 1 }, PI * 0.4) === 0 && stackFoldAt({ fold: 0, foldTo: 1 }, PI) === 1, "A hand takes the pages behind along: they unfold early in a turn onto the back cover and fold late in one from it")
+  let deepest = 0, least = 1, sheets = 0
+  for (const [id, stock] of [["pitchfork", "laserBond"], ["specimen", "laserBond"], ["enlargements", "newsprintRough"], ["offscreen", "inkjetMatte"], ["offscreen", "redPetSilver"], ["hohhot", "uncoated"]]) {
     const pub = printPublications[id], pages = id === "enlargements" ? wrapperFaces(pub.pages, pub.wrapper, paperStocks[pub.wrapper.stock]) : pub.pages
-    const L = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock], { fold: true }), max = L.maxSpread, closed = pages.length % 2 === 0
+    const L = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock], { fold: true }), max = L.maxSpread, closed = pages.length % 2 === 0, a = L.aspect
     const open = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock]), flat = bookLayout({ ...pub, pages }, paperStocks[stock], paperStocks[stock], { fold: false })
     assert(L.fold && !open.fold && JSON.stringify(open.scene(2)) === JSON.stringify(flat.scene(2)), `${id}: only fold folds`)
     for (let s = 0; s <= max; s++) {
-      assert(L.centerFor(s) === (closed && s === max ? -0.5 : 0.5), `${id}: folded, the camera stays on the page`)
+      assert(L.centerFor(s) === (closed && s === max ? -0.5 : s === 0 ? 0.5 : L.centerFor(1)), `${id}: folded, the camera stays on the page and its roll`)
       const rest = L.scene(s), left = rest.stacks.find((x) => x.side < 0), right = rest.stacks.find((x) => x.side > 0)
-      if (left && right) assert(left.fold === 1 && left.foldTop === right.top && right.rise === 0, `${id} ${s}: the pages behind curl from the page's own height, the binding flat`)
+      if (left && right) assert(left.fold === 1 && left.foldTop === right.top && right.rise === 0, `${id} ${s}: the pages behind roll back from the page's own height, the binding flat`)
+      if (left && right) {
+        // The sheets as they lie: one round the other, all behind the pages in
+        // front, and seen no further down than their strip of artwork reaches.
+        const fan = L.fan(s).map((sheet) => ({ ...sheet, fold: 1, z0: left.foldTop - sheet.drop, over: left.foldTop })), c = L.centerFor(s)
+        assert(fan.length === s && fan[0]?.down === pages[0] && fan.at(-1).up === left.page, `${id} ${s}: the front cover lies inside, the page turned last outside`)
+        for (let i = 0; i < fan.length; i++) for (const y of [-a / 2, 0, a / 2]) {
+          const [h0, k0] = sheetLies(fan[i]), high = h0 + k0 * y
+          assert(high < -0.004, `${id} ${s}: every sheet lies clear behind the pages in front (${high.toFixed(4)})`)
+          if (i) { const [h1, k1] = sheetLies(fan[i - 1]); assert(h1 + k1 * y > high + 0.0004 && rollReach(fan[i].roll, y) > rollReach(fan[i - 1].roll, y), `${id} ${s}: the sheets lie one round the other`) }
+        }
+        for (const [w, h] of [[354, 442.5], [280, 350], [600, 560]]) {
+          const camera = bookCamera({ stageWidth: w, stageHeight: h, aspect: a, center: c, rise: L.riseFor(c), fold: true }), seen = (v) => projectToStage(camera, v, w, h)
+          const page = seen([1, 0, 0])[0] - seen([0, 0, 0])[0], top = seen([0.5, a / 2, left.foldTop])[1]
+          const crest = seen(foldPoint(fan.at(-1).roll, 1, fan.at(-1).z0, 1, a / 2, [0, 0, 0])), rise = (top - crest[1]) / page
+          least = Math.min(least, rise)
+          const [ends] = [rollOutline(fan.at(-1), camera.eye).map(seen)]
+          assert(rise > 0.07 && crest[1] > 0 && ends.every(([x]) => x > 0) && seen([1, 0, 0])[0] < w && seen([0, -a / 2, 0])[1] <= h + 0.01, `${id} ${s} at ${w}: the page, its roll and the heads above it lie on the stage (${rise.toFixed(3)} of a page shows)`)
+          for (const more of [0, 0.5, 1]) for (const sheet of L.fan(s, more)) for (let x = 0; x <= 1; x += 0.05) {
+            // A ray over the page's head, on to the sheet behind it.
+            const one = { ...sheet, fold: 1, z0: left.foldTop - sheet.drop }, eye = camera.eye, d = [x - eye[0], a / 2 - eye[1], left.foldTop - eye[2]], [g, t, face] = rollFrame(one.roll, 1, one.roll.taken), dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], tip = [0, -one.roll.tip, one.z0]
+            const k = dot(tip.map((v, i) => v - eye[i]), face) / dot(d, face), v = eye.map((e, i) => e + d[i] * k - tip[i]), u1 = dot(v, g), u2 = dot(v, t), ss = u1 * Math.sin(one.roll.taken) + u2 * Math.cos(one.roll.taken), yy = u1 * Math.cos(one.roll.taken) - u2 * Math.sin(one.roll.taken) - one.roll.tip
+            if (ss > 0 && ss < 1) deepest = Math.max(deepest, a / 2 - yy)
+          }
+          if (w === 354) {
+            const ray = (point) => { const [x, y] = seen(point); return cameraRay(camera, x, y, w, h) }
+            for (const sheet of fan) assert(hitFan(ray(foldPoint(sheet.roll, 1, sheet.z0, 0.97, a / 2 - 0.02, [0, 0, 0])), fan), `${id} ${s}: a press on a page that shows behind meets it`)
+            assert(hitFan(ray([-rollReach(fan.at(-1).roll, 0) * 0.5, 0, 0]), fan) && !hitFan(ray([0.99, a / 2 + 0.1, 0]), fan) && fanOutline(fan).every((v) => v.every(Number.isFinite)), `${id} ${s}: so does one on the roll, and none beside them`)
+          }
+        }
+        sheets += fan.length
+      }
       if (s < max) {
-        // A turn on wraps its leaf exactly onto the next spread's curl; a turn
-        // back unwraps it from this spread's: no step at either hand-over.
-        const on = L.scene(s, { direction: 1 }), after = L.scene(s + 1).stacks.find((x) => x.side < 0)
-        if (on.wrap) assert(after && near(on.foldRadius, after.radius) && near(on.foldTop, after.foldTop) && near(on.leaf.endTop, on.foldTop), `${id} ${s}: the wrap ends on the next spread's curl`)
+        // A turn on wraps its leaf round to become the outermost sheet of the next
+        // spread; a turn back takes this spread's from there: no step at either end.
+        const on = L.scene(s, { direction: 1 }), after = L.scene(s + 1).stacks.find((x) => x.side < 0), near2 = (u, v) => u.length === v.length && u.every((x, i) => near(x, v[i]))
+        if (on.wrap) assert(after && near(on.foldTop, after.foldTop) && near(on.leaf.endTop, on.foldTop) && near2(L.fan(s, 1).flatMap((x) => [x.share, x.drop]), L.fan(s + 1).slice(0, -1).flatMap((x) => [x.share, x.drop])), `${id} ${s}: the wrap ends as the next spread lies`)
         else assert(closed && s === max - 1 && on.stacks[0].fold === 1 && on.stacks[0].foldTo === 0, `${id} ${s}: only the turn onto the back cover lands open`)
-        const back = L.scene(s + 1, { direction: -1 }), here = rest.stacks.find((x) => x.side < 0)
-        if (back.unwrap) assert(s > 0 ? here && near(back.foldRadius, after.radius) && near(back.foldTop, after.foldTop) : true, `${id} ${s}: the unwrap starts from the curl`)
-        if (here && after) assert(after.radius > here.radius, `${id} ${s}: each leaf wrapped round lies outside the ones before`)
+        const back = L.scene(s + 1, { direction: -1 }), here = rest.stacks.find((x) => x.side < 0), tops = (scene) => scene.stacks.find((x) => x.side < 0)?.foldTops
+        if (back.unwrap) assert(near(back.foldTop, after.foldTop), `${id} ${s}: the unwrap starts from there`)
+        if (here && right) assert(near(tops(on)[0], here.foldTop) && (!on.wrap || near(tops(on)[1], after.foldTop)) && (!back.unwrap || near(tops(back)[1], here.foldTop)), `${id} ${s}: the pages behind sink and rise by a leaf as it leaves and lands`)
       }
     }
-    const mesh = fillFold(createGrid(16, 4), stackFoldPose(L.scene(2).stacks[0], 1, L.aspect))
-    assert(mesh.vertices.every(Number.isFinite), `${id}: the folded mesh is finite`)
+    const mesh = fillFold(createGrid(...FOLD_GRID), { ...L.fan(2)[1], fold: 1, z0, from: FAN_STRIP.head })
+    assert(mesh.vertices.every(Number.isFinite) && Math.abs(Math.min(...Array.from({ length: mesh.vertices.length / 8 }, (_, i) => mesh.vertices[i * 8 + 7])) - (1 - FAN_STRIP.head / a)) < 1e-6, `${id}: a strip's mesh is the head of its sheet`)
+    const cells = pages.map((_, i) => fanStrip(i, pages.length)), [sw, sh] = cells[0].sheet
+    assert(cells.every((v, i) => v.x >= v.pad && v.y >= v.pad && v.x + v.width + v.pad <= sw && v.y + v.height + v.pad <= sh && cells.every((o, j) => i === j || Math.abs(o.x - v.x) >= v.width + v.pad * 2 || Math.abs(o.y - v.y) >= v.height + v.pad * 2)) && sw * sh * 16 / 3 <= 112 / 10 * 1024 * 1024, `${id}: every page's head has its place in the picture, and that takes one page's memory`)
   }
-  assert(foldRadius(0) > 0.05 && foldRadius(0) < 0.1, "The curl is a loose fold, a few per cent of the page width")
-  const phone = bookCamera({ stageWidth: 350, stageHeight: 437, aspect: printPublications.pitchfork.aspect, center: 0.5, fold: true })
-  const spread = bookCamera({ stageWidth: 350, stageHeight: 437, aspect: printPublications.pitchfork.aspect, center: 0 })
-  const width = (camera, a, b) => projectToStage(camera, [b, 0, 0], 350, 437)[0] - projectToStage(camera, [a, 0, 0], 350, 437)[0]
-  assert(width(phone, 0, 1) > width(spread, 0, 1) * 1.7 && projectToStage(phone, [-foldRadius(0.01), 0, 0], 350, 437)[0] > 0 && projectToStage(phone, [1, 0, 0], 350, 437)[0] < 350, "On a phone the folded page is near twice an open spread's, its curl and fore-edge on the stage")
+  assert(deepest < FAN_STRIP.head - 0.02, `No sheet behind is seen further down than its strip reaches (${deepest.toFixed(3)} of ${FAN_STRIP.head})`)
+  const L = bookLayout(printPublications.pitchfork, paperStocks.laserBond, paperStocks.laserBond, { fold: true }), a = L.aspect, c = L.centerFor(2)
+  const phone = bookCamera({ stageWidth: 350, stageHeight: 437, aspect: a, center: c, rise: L.riseFor(c), fold: true }), spread = bookCamera({ stageWidth: 350, stageHeight: 437, aspect: a, center: 0 })
+  const width = (camera, from, to) => projectToStage(camera, [to, 0, 0], 350, 437)[0] - projectToStage(camera, [from, 0, 0], 350, 437)[0]
+  assert(width(phone, 0, 1) > width(spread, 0, 1) * 1.7, "On a phone the folded page is near twice an open spread's")
+  console.log(`PASS folded book: ${sheets} sheets behind the pages of five booklets, none stretched (${stretch.toExponential(1)}), each round the one inside it, at least ${(least * 100).toFixed(0)} % of a page showing above the head and nothing at the foot, seen no further down than ${deepest.toFixed(3)} of their ${FAN_STRIP.head}; wraps and unwraps hand over without a step; the page twice the size on a phone`)
 }
-console.log("PASS folded book: the curl never stretches the sheet, wraps and unwraps hand over without a step, the camera stays on the page, the page twice the size on a phone")
 
 {
   const book = printPublications.pitchfork, A = book.aspect, m = paperMechanics(paperStocks.coated)

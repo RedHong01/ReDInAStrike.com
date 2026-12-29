@@ -118,6 +118,32 @@ function clipMesh() {
   return m.build()
 }
 
+// What casts the shadows of the thin parts: a flat strip along a cord or a strap,
+// as wide as it is, and a plain box for the clip. Seen from the light they are the
+// same, and they are drawn once for every one of its rays. (The eyelets lie on
+// the card and throw nothing past it.)
+function stripMesh(rings) {
+  const indices = []
+  for (let i = 0; i < rings - 1; i++) indices.push(i * 2, i * 2 + 1, i * 2 + 3, i * 2, i * 2 + 3, i * 2 + 2)
+  return { vertices: new Float32Array(rings * 2 * 8), indices: new Uint32Array(indices), rings }
+}
+// half: half the strip's width; sides: which way it lies at each point (none: flat
+// to the wall, as a round cord looks from anywhere).
+function fillStrip(mesh, points, half, sides = null) {
+  const last = Math.min(mesh.rings, points.length) - 1
+  for (let i = 0; i < mesh.rings; i++) {
+    const at = Math.min(i, last), p = points[at], t = sub(points[Math.min(last, at + 1)], points[Math.max(0, at - 1)])
+    const l = Math.hypot(t[0], t[1]) || 1, side = sides ? sides[at] : [t[1] / l, -t[0] / l, 0]
+    for (const [k, s] of [[0, -half], [1, half]]) mesh.vertices.set([p[0] + side[0] * s, p[1] + side[1] * s, p[2] + side[2] * s], (i * 2 + k) * 8)
+  }
+  return mesh
+}
+function boxMesh(x, y0, y1, z) {
+  const corners = [-1, 1].flatMap((sz) => [[-x, y0], [x, y0], [x, y1], [-x, y1]].map(([px, py]) => [px, py, sz * z]))
+  const faces = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+  return { vertices: new Float32Array(corners.flatMap((c) => [...c, 0, 0, 1, 0, 0])), indices: new Uint32Array(faces.flatMap(([a, b, c, d]) => [a, b, c, a, c, d])) }
+}
+
 function badgeArt(art, renderer) {
   return { front: renderer.texture(art.front), back: renderer.texture(art.back) }
 }
@@ -148,6 +174,7 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
   const meshes = {
     card: renderer.mesh(slabMesh({ width: W, height: H, thickness: T, radius: BADGE.radius })),
     hardware: renderer.mesh(cord ? eyeletMesh() : clipMesh()),
+    clipShade: cord ? null : renderer.mesh(boxMesh(CLIP.width / 2, H / 2 - CLIP.jaw, CLIP.top, T / 2 + 1.2)),
   }
   const mass = 30
   const inertia = [mass * (H * H + T * T) / 12, mass * (W * W + T * T) / 12, mass * (W * W + H * H) / 12]
@@ -171,7 +198,8 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
         const mesh = tubeMesh(47, 12)
         const drawn = [rest[0], anchorY, zB + T / 2 + EYELET.rise + CORD.radius]
         badge.ropes.push(rope)
-        badge.hangers.push({ x, local, anchor: drawn, length: span, mesh, handle: renderer.mesh(mesh, true), rule: { anchor: drawn, length: span }, high: { anchor: [drawn[0], HIGH, drawn[2]], length: HIGH - rest[1] } })
+        const strip = stripMesh(47)
+        badge.hangers.push({ x, local, anchor: drawn, length: span, mesh, handle: renderer.mesh(mesh, true), strip, shade: renderer.mesh(strip, true), rule: { anchor: drawn, length: span }, high: { anchor: [drawn[0], HIGH, drawn[2]], length: HIGH - rest[1] } })
       }
     } else {
       const local = [0, CLIP.top, 0]
@@ -183,8 +211,8 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
       badge.ropes.push(rope)
       // A lanyard twists easily: turned, the badge comes back slowly.
       world.twists.push({ body, stiffness: 4.7e5, damping: 4e4 })
-      const mesh = ribbonMesh(35)
-      badge.hangers.push({ local, anchor, length: span, mesh, handle: renderer.mesh(mesh, true), rule: { anchor, length: span }, high: { anchor: [rest[0], HIGH, zB], length: HIGH - rest[1] } })
+      const mesh = ribbonMesh(35), strip = stripMesh(35)
+      badge.hangers.push({ local, anchor, length: span, mesh, handle: renderer.mesh(mesh, true), strip, shade: renderer.mesh(strip, true), rule: { anchor, length: span }, high: { anchor: [rest[0], HIGH, zB], length: HIGH - rest[1] } })
     }
     const corners = []
     for (const x of [-W / 2, W / 2]) for (const y of [-H / 2, H / 2]) for (const z of [-T / 2, T / 2]) corners.push([x, y, z])
@@ -292,19 +320,23 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
       list.push(print(textures.front, false, "front"))
       list.push(print(textures.back, true, "back"))
       list.push({ handle: meshes.card, part: "edge", model, normal, clip: "rule", material: { ...MATERIALS.cardEdge, holes, holeRadius: cord ? EYELET.barrel : 0 } })
-      list.push({ handle: meshes.hardware, model, normal, cast: true, clip: "rule", material: cord ? { ...MATERIALS.eyelet, holes, holeRadius: EYELET.inner } : MATERIALS.clip })
+      list.push({ handle: meshes.hardware, model, normal, clip: "rule", material: cord ? { ...MATERIALS.eyelet, holes, holeRadius: EYELET.inner } : MATERIALS.clip })
+      if (meshes.clipShade) list.push({ handle: meshes.clipShade, model, normal, cast: true, visible: false })
       if (badge.knots) list.push({ handle: badge.knots, model, normal, clip: "rule", material: MATERIALS.cord })
       for (const hanger of badge.hangers) {
         if (cord) {
           fillTube(hanger.mesh, cordPoints(badge, hanger), CORD.radius, [0, 0, 1])
           renderer.update(hanger.handle, hanger.mesh)
-          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, cast: true, clip: "rule", material: MATERIALS.cord })
+          renderer.update(hanger.shade, fillStrip(hanger.strip, points, CORD.radius))
+          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, clip: "rule", material: MATERIALS.cord })
         } else {
           strapPoints(badge, hanger)
           fillRibbon(hanger.mesh, points, sides, STRAP.width, STRAP.thickness)
           renderer.update(hanger.handle, hanger.mesh)
-          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, cast: true, clip: "rule", material: MATERIALS.strap })
+          renderer.update(hanger.shade, fillStrip(hanger.strip, points, STRAP.width / 2, sides))
+          list.push({ handle: hanger.handle, model: IDENTITY, normal: IDENTITY3, clip: "rule", material: MATERIALS.strap })
         }
+        list.push({ handle: hanger.shade, model: IDENTITY, normal: IDENTITY3, cast: true, visible: false })
       }
     }
     return list
@@ -385,7 +417,9 @@ export function badgeScene({ hardware = "cord", art, renderer }) {
     zRef: zB,
     distance: 1500,
     light: STUDIO,
-    wall: { z: 0, strength: 0.3, penumbra: 0.16, color: [0.1, 0.092, 0.08], maskZ: 220 },
+    // softBox: half the studio's soft box as seen from the wall (radians). dark: how
+    // much of its shadow the page takes on. maskZ: the highest that anything hangs.
+    wall: { z: 0, softBox: 0.12, dark: 0.85, maskZ: 220 },
     textures: [textures.front, textures.back],
     world,
     badges,

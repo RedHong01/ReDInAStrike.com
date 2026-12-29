@@ -2019,8 +2019,10 @@ function sectionScrollTop(hash) {
   const target = document.getElementById(hash)
   if (!target) return null
   const currentY = window.scrollY || window.pageYOffset || 0
-  const headerOffset = readHeaderMetrics().compactHeight + 1
-  return Math.max(0, target.getBoundingClientRect().top + currentY - headerOffset)
+  // Its own upper rule comes to rest on the header's lower one, or a part of a
+  // pixel under it: one line there, not two a pixel apart.
+  const headerOffset = readHeaderMetrics().compactHeight - 1
+  return Math.max(0, Math.ceil(target.getBoundingClientRect().top + currentY - headerOffset))
 }
 
 // Every JS write that expects the page to be at `top` from this frame on
@@ -3407,7 +3409,7 @@ function printMockupLeadMarkup(lead) {
   const still = printStills[lead.publication]?.start === lead.start ? printStills[lead.publication] : null
   const folded = printLeadFolds()
   const picture = still
-    ? `<img class="print-lead-still" ${folded ? "data-folded " : ""}src="${escapeHtml(asset(folded ? still.folded : still.open))}" style="--pm-aspect:${still.aspect}" alt="${escapeHtml(still.alt)}" decoding="async" data-lightbox-disabled="true" />`
+    ? `<img class="print-lead-still" ${folded ? "data-folded " : ""}src="${escapeHtml(asset(folded ? still.folded : still.open))}" style="--pm-aspect:${still.aspect}${folded && still.paper ? `;--pm-paper:${still.paper}` : ""}" alt="${escapeHtml(still.alt)}" decoding="async" data-lightbox-disabled="true" />`
     : ""
   return `
         <section class="case-print-lead" aria-label="Interactive print preview">
@@ -4589,6 +4591,17 @@ function syncProjectPreviewSeams(boundaryContext) {
   const aboutShared = boundaryContext.expandedMeetsAbout
   setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE, headerShared)
   setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE, aboutShared)
+  syncArticleAboutSeam()
+}
+
+// The last article ends where About begins, and the rule there is About's: with
+// the article's own (and, on its way, its leading edge) the line was twice as
+// thick as any other.
+function syncArticleAboutSeam() {
+  const drawer = activeProjectDetailDrawer()?.element
+  const about = drawer && document.querySelector(".about-card")
+  if (!about) return
+  drawer.toggleAttribute("data-meets-about", Math.abs(drawer.getBoundingClientRect().bottom - about.getBoundingClientRect().top) < 2)
 }
 
 function setProjectPreviewSeamAttribute(card, attribute, enabled) {
@@ -6550,7 +6563,8 @@ function scheduleScrollToPageSection(hash, options = {}) {
 
 function replaceCatalogFilterImmediately(category) {
   clearProjectPreviewExitGhosts()
-  dropCardBooklets()
+  // From the whole list to About no card moves: a booklet on its way home gets there.
+  if (normalizeCatalogFilter(category) || document.querySelector(".catalog")?.dataset.activeFilter) dropCardBooklets()
   // Rebuilding the rows would detach an open drawer without closing it,
   // leaking the header lock and its body-level rule.
   if (activeProjectDetailDrawer()) closeProjectDetailDrawer({ immediate: true, refresh: false })

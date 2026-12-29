@@ -5,6 +5,7 @@ import { choice } from "./page-map.js"
 const offers = [
   ["wire", [["lines", "线和数字"], ["black", "黑白块"], ["cut", "剪影"], ["dots", "点阵"]]],
   ["map", [["room", "先看真页面"], ["plan", "一直是线框"], ["line", "排成一条线"]]],
+  ["strip", [["on", "书下面放一条"], ["off", "不放"]]],
 ]
 
 export function offerChoice(host) {
@@ -19,9 +20,12 @@ export function offerChoice(host) {
       button.type = "button"
       button.textContent = words
       button.setAttribute("aria-pressed", String(choice[name] === value))
-      // The line has no drawings.
-      button.disabled = name === "wire" && choice.map === "line"
-      button.addEventListener("click", () => { choice[name] = value; host.rebuild() })
+      // The line has no drawings, the row under the live book has.
+      button.disabled = name === "wire" && choice.map === "line" && choice.strip === "off"
+      button.addEventListener("click", () => {
+        choice[name] = value
+        for (const map of [host, ...document.querySelectorAll("page-strip")]) map.rebuild()
+      })
       group.append(button)
     }
     row.append(group)

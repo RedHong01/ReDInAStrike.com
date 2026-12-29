@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import { pageTextureFit } from "../src/print-paper-renderer.js"
+import { fanStrip, wrapperFaces } from "../src/print-paper-model.js"
+import { headsStamp } from "./page-heads.mjs"
 
 // Check the actual JPEG exports without a browser or an image dependency.
 function jpegSize(bytes) {
@@ -69,5 +71,19 @@ for (const [id, book] of Object.entries(printPublications)) {
   }
   console.log(`PASS ${id}: ${book.pages.length} pages${book.versions ? `, ${book.versions.length} versions` : ""}, source files, UV bounds and undistorted proportions`)
 }
+// The heads of all the pages in one picture, for the pages that show behind a
+// folded booklet: there for every publication and version, of the size the engine
+// takes them from, and made from the pages as they are now.
+const stamps = JSON.parse(await readFile("public/assets/booklets/fan/made-from.json", "utf8"))
+let heads = 0
+for (const [id, book] of Object.entries(printPublications)) for (const version of book.versions || [null]) {
+  const path = version?.fan ?? book.fan, pages = wrapperFaces(version?.pages || book.pages, book.wrapper, book.wrapper && paperStocks[book.wrapper.stock])
+  assert(path && (!version?.pages || version.fan), `${id}${version ? `/${version.id}` : ""}: a picture of its pages' heads (fan)`)
+  const { width, height } = jpegSize(await readFile(`public/${path}`))
+  assert.deepEqual([width, height], fanStrip(0, pages.length).sheet, `${path}: two pages to a row, all of them`)
+  assert.equal(stamps[path], await headsStamp(pages, book.aspect), `${path}: made from other pages than these; run node scripts/make-card-pages.mjs`)
+  heads++
+}
+console.log(`PASS ${heads} pictures of page heads for the folded booklets, made from the pages as they are`)
 console.log(`PASS ${sources.size} JPEGs; ${adapted} page faces fit differing export proportions without stretching`)
 console.log(`PASS ${details.size} detail JPEGs: same framing as their base images, larger, within the texture limit`)

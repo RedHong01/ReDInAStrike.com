@@ -30,12 +30,13 @@ export function mapPages(id) {
 /**
  * The booklet as its open sheets, two pages each: first the cover laid open,
  * back on the left and front on the right, as it was printed; then every
- * spread. `ratio` is a sheet's width over its height.
+ * spread. `ratio` is a sheet's width over its height; `leaves`, how many lie
+ * over the booklet's own cover in the live book (a wrapper is one).
  */
 export function mapBook(id) {
   const pages = mapPages(id)
   const last = pages.length
   const sheets = [[pages[last - 1], pages[0]]]
   for (let i = 1; i < last - 1; i += 2) sheets.push([pages[i], pages[i + 1]])
-  return { title: printPublications[id].title, ratio: 2 / printPublications[id].aspect, sheets }
+  return { title: printPublications[id].title, ratio: 2 / printPublications[id].aspect, leaves: printPublications[id].wrapper ? 1 : 0, sheets }
 }

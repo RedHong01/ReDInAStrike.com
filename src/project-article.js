@@ -6,7 +6,7 @@
 // page and Chinese on the right half, line for line. What a page says is in
 // project-pages.js; how it is set is in project-article.css.
 
-import { pageMapMarkup } from "./page-map.js"
+import { pageMapMarkup, pageStripMarkup } from "./page-map.js"
 
 export function projectArticleMarkup(project, page, tools) {
   const { escapeHtml, chinese, imageSourceAttrs, asset, prototypeMarkup, printLeadMarkup } = tools
@@ -76,10 +76,13 @@ export function projectArticleMarkup(project, page, tools) {
     ? `<section class="pa-section pa-play" aria-label="Play ${name}">${row(figure(12, `<div class="detail-playable"><iframe src="${escapeHtml(game)}" title="Play ${name}" allow="autoplay; fullscreen; gamepad" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`, caption(page.play || ["Click to play", "点一下就能玩"], newTab(game, "New tab"))))}</section>`
     : ""
   const prototype = prototypeMarkup(project)
+  // The live book, and right under it in the same section all of its pages in
+  // one row (page-map.js).
+  const lead = (book) => printLeadMarkup(book).replace(/(?=<\/section>\s*$)/, () => pageStripMarkup(book.publication, tools))
 
   return `
     <article class="project-article" aria-label="${name}">
-      ${page.book ? printLeadMarkup(page.book) : ""}
+      ${page.book ? lead(page.book) : ""}
       <header class="pa-section pa-intro">
         ${both(page.intro, "p", "pa-lead")}
         <dl class="pa-facts">${facts}</dl>

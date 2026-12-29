@@ -1,13 +1,16 @@
 // The page map of the booklets (src/page-map.js).
 //
-//   node scripts/audit-page-map.mjs [origin] [--engine=chromium|webkit] [--only=shape,mouse,keys,phone,still,swipe,plan,wires,line] [--widths=390,1440]
+//   node scripts/audit-page-map.mjs [origin] [--engine=chromium|webkit] [--only=shape,arrive,book,turn,mouse,keys,phone,still,swipe,plan,wires,line] [--widths=390,1440]
 //
 // shape: at every width and for every booklet, all pages are there in reading
 // order with their light picture, their words and their drawing; the rows are
 // whole and end on the margins, a plate is as tall as the map; opened, the
 // large sheet and the map stand in one block inside the page's margins, and on
-// the way there no two sheets cross. The others: what a mouse, the keys, a
-// finger do, and what is left without motion.
+// the way there no two sheets cross. arrive: the pictures come by themselves.
+// book: the live book at the top is turned through, and the strip under it and
+// the map always mark what its own counter says. turn: with a leaf in the air
+// they mark the two pages that are on it, and wait as long as it does. The
+// others: what a mouse, the keys, a finger do, and what is left without motion.
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
@@ -40,15 +43,18 @@ for (const { book } of books) {
 
 const browser = await playwright[engine].launch(engine === "chromium" ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {})
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+const wait = async (page, what, until, given, timeout = 45000) => {
+  try { await page.waitForFunction(until, given, { timeout }) } catch { throw new Error(`${page.url()}: not in ${timeout / 1000} s: ${what}`) }
+}
 async function open(path, { width = 1440, height = heights[width] || 900, touch = width < 700, reduced = false, query = "" } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? "reduce" : "no-preference" })
   const page = await context.newPage()
   page.errors = []
   page.on("pageerror", (error) => page.errors.push(error.message))
   await page.goto(`${origin}${path}/${query}`, { waitUntil: "domcontentloaded" })
-  await page.waitForFunction(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled", null, { timeout: 45000 })
+  await wait(page, `${path} open`, () => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled")
   await page.evaluate(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "End" })) })
-  await page.waitForFunction((drawn) => document.querySelector("page-map")?.map && (!drawn || document.querySelector(".page-map-wire")), !query.includes("map=line"), { timeout: 30000 })
+  await wait(page, `${path}, the map drawn`, (drawn) => document.querySelector("page-map")?.map && (!drawn || document.querySelector("page-map .page-map-wire")), !query.includes("map=line"))
   await page.evaluate(() => { const map = document.querySelector("page-map"); window.scrollTo({ top: map.getBoundingClientRect().top + scrollY - 200, behavior: "instant" }) })
   await sleep(500)
   return page
@@ -62,8 +68,8 @@ const state = (page) => page.evaluate(() => {
     real: [...map.querySelectorAll(".page-map-real")].flatMap((real, i) => (real.style.clipPath ? [] : [i])),
   }
 })
-const landed = async (page) => { await page.waitForFunction(() => !document.querySelector("page-map").map.test.busy, null, { timeout: 20000 }); await sleep(200) }
-const spot = async (page, sheet, side = 0) => { const box = await page.locator(".page-map-sheet").nth(sheet).boundingBox(); return [box.x + box.width * (side ? 0.75 : 0.25), box.y + box.height / 2] }
+const landed = async (page) => { await wait(page, "the motion over", () => !document.querySelector("page-map").map.test.busy); await sleep(200) }
+const spot = async (page, sheet, side = 0) => { const box = await page.locator("page-map .page-map-sheet").nth(sheet).boundingBox(); return [box.x + box.width * (side ? 0.75 : 0.25), box.y + box.height / 2] }
 const article = (page) => page.evaluate(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState)
 
 async function shape(path, book, width) {
@@ -99,6 +105,21 @@ async function shape(path, book, width) {
     out.block = [large.x >= -0.5, large.x + large.w <= wide + 0.5, Math.abs(large.y + large.h - height) < 1, !beside || Math.abs(small.y + small.height - height) < 1.5, !beside || Math.abs(large.x + large.w - wide) < 1]
     out.grows = large.w / (rest[0][2] / (plan.one ? 2 : 1))
     out.spills = document.documentElement.scrollWidth - document.documentElement.clientWidth
+    // Whichever is opened, the large one goes there without a jump: in a
+    // sixtieth of the way never more than a fifteenth of the window.
+    out.jump = ""
+    for (let i = 0; i < sheets.length; i++) {
+      map.rebuild()
+      map.map.press(i, 1)
+      let was = null
+      for (let step = 0; step <= 60; step++) {
+        map.map.test.at(step / 60)
+        const now = map.querySelector(".page-map-stage > .page-map-large").getBoundingClientRect()
+        const far = was ? Math.max(Math.abs(now.left - was.left), Math.abs(now.right - was.right)) : 0
+        if (far > innerWidth / 15) out.jump ||= `sheet ${i} at ${(step / 60).toFixed(2)}, ${Math.round(far)} px`
+        was = now
+      }
+    }
     return out
   })
   const count = mapBook(book).sheets.length
@@ -113,11 +134,105 @@ async function shape(path, book, width) {
   assert(found.block.every(Boolean), `${at}: one block (${found.block})`)
   assert(found.grows > 1.6, `${at}: opened, a page is worth opening (${found.grows.toFixed(2)} times as large)`)
   assert(found.spills <= 0, `${at}: nothing wider than the window`)
+  assert.equal(found.jump, "", `${at}: the large one never jumps (${found.jump})`)
   assert.deepEqual(page.errors, [], at)
   await page.context().close()
 }
 
+/** The pages that are marked under the live book and in the map, and what the book's counter says. */
+const marked = (page) => page.evaluate(async () => {
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const seen = (host) => [...host.querySelectorAll(".page-map-sheet")].flatMap((sheet) => {
+    const clip = sheet.querySelector(".page-map-real").style.clipPath, [, right, , left] = clip ? clip.match(/[\d.]+/g).map(Number) : [0, 0, 0, 0]
+    return [...sheet.querySelectorAll(".page-map-half")].flatMap((half, i) => (left <= i * 50 + 1 && 100 - right >= i * 50 + 49 ? [half.textContent.trim()] : []))
+  })
+  const ruled = (host) => {
+    const rules = [...host.querySelectorAll(".page-map-here")].map((rule) => rule.getBoundingClientRect())
+    return [...host.querySelectorAll(".page-map-half")].flatMap((half) => {
+      const box = half.getBoundingClientRect(), over = (rule) => rule.left < box.left + 2 && rule.right > box.right - 2
+      const near = (from, to) => rules.some((rule) => over(rule) && rule.top > from - 7 && rule.top < to + 7)
+      return near(box.top, box.top) && near(box.bottom, box.bottom) ? [half.textContent.trim()] : []
+    })
+  }
+  const strip = document.querySelector("page-strip"), map = document.querySelector("page-map")
+  return { counter: document.querySelector(".pm-counter").textContent, strip: seen(strip).join(" "), rules: ruled(strip).join(" "), map: ruled(map).join(" "), current: map.map.current }
+})
+const said = (counter, last) => (counter.startsWith("Cover") || counter.startsWith("Wrapper") ? "1" : counter.startsWith("Back") ? `${last}` : counter.match(/\d+(?=.*\/)/g).join(" "))
+
 const tests = {
+  async arrive() {
+    const page = await open("/hohhot")
+    await wait(page, "every page arrived", () => document.querySelectorAll("page-map .is-there").length === 8)
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll(".page-map-page")].filter((picture) => picture.naturalWidth).length), 32, "every page of the map and of the strip has come")
+    return page
+  },
+  async book() {
+    for (const [path, width, last] of [["/enlargements", 1440, 16], ["/hohhot", 390, 16], ["/hohhot", 1440, 16]]) {
+      // A window that shows both: a book nobody sees stands still.
+      const page = await open(path, { width, height: 2300, reduced: true })
+      const turn = async (by) => { await page.evaluate((by) => { const book = document.querySelector("[data-print-mockup]").printMockup; if (typeof by === "string") book.setView(by); else if (by > 0) book.next(); else book.previous() }, by); await sleep(120) }
+      await page.evaluate(() => window.scrollTo({ top: document.querySelector(".case-print-lead").getBoundingClientRect().top + scrollY - 200, behavior: "instant" }))
+      await wait(page, `${path}, the live book`, () => document.querySelector("[data-print-mockup] .print-mockup")?.dataset.ready === "true")
+      const check = async (where) => {
+        const now = await marked(page), pages = said(now.counter, last)
+        // The wrapper at the back is still the back cover.
+        const right = now.counter.startsWith("Wrapper") && now.strip === `${last}` ? `${last}` : pages
+        assert.deepEqual([now.strip, now.rules], [right, right], `${path} at ${width}, ${where}: the strip marks what the book shows (${now.counter})`)
+        if (now.current < 0) assert.equal(now.map, right, `${path} at ${width}, ${where}: so does the map (${now.counter})`)
+        return now
+      }
+      await sleep(300); await check("at first")
+      for (let i = 0, was = ""; i < 12; i++) { await turn(-1); const { counter } = await check(`back ${i}`); if (counter === was) break; was = counter }
+      let steps = 0
+      for (let was = ""; steps < 24; steps++) { await turn(1); const { counter } = await check(`on ${steps}`); if (counter === was) break; was = counter }
+      assert(steps >= last / 2, `${path} at ${width}: turned through (${steps})`)
+      await turn("sheet"); await check("single sheets"); await turn(-1); await check("a sheet back"); await turn("book"); await check("the book again")
+      // An open sheet goes along.
+      await turn(-1)
+      await page.evaluate(() => { document.querySelector("page-map").map.press(1, 1) }); await landed(page)
+      assert.equal((await marked(page)).current, 1)
+      await turn(-1); await landed(page)
+      const now = await check("with a sheet open")
+      assert.equal(now.current, await page.evaluate(() => document.querySelector("page-strip").book.parts[0].sheet), `${path} at ${width}: the open sheet is the book's`)
+      assert.deepEqual(page.errors, [], path)
+      if (path === "/hohhot" && width === 1440) return page
+      await page.context().close()
+    }
+  },
+  async turn() {
+    const lead = (page) => page.evaluate(() => window.scrollTo({ top: document.querySelector(".case-print-lead").getBoundingClientRect().top + scrollY - 200, behavior: "instant" }))
+    // The book held still with a leaf `share` of the way over, or put down.
+    const hold = (page, direction, share) => page.evaluate(([direction, share]) => { const { test } = document.querySelector("[data-print-mockup]").printMockup; if (direction) test.pose({ direction, theta: share * Math.PI, mode: "held" }); else test.clear() }, [direction, share])
+    const both = async (page, pages, what) => { const now = await marked(page); assert.deepEqual([now.strip, now.map], [pages, pages], what) }
+    for (const path of ["/enlargements", "/hohhot"]) {
+      const page = await open(path, { height: 2300 })
+      await lead(page)
+      await wait(page, `${path}, the live book`, () => document.querySelector("[data-print-mockup] .print-mockup")?.dataset.ready === "true")
+      if (path === "/enlargements") {
+        // The wrapper opens over a cover that stays the cover.
+        for (let i = 0; i < 2; i++) { await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.previous() }); await wait(page, "the book closed", (spread) => { const now = document.querySelector("[data-print-mockup]").printMockup.getState(); return !now.turning && now.spread === spread }, 1 - i) }
+        await sleep(500)
+        for (const share of [0.3, 0.6, 0.9]) { await hold(page, 1, share); await both(page, "1", `the wrapper ${share} open`) }
+        assert.deepEqual(page.errors, []); await page.context().close()
+        continue
+      }
+      await hold(page, 1, 0.5); await both(page, "9 10", "a leaf goes on: its two pages")
+      await sleep(900); await both(page, "9 10", "held in the air, it is waited for")
+      await hold(page, 0); await sleep(500); await both(page, "8 9", "put back")
+      await hold(page, -1, 0.5); await both(page, "7 8", "a leaf goes back: its two pages")
+      await hold(page, 0); await sleep(500)
+      // Turned and left at once: the book stands still out of the window, the mark does not.
+      await page.setViewportSize({ width: 1440, height: 800 }); await lead(page); await sleep(500)
+      await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.next() }); await sleep(260)
+      await page.evaluate(() => { window.scrollBy({ top: 1500, behavior: "instant" }) }); await sleep(1300)
+      const away = await page.evaluate(() => { const { turning, spread } = document.querySelector("[data-print-mockup]").printMockup.getState(); return { turning, spread, parts: document.querySelector("page-map").book.parts } })
+      assert.equal(away.parts.length, 1, `out of sight the mark is on one sheet (${JSON.stringify(away)})`)
+      await lead(page); await wait(page, "the leaf down", () => !document.querySelector("[data-print-mockup]").printMockup.getState().turning); await sleep(500)
+      const now = await marked(page)
+      assert.equal(now.strip, said(now.counter, 16), "and it is right when the reader is back")
+      return page
+    }
+  },
   async mouse() {
     const page = await open("/hohhot"), before = await state(page)
     assert.equal(before.state, "rest")
@@ -193,7 +308,7 @@ const tests = {
   },
   async plan() {
     const page = await open("/hohhot", { query: "?map=plan" })
-    assert.deepEqual([(await state(page)).current, (await state(page)).real], [0, [0]], "drawn from the start, the cover open")
+    assert.deepEqual([(await state(page)).current, (await state(page)).real], [4, [4]], "drawn from the start, open where the live book is")
     await page.mouse.click(...await spot(page, 5)); await landed(page); await page.mouse.move(4, 600); await sleep(600)
     assert.deepEqual([(await state(page)).current, (await state(page)).real], [5, [5]])
     return page
@@ -205,7 +320,7 @@ const tests = {
       const halves = mapBook(book).sheets.length * 2
       for (const wire of ["lines", "black", "cut", "dots"]) {
         await page.evaluate((index) => { document.querySelectorAll(".page-map-try > div:first-child button")[index].click() }, ["lines", "black", "cut", "dots"].indexOf(wire))
-        await page.waitForSelector(`.page-map-wire.is-${wire}`, { state: "attached", timeout: 20000 })
+        await page.waitForSelector(`page-map .page-map-wire.is-${wire}`, { state: "attached", timeout: 20000 })
         const found = await page.evaluate(async () => {
           const map = document.querySelector("page-map"), halves = [...map.querySelectorAll(".page-map-half")], pictures = [...map.querySelectorAll(".page-map-half > img")]
           await Promise.all(pictures.map((picture) => picture.decode().catch(() => {})))

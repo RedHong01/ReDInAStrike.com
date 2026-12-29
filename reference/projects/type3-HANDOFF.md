@@ -97,6 +97,17 @@ All three are in Red's local Type 3 project folder. The exact source paths are l
    - **The section copy is a draft for Red to check.**
    - **Built into `docs/` at Red's word 「构建一下网站」 (13 Dec, about 20:05 PST). Not committed.**
 
+## The title is set in Hohhot itself (29 December 2026)
+
+Red: 「这里的title用我的Mongolian type face给他写出来，同时把我的Mongolian typeface做成一套真的Typeface」. The typeface is now two installable fonts, Hohhot Display (each word on its shoulder) and Hohhot Text (without it), and the bar's title is live text in it. **Not committed and not built into `docs/` yet.**
+
+- **The file:** `public/fonts/Hohhot-Title.woff2` (1.3 KB), `Red Hohhot` in `src/project-type-systems.css`. It holds H, O and T (small letters give capitals) and what they become beside each other: the curl, the shoulder and the tail are contextual alternates, so `letter-spacing` must stay 0.
+- **Only these letters, on purpose:** this repository is public and the typeface is Red's. It is not in `fonts/projects/`, whose `OFL.txt` says that everything there is open.
+- **Another word:** add it to `WEB_TEXT` in the font's builder, run that, copy the file here. The builder and the two fonts are in Red's Type 3 folder; the exact paths are in `~/Downloads/print-hang-assets/README.md`.
+- **Sizes:** 72px beside the picture and 48px stacked, 3 and 2 px to a px of the face, so its edges fall on whole pixels. `size-adjust: 83.3333%` makes the drawing 1em high, from the foot to the tip of the tail. The stacked line height, 0.95833, is a narrow fit at 390px wide: at 1.16667 subtitle and date left a bar that a flick had folded before its turn, at 0.91667 the tail touched the picture there.
+- **Where:** the bar only, open and mini. The article's headings stay in Noto Sans, as in the booklet. The face is otherwise always turned a quarter; here it is level, because a turned word does not fit the bar.
+- **Checked:** `audit-scroll-fold --only=bars --projects=21` from 320 to 1920px wide, `audit-rules` and `audit-inner-pages` for `/hohhot`, the bar in Safari's engine, a font that comes 4.5 s late, and the switch to another card. With many browsers at once the first can fail on fonts that are not there yet: run four sizes at a time.
+
 ## How to rebuild a page set
 
 The builder and the studio preview live outside the repo, in `~/Downloads/print-mockup-type3/scripts/` (`make_pages.py`; it needs PyMuPDF, installed for `/usr/bin/python3`):

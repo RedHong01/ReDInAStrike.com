@@ -188,16 +188,16 @@ export function destroyPrintMockups(root) {
 // place of its picture; when the mouse leaves, it closes. Here is only when:
 // what the paper does is over there.
 //
-// Resting means: the pointer has been on the card for a moment and the page
-// lies still, so nothing opens on the way across a row or under a scroll. And
+// Resting means: the pointer has been on the card for a moment, slowly, and the
+// page lies still, so nothing opens on the way across a row or under a scroll. And
 // the picture has to be the card's own, in colour: a card shown as dots first
 // comes back (active-color-snow.js), and goes back to dots only once the
 // booklet has closed: its own handlers leave a card with data-booklet-live
 // alone, and letGo() sends it on its way afterwards.
-const REST_MS = 90, STILL_MS = 140
+const REST_MS = 90, STILL_MS = 140, QUICK = 0.7 // px a millisecond
 const mouse = matchMedia("(hover: hover) and (pointer: fine)"), stillness = matchMedia("(prefers-reduced-motion: reduce)")
 let books = null, booksPromise = null, copiedRow = null
-const on = { card: null, since: 0, timer: 0, clicked: null, still: false, x: -1, y: -1, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
+const on = { card: null, since: 0, timer: 0, clicked: null, still: false, x: -1, y: -1, at: -1e4, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
 const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
 
 function loadCardBooks() {
@@ -226,7 +226,7 @@ function consider() {
   if (bookletCard(document.elementFromPoint(on.x, on.y)) !== card) { leaveCard(); return }
   if (!books) loadCardBooks().then(consider, () => {})
   // Two others are still closing, or its picture has not come yet: in a moment.
-  else if (books.openCard(card) === false) on.timer = setTimeout(consider, 160)
+  else if (books.openCard(card) === false) on.timer = setTimeout(consider, 60)
 }
 function enterCard(card) {
   Object.assign(on, { card, since: performance.now(), clicked: null })
@@ -252,9 +252,11 @@ function letGo(card) {
 // it (`still`, below) counts from its first movement on: after a project, and
 // from the click on in a change of category, when it comes down from the menu.
 function follow(event) {
-  const moved = event.clientX !== on.x || event.clientY !== on.y
-  on.x = event.clientX; on.y = event.clientY
-  if (!moved || !on.still || projectMoves()) return
+  const way = Math.hypot(event.clientX - on.x, event.clientY - on.y)
+  // While it is quick it is on its way: it rests from when it slows down.
+  if (way > QUICK * (event.timeStamp - on.at)) on.since = performance.now()
+  Object.assign(on, { x: event.clientX, y: event.clientY, at: event.timeStamp })
+  if (!way || !on.still || projectMoves()) return
   on.still = false
   if (on.card) { on.since = performance.now(); consider() }
 }
@@ -277,6 +279,8 @@ document.addEventListener("pointerleave", (event) => {
   if (!event.isTrusted) return
   if (on.card && [on.card, document, document.documentElement].includes(event.target)) leaveCard()
 }, capture)
+// Nor does a hand that scrolls lie still: it has fetched what comes to lie under it.
+addEventListener("wheel", () => { if (!projectMoves()) on.still = false }, capture)
 // A click opens the project. The booklet turns no further page: it stays as it
 // lies, and is pushed out with its row (main.js, setProjectPreview). It does not
 // open again until the pointer has been away.

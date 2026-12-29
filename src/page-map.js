@@ -17,6 +17,10 @@
 // And four ways to draw a page (?wire=…, see `drawings`). With ?try all of them
 // can be changed under the map itself (page-map-try.js).
 //
+// The page the reader has turned the live booklet to is marked in the map, and
+// in one row of drawings right under that booklet (<page-strip>, ?strip=off):
+// there it is seen while the pages turn.
+//
 // What the maps found in use have in common, with their numbers:
 // reference/page-map-visualizer.md. State and open questions:
 // reference/projects/page-map-HANDOFF.md.
@@ -43,6 +47,17 @@ export function pageMapMarkup({ book, plate, words = "" }, { asset, escapeHtml, 
       ${words}
     </figure>
   </page-map>`
+}
+
+/**
+ * The same booklet as one row of drawings, to stand right under the live book.
+ * It says again what the book and the map say, so it is left out of what is
+ * read aloud.
+ */
+export function pageStripMarkup(book, { asset, escapeHtml }) {
+  const { ratio, sheets } = mapBook(book)
+  const picture = (page) => `<img class="page-map-page" src="${asset(page.small(MAP_WIDTHS[0]))}" alt="" loading="lazy" decoding="async" draggable="false" data-lightbox-disabled="true" />`
+  return `<page-strip class="page-map" data-book="${escapeHtml(book)}" style="--map-sheet:${ratio.toFixed(5)};--map-across:${sheets.length}" aria-hidden="true"><div class="page-map-stage"><div class="page-map-sheets">${sheets.map((pages) => `<div class="page-map-sheet"><div class="page-map-real">${pages.map(picture).join("")}</div></div>`).join("")}</div></div></page-strip>`
 }
 
 /* ---------- Small tools ---------- */
@@ -122,6 +137,111 @@ function freeWindow() {
   return { top, height: Math.max(200, window.innerHeight - top - 2 * AIR) }
 }
 
+/* ---------- Parts of the map ---------- */
+
+// What is read is a list of parts, each a share `from`..`to` of a sheet's width:
+// a whole sheet, one page of it, or some of each on the way between two.
+const partOf = ({ sheet, side }) => (side === undefined ? { sheet, from: 0, to: 1 } : { sheet, from: side / 2, to: (side + 1) / 2 })
+const cut = ({ sheet, from, to }, start, end) => ({ sheet, from: mix(from, to, start), to: mix(from, to, end) })
+/**
+ * `k` of the way from one place to another, `on` if that is forward in the
+ * book. A new sheet comes from its side, and an old one goes the way it came;
+ * on a sheet that is in both, the part moves over. So there is one mark that
+ * moves, never two on one sheet, and at the end of a row nothing crosses the
+ * pages.
+ */
+function between(a, b, k, on) {
+  const other = (list, { sheet }) => list.find((part) => part.sheet === sheet)
+  return [
+    ...a.map((part) => {
+      const to = other(b, part)
+      return to ? { sheet: part.sheet, from: mix(part.from, to.from, k), to: mix(part.to, to.to, k) } : on ? cut(part, k, 1) : cut(part, 0, 1 - k)
+    }),
+    ...b.filter((part) => !other(a, part)).map((part) => (on ? cut(part, 0, k) : cut(part, 1 - k, 1))),
+  ].filter(({ from, to }) => to - from > 0.001)
+}
+
+/* ---------- The live booklet ---------- */
+
+/** Where a state of the live book (print-mockup.js) lies in the map. */
+function placeOfBook({ view, spread, page, fold }, { sheets, leaves }) {
+  const count = sheets.length
+  if (view === "sheet") {
+    const number = clamp(page - 2 * leaves, 1, 2 * count)
+    return partOf({ sheet: Math.floor(number / 2) % count, side: number % 2 })
+  }
+  const sheet = spread - leaves
+  // Closed it shows one half of the cover. Folded, as on a phone, right pages.
+  return sheet <= 0 ? partOf({ sheet: 0, side: 1 }) : sheet >= count ? partOf({ sheet: 0, side: 0 }) : partOf({ sheet, side: fold ? 1 : undefined })
+}
+
+/**
+ * At the top of the article the same booklet lies as a live book. The map
+ * listens to it and never moves it: `parts` is what it shows, and while a leaf
+ * goes over they go with it. `changed()`: they are others now; `landed(part)`:
+ * the book lies still, at another place.
+ */
+function listenToBook(host, { changed, landed }) {
+  const stage = host.closest(".project-article")?.querySelector(`[data-print-mockup="${host.dataset.book}"]`)
+  const book = { parts: [], stop() {} }
+  if (!stage) return book
+  const map = mapBook(host.dataset.book)
+  // Before the live book is there its picture is, open at the same place.
+  const state = () => stage.printMockup?.getState() ?? { view: "book", spread: Number(stage.dataset.printStart) || 0, fold: Boolean(stage.querySelector("[data-folded]")) }
+  const same = (a, b) => a.sheet === b.sheet && a.from === b.from && a.to === b.to
+  // Where along the book the middle of a mark is. The back cover comes last.
+  const along = (parts) => {
+    let sum = 0, wide = 0
+    for (const { sheet, from, to } of parts) {
+      sum += ((sheet || from >= 0.5 ? sheet : map.sheets.length) + (from + to) / 2) * (to - from)
+      wide += to - from
+    }
+    return sum / wide
+  }
+  const clock = createClock(changed)
+  let told = placeOfBook(state(), map)
+  let goal = told
+  let quiet = 0
+  let left = false
+  book.parts = [told]
+  const lie = (part) => {
+    goal = part
+    const land = () => { if (!same(told, part)) { told = part; landed(part) } }
+    if (book.parts.length === 1 && same(book.parts[0], part)) { land(); return }
+    const was = book.parts, on = along([part]) > along(was)
+    clock.run("mark", { from: 0, to: 1, ms: 280, write: (value) => { book.parts = between(was, [part], soft(value), on) }, landed: land })
+  }
+  const look = () => {
+    clearTimeout(quiet)
+    const now = state(), here = placeOfBook(now, map)
+    if (!now.turning) {
+      left = false
+      if (!goal || !same(goal, here)) lie(here)
+    } else if (!left) {
+      const next = placeOfBook({ ...now, spread: now.spread + now.direction }, map), k = stretch(now.progress, 0.1, 0.9)
+      // A leaf that is only just lifted moves nothing yet, and the mark may
+      // still be on its way here.
+      if (!k && goal && same(goal, here)) return
+      clock.stop("mark")
+      goal = null
+      book.parts = between([here], [next], k, now.direction > 0)
+      changed()
+      // Out of the window the book stands still with its leaf in the air. The
+      // mark does not wait for it there, and stays until the leaf has landed.
+      quiet = setTimeout(() => {
+        const { top, bottom } = stage.getBoundingClientRect()
+        if (bottom > 0 && top < window.innerHeight) return
+        left = true
+        lie(now.progress > 0.5 ? next : here)
+      }, 500)
+    }
+  }
+  const watch = new MutationObserver(look)
+  watch.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-page", "data-view", "data-frames"] })
+  book.stop = () => { watch.disconnect(); clearTimeout(quiet); clock.stopAll() }
+  return book
+}
+
 /* ---------- Large pictures ---------- */
 
 const base = () => document.body.dataset.base || "/"
@@ -137,6 +257,23 @@ function fetchPicture(path) {
     loaded.set(path, picture.decode().then(() => picture, (error) => { loaded.delete(path); throw error }))
   }
   return loaded.get(path)
+}
+
+/**
+ * The small pictures of a map, a good window ahead of the reader. They have to
+ * be asked for: a page under its drawing is cut away whole, and a browser never
+ * fetches a lazy picture that cannot be seen.
+ */
+function fetchAhead(host) {
+  const fetchAll = () => host.querySelectorAll(".page-map-page").forEach((picture) => { picture.loading = "eager" })
+  if (typeof IntersectionObserver !== "function") { fetchAll(); return null }
+  const ahead = new IntersectionObserver((entries) => {
+    if (!entries.some(({ isIntersecting }) => isIntersecting)) return
+    ahead.disconnect()
+    fetchAll()
+  }, { rootMargin: "120% 0px" })
+  ahead.observe(host)
+  return ahead
 }
 
 /**
@@ -274,14 +411,9 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled, lead }) 
 
 /* ---------- Where you are ---------- */
 
-// Both ways of marking take the same thing: for every sheet that is read, in
-// whole or in part, the share of its width `from`..`to`. What comes into the
-// window comes from its side and what goes, goes the way it came, so there is
-// one mark that moves, and at the end of a row nothing crosses the pages.
-
 /**
- * What is read lies between two rules, as an open project does; with `under`
- * alone it has one. `place(sheet)`: its box in the map.
+ * What is read lies between two rules, as an open project does; without a `top`
+ * it has the lower one alone. `place(sheet)`: its box in the map.
  */
 function createRules(stage, place) {
   const rules = []
@@ -300,8 +432,10 @@ function createRules(stage, place) {
       rules.forEach((rule, i) => {
         const line = lines[i]
         if (!line || line.to - line.from < 0.001) { rule.remove(); return }
-        rule.style.width = px(line.w)
-        rule.style.transform = `translate(${px(line.x + line.w * line.from)}, calc(${px(line.y)} - 50%)) scaleX(${(line.to - line.from).toFixed(4)})`
+        // Placed, not transformed: so it is drawn on whole pixels.
+        rule.style.left = px(line.x + line.w * line.from)
+        rule.style.width = px(line.w * (line.to - line.from))
+        rule.style.top = px(line.y)
         if (!rule.isConnected) stage.prepend(rule)
       })
     },
@@ -460,7 +594,7 @@ const BACK_MS = 520
 const NEXT_MS = 460
 
 /** `drawn`: a flatplan from the start, which always has a page open beside it. */
-function mountRoom(host, { drawn = false } = {}) {
+function mountRoom(host, book, { drawn = false } = {}) {
   const stage = host.querySelector(".page-map-stage")
   const list = stage.querySelector(".page-map-sheets")
   const plate = stage.querySelector(".page-map-plate")
@@ -537,15 +671,18 @@ function mountRoom(host, { drawn = false } = {}) {
   // first goes to its new row, then along it. Rows that get longer: the same
   // backwards. So no two cross. With an odd number to a long row, its last
   // sheet would have to change places with the first of the next row: it goes
-  // out by the one edge of the window and comes in by the other, and pushes
+  // round, out by the one edge of the window and in by the other, and pushes
   // that one along.
+  function goesRound(i) {
+    const long = Math.max(plan.rest.columns, plan.map.columns)
+    return plan.rest.columns !== plan.map.columns && long % 2 === 1 && i === long - 1
+  }
   function placeAt(i, k) {
     const { rest, map, width, pad } = plan
     const a = rest.at(i), b = map.at(i)
     if (rest.columns === map.columns) return mixBox(a, b, soft(k))
     const shorter = map.columns < rest.columns
-    const long = Math.max(rest.columns, map.columns)
-    if (long % 2 && i === long - 1) {
+    if (goesRound(i)) {
       const right = width + pad + 4, left = (box) => -pad - box.w - 4
       return k < 0.5
         ? { ...a, x: mix(a.x, shorter ? right : left(a), stretch(k, 0, 0.5)) }
@@ -554,8 +691,9 @@ function mountRoom(host, { drawn = false } = {}) {
     const early = stretch(k, 0, 0.62), late = stretch(k, 0.34, 1)
     return { x: mix(a.x, b.x, shorter ? late : early), y: mix(a.y, b.y, shorter ? early : late), w: mix(a.w, b.w, early) }
   }
+  // Where a large one comes from and goes back to. It never goes round itself.
   const homeOf = ({ sheet, side }, k) => {
-    const box = placeAt(sheet, k)
+    const box = goesRound(sheet) ? mixBox(plan.rest.at(sheet), plan.map.at(sheet), soft(k)) : placeAt(sheet, k)
     return side === undefined ? box : { x: box.x + (side * box.w) / 2, y: box.y, w: box.w / 2 }
   }
 
@@ -563,8 +701,9 @@ function mountRoom(host, { drawn = false } = {}) {
     if (room === 0 && !out.length) {
       stage.style.removeProperty("height")
       for (const element of [...items, plate]) element && ["transform", "--map-k"].forEach((name) => element.style.removeProperty(name))
-      if (host.dataset.mapState) { plans.rest(); rules.remove() }
+      if (host.dataset.mapState) plans.rest()
       delete host.dataset.mapState
+      if (plan) rules.draw(book.parts)
       return
     }
     host.dataset.mapState = clock.has("room") || out.some((one) => clock.has(one)) ? "moving" : "open"
@@ -597,30 +736,29 @@ function mountRoom(host, { drawn = false } = {}) {
   }
   const clock = createClock(paint)
 
+  // The large ones that are read: those that stay or, as it closes, that go.
+  const shown = () => (current < 0 ? out : out.filter((one) => !one.leaving))
+  // Between the rules lies what is read here or, with nothing open, what the
+  // live book shows; the one hands over to the other.
   function paintRead(muted) {
-    const parts = read()
+    const parts = read(), [one, another] = shown()
     plans.draw(parts, muted)
-    // Between the rules once the others have stepped back.
-    rules.draw(muted < 1 ? parts.map((part) => ({ ...part, to: part.from + (part.to - part.from) * muted })) : parts)
+    const to = muted < 1 && one && !another ? [partOf(one)] : parts
+    rules.draw(between(book.parts, to, muted, !book.parts.length || !to.length || to[0].sheet >= book.parts[0].sheet))
   }
 
-  // What is being read, as shares of the sheets in the map.
+  // What is being read here, as parts of the map.
   function read() {
-    const share = ({ sheet, side }, from, to) => (side === undefined ? { sheet, from, to } : { sheet, from: (side + from) / 2, to: (side + to) / 2 })
-    // The two pages of one sheet that meet are one part.
-    const join = (parts) => (parts.length === 2 && parts[0].sheet === parts[1].sheet ? [{ sheet: parts[0].sheet, from: Math.min(parts[0].from, parts[1].from), to: Math.max(parts[0].to, parts[1].to) }] : parts)
     if (film && !out.length) {
-      const at = film.at(), first = Math.floor(at), on = at - first
-      return join(on > 0.001 ? [share(film.units[first], on, 1), share(film.units[first + 1], 0, on)] : [share(film.units[first], 0, 1)])
+      const at = film.at()
+      return between([partOf(film.units[Math.floor(at)])], [partOf(film.units[Math.ceil(at)])], at - Math.floor(at), true)
     }
-    const shown = current < 0 ? out : out.filter((one) => !one.leaving)
-    const newest = shown.at(-1)
+    const newest = shown().at(-1)
     if (!newest) return []
     const k = stretch(Math.min(newest.grown, room), 0, 0.4)
-    const before = film ? film.units[Math.round(film.at())] : shown.at(-2)
-    if (!before || current < 0 || (before.sheet === newest.sheet && before.side === newest.side)) return [share(newest, 0, k)]
-    const on = newest.sheet * 2 + (newest.side || 0) > before.sheet * 2 + (before.side || 0)
-    return join(on ? [share(before, k, 1), share(newest, 0, k)] : [share(newest, 1 - k, 1), share(before, 0, 1 - k)])
+    const before = film ? film.units[Math.round(film.at())] : shown().at(-2)
+    if (!before || current < 0 || unitOf(before) === unitOf(newest)) return between([], [partOf(newest)], k, true)
+    return between([partOf(before)], [partOf(newest)], k, unitOf(newest) > unitOf(before))
   }
   const plans = createPlan(host, items, sheets, clock, { arrives: !drawn })
   const rules = createRules(stage, (sheet) => { const { x, y, w } = placeAt(sheet, room); return { x, w, top: y, foot: y + w / ratio, off: Math.min(5, plan.map.down / 2) } })
@@ -698,6 +836,11 @@ function mountRoom(host, { drawn = false } = {}) {
     largeParts(sheets[sheet], undefined, plan.large.w * (plan.one ? 2 : 1)).forEach(({ path }) => fetchPicture(path).catch(() => {}))
   }
 
+  /** Which one stands open: a sheet, on a phone a page. */
+  function standing() {
+    const now = out.findLast((one) => !one.leaving) || film?.units[Math.round(film.at())]
+    return now ? unitOf(now) : -1
+  }
   function open(sheet, side = 0) {
     plans.arrive()
     if (current < 0) {
@@ -713,8 +856,7 @@ function mountRoom(host, { drawn = false } = {}) {
       grow(one, 1, OUT_MS, () => landed(one))
       return
     }
-    const now = out.findLast((one) => !one.leaving) || film?.units[Math.round(film.at())]
-    if (now && sheet === now.sheet && (!plan.one || side === now.side)) { close(); return }
+    if (unitOf({ sheet, side }) === standing()) { close(); return }
     mark(sheet)
     const one = take(sheet, side)
     grow(one, 1, NEXT_MS, () => landed(one))
@@ -785,8 +927,10 @@ function mountRoom(host, { drawn = false } = {}) {
     paint()
     landed(one)
   }
-  if (drawn) stand(0)
-  else { measure(); plan = null }
+  // Always open, it is open where the live book is.
+  const [first] = book.parts
+  if (drawn) stand(first?.sheet ?? 0, first && !first.from ? 0 : 1)
+  else { measure(); paint() }
 
   return {
     press: open,
@@ -803,15 +947,26 @@ function mountRoom(host, { drawn = false } = {}) {
       return true
     },
     jump(sheet) { if (current >= 0 && sheet !== current) open(sheet) },
+    /** The live book is on its way to another place. */
+    marked() { if (current < 0) paint() },
+    /** It has come there: what is open here goes along, without a motion if
+        nobody sees it. */
+    follow({ sheet, from }) {
+      const side = from ? 1 : 0
+      if (current < 0 || unitOf({ sheet, side }) === standing()) return
+      const { top, bottom } = stage.getBoundingClientRect()
+      if (bottom < 0 || top > window.innerHeight) { clock.finish(); stand(sheet, side) }
+      else if (film && !out.length) film.glide(unitOf({ sheet, side }), NEXT_MS)
+      else open(sheet, side)
+    },
     close,
     closes: !drawn,
     prepare,
     hover(i, on) { if (current >= 0) plans.hover(i, on) },
     get current() { return current },
     resize() {
-      if (!plan) return
       clock.finish()
-      if (current < 0) { plan = null; return }
+      if (current < 0) { measure(); paint(); return }
       const now = film ? film.units[Math.round(film.at())] : out.at(-1)
       stand(now.sheet, now.side)
     },
@@ -833,6 +988,7 @@ function mountRoom(host, { drawn = false } = {}) {
       room = 0
       paint()
       plans.remove()
+      rules.remove()
     },
   }
 }
@@ -844,7 +1000,7 @@ function mountRoom(host, { drawn = false } = {}) {
 // as long as what the window shows of the large one: both are one scroll, so
 // neither can be ahead of the other. Pressed or run along with a finger, the
 // small line is the way to any place in the book.
-function mountLine(host) {
+function mountLine(host, book) {
   const stage = host.querySelector(".page-map-stage")
   const list = stage.querySelector(".page-map-sheets")
   const items = [...list.children]
@@ -879,7 +1035,8 @@ function mountLine(host) {
     const height = Math.ceil(sheets.length / across) * (small / ratio + gap / ratio) - gap / ratio
     const one = width < 520, shape = one ? ratio / 2 : ratio
     const w = one ? width : Math.min(width, Math.max(width * 0.36, (freeWindow().height - height - gap) * shape))
-    const place = film ? film.at() * (plan.one ? 0.5 : 1) : 0
+    const [first] = book.parts
+    const place = film ? film.at() * (plan.one ? 0.5 : 1) : first ? first.sheet + (one ? first.from : 0) : 0
     plan = { across, small, gap, one, large: { w, h: w / shape, gap: one ? pad : gap } }
     film?.remove()
     film = createFilm({ stage, sheets, items, one, clock, lead, moved: draw, settled: (unit) => tell(film.units[unit].sheet) })
@@ -937,6 +1094,10 @@ function mountLine(host) {
     },
     step(by) { go(Math.round(film.at()) + by); return true },
     jump(sheet) { go(unitOf(sheet)) },
+    follow({ sheet, from }) {
+      const unit = unitOf(sheet, from ? 1 : 0), { top, bottom } = stage.getBoundingClientRect()
+      if (bottom < 0 || top > window.innerHeight) { film.jump(unit); tell(sheet) } else go(unit)
+    },
     close() {},
     closes: false,
     prepare(sheet) { film.fill(unitOf(sheet)); if (plan.one) film.fill(unitOf(sheet, 1)) },
@@ -956,10 +1117,10 @@ function mountLine(host) {
 
 /* ---------- Which map ---------- */
 
-const ways = { room: mountRoom, plan: (host) => mountRoom(host, { drawn: true }), line: mountLine }
+const ways = { room: mountRoom, plan: (host, book) => mountRoom(host, book, { drawn: true }), line: mountLine }
 const pick = (list, name, usual) => (Object.hasOwn(list, asked.get(name) || "") ? asked.get(name) : usual)
 /** What is shown, until Red has chosen (page-map-try.js changes it in place). */
-export const choice = { map: pick(ways, "map", "room"), wire: pick(drawings, "wire", "lines") }
+export const choice = { map: pick(ways, "map", "room"), wire: pick(drawings, "wire", "lines"), strip: pick({ on: 1, off: 1 }, "strip", "on") }
 
 /* ---------- The element ---------- */
 
@@ -967,7 +1128,8 @@ class PageMap extends (globalThis.HTMLElement || class {}) {
   connectedCallback() {
     if (this.map) return
     this.dataset.mapWay = choice.map
-    const map = (this.map = ways[this.dataset.mapWay](this))
+    this.book = listenToBook(this, { changed: () => this.map?.marked?.(), landed: (part) => this.map?.follow(part) })
+    const map = (this.map = ways[this.dataset.mapWay](this, this.book))
     const items = [...this.querySelectorAll(".page-map-sheet")]
     const keys = items.map((item) => item.querySelector(".page-map-key"))
     const stop = (this.stop = new AbortController())
@@ -1031,6 +1193,7 @@ class PageMap extends (globalThis.HTMLElement || class {}) {
     this.sizes = new ResizeObserver(resize)
     this.sizes.observe(this)
     on(window, "resize", resize)
+    this.ahead = fetchAhead(this)
     if (asked.has("try")) import("./page-map-try.js").then(({ offerChoice }) => offerChoice(this))
   }
 
@@ -1043,9 +1206,60 @@ class PageMap extends (globalThis.HTMLElement || class {}) {
   disconnectedCallback() {
     this.stop?.abort()
     this.sizes?.disconnect()
+    this.ahead?.disconnect()
+    this.book?.stop()
     this.map?.destroy()
     this.map = null
   }
 }
 
-if (typeof customElements !== "undefined" && !customElements.get("page-map")) customElements.define("page-map", PageMap)
+/* ---------- The strip under the live book ---------- */
+
+/**
+ * In a window the live book and the map are seldom seen together. So the
+ * booklet stands once more right under the book, in one small row as wide as
+ * the book lies open: all of it drawn, and only what the book is turned to is
+ * real. While a leaf goes over, the next page comes over its drawing.
+ */
+class PageStrip extends (globalThis.HTMLElement || class {}) {
+  connectedCallback() {
+    if (this.book) return
+    this.hidden = choice.strip === "off"
+    if (this.hidden) return
+    this.dataset.mapState = "open"
+    const stage = this.firstElementChild
+    const items = [...stage.querySelectorAll(".page-map-sheet")]
+    let boxes = []
+    const plans = (this.plans = createPlan(this, items, mapBook(this.dataset.book).sheets, createClock(() => {}), { arrives: false }))
+    const rules = (this.rules = createRules(stage, (i) => boxes[i]))
+    const paint = () => { plans.draw(this.book.parts, 1); rules.draw(this.book.parts) }
+    this.book = listenToBook(this, { changed: paint, landed() {} })
+    this.sizes = new ResizeObserver(() => {
+      const home = stage.getBoundingClientRect()
+      boxes = items.map((item) => { const { left, top, bottom, width } = item.getBoundingClientRect(); return { x: left - home.left, w: width, top: top - home.top, foot: bottom - home.top, off: 4 } })
+      plans.fit(boxes[0].w / 2)
+      paint()
+    })
+    this.sizes.observe(stage)
+    this.ahead = fetchAhead(this)
+  }
+
+  rebuild() {
+    this.disconnectedCallback()
+    this.connectedCallback()
+  }
+
+  disconnectedCallback() {
+    for (const part of ["sizes", "ahead"]) this[part]?.disconnect()
+    this.book?.stop()
+    this.plans?.remove()
+    this.rules?.remove()
+    this.book = null
+    delete this.dataset.mapState
+  }
+}
+
+if (typeof customElements !== "undefined" && !customElements.get("page-map")) {
+  customElements.define("page-map", PageMap)
+  customElements.define("page-strip", PageStrip)
+}

@@ -132,7 +132,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 ### 6. 项目自己的字体
 
-`src/project-type-systems.css`，项目数据 `typeSystem`。仓库里只放开源字体（`public/fonts/projects/`，`OFL.txt`）；系统字体只写名字；商业字体等授权。
+`src/project-type-systems.css`，项目数据 `typeSystem`。仓库里只放开源字体（`public/fonts/projects/`，`OFL.txt`）；系统字体只写名字；商业字体等授权。唯一的例外是 Red 自己的 Hohhot（12-29）：条上的标题用它排，文件是 `public/fonts/Hohhot-Title.woff2`，只含标题用到的字母，不放进 `projects/`；见 `type3-HANDOFF.md`。
 
 ## 复核时踩过的坑（接手必读）
 
@@ -189,7 +189,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 ## 怎么验证
 
-- **所有对话只用一个地址看网站：`http://127.0.0.1:5173/`**，它直接读源码，改完刷新就是最新。先跑 `./scripts/serve-local.sh --ensure`（没开才开，不动别人的服务），再用 `preview_start` 的 `redinastrike-dev` 接上去。不要另开端口给 Red 看；自己做新旧对比要开的临时端口，用完就关。5174（旧的 `dist/` 自启服务）12-28 已停用；4178 是 `docs/`，构建出来的内容，不一定最新。
+- **所有对话只用一个地址看网站：`http://127.0.0.1:5173/`**，它直接读源码，改完刷新就是最新。先跑 `./scripts/serve-local.sh --ensure`（没开才开，不动别人的服务），再用 `preview_start` 的 `redinastrike-dev` 接上去。Red 12-29 要求它是**唯一**的本地网站服务：测试也用它（同时开 8 个页面不丢文件，`scripts/dev-server.py` 的等待队列已从 5 改到 128），不要另开端口。要和旧代码比较，在 Playwright 里用 `context.route()` 拦 `/src/` 下的文件，用 `git show <提交>:<路径>` 回应。5174（旧的 `dist/` 自启服务）12-28 已停用；4178 是 `docs/`，构建出来的内容，不一定最新。
 - `audit:scroll-fold`（滚动缩放：`--only=bars,header,page,resize,widths`、`--sizes=`、`--projects=`）：每个项目的条在每一个可能停下的高度（每 2px）看是不是一个完整的排版：同一条左边线或同一条中轴、名字在副标题上面而且更大、没有只露一半的、没有被切的、离上下边至少 12px；再把每一次换排版从头到尾走一遍，包括一下子滑过头和往回滚。header 来回滚一遍，菜单只能是竖列或横排；页面跳一大步之后还有没有东西在动；改窗口宽度后条还在不在原处。用真实显卡跑，两种尺寸全部项目约 25 秒。
 - `audit:dither-legibility`（点阵：`--sizes=`、`--engines=chromium,webkit`）：22 个项目变成点之后还剩多少墨、深浅分不分得开、点和图像不像。两个浏览器内核都要跑：Safari 缩小图片的办法不同。
 - 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。

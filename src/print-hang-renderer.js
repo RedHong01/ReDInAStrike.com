@@ -9,10 +9,12 @@
 //   off screen.
 // - The page is the wall: only shadows are drawn on it, premultiplied, so the
 //   site's background shows through and nothing frames the scene.
-// - Shadows are a soft mask (see print-hang-shaders.js), never a depth
-//   comparison, so they cannot crawl as a badge swings.
+// - Shadows are counted ray by ray from a light of a certain size, as the book's
+//   are (see print-hang-shaders.js), never by a depth comparison, so they cannot
+//   crawl as a badge swings.
 import { surfaceVertex, surfaceFragment, wallVertex, wallFragment, maskVertex, maskFragment } from "./print-hang-shaders.js"
 import { makePaperFibre } from "./print-paper-renderer.js"
+import { lightRays, KEY_RAYS } from "./print-paper-model.js"
 import { prepareShaders } from "./print-gl-prepare.js"
 
 const MASK_SIZE = 1024
@@ -70,8 +72,8 @@ export class HangRenderer {
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
     this.surface = program(gl, surfaceVertex, surfaceFragment, SURFACE_UNIFORMS)
-    this.wall = program(gl, wallVertex, wallFragment, ["ViewProjection", "Wall", "Mask", "MaskMin", "MaskSize", "MaskZ", "MaskTexel", "Penumbra", "Strength", "ShadowColor"])
-    this.mask = program(gl, maskVertex, maskFragment, ["Model", "Light", "MaskMin", "MaskSize", "Wall", "MaskZ"])
+    this.wall = program(gl, wallVertex, wallFragment, ["ViewProjection", "Wall", "Mask", "MaskMin", "MaskSize", "MaskCells", "MaskSoft", "KeyShare"])
+    this.mask = program(gl, maskVertex, maskFragment, ["Model", "Rays", "MaskMin", "MaskSize", "MaskCells", "MaskZ", "Wall", "Depth"])
     this.onLost = (event) => { event.preventDefault(); this.lost = true; this.onError(new Error("WebGL context lost")) }
     canvas.addEventListener("webglcontextlost", this.onLost)
     this.blank = this.makeTexture(false)
@@ -101,12 +103,16 @@ export class HangRenderer {
 
   createMask() {
     const gl = this.gl
-    this.maskTexture = this.makeTexture(true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, MASK_SIZE, MASK_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    this.maskTexture = this.makeTexture(false)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST)
+    gl.texStorage2D(gl.TEXTURE_2D, Math.log2(MASK_SIZE) + 1, gl.RG8, MASK_SIZE, MASK_SIZE)
+    this.maskDepth = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.maskDepth)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, MASK_SIZE, MASK_SIZE)
     this.maskFramebuffer = gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFramebuffer)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.maskTexture, 0)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.maskDepth)
     this.maskAvailable = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
@@ -225,33 +231,35 @@ export class HangRenderer {
     let drawCalls = 0, triangles = 0
     const { camera, light, wall } = frame
     const casters = frame.draws.filter((d) => d.cast)
-    // 1. The wall's shadow mask, in wall coordinates along the light.
-    const shadow = wall && wall.strength > 0 && this.maskAvailable && casters.length
+    // 1. The wall's shadow mask, in wall coordinates: every caster along every ray.
+    const shadow = wall && wall.softBox > 0 && this.maskAvailable && casters.length
     if (shadow) {
+      const rays = KEY_RAYS, key = [...light.direction, wall.softBox].join(",")
+      if (this.rays?.key !== key) this.rays = { key, list: lightRays(light.direction, wall.softBox).subarray(0, rays * 2) }
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFramebuffer)
       gl.viewport(0, 0, MASK_SIZE, MASK_SIZE)
-      gl.disable(gl.DEPTH_TEST)
-      gl.disable(gl.CULL_FACE)
-      gl.clearColor(0, 0, 0, 0)
-      gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.enable(gl.BLEND)
-      gl.blendEquation(gl.MAX)
-      const p = this.mask
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true)
+      gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST)
+      gl.clearColor(0, 0, 0, 0); gl.clearDepth(1)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE)
+      const p = this.mask, step = 1.96 / (casters.length * rays)
       gl.useProgram(p.handle)
-      gl.uniform3fv(p.u.Light, light.direction)
+      gl.uniform2fv(p.u.Rays, this.rays.list)
       gl.uniform2fv(p.u.MaskMin, wall.maskMin)
       gl.uniform2fv(p.u.MaskSize, wall.maskSize)
+      gl.uniform1f(p.u.MaskCells, MASK_SIZE)
       gl.uniform1f(p.u.Wall, wall.z)
       gl.uniform1f(p.u.MaskZ, wall.maskZ)
-      for (const d of casters) {
+      casters.forEach((d, i) => {
         gl.uniformMatrix4fv(p.u.Model, false, d.model)
-        drawCalls += this.drawPart(d)
-      }
-      gl.blendEquation(gl.FUNC_ADD)
+        gl.uniform2f(p.u.Depth, 0.98 - i * rays * step, step)
+        drawCalls += this.drawPart(d, rays)
+      })
+      gl.depthFunc(gl.LEQUAL)
       gl.disable(gl.BLEND)
       gl.bindTexture(gl.TEXTURE_2D, this.maskTexture)
       gl.generateMipmap(gl.TEXTURE_2D)
-      gl.enable(gl.DEPTH_TEST)
     }
     // 2. The scene, multisampled. A draw is kept inside frame.clip (device
     // px from the canvas's top left; none: the whole canvas), inside
@@ -286,11 +294,12 @@ export class HangRenderer {
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.maskTexture); gl.uniform1i(p.u.Mask, 3)
       gl.uniform2fv(p.u.MaskMin, wall.maskMin)
       gl.uniform2fv(p.u.MaskSize, wall.maskSize)
-      gl.uniform1f(p.u.MaskZ, wall.maskZ)
-      gl.uniform1f(p.u.MaskTexel, Math.max(wall.maskSize[0], wall.maskSize[1]) / MASK_SIZE)
-      gl.uniform1f(p.u.Penumbra, wall.penumbra)
-      gl.uniform1f(p.u.Strength, wall.strength)
-      gl.uniform3fv(p.u.ShadowColor, wall.color)
+      // The wall is lit as the badges are; wall.dark says how much of that a
+      // shadow shows. (A cord is thin: its lines lie further apart than a card's.)
+      const keyed = light.key * light.direction[2]
+      gl.uniform1f(p.u.MaskCells, MASK_SIZE)
+      gl.uniform1f(p.u.MaskSoft, wall.maskZ * wall.softBox / (Math.max(...wall.maskSize) / MASK_SIZE) * 0.5)
+      gl.uniform1f(p.u.KeyShare, keyed / (keyed + light.ambient) * wall.dark)
       gl.bindVertexArray(this.wallQuad.vao)
       gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, 0)
       drawCalls++
@@ -356,12 +365,13 @@ export class HangRenderer {
     })
   }
 
-  drawPart(d) {
+  // instances: once for every ray of the light (the shadow mask).
+  drawPart(d, instances = 0) {
     const gl = this.gl
     gl.bindVertexArray(d.handle.vao)
     const part = typeof d.part === "string" ? d.handle.parts[d.part] : null
     const ranges = part ? (part.ranges || [[part.start, part.count]]) : [[d.start ?? 0, d.count ?? d.handle.count]]
-    for (const [start, count] of ranges) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * 4)
+    for (const [start, count] of ranges) if (instances) gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * 4, instances); else gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * 4)
     return ranges.length
   }
 
@@ -376,7 +386,7 @@ export class HangRenderer {
     for (const entry of this.textures.values()) if (entry.texture) gl.deleteTexture(entry.texture)
     this.textures.clear()
     gl.deleteTexture(this.blank); gl.deleteTexture(this.fibre); gl.deleteTexture(this.maskTexture)
-    gl.deleteFramebuffer(this.maskFramebuffer)
+    gl.deleteFramebuffer(this.maskFramebuffer); gl.deleteRenderbuffer(this.maskDepth)
     gl.deleteProgram(this.surface.handle); gl.deleteProgram(this.wall.handle); gl.deleteProgram(this.mask.handle)
     // Hand the context back now rather than at garbage collection.
     gl.getExtension("WEBGL_lose_context")?.loseContext()

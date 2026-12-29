@@ -9,12 +9,18 @@ const detail = (book, index) => `assets/booklets/hd/${book}-${String(index).padS
 
 // preview: what the booklet shows on its catalogue card while a pointer rests on
 // it (print-card.js): the spreads it is opened at, one turn each, and which
-// version of it, if there are several. After changing one, run
-// scripts/make-card-pages.mjs, which makes the small pages for it.
+// version of it, if there are several.
+// fan: one picture of the heads of all its pages, for the pages that show behind
+// the one facing the viewer when it is folded, on a phone (fanStrip); a version
+// with pages of its own has its own.
+// After changing a page or a preview, run scripts/make-card-pages.mjs, which
+// makes the small pages and the heads again.
+const heads = (book) => `assets/booklets/fan/${book}.jpg`
 export const printPublications = {
   pitchfork: {
     // The contents, Beyoncé, brat.
     preview: { spreads: [2, 3, 4] },
+    fan: heads("pitchfork"),
     title: "Pitchfork",
     subtitle: "Magazine · 20 pages",
     aspect: 1700 / 1313,
@@ -32,6 +38,7 @@ export const printPublications = {
   },
   specimen: {
     preview: { spreads: [1, 2, 3] },
+    fan: heads("specimen"),
     title: "Untitled Sans",
     subtitle: "Type specimen · 16 pages",
     // The pages at their trim size, 666 × 873 pt, exported from the design file
@@ -52,6 +59,7 @@ export const printPublications = {
     // The rice paper lifts off its cover, then the dome, then two more.
     // cover: rice paper and newsprint as they lie together, drawn by the engine.
     preview: { spreads: [1, 2, 3, 4], cover: "assets/booklets/card/enlargements-cover.webp" },
+    fan: heads("enlargements"),
     title: "Enlargements",
     subtitle: "Brochure · 16 pages",
     aspect: 1688 / 1304,
@@ -83,6 +91,7 @@ export const printPublications = {
     // On paper: the card has no ground, and in the bar the film's cover would
     // sink into a ground of its own red.
     preview: { spreads: [1, 2, 3], version: "paper" },
+    fan: heads("offscreen"),
     title: "OFF SCREEN",
     subtitle: "Brochure · 12 pages",
     aspect: 2096 / 1048,
@@ -106,7 +115,7 @@ export const printPublications = {
     versions: [
       { id: "paper", label: "Paper" },
       {
-        id: "film", label: "Red film", stock: "redPetSilver",
+        id: "film", label: "Red film", stock: "redPetSilver", fan: heads("offscreen-film"),
         pages: ["front cover", "C2", ...Array.from({ length: 8 }, (_, i) => `page ${i + 1}`), "C3", "back cover"].map((label, i) => ({
           src: image("offscreen-film", i + 1), hd: detail("offscreen-film", i + 1), alt: `OFF SCREEN brochure ${label}, silver on red film`,
         })),
@@ -116,6 +125,7 @@ export const printPublications = {
   hohhot: {
     // The temple, the calligraphy, the word on its shoulder.
     preview: { spreads: [1, 2, 4] },
+    fan: heads("hohhot"),
     title: "Hohhot",
     subtitle: "Type specimen and city guide · 16 pages",
     aspect: 1842 / 1192,

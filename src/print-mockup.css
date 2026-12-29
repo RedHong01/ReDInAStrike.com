@@ -21,7 +21,7 @@
 }
 .print-mockup button:disabled { opacity: .36; cursor: default; }
 .print-mockup button[aria-pressed="true"] { background: var(--pm-ink); color: #fffef8; border-color: var(--pm-ink); }
-.print-mockup :focus-visible, .pm-workbench :focus-visible { outline: 2px solid #1746d1; outline-offset: 3px; }
+.print-mockup :focus-visible, .pm-workbench :focus-visible { outline: var(--rule-weight, 1px) solid currentColor; outline-offset: 3px; }
 /* The stage takes focus on press so the arrow keys work, but the ring is for
    keyboard users only: after a drag it drew a blue line along the stage.
    data-pointer-focus covers browsers without focus({ focusVisible: false });

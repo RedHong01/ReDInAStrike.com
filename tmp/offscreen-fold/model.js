@@ -117,6 +117,7 @@ export function foldSheet(sheet, p) {
 // A folded leaf that follows a surface: base(x, y, point, normal), x from the spine.
 const P = [0, 0, 0], N = [0, 0, 1], Q = [0, 0, 0]
 export function leafSheet(sheet, base, r = R) {
+  sheet.closed = 1
   const bend = PI * r, h = bend / 2, end = 1 - h, w = COLUMNS + 1, v = sheet.v
   columns(bend)
   for (let j = 0; j <= ROWS; j++) {
@@ -164,7 +165,7 @@ const profile = (h) => ({ rise: 0.011 + h * 0.6, base: h * 0.35 })
 // Leaf k of six in a brochure bound at x = 0 (the line it bends along, STRIP from
 // its spine). turned: 0 lies on the right, 1 on the left. bound: 0 still loose in
 // the pile, 1 held by the staples (or a function of y). grip: where it is held.
-export function boundLeaf(sheet, k, turned, { x = 0, y = 0, z = 0, bound = 1, grip = [0.96, -0.35], lag = 0, tilt = 0, press = 1 } = {}) {
+export function boundLeaf(sheet, k, turned, { x = 0, y = 0, z = 0, bound = 1, grip = [0.96, -0.35], lag = 0, tilt = 0, press = 1, sink = 0 } = {}) {
   // Loose, the leaves stand a little apart; the staples press them together.
   const step = LEAF * mix(1, 0.55, press), right = (6 - k) * step, left = (k + 1) * step
   const a = profile(right), b = profile(left), theta = clamp(turned) * PI
@@ -175,7 +176,7 @@ export function boundLeaf(sheet, k, turned, { x = 0, y = 0, z = 0, bound = 1, gr
     if (d >= 0) leafPoint(pose, d, yy, p, n)
     else {
       leafPoint(pose, 0, yy, p, n)
-      const flat = 1 - Math.min(1, theta / 0.5) // the strip stays down when the leaf goes over
+      const flat = 1 - sink // the strips go down together under the leaves that are turned over them, in their order
       p[0] = d; p[2] = mix(0.0006 * (6 - k), p[2], flat); n[0] = 0; n[1] = 0; n[2] = 1
     }
     if (held < 1) { p[0] = mix(d, p[0], held); p[2] = mix(loose, p[2], held); n[0] *= held; n[1] *= held; n[2] = mix(1, n[2], held) }
@@ -186,7 +187,7 @@ export function boundLeaf(sheet, k, turned, { x = 0, y = 0, z = 0, bound = 1, gr
 export const pileHeight = (k) => (6 - k) * LEAF - LEAF / 2
 
 /* ---------- a staple: a wire along the spine, its legs down ---------- */
-const WIRE = 0.0021, RING = 8
+const WIRE = 0.0028, RING = 8
 export function stapleMesh() {
   const path = [], half = STAPLE_LENGTH / 2, leg = 0.05, r = 0.007
   path.push([-half, -leg], [-half, -r * 1.2])
@@ -262,6 +263,7 @@ export function moveInto(sheet, f) {
 const LUT = 40, SPAN = 1.6
 const la = new Float64Array(LUT + 1), lz = new Float64Array(LUT + 1), lp = new Float64Array(LUT + 1)
 export function airSheet(sheet, { fold = 0, pace = 1, at = [0, 0, 0], q = quat.id, dir = [1, 0], bow = 0, sweep = 0, peel = null, twist = 0, lead = 0.16, wake = null, shift = null, r = R } = {}) {
+  sheet.closed = smooth((clamp(fold) - 0.6) / 0.4)
   const u = clamp(fold), f = (v) => PI * smoother(v) ** 1.02, turn = f(u), speed = (f(clamp(u + 0.01)) - f(clamp(u - 0.01))) / 0.02 * pace
   const rise = turn / 2 * (1 - smooth((turn / PI - 0.42) / 0.58))
   const bend = Math.max(PI * r, mix(1.15, PI * r, smooth(u / 0.86) ** 0.8)), h = bend / 2

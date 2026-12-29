@@ -5,11 +5,12 @@
 //   npm run audit:rules                 the stylesheets, then the pages as painted
 //   npm run audit:rules -- --words      the stylesheets only
 //   npm run audit:rules -- --only=/hohhot/ --widths=1512
-//   BASE=http://127.0.0.1:5199          a server that is already running
+//   BASE=http://127.0.0.1:5173          the one that is always running
 //
-// The first part reads the stylesheets: a border, a line drawn as a box or an
-// underline may not have a number of its own. The second opens the pages and
-// measures every line that is really there, borders, boxes and pseudo-elements.
+// The first part reads the stylesheets: a border, a line drawn as a box, an
+// underline or a focus ring may not have a number of its own. The second opens the
+// pages and measures every line that is really there, borders, boxes and
+// pseudo-elements, and looks where two of them meet: one line, not two.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { readdir, readFile } from "node:fs/promises"
@@ -21,8 +22,8 @@ const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`))?.spli
 const has = (name) => process.argv.includes(`--${name}`)
 
 /* ---------- the stylesheets ---------- */
-// What is not a rule: a ring round something that has the keyboard's focus
-// (outline), the frames of the developer's own tools, and lines inside a drawing.
+// What is not a rule: the frames of the developer's own tools, and lines inside a
+// drawing.
 const TOOLS = new Set(["dither-lab.css"])
 const token = /var\(--rule-weight(, *1px)?\)/
 const offences = []
@@ -30,7 +31,7 @@ for (const file of (await readdir("src")).filter((name) => name.endsWith(".css")
   const css = (await readFile(join("src", file), "utf8")).replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "))
   for (const [, body, at] of [...css.matchAll(/\{([^{}]*)\}/g)].map((m) => [0, m[1], m.index])) {
     const line = (index) => css.slice(0, at + 1 + index).split("\n").length
-    for (const d of body.matchAll(/(?:^|[;\s])((?:border(?:-(?:top|bottom|left|right|block|inline)(?:-(?:start|end))?)?(?:-width)?|text-decoration(?:-thickness)?|column-rule(?:-width)?))\s*:\s*([^;]+)/g)) {
+    for (const d of body.matchAll(/(?:^|[;\s])((?:border(?:-(?:top|bottom|left|right|block|inline)(?:-(?:start|end))?)?(?:-width)?|text-decoration(?:-thickness)?|column-rule(?:-width)?|outline(?:-width)?))\s*:\s*([^;]+)/g)) {
       const [, name, value] = d
       if (/^(0|none|inherit|initial|unset|transparent)\b/.test(value.trim()) || token.test(value)) continue
       if (/(^|\s)(\d*\.?\d+(px|em|rem)|thin|medium|thick)\b/.test(value)) offences.push(`src/${file}:${line(d.index)}  ${name}: ${value.trim()}`)
@@ -112,6 +113,24 @@ try {
       const wrong = result.lines.filter(([, , weight]) => Math.abs(weight - (Number.parseFloat(result.token) || 1)) > 0.02)
       for (const [where, kind, weight] of wrong) failures.push(`${width}px ${path}  ${where} ${kind}: ${weight}px`)
       if (!result.lines.length) failures.push(`${width}px ${path}: no line found at all`)
+      await page.close()
+    }
+    // Where two rules meet there is one: under the header when About has been
+    // reached, and at the foot of the last article, where About begins.
+    if (!flag("only")) {
+      const page = await context.newPage()
+      await page.goto(`${base}/`, { waitUntil: "load" })
+      await page.waitForTimeout(1500)
+      await page.evaluate(() => document.querySelector('.nav-item[data-nav-category="resume"]').click())
+      await page.waitForTimeout(3200)
+      const gap = await page.evaluate(() => document.querySelector(".site-header").getBoundingClientRect().bottom - document.querySelector(".about-card").getBoundingClientRect().top)
+      if (!(gap >= 1 && gap <= 2)) failures.push(`${width}px About at rest: its rule lies ${(1 - gap).toFixed(2)}px beside the header's`)
+      await page.goto(`${base}/hohhot/`, { waitUntil: "load" })
+      await page.waitForFunction(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled", null, { timeout: 45000 })
+      await page.evaluate(() => scrollTo({ top: document.querySelector(".about-card").getBoundingClientRect().top + scrollY - innerHeight * 0.6, behavior: "instant" }))
+      await page.waitForTimeout(900)
+      const foot = await page.evaluate(() => { const drawer = document.querySelector(".project-detail-drawer"); return [document.querySelector(".about-card").getBoundingClientRect().top - drawer.getBoundingClientRect().bottom, Number(getComputedStyle(drawer, "::after").opacity)] })
+      if (Math.abs(foot[0]) < 2 && foot[1] > 0) failures.push(`${width}px the foot of the last article: its rule and About's lie on each other`)
       await page.close()
     }
     await context.close()

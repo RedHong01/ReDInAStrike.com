@@ -10,14 +10,15 @@
 //   anti-aliased analytically in the shader and blended premultiplied.
 // - A turning leaf is one surface drawn twice with opposite face culling, so
 //   its two printed faces can never fight for the same pixel.
-// - The leaf's shadow is a blurred coverage mask, not a depth comparison, so
-//   it cannot produce acne bands that crawl across curved paper.
+// - The leaf's shadow is counted, ray by ray, from a light of a certain size
+//   (KEY_RAYS, ROOM_RAYS), into a mask that lies on the paper. There is no depth
+//   comparison, so no acne bands crawl across curved paper, and no blur.
 // - Nothing switches in one frame when a turn starts or ends: the leaf's own
 //   shadow, the book's static shadow, the binding shade and the edge
 //   coverage all hand over continuously as the leaf lifts and lands.
 // - Every texture lookup on the paper is mipmapped, anisotropic and in page
 //   coordinates; nothing samples per screen pixel noise.
-import { createGrid, fillLeaf, fillFold, stackFoldPose, stackEdges, stackPose, framebufferSize, leafLanding, leafRest, mix, smoothstep } from "./print-paper-model.js"
+import { createGrid, fillLeaf, fillFold, FOLD_GRID, FAN_SHEETS, FAN_STRIP, fanStrip, rollOutline, sheetLies, stackEdges, stackPose, framebufferSize, leafLanding, leafLoose, leafRest, mix, smoothstep, softBox, lightRays, shadowField, KEY_RAYS, ROOM_RAYS, TABLE } from "./print-paper-model.js"
 import { surfaceVertex, paperFragment, edgeFragment, floorFragment, maskVertex, maskFragment } from "./print-paper-shaders.js"
 
 const MIB = 1024 * 1024
@@ -28,7 +29,8 @@ const TEXTURE_BUDGET = 112 * MIB
 // 48 MiB with its mips: a 3072 px page or a 3400 × 2200 spread.
 const DETAIL_LIMIT = 4, DETAIL_LIMIT_COARSE = 2
 const DETAIL_BUDGET = 48 * MIB
-const MASK_SIZE = 512
+// The leaf's shadow mask: about half a millimetre to a texel on a letter page.
+const MASK_SIZE = 1024
 // One tessellation for the turning leaf and the stack tops. A leaf lying on
 // its stack is then the very same triangles as the stack top it hands over
 // to, so the first resting frame repeats the last turning frame exactly
@@ -387,6 +389,15 @@ export function artworkSize(width, height, maxSize, budget = TEXTURE_BUDGET / TE
   return [Math.max(1, Math.floor(width * scale)), Math.max(1, Math.floor(height * scale))]
 }
 
+// How much of the room's light is missed on the pages left and right of a
+// leaf in the air. It takes part of the sky away and, being paper, gives back
+// what falls on it: on its lit side as much as it takes, on its dark side less.
+function roomBeside({ leaf, leafPose, light: { direction: [x, , z] } }) {
+  if (!leaf || !leafPose) return [0, 0]
+  const at = leaf.side > 0 ? leafPose.theta : Math.PI - leafPose.theta, lit = Math.cos(at) * z - Math.sin(at) * x
+  return [lit, -lit].map((face) => 0.3 * (1 - smoothstep(0, 0.4, face)))
+}
+
 export class PaperRenderer {
   // preserve: keep the last frame readable after it has been shown (a catalogue
   // card's canvas is copied with its card, see print-card.js).
@@ -411,12 +422,12 @@ export class PaperRenderer {
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
     this.compiler = gl.getExtension("KHR_parallel_shader_compile")
-    const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskTexel", "MaskZ", "Penumbra", "ShadowStrength"]
+    const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskCells", "MaskSoft", "Through", "Room"]
     this.starting = {}
-    this.starting.paper = startProgram(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle"])
+    this.starting.paper = startProgram(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle", "KeyShare", "Behind", "OverPage", "OverSheet", "OverGap", "Slant", "Outline", "Shown", "Seam"])
     this.starting.edge = startProgram(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
-    this.starting.floor = startProgram(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "BookHeight", "Softness", "Aspect", "Curl"])
-    this.starting.mask = startProgram(gl, maskVertex, maskFragment, ["Light", "MaskMin", "MaskSize", "MaskZ", "Rest"])
+    this.starting.floor = startProgram(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "Block", "SoftBox", "KeyShare", "Loose", "Aspect", "Eye", "Ground", "Roll", "Sheets", "Sheet", "SheetHigh"])
+    this.starting.mask = startProgram(gl, maskVertex, maskFragment, ["Rays", "MaskMin", "MaskSize", "MaskCells", "Bed", "Hinge"])
     this.vao = gl.createVertexArray()
     gl.bindVertexArray(this.vao)
     gl.enable(gl.DEPTH_TEST)
@@ -427,11 +438,20 @@ export class PaperRenderer {
     this.createMask()
     this.leafGrid = createGrid(...PAGE_GRID)
     this.leafBuffer = this.createBuffer(this.leafGrid, gl.DYNAMIC_DRAW)
+    // The leaf as the light sees it: every other line of its mesh is enough.
+    this.leafOutline = { ...this.leafBuffer, ibo: gl.createBuffer(), count: 0 }
+    {
+      const [columns, rows] = PAGE_GRID, half = createGrid(columns / 2, rows / 2).indices
+      const indices = half.map((i) => { const c = i % (columns / 2 + 1), r = (i - c) / (columns / 2 + 1); return r * 2 * (columns + 1) + c * 2 })
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.leafOutline.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
+      this.leafOutline.count = indices.length
+    }
     this.stackBuffers = new Map()
-    this.foldGrid = createGrid(...PAGE_GRID)
-    this.foldBuffer = this.createBuffer(this.foldGrid, gl.DYNAMIC_DRAW)
-    const floor = { vertices: new Float32Array([-9, -9, 0, 0, 0, 1, 0, 0, 9, -9, 0, 0, 0, 1, 1, 0, -9, 9, 0, 0, 0, 1, 0, 1, 9, 9, 0, 0, 0, 1, 1, 1]), indices: new Uint16Array([0, 1, 2, 1, 3, 2]) }
-    this.floorBuffer = this.createBuffer(floor, gl.STATIC_DRAW)
+    // The sheets behind a folded book's page (fanMesh), from the inside out.
+    this.foldGrid = createGrid(...FOLD_GRID)
+    this.fanBuffers = []
+    this.floorBuffer = this.createBuffer({ vertices: new Float32Array(32), indices: new Uint16Array([0, 1, 2, 1, 3, 2]) }, gl.DYNAMIC_DRAW)
+    this.layTable(-1, 1, -1, 1)
   }
 
   // Whether the programs can be used without waiting for the compiler.
@@ -465,12 +485,13 @@ export class PaperRenderer {
     builtBefore.add(name)
     gl.bindFramebuffer(gl.FRAMEBUFFER, mask ? this.maskFramebuffer : null)
     gl.viewport(0, 0, 1, 1)
-    gl.enable(gl.BLEND); gl.blendEquation(mask ? gl.MAX : gl.FUNC_ADD); gl.blendFunc(gl.ONE, mask ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
-    if (mask || name === "floor") gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST)
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, mask ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
+    if (name === "floor") gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(mask ? gl.LESS : gl.LEQUAL)
     this.bind(this[name], this.floorBuffer)
     gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0)
     this.stats.drawCalls = 1
-    gl.blendEquation(gl.FUNC_ADD); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.depthFunc(gl.LEQUAL); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     // In WebKit the fence itself waits for the GPU process: give the build
     // its time instead, with no call that would wait for it.
     if (APPLE) this.primeUntil = performance.now() + (name === "paper" ? 190 : 70)
@@ -516,14 +537,24 @@ export class PaperRenderer {
 
   createMask() {
     const gl = this.gl
-    this.maskTexture = this.makeTexture(true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, MASK_SIZE, MASK_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-    gl.generateMipmap(gl.TEXTURE_2D)
+    this.maskTexture = this.makeTexture()
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST)
+    gl.texStorage2D(gl.TEXTURE_2D, Math.log2(MASK_SIZE) + 1, gl.RGBA8, MASK_SIZE, MASK_SIZE)
+    this.maskDepth = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.maskDepth)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, MASK_SIZE, MASK_SIZE)
     this.maskFramebuffer = gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFramebuffer)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.maskTexture, 0)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.maskDepth)
     this.maskAvailable = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  }
+  // The studio's light as rays, and the ground their shadows can reach.
+  raysFor(direction, softness, aspect) {
+    const key = [...direction, softness, aspect].join(",")
+    if (this.rays?.key !== key) { const rays = lightRays(direction, softBox(softness)); this.rays = { key, rays, ...shadowField(rays, aspect) } }
+    return this.rays
   }
 
   createBuffer(mesh, usage) {
@@ -532,6 +563,13 @@ export class PaperRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, usage)
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
     return { vbo, ibo, count: mesh.indices.length, key: "" }
+  }
+  // The table: only as much of it as a shadow can fall on.
+  layTable(x0, x1, y0, y1) {
+    const key = [x0, x1, y0, y1].join("/")
+    if (this.floorBuffer.key === key) return
+    this.floorBuffer.key = key
+    this.updateBuffer(this.floorBuffer, { vertices: new Float32Array([[x0, y0], [x1, y0], [x0, y1], [x1, y1]].flatMap(([x, y]) => [x, y, 0, 0, 0, 1, 0, 0])) })
   }
   updateBuffer(buffer, mesh) {
     const gl = this.gl
@@ -553,15 +591,14 @@ export class PaperRenderer {
     this.stackBuffers.set(stack.side, entry)
     return entry
   }
-  // The pages folded behind a folded book (bookLayout's fold): their top
-  // sheet round the curl and on under the page, with no block of edges (it
-  // is behind the page). Refilled only when the fold moves, on a turn onto
-  // or from a closed back cover.
-  foldMesh(stack, aspect) {
-    const pose = stackFoldPose(stack, stack.fold, aspect)
-    const key = [pose.fold, pose.radius, pose.z0, aspect].join("/")
-    if (this.foldBuffer.key !== key) { fillFold(this.foldGrid, pose); this.updateBuffer(this.foldBuffer, this.foldGrid); this.foldBuffer.key = key }
-    return { top: this.foldBuffer, edges: null }
+  // A sheet rolled back behind a folded book's page (bookLayout's fan), refilled
+  // only while its roll or its fold moves.
+  fanMesh(index, sheet) {
+    let buffer = this.fanBuffers[index]
+    if (!buffer) buffer = this.fanBuffers[index] = this.createBuffer(this.foldGrid, this.gl.DYNAMIC_DRAW)
+    const { roll, fold, z0, lift = 0, from = roll.aspect } = sheet, key = [roll.foot, roll.head, roll.aspect, fold, z0, lift, from].join("/")
+    if (buffer.key !== key) { fillFold(this.foldGrid, sheet); this.updateBuffer(buffer, this.foldGrid); buffer.key = key }
+    return buffer
   }
 
   /* ---------------- textures ---------------- */
@@ -737,27 +774,56 @@ export class PaperRenderer {
     this.gl.drawElements(this.gl.TRIANGLES, buffer.count, this.gl.UNSIGNED_SHORT, 0)
     this.stats.drawCalls++; this.stats.triangles += buffer.count / 3
   }
+  // What holds a folded book up, for its shadow on the table (floorFragment).
+  floorFan(fan, camera, aspect) {
+    const gl = this.gl, u = this.floor.u, shown = fan.slice(-FAN_SHEETS), outer = fan.at(-1)
+    gl.uniform1i(u.Sheets, shown.length)
+    if (!outer) return
+    // Under the outermost sheet as it lies once it is round; it comes to lie so.
+    const held = Math.max(...fan.map((sheet) => sheet.fold)), round = (sheet) => ({ ...sheet, fold: 1 }), [low, slope] = sheetLies(round(outer))
+    const { foot, head } = outer.roll
+    gl.uniform3fv(u.Eye, camera.eye); gl.uniform2f(u.Ground, held * low, held * slope)
+    gl.uniform3f(u.Roll, held * (foot + head) / 2, held * (head - foot) / aspect, held)
+    gl.uniform4fv(u.Sheet, shown.flatMap(({ roll, fold }) => [Math.cos(roll.taken), Math.sin(roll.taken), roll.tip, smoothstep(0.86, 1, fold)]))
+    gl.uniform2fv(u.SheetHigh, shown.flatMap((sheet) => { const [z, k] = sheetLies(round(sheet)); return [z + TABLE, k] }))
+  }
   shadowUniforms(p, frame) {
     const gl = this.gl, u = p.u
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.maskTexture)
     gl.uniform1i(u.Mask, 3)
     gl.uniform3fv(u.Light, frame.light.direction)
     gl.uniform2fv(u.MaskMin, frame.mask.min); gl.uniform2fv(u.MaskSize, frame.mask.size)
-    gl.uniform1f(u.MaskOn, frame.mask.on ? 1 : 0); gl.uniform1f(u.MaskTexel, frame.mask.texel); gl.uniform1f(u.MaskZ, frame.mask.z)
-    gl.uniform1f(u.Penumbra, frame.mask.penumbra); gl.uniform1f(u.ShadowStrength, frame.mask.strength)
+    gl.uniform1f(u.MaskOn, frame.mask.on ? 1 : 0); gl.uniform1f(u.MaskCells, MASK_SIZE); gl.uniform1f(u.MaskSoft, frame.mask.soft)
+    gl.uniform3fv(u.Through, frame.mask.through); gl.uniform2fv(u.Room, frame.mask.room)
   }
   faceUniforms(u, face, reverse, aspect) {
     const gl = this.gl
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.texture(face))
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.texture(reverse))
     const f = this.detailEntry(face) || this.entry(face), r = this.detailEntry(reverse) || this.entry(reverse)
-    gl.uniform2fv(u.FaceCrop, face?.crop || [0, 1]); gl.uniform2fv(u.FaceFit, pageTextureFit(f?.width, f?.height, face?.crop, aspect))
-    gl.uniform2fv(u.ReverseCrop, reverse?.crop || [0, 1]); gl.uniform2fv(u.ReverseFit, pageTextureFit(r?.width, r?.height, reverse?.crop, aspect))
+    gl.uniform4f(u.FaceCrop, ...(face?.crop || [0, 1]), 0, 1); gl.uniform2fv(u.FaceFit, pageTextureFit(f?.width, f?.height, face?.crop, aspect))
+    gl.uniform4f(u.ReverseCrop, ...(reverse?.crop || [0, 1]), 0, 1); gl.uniform2fv(u.ReverseFit, pageTextureFit(r?.width, r?.height, reverse?.crop, aspect))
+    gl.uniform1f(u.Shown, 1)
+  }
+  // The same for a sheet of which only the head is seen: both its faces lie in one
+  // picture (fanStrip).
+  stripUniforms(u, art, face, reverse, aspect) {
+    const gl = this.gl, texture = this.texture(art.page)
+    for (const [unit, crop, fit, index] of [[gl.TEXTURE0, u.FaceCrop, u.FaceFit, face], [gl.TEXTURE1, u.ReverseCrop, u.ReverseFit, reverse]]) {
+      const cell = fanStrip(index, art.count), [w, h] = cell.sheet
+      gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.uniform4f(crop, cell.x / w, cell.width / w, cell.y / h, cell.width * aspect / h); gl.uniform2f(fit, 1, 1)
+    }
+    gl.uniform1f(u.Shown, FAN_STRIP.head / aspect)
   }
 
-  // frame: { camera, aspect, stacks, leaf, leafPose, leafFold, mech, settings, stock, light, preload, single, fold }
-  // fold: the book is folded (bookLayout's fold); leafFold: the turning leaf
-  // wraps round behind the page or comes back round (a fillFold pose).
+  // frame: { camera, aspect, stacks, leaf, leafPose, fan, mech, settings, stock, light, preload, single, fold }
+  // fold: the book is folded (bookLayout's fold); fan: the sheets behind its
+  // page, from the inside out: { up, down, cover, roll, fold, lift, z0, over,
+  // strip }. strip: only its head is drawn, from fanArt ({ page, count }: the one
+  // picture of all the pages' heads, and how many there are).
+  // rounding: the last of them is the leaf, on its way round to them or from
+  // them; leaf and leafPose say how it stands beside the page.
   render(frame) {
     if (this.destroyed || this.gl.isContextLost()) return false
     const started = performance.now()
@@ -767,7 +833,8 @@ export class PaperRenderer {
     const settings = frame.settings, stock = frame.stock, aspect = frame.aspect
     const [w, h] = framebufferSize(width, height, globalThis.devicePixelRatio || 1, settings.quality, Boolean(frame.loupe))
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h }
-    const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
+    const fan = frame.fan || []
+    const required = [...frame.stacks.flatMap((s) => [s.page, s.reverse, s.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : []), ...fan.flatMap((s) => (s.strip ? [frame.fanArt?.page] : [s.down, s.up]))].filter(Boolean)
     this.prepareTextures(required, frame.preload || [])
     this.stats.drawCalls = 0; this.stats.triangles = 0
     // Before the first complete frame nothing is drawn: no blank page is ever
@@ -781,7 +848,7 @@ export class PaperRenderer {
     // frame.detail: device px across one page as drawn, and whether zoomed.
     if (frame.detail) {
       // The faces seen, not the reverses that only show through.
-      const seen = [...frame.stacks.flatMap((stack) => [stack.page, stack.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : [])].filter(Boolean)
+      const seen = [...frame.stacks.flatMap((stack) => [stack.page, stack.under]), ...(frame.leaf ? [frame.leaf.up, frame.leaf.down] : []), fan.at(-1)?.up].filter(Boolean)
       const want = seen.filter((page) => {
         const base = this.entry(page)
         if (!page.hd || base?.state !== "ready") return false
@@ -799,40 +866,45 @@ export class PaperRenderer {
     this.stats.drawCalls = 0; this.stats.triangles = 0
     const camera = frame.camera
 
-    // Leaf geometry, then its shadow mask. The light always comes from above
-    // the book (light.y > 0), so shadows only fall towards the foot: the mask
-    // reaches well below the book, where the canvas does, and only a little
-    // above it.
-    // It goes along with a book that moves over in whole blocks of its coarsest
-    // blur level (64 texels): its texels stay where they were on the paper, so
-    // the edge of a shadow does not crawl while the book glides.
-    const span = 1.9, below = aspect / 2 + 1.35, above = aspect / 2 + 0.35, block64 = span * 2 / MASK_SIZE * 64
-    frame.mask = { on: false, min: [Math.round((frame.camera.center - span) / block64) * block64, -below], size: [span * 2, below + above], texel: span * 2 / MASK_SIZE, z: 1.25, penumbra: 0.06 + settings.softness * 0.42, strength: 0.42 + 0.2 * (1 - settings.softness) }
-    // A see-through leaf (rice paper) lets much of the light through: a paler shadow.
-    const leafLook = frame.leaf ? frame.leaf.up?.paper || frame.leaf.down?.paper || stock : null
-    if (leafLook?.seeThrough) frame.mask.strength *= 1 - 0.6 * (leafLook.transmit ?? 0.5)
+    // Leaf geometry, then its shadow mask: the leaf laid down on the pages along
+    // every ray of the light (maskVertex), each ray nearer than the one before,
+    // so that none counts twice. The mask lies on the paper, wherever the book
+    // is on the stage.
+    const light = this.raysFor(frame.light.direction, settings.softness, aspect)
+    // Some light comes through the sheet itself, the less the thicker it is. Red
+    // film lets red through, where its two plies carry no silver (about a third).
+    const leafLook = frame.leaf ? frame.leaf.up?.paper || frame.leaf.down?.paper || null : null
+    const through = leafLook?.transmit ?? Math.min(0.5, settings.showThrough * 4)
+    const lets = stock.film && !leafLook ? stock.tint.map((c) => 0.3 * linear(c) ** 2) : [through, through, through]
+    // soft: how much coarser the mask is read for every unit of height (keptKey):
+    // a small part of the way from the middle of a soft edge to its end.
+    const soft = softBox(settings.softness) / frame.light.direction[2] ** 2 / (light.size[0] / MASK_SIZE) * 0.08
+    frame.mask = { on: false, min: light.min, size: light.size, soft, through: lets, room: roomBeside(frame) }
     if (frame.leafPose) {
       const key = frame.leafKey
-      if (this.leafBuffer.key !== key) {
-        if (frame.leafFold) fillFold(this.leafGrid, frame.leafFold, frame.leaf.side > 0)
-        else fillLeaf(this.leafGrid, frame.leafPose)
+      if (this.leafBuffer.key !== key && !frame.rounding) {
+        fillLeaf(this.leafGrid, frame.leafPose)
         this.updateBuffer(this.leafBuffer, this.leafGrid); this.leafBuffer.key = key; this.maskKey = ""
       }
-      const maskKey = `${key}|${frame.light.direction.join(",")}|${frame.mask.min.join(",")}`
+      const casts = frame.rounding ? this.fanMesh(fan.length - 1, fan.at(-1)) : this.leafOutline
+      const maskKey = `${key}|${light.key}`
       if (this.maskAvailable) {
         frame.mask.on = true
         if (this.maskKey !== maskKey) {
+          const { leaf } = frame, from = [leaf.base0, leaf.rise0], to = [leaf.base1, leaf.rise1]
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFramebuffer)
           gl.viewport(0, 0, MASK_SIZE, MASK_SIZE)
-          gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
-          gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE)
-          gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE)
-          this.bind(this.mask, this.leafBuffer)
+          gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+          gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.disable(gl.CULL_FACE)
+          gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE)
+          this.bind(this.mask, casts)
           const u = this.mask.u
-          gl.uniform3fv(u.Light, frame.light.direction); gl.uniform2fv(u.MaskMin, frame.mask.min); gl.uniform2fv(u.MaskSize, frame.mask.size); gl.uniform1f(u.MaskZ, frame.mask.z)
-          gl.uniform1f(u.Rest, frame.leaf ? leafRest(frame.leaf, frame.leafPose.theta) : 0)
-          this.draw(this.leafBuffer)
-          gl.blendEquation(gl.FUNC_ADD)
+          gl.uniform2fv(u.Rays, light.rays); gl.uniform2fv(u.MaskMin, light.min); gl.uniform2fv(u.MaskSize, light.size); gl.uniform1f(u.MaskCells, MASK_SIZE)
+          gl.uniform4fv(u.Bed, leaf.side > 0 ? [...to, ...from] : [...from, ...to])
+          gl.uniform1f(u.Hinge, Math.sin(frame.leafPose.alpha) * 0.02)
+          gl.drawElementsInstanced(gl.TRIANGLES, casts.count, gl.UNSIGNED_SHORT, 0, KEY_RAYS * 2 + ROOM_RAYS)
+          this.stats.drawCalls++; this.stats.triangles += casts.count / 3 * (KEY_RAYS * 2 + ROOM_RAYS)
+          gl.depthFunc(gl.LEQUAL)
           gl.bindFramebuffer(gl.FRAMEBUFFER, null)
           gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.maskTexture); gl.generateMipmap(gl.TEXTURE_2D)
           this.maskKey = maskKey; this.maskPasses++
@@ -843,6 +915,7 @@ export class PaperRenderer {
     // Paper.
     const p = this.paper, u = p.u
     const lighting = frame.lighting
+    const keyed = lighting.key * frame.light.direction[2], keyShare = keyed / (keyed + lighting.ambient)
     // own: a face of its own stock (page.paper, a wrapper sheet) is drawn as
     // that stock throughout, not as the studio's settings for the book's paper.
     const paperCommon = (own = null) => {
@@ -868,8 +941,8 @@ export class PaperRenderer {
       // lies on; uRest stays far above everything (lying on it) except on a
       // turning leaf.
       gl.uniform1f(u.SeeThrough, st.seeThrough ?? 0); gl.uniform1f(u.Rest, 10); gl.uniform2f(u.Under, 0, 0)
-      gl.uniform1f(u.Cockle, st.cockle ?? 0)
-      gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular)
+      gl.uniform1f(u.Cockle, st.cockle ?? 0); gl.uniform1f(u.Behind, 0); gl.uniform3f(u.Outline, 0, 0, 1); gl.uniform1f(u.Seam, frame.fold ? 0.65 : 0)
+      gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular); gl.uniform1f(u.KeyShare, keyShare)
       gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
     }
     // A two-sided sheet (stock.back) shows its rougher side on versos: pages
@@ -880,6 +953,12 @@ export class PaperRenderer {
       gl.uniform1f(u.Grain, Math.min(1, se.grain * (verso ? back.grain ?? 1 : 1)))
       gl.uniform1f(u.Roughness, Math.min(1, se.roughness * (verso ? back.roughness ?? 1 : 1)))
     }
+    // The binding shade belongs to a leaf lying in the binding, on either side:
+    // full at the start and the end of a turn, as on the stacks.
+    const leafSpine = () => {
+      const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
+      return Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6) * valley.leaf
+    }
     // The turning leaf: one surface, its two faces culled apart.
     const drawLeaf = () => {
       const leaf = frame.leaf
@@ -888,20 +967,16 @@ export class PaperRenderer {
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2)
       gl.frontFace(leaf.side > 0 ? gl.CCW : gl.CW)
       this.bind(p, this.leafBuffer)
-      // The binding shade belongs to a leaf lying in the binding, on either
-      // side: full at the start and the end of a turn, as on the stacks.
-      const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
-      const spine = Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6)
       for (const [cull, face, reverse, flip, sign] of [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]) {
         // Each face is drawn as its own paper: they are the same sheet's, but
         // for several leaves turned as one, whose outside may be a wrapper's.
         const own = face?.paper || null, thin = (own || settings).showThrough * (leaf.cover ? 0.2 : 1)
         paperCommon(own)
-        gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, spine * valley.leaf); gl.uniform1f(u.Inset, 0)
+        gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, leafSpine()); gl.uniform1f(u.Inset, 0)
         // A see-through leaf shows the page under it only where it still lies on
         // it, on a side of the spine that has pages.
         gl.uniform1f(u.Rest, leafRest(leaf, frame.leafPose.theta))
-        gl.uniform2f(u.Under, frame.stacks.some((s) => s.side < 0 && !(s.fold > 0)) ? 1 : 0, frame.stacks.some((s) => s.side > 0) ? 1 : 0)
+        gl.uniform2f(u.Under, frame.stacks.some((s) => s.side < 0) ? 1 : 0, frame.stacks.some((s) => s.side > 0) ? 1 : 0)
         gl.cullFace(cull)
         this.faceUniforms(u, face, reverse, aspect)
         gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip, own)
@@ -909,6 +984,46 @@ export class PaperRenderer {
         this.draw(this.leafBuffer)
       }
       gl.disable(gl.POLYGON_OFFSET_FILL)
+    }
+
+    // The sheets behind a folded book's page: from the outermost, the furthest
+    // back, to the front cover, right behind the page. Each is two faces of one
+    // surface, as a leaf; the outside of a roll is seen only on the outermost.
+    // A roll's outline as a line on the canvas: how far inside it a pixel lies.
+    const outlineOf = (sheet) => {
+      const m = camera.viewProjection, ends = rollOutline(sheet, camera.eye)?.map(([x, y, z]) => {
+        const k = m[3] * x + m[7] * y + m[11] * z + m[15]
+        return [((m[0] * x + m[4] * y + m[8] * z + m[12]) / k + 1) / 2 * w, ((m[1] * x + m[5] * y + m[9] * z + m[13]) / k + 1) / 2 * h]
+      })
+      if (!ends) return [0, 0, 1]
+      const [[x0, y0], [x1, y1]] = ends, l = Math.hypot(x1 - x0, y1 - y0), a = (y1 - y0) / l, b = (x0 - x1) / l
+      return [a, b, -a * x0 - b * y0]
+    }
+    const drawFan = () => {
+      gl.frontFace(gl.CW)
+      fan.toReversed().forEach((sheet, back) => {
+        const index = fan.length - 1 - back, buffer = this.fanMesh(index, sheet), inner = fan[index - 1], round = frame.rounding && back === 0, outline = outlineOf(sheet)
+        for (const [cull, face, reverse, flip, sign] of [[gl.BACK, sheet.up, sheet.down, true, 1], [gl.FRONT, sheet.down, sheet.up, false, -1]]) {
+          if (flip && back > 0 && sheet.fold === 1) continue
+          const own = face?.paper || null, thin = (own || settings).showThrough * (sheet.cover ? 0.2 : 1)
+          this.bind(p, buffer); paperCommon(own)
+          // The leaf's own shadow is no shadow on the leaf.
+          gl.uniform1f(u.Receive, round ? -1 : 1); gl.uniform1f(u.SpineShade, round ? leafSpine() : valley[-1]); gl.uniform1f(u.Inset, 0)
+          gl.uniform1f(u.Rest, 0); gl.uniform2f(u.Under, 0, 0)
+          gl.cullFace(cull)
+          if (sheet.strip) this.stripUniforms(u, frame.fanArt, flip ? sheet.upIndex : sheet.downIndex, flip ? sheet.downIndex : sheet.upIndex, aspect)
+          else this.faceUniforms(u, face, reverse, aspect)
+          gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip, own)
+          gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, own?.transmit ?? Math.min(0.5, thin * 4))
+          // What lies over it and how high: the page, and the next sheet in.
+          gl.uniform1f(u.Behind, sheet.fold); gl.uniform3fv(u.Outline, outline)
+          const [z, slope] = sheetLies(sheet), over = inner && sheetLies(inner)
+          gl.uniform4f(u.OverPage, frame.stacks.some((s) => s.side > 0) ? 1 : 0, 1, 0, 0)
+          gl.uniform4f(u.OverSheet, inner ? inner.fold : 0, inner ? Math.cos(inner.roll.taken) : 1, inner ? Math.sin(inner.roll.taken) : 0, inner ? inner.roll.tip : 0)
+          gl.uniform4f(u.OverGap, sheet.over - z, -slope, inner ? over[0] - z : 1, inner ? over[1] - slope : 0); gl.uniform1f(u.Slant, inner ? Math.hypot(1, over[1]) : 1)
+          this.draw(buffer)
+        }
+      })
     }
 
     gl.viewport(0, 0, w, h)
@@ -919,71 +1034,63 @@ export class PaperRenderer {
     // Hand-over between the turning leaf and the resting book. While the leaf
     // lies on a side it belongs to that side's block: its static shadow, its
     // height, and its edge (the stack below insets its edge fade under it).
-    // Folded, a leaf wrapping round behind the page or coming back round lies
-    // flat on neither side, and the pages behind the page shadow the table as
-    // far as their curl reaches (curl), not as a page would.
-    const landing = frame.leafPose && frame.leaf ? (frame.leafFold ? { from: 0, to: 0 } : leafLanding(frame.leafPose, frame.leaf)) : null
+    const landing = frame.leafPose && frame.leaf ? leafLanding(frame.leafPose, frame.leaf) : null
     const weight = { [-1]: 0, [1]: 0 }, block = { [-1]: 0, [1]: 0 }
-    // A sheet folding (the pages behind, unfolding or folding away; a leaf
-    // going round) shadows the table as a curl as far as its roll reaches,
-    // and as a page lying open only while it still lies almost flat: folding,
-    // it goes down behind the page, where its footprint on the table is no
-    // longer under it as seen, so that shadow would stand out beside it.
-    let curl = 0
-    const folding = (fold, radius, top) => {
-      curl = Math.max(curl, radius * Math.sin(Math.min(fold, 0.5) * Math.PI))
-      const flat = 1 - smoothstep(0, 0.15, fold)
-      if (flat > weight[-1]) { weight[-1] = flat; block[-1] = top }
-    }
-    for (const stack of frame.stacks) {
-      if (stack.fold > 0) { folding(stack.fold, stack.radius, stack.top); continue }
-      weight[stack.side] = 1; block[stack.side] = stack.top
-    }
-    if (frame.leafFold) folding(frame.leafFold.fold, frame.leafFold.radius, frame.leafFold.z0)
+    // A sheet going round behind the page shadows the table as a page lying open
+    // only while it still lies almost flat: folding, it goes down behind the page,
+    // where its footprint on the table is no longer under it as seen, so that
+    // shadow would stand out beside it. It comes back where the sheet comes out
+    // above the page's head (behind).
+    const flat = (sheet) => 1 - smoothstep(0, 0.15, sheet.fold)
+    for (const sheet of frame.rounding ? fan.slice(0, -1) : fan) if (flat(sheet) > weight[-1]) { weight[-1] = flat(sheet); block[-1] = sheet.z0 }
+    for (const stack of frame.stacks) { weight[stack.side] = 1; block[stack.side] = stack.top }
     if (landing) {
       const leaf = frame.leaf
-      for (const [side, share, top] of [[leaf.side, landing.from, leaf.startTop], [-leaf.side, landing.to, leaf.endTop]]) {
+      for (const [side, lies, top] of [[leaf.side, landing.from, leaf.startTop], [-leaf.side, landing.to, leaf.endTop]]) {
+        const share = frame.rounding && side < 0 ? lies * flat(fan.at(-1)) : lies
         block[side] = weight[side] ? mix(block[side], top, share) : top
         weight[side] = Math.max(weight[side], share)
       }
     }
     const inset = (side) => (!landing ? 0 : side === frame.leaf.side ? landing.from : landing.to)
     this.stats.sides = [weight[-1], weight[1]]
-    // The binding's shade (SpineShade) is the valley between two pages lying
-    // open, always there on an open book. Folded, a page lies in a valley only
-    // as far as paper lies flat beside it across the spine, and the curl round
-    // the spine is no valley at all: it comes with the leaf landing beside the
-    // page and goes as the leaf wraps round behind, never in one frame.
+    // The binding's shade (SpineShade) is the valley between the two sides. Open,
+    // it is always there; a folded book has it as far as there is paper on both
+    // sides of the spine, lying open or rolled back: none on a closed cover. It
+    // comes and goes with the leaf that lands there or leaves, never in one frame.
     const valley = { [-1]: 1, [1]: 1, leaf: 1 }
     if (frame.fold) {
-      const left = frame.stacks.find((s) => s.side < 0), right = frame.stacks.find((s) => s.side > 0), leaf = frame.leafPose ? frame.leaf : null
-      const open = { [-1]: left ? 1 - (left.fold ?? 0) : 0, [1]: right ? 1 : 0 }
-      const onLeft = leaf ? (frame.leafFold ? 1 - frame.leafFold.fold : leaf.side > 0 ? landing.to : landing.from) : 0
-      const onRight = leaf && !frame.leafFold ? (leaf.side > 0 ? landing.from : landing.to) : 0
+      const leaf = frame.leafPose ? frame.leaf : null
+      const open = { [-1]: fan.length > (frame.rounding ? 1 : 0) || frame.stacks.some((s) => s.side < 0) ? 1 : 0, [1]: frame.stacks.some((s) => s.side > 0) ? 1 : 0 }
+      const onLeft = leaf ? (leaf.side > 0 ? landing.to : landing.from) : 0, onRight = leaf ? (leaf.side > 0 ? landing.from : landing.to) : 0
       valley[1] = Math.max(open[-1], onLeft)
       valley[-1] = open[-1] * Math.max(open[1], onRight)
-      if (leaf) {
-        const there = (leaf.side > 0) === (frame.leafPose.theta > Math.PI / 2)
-        valley.leaf = (there ? open[1] : open[-1]) * (frame.leafFold ? 1 - frame.leafFold.fold : 1)
-      }
+      if (leaf) valley.leaf = (leaf.side > 0) === (frame.leafPose.theta > Math.PI / 2) ? open[1] : open[-1]
     }
 
     // Table: shadows only.
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE)
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    const around = 0.3, half = aspect / 2 + around
+    if (frame.mask.on) this.layTable(light.min[0], light.min[0] + light.size[0], light.min[1], light.min[1] + light.size[1])
+    else this.layTable(-1 - around, 1 + around, -half, half)
     this.bind(this.floor, this.floorBuffer)
     gl.uniformMatrix4fv(this.floor.u.ViewProjection, false, camera.viewProjection)
     this.shadowUniforms(this.floor, frame)
     gl.uniform2f(this.floor.u.Sides, weight[-1], weight[1])
-    gl.uniform2f(this.floor.u.Curl, curl > 0 ? 1 : 0, curl)
-    gl.uniform1f(this.floor.u.BookHeight, Math.max(weight[-1] * block[-1], weight[1] * block[1]))
-    gl.uniform1f(this.floor.u.Softness, settings.softness); gl.uniform1f(this.floor.u.Aspect, aspect)
+    this.floorFan(fan, camera, aspect)
+    // How the pages lie on a book that high (bookLayout's profile).
+    const high = Math.max(weight[-1] * block[-1], weight[1] * block[1])
+    gl.uniform2fv(this.floor.u.Block, frame.fold || frame.single ? [high, 0] : [high * 0.35, 0.011 + high * 0.6])
+    gl.uniform1f(this.floor.u.SoftBox, softBox(settings.softness)); gl.uniform1f(this.floor.u.Aspect, aspect)
+    gl.uniform1f(this.floor.u.KeyShare, keyShare); gl.uniform1f(this.floor.u.Loose, frame.leafPose && frame.leaf ? leafLoose(frame.leafPose, frame.leaf) : 0)
     this.draw(this.floorBuffer)
     // Paper stays blended (premultiplied): its edges carry analytic coverage.
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
 
+    drawFan()
     for (const stack of frame.stacks) {
-      const mesh = stack.fold > 0 ? this.foldMesh(stack, aspect) : this.stackMesh(stack, aspect, frame.mech)
+      const mesh = this.stackMesh(stack, aspect, frame.mech)
       gl.frontFace(stack.side > 0 ? gl.CCW : gl.CW); gl.cullFace(gl.BACK)
       // Edges first, so the top page's anti-aliased rim blends over them.
       const e = this.edge
@@ -1004,12 +1111,14 @@ export class PaperRenderer {
         gl.uniform1f(u.FlipU, stack.side < 0 ? 1 : 0); gl.uniform1f(u.NormalSign, 1); side(stack.side < 0, own)
         gl.uniform1f(u.ShowThrough, frame.single || !top || !stack.reverse ? 0 : (own || settings).showThrough * (stack.cover ? 0.2 : 1))
         gl.uniform1f(u.SpineShade, frame.single ? 0 : valley[stack.side]); gl.uniform1f(u.Receive, 1); gl.uniform1f(u.Transmit, 0)
-        gl.uniform1f(u.Inset, inset(stack.side))
+        // (Under a see-through sheet the page keeps inside its edge, as it does
+        // under one that is just landing; else that edge would step at the end.)
+        gl.uniform1f(u.Inset, frame.fold && !top ? 1 : inset(stack.side))
         if (top && stack.under) gl.uniform2f(u.Under, 1, 1)
         this.draw(mesh.top)
       }
     }
-    if (frame.leafPose && frame.leaf) drawLeaf()
+    if (frame.leafPose && frame.leaf && !frame.rounding) drawLeaf()
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND)
 
 
@@ -1043,9 +1152,9 @@ export class PaperRenderer {
     for (const [url, item] of this.detail) this.removeDetail(url, item)
     this.urls.clear(); this.detailUrls.clear()
     for (const entry of this.stackBuffers.values()) { this.deleteBuffer(entry.top); this.deleteBuffer(entry.edges) }
-    this.deleteBuffer(this.leafBuffer); this.deleteBuffer(this.floorBuffer); this.deleteBuffer(this.foldBuffer)
+    this.deleteBuffer(this.leafBuffer); this.deleteBuffer(this.floorBuffer); this.fanBuffers.forEach((buffer) => this.deleteBuffer(buffer))
     for (const texture of [this.blank, ...[...this.fibres.values()].flatMap((entry) => [entry.texture, entry.marks].filter(Boolean)), this.maskTexture]) gl.deleteTexture(texture)
-    gl.deleteFramebuffer(this.maskFramebuffer)
+    gl.deleteFramebuffer(this.maskFramebuffer); gl.deleteRenderbuffer(this.maskDepth); gl.deleteBuffer(this.leafOutline.ibo)
     gl.deleteVertexArray(this.vao)
     if (this.fence) gl.deleteSync(this.fence)
     for (const p of Object.values(this.starting || { paper: this.paper, edge: this.edge, floor: this.floor, mask: this.mask })) { if (p.vertex) { gl.deleteShader(p.vertex); gl.deleteShader(p.fragment) } gl.deleteProgram(p.handle) }

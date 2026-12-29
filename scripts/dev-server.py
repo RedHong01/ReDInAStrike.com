@@ -269,6 +269,9 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # How many connections may wait for their turn. Python's own number is 5, and
+    # four pages opened at once lost 81 files to that, style sheets among them.
+    request_queue_size = 128
 
 
 if __name__ == "__main__":

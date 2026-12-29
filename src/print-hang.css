@@ -10,7 +10,7 @@
 .ph-hit[data-over="object"] { cursor: grab; }
 .ph-hit[data-held] { cursor: grabbing; }
 .ph-hit:focus:not(:focus-visible), .ph-hit[data-pointer-focus]:focus { outline: none; }
-.ph-hit:focus-visible { outline: 2px solid #1746d1; }
+.ph-hit:focus-visible { outline: var(--rule-weight, 1px) solid currentColor; }
 /* Zoomed, the canvas lives in this layer over the page (print-hang.js,
    liftCanvas): placed in document coordinates so it scrolls with the page,
    just above the site header like the book's .pm-lift, under the lightbox,

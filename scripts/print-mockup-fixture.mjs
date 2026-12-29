@@ -8,13 +8,14 @@ import { printPublications } from "../src/print-mockup-data.js"
 export async function createPrintFixture(output = "/tmp/red-print-mockup/preview.html") {
   const result = await build({ entryPoints: ["src/print-mockup.js"], bundle: true, format: "iife", globalName: "PrintMockup", write: false, target: "es2022" })
   const assets = {}
-  for (const publication of Object.values(printPublications)) for (const page of publication.pages) {
+  // (The heads of the pages, for a folded booklet, are a picture of their own: fan.)
+  for (const publication of Object.values(printPublications)) for (const page of [...publication.pages, { src: publication.fan }]) {
     if (!assets[page.src]) assets[page.src] = `data:image/jpeg;base64,${(await readFile(join("public", page.src))).toString("base64")}`
   }
   const css = await readFile("src/print-mockup.css", "utf8")
   const template = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Print mockup — offline verification</title><style>body{margin:0;padding:28px;background:#f5f4ee;color:#252621}main{max-width:1120px;margin:auto}h1{font:28px Georgia,serif}#results{white-space:pre-wrap;font:12px/1.6 monospace;padding:14px;border:1px solid #aaa}#fixture{min-height:360px}#lead{padding:0 32px}@media(max-width:640px){body{padding:8px}}${css}</style><main><h1>Print mockup / ReDInAStrikE</h1><p><button id="test">Run verification</button> <button id="pitchfork">Pitchfork</button> <button id="specimen">Untitled Sans</button></p><section id="lead"><div id="fixture"></div></section><pre id="results">Ready. Real artwork, local WebGL.</pre></main><script>${result.outputFiles[0].text.replaceAll("</script", "<\\/script")}</script><script>
 const artwork = ${JSON.stringify(assets)};
-for(const publication of Object.values(PrintMockup.printPublications)) for(const page of publication.pages) page.src=artwork[page.src];
+for(const publication of Object.values(PrintMockup.printPublications)){publication.fan=artwork[publication.fan];for(const page of publication.pages) page.src=artwork[page.src]}
 const host=document.getElementById('fixture');
 let engine=PrintMockup.mountPrintMockup(host,PrintMockup.printPublications.pitchfork);
 const output=document.getElementById('results');
@@ -106,14 +107,21 @@ window.runPrintVerification=async function(){
    check(Math.abs(c.left-l.left)<=1&&Math.abs(c.right-l.right)<=1&&getComputedStyle(lead).overflowX==='clip','Embedded canvas runs the full width of its bleed element, which clips sideways');
    check(Math.abs(st.top-c.top-0.3*st.height)<=1&&Math.abs(c.bottom-st.bottom-0.7*st.height)<=1&&Math.abs(o.top-0.3)<0.01&&Math.abs(o.bottom-0.7)<0.01,'Embedded canvas has room above the book and its shadow below');
    const aim=engine.test.camera().center,tip=engine.test.project([aim,0,0]);check(Math.abs(tip[0]-st.width/2)<0.5&&Math.abs(tip[1]-st.height/2)<0.5,'Off-centre canvas keeps the book framed to the stage');}
-  {// Folded on a narrow, tall stage (a phone; bookLayout's fold): one page faces the viewer, the pages behind it curl round the spine.
+  {// Folded on a narrow, tall stage (a phone; bookLayout's fold): one page faces the viewer, the pages before it are rolled back round the spine behind it, their heads showing above it.
    const was=engine.getState().spread,counter=host.querySelector('.pm-counter'),settle=async()=>{for(let i=0;i<200;i++){if(engine.getDiagnostics()?.pendingTextures===0)return;await delay(20)}};
    const phasesOf=(go)=>{const seen=new Set();go();for(let i=0;i<600&&engine.getState().turning;i++){engine.test.advance(1/60);seen.add(engine.getState().phase)}return seen};
    host.style.maxWidth='300px';lead.style.setProperty('--pm-lead-height','420px');await delay(120);
    const s=engine.getState();
-   check(s.fold&&s.spread===was&&Math.abs(engine.test.camera().center-0.5)<1e-9&&counter.textContent.startsWith('Page '+(was*2+1)+' /'),'A narrow, tall stage folds the book on its spread: one page, framed on it');
+   const spine=engine.test.project([0,0,0])[0],fore=engine.test.project([1,0,0])[0],half=engine.test.stage().width/2;
+   check(s.fold&&s.spread===was&&spine>0&&spine<half&&fore>half&&fore<half*2&&counter.textContent.startsWith('Page '+(was*2+1)+' /'),'A narrow, tall stage folds the book on its spread: one page, framed with the roll beside it');
+   {const f=engine.test.fan(),top=engine.test.project([0.5,PrintMockup.printPublications.pitchfork.aspect/2,0])[1],crest=Math.min(...f.outline.map(o=>o[1])),stage=host.querySelector('.pm-stage').getBoundingClientRect();
+    check(f.sheets===was&&f.strips===was-1&&f.shares.every((v,i)=>!i||v>f.shares[i-1])&&crest>0&&crest<top-12,'Every page before it shows behind it, each turned a little further than the one inside it ('+f.sheets+' sheets, '+Math.round(top-crest)+' px above the head)');
+    const hit=host.querySelector('.pm-hit'),press=(x,y)=>{for(const type of ['pointerdown','pointerup'])hit.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:7,button:0,pointerType:'mouse',clientX:x,clientY:y}))};
+    await settle();press(...f.crest);const back=engine.getState().phase;engine.test.advance(4);check(back==='unwrap'&&engine.getState().spread===was-1,'A press on a page that shows behind brings it back');
+    await settle();engine.next();engine.test.advance(4);await settle();check(engine.getState().spread===was,'and forward again');
+    check(engine.getDiagnostics().textureBytes<=112*1024*1024,'The pages behind keep inside the texture budget ('+Math.round(engine.getDiagnostics().textureBytes/1048576)+' MB)');}
    await settle();let seen=phasesOf(()=>engine.next());
-   check(engine.getState().spread===was+1&&seen.has('turn')&&seen.has('wrap')&&!seen.has('unwrap'),'Folded, a turn lands its leaf beside the page, then wraps it round behind');
+   check(engine.getState().spread===was+1&&seen.has('turn')&&seen.has('wrap')&&!seen.has('unwrap'),'Folded, a leaf that comes down beside the page goes on round behind it');
    await settle();seen=phasesOf(()=>engine.previous());
    check(engine.getState().spread===was&&seen.has('unwrap')&&seen.has('turn')&&!seen.has('wrap'),'Folded, a turn back first brings the leaf round from behind');
    {// The turn onto the back cover takes the whole book along. It asks for a page's drag: not for a touch, nor for the width of the phone.
@@ -122,7 +130,11 @@ window.runPrintVerification=async function(){
      for(let i=1;i<=n;i++){const u=i/n;points.push([p0[0]-far*one*u*u*u*(10-15*u+6*u*u),p0[1]])}
      engine.test.drag(points);engine.test.release();engine.test.advance(4);return engine.getState().spread===last+1};
     const slow=await swipe(0.05,1.5),drag=await swipe(0.35,0.3),flick=await swipe(0.1,0.08);
-    check(!slow&&drag&&flick,'Folded, the back cover turns as an inner page does: a flick or a third of a page, not a touch ('+[slow,drag,flick]+')');await go(was)}
+    check(!slow&&drag&&flick,'Folded, the back cover turns as an inner page does: a flick or a third of a page, not a touch ('+[slow,drag,flick]+')');
+    // Laid down by hand before the book has made room for it, a page waits where it lies; it does not rise again.
+    await go(last);{const one=engine.test.project([1,0,0])[0]-engine.test.project([0,0,0])[0],p0=engine.test.project([0.93,-0.2,0.01]),points=[p0];for(let i=1;i<=15;i++)points.push([p0[0]-1.25*one*i/15,p0[1]]);engine.test.drag(points)}
+    const laid=engine.getState().theta;engine.test.release();let low=laid;for(let i=0;i<60&&engine.getState().turning;i++){engine.test.advance(1/60,1/60);const s=engine.getState();if(s.turning)low=Math.min(low,s.theta)}
+    engine.test.advance(4);check(laid>1.7&&low>laid-0.03&&engine.getState().spread===last+1,'A page laid down by hand does not rise again to wait for its book ('+laid.toFixed(2)+' > '+low.toFixed(2)+')');await go(was)}
    host.style.maxWidth='';lead.style.removeProperty('--pm-lead-height');await delay(120);
    const back=engine.test.stage();check(engine.getState().fold===(back.height>=back.width*0.9)&&engine.getState().spread===was,'Back on a wide stage the book lies open again on its spread');}
   engine.destroy();check(lead.style.overflowX===''&&!host.printMockup,'Destroy hands the bleed element back as it was');

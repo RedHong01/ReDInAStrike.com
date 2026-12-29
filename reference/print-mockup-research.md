@@ -15,7 +15,7 @@ Version 2 of the engine (this document's sections 1–5) replaces the first pass
 | Where you hold it | The held point leads. A bottom-corner pull curls the bottom corner first along a diagonal; a top-corner pull curls the top; a mid-edge pull lifts the fore-edge evenly. | Same, from a physical model (section 3): the fold runs perpendicular to the pull, a corner grip adds a diagonal that grows with softness, a grip near the spine swings the leaf instead of curling it. |
 | Mid-turn | The leaf stands nearly vertical; the top lags behind the held bottom corner; past the spine the back face shows and the leaf lands corner-first. | Same. |
 | Release | Lands in roughly 300 ms with a soft ease-out; a small curl at the fore-edge settles within about a second. | 96% of the remaining angle in 0.35 s, a slight trailing wobble, settled by about 0.8 s. |
-| Shadow | Large, soft and light grey. It grows and drifts as the page rises and falls across the revealed page. | A soft coverage shadow that sharpens near contact and widens with height (section 2). |
+| Shadow | Large, soft and light grey. It grows and drifts as the page rises and falls across the revealed page. | A shadow with the leaf's own shape, from a light of a certain size: clear where the paper touches, softer with height (section 2). |
 | Light and paper | A broad sheen sweeps across the bent leaf; the gutter is darker on one side; paper grain is visible. | Broad GGX sheen, binding shade, fibre texture with specular anti-aliasing (section 4). |
 | Loading | A placeholder image until the opening spread is ready, then the canvas fades in. Pages within two spreads are prioritised; all 28 pages load in the background. Loading state is exposed as data attributes. | Flat placeholder until the visible pages are ready, then a fade. Pages one and two turns away are preloaded first, inside a bounded pool (10 textures, 112 MiB) rather than the whole book. |
 | Input | A separate hit layer sits over a canvas that takes no pointer events; touch pans vertically and pinch-zooms. | Same. |
@@ -59,7 +59,7 @@ The pattern is consistent:
 4. **A sliding camera.** When the cover opened, the camera centre was re-solved from the grip every frame, sliding the whole resampled frame.
 5. **Foreshortening at rest.** A 13° orthographic tilt compressed type even when nothing moved.
 
-**What replaced them.** The leaf's shadow is a light-space coverage and height mask whose mip chain is the blur, so there is no depth comparison to produce acne. The backing store matches device pixels. The leaf is one surface drawn twice with opposite face culling, plus a polygon offset, above layer-separated stack heights. The camera centre is a fixed function of the turn angle that the grip solve accounts for. The camera looks straight down.
+**What replaced them.** The leaf's shadow is counted ray by ray from a soft box of a certain size, into a mask that lies on the paper (since 29 December; before that a coverage mask blurred by its mip chain, which read as a smudge). Either way there is no depth comparison to produce acne. The backing store matches device pixels. The leaf is one surface drawn twice with opposite face culling, plus a polygon offset, above layer-separated stack heights. The camera centre is a fixed function of the turn angle that the grip solve accounts for. The camera looks straight down.
 
 **Measured (desktop Chrome, 2× screen, and headless Chromium):**
 
@@ -149,6 +149,7 @@ The hooks exist because a browser tab in the background throttles animation fram
 
 - `npm run audit:print-physics`: material ordering, length preservation, clearance, endpoint continuity, grip focus, pinning, frame-rate independence, ray hits and budgets.
 - `npm run audit:print-render-budget`: an instrumented WebGL2 context. No MSAA, every draw blended, 5 draws at rest and at most 8 during a turn, at most one upload per frame, the mask and mesh reused for material edits, and every resource released.
+- `npm run audit:print-shadows`: the shadows against seven ray-traced pictures of blank paper (`scripts/shadow-reference`), as dark on the table as on the page, clear near the paper, no lines, nothing cut.
 - `npm run audit:print-assets`: source JPEGs, crop bounds and undistorted proportions.
 - `npm run audit:print-mockup`: headless Chromium at 1440, 390 and 320 px, 40 in-page checks each (including the frameless embed, pixel-exact turn start and end, and the full-width bleed), plus a forced WebGL failure, reduced motion, a real-mouse focus-ring check and a sticky-header check. Screenshots go to `AUDIT_OUTPUT_DIR`, or `/tmp/red-print-mockup` by default.
 - `node scripts/build.mjs`: all 21 routes build.

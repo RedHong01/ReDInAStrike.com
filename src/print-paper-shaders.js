@@ -1,7 +1,7 @@
 // GLSL ES 3.00 shaders for the print mockup. Everything that varies across a
 // page is attached to the page's material coordinates, never to the screen,
 // so nothing on the paper can crawl when the page moves.
-import { LIFT_START, LIFT_FULL } from "./print-paper-model.js"
+import { GUTTER, TABLE, KEY_RAYS, ROOM_RAYS, CAST_START, CAST_FULL, FAN_SHEETS } from "./print-paper-model.js"
 
 const common = `#version 300 es
 precision highp float;
@@ -23,35 +23,57 @@ void main() {
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }`
 
-// Soft shadow of the turning leaf. The leaf is splatted into a coverage and
-// height mask along the light; the mask's mip chain is the blur. A receiver
-// estimates the occluder height at a coarse level, then reads coverage at the
-// level whose footprint matches the penumbra, so the shadow is sharp where
-// the paper nearly touches and widens as the leaf rises.
-// Coverage counts only the part of the leaf that is lifted off the paper it
-// lies on; the part still lying flat is shadowed by the book's own static
-// shadow (floorFragment). So the leaf's shadow grows from nothing as it lifts
-// and fades to nothing as it lands, instead of switching at either end.
-// No depth comparison, so no acne or flicker on curved paper.
+// The shadow of the turning leaf. The mask holds, for every place, which share of
+// the key light the leaf keeps from the page there (R) or from the table (A),
+// which lies lower, and which share of the room's light (G); and how high up what
+// keeps the key light is (B, as a share of R). See maskVertex.
+// There is no depth comparison, so no bands crawl over curved paper, and an edge
+// is as soft as the light makes it at that height, no softer.
 const shadowMask = `
 uniform sampler2D uMask;
 uniform vec3 uLight;
 uniform vec2 uMaskMin, uMaskSize;
-uniform float uMaskOn, uMaskTexel, uMaskZ, uPenumbra, uShadowStrength;
-float leafShadow(vec3 p) {
-  if (uMaskOn < 0.5) return 0.0;
-  vec2 q = p.xy - uLight.xy / uLight.z * p.z;
-  vec2 uv = (q - uMaskMin) / uMaskSize;
-  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 0.0;
-  // A coarse blocker estimate keeps the penumbra smooth across the shadow
-  // instead of tracing which part of the leaf happens to project here.
-  vec2 blocker = textureLod(uMask, uv, 5.0).rg;
-  if (blocker.r < 0.003) return 0.0;
-  float gap = max(blocker.g / blocker.r * uMaskZ - p.z, 0.0);
-  float radius = gap * uPenumbra + 0.005;
-  float lod = clamp(log2(radius / uMaskTexel), 0.5, 6.0);
-  float coverage = textureLod(uMask, uv, lod).r;
-  return coverage * uShadowStrength * smoothstep(0.0, 0.02, gap) * (0.72 + 0.28 * exp(-gap));
+uniform float uMaskOn, uMaskCells, uMaskSoft;
+// uThrough: the share of the light that comes through the leaf, thin as it is.
+// uRoom: how much of the room's light is missed left and right of the leaf; the
+// rest comes back from the leaf itself.
+uniform vec3 uThrough;
+uniform vec2 uRoom;
+// The mask, or a coarser copy of it (level), read between its texels as one
+// smooth curve: a cubic B-spline, in four reads.
+vec4 maskCurve(vec2 at, float level) {
+  float cells = uMaskCells / exp2(level);
+  vec2 st = at * cells - 0.5, i = floor(st), f = st - i, g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0, w1 = (4.0 + f * f * (3.0 * f - 6.0)) / 6.0, w3 = f * f * f / 6.0;
+  vec2 a = w0 + w1, b = 1.0 - a, p0 = (i - 0.5 + w1 / a) / cells, p1 = (i + 1.5 + w3 / b) / cells;
+  return a.y * (a.x * textureLod(uMask, p0, level) + b.x * textureLod(uMask, vec2(p1.x, p0.y), level))
+       + b.y * (a.x * textureLod(uMask, vec2(p0.x, p1.y), level) + b.x * textureLod(uMask, p1, level));
+}
+float maskFade(vec2 at) { vec2 f = smoothstep(0.0, 0.06, at) * smoothstep(0.0, 0.06, 1.0 - at); return f.x * f.y; }
+// The share of the key light kept from here: from a page (x), from the table (y).
+// High up its rays lie far apart, and each would show as a faint line in the soft
+// edge: there the mask is read as much coarser as makes them one. least: no finer
+// than this.
+vec2 keptKey(vec2 p, float least) {
+  vec2 at = (p - uMaskMin) / uMaskSize;
+  float fade = maskFade(at);
+  if (uMaskOn < 0.5 || fade <= 0.0) return vec2(0.0);
+  vec4 near = textureLod(uMask, at, 4.0);
+  if (near.r + near.a <= 0.0) return vec2(0.0);
+  float high = near.b / max(near.r, near.a * 0.5), level = clamp(log2(max(high * uMaskSoft, 1.0)), least, 3.0), low = min(floor(level), 2.0);
+  return mix(maskCurve(at, low).ra, maskCurve(at, low + 1.0).ra, level - low) * fade;
+}
+// The room's: soft everywhere, and its rays are few.
+float keptRoom(vec2 p) {
+  vec2 at = (p - uMaskMin) / uMaskSize;
+  float fade = maskFade(at);
+  return uMaskOn < 0.5 || fade <= 0.0 ? 0.0 : maskCurve(at, 4.0).g * fade;
+}
+// Both, on a page. The leaf stands on the spine: what it does to one page does
+// not run over onto the other.
+vec2 leafShadow(vec3 p) {
+  float clear = 2.0 * uMaskSize.x / uMaskCells;
+  return vec2(keptKey(vec2(p.x < 0.0 ? min(p.x, -clear) : max(p.x, clear), p.y), 0.0).x, keptRoom(p.xy));
 }`
 
 const color = `
@@ -69,11 +91,21 @@ in vec3 vNormal;
 in vec2 vUV;
 out vec4 outColor;
 uniform sampler2D uFace, uReverse, uFiber;
-uniform vec2 uFaceCrop, uFaceFit, uReverseCrop, uReverseFit, uFiberScale;
+uniform vec2 uFaceFit, uReverseFit, uFiberScale;
+// Where a page lies in its picture: from the left and how wide, from the top and
+// how high a whole page is there; uShown, how much of its height the picture has.
+uniform vec4 uFaceCrop, uReverseCrop;
+uniform float uShown;
+// A folded book (bookLayout's fold): how much less of the unprinted hair at a
+// page's edge is drawn along the spine, where a picture runs on over the fold
+// (not on a page whose artwork is narrower than the paper: it has a margin there).
+uniform float uSeam;
 uniform float uFlipU, uNormalSign, uAspect;
 uniform vec3 uTint, uEye;
 uniform float uGrain, uRoughness, uInkGloss, uShowThrough, uInkBlack, uInkSaturation, uFormation, uToner;
 uniform float uKey, uAmbient, uSpecular, uExposure, uSpineShade, uReceive, uTransmit, uSoftness, uInset;
+// The key light's share of what falls on a page lying flat.
+uniform float uKeyShare;
 // Rough and absorbent stocks: the sheet's specks (R) and pits (G), and how
 // far ink spreads into it. All 0 on other stocks.
 uniform sampler2D uMarks;
@@ -88,6 +120,17 @@ uniform float uSeeThrough, uRest;
 uniform vec2 uUnder;
 // A thin sheet's waves (stock.cockle: newsprint off a laser's fuser).
 uniform float uCockle;
+// A sheet rolled back behind a folded book's page (uBehind: how far, 0..1), and
+// what lies over it: the page that faces the viewer and the next sheet in, each
+// as (1 where there is one, the cosine and sine of its turn about its tip, how
+// far that tip lies below the middle of the page), and how high over it at the
+// middle of the page and per page width up (the page, then the sheet). uSlant:
+// how much longer that sheet is than it looks from above, lying aslant.
+// uOutline: where its roll turns away from the eye, a straight line on the screen
+// (its pixels, and how many of them a place lies inside it); 1 everywhere else.
+uniform float uBehind, uSlant;
+uniform vec3 uOutline;
+uniform vec4 uOverPage, uOverSheet, uOverGap;
 ${shadowMask}
 ${color}
 // Distance to an edge in pixels, from how fast the coordinate changes on screen.
@@ -96,17 +139,30 @@ float pixelsTo(float distance, float coordinate) {
 }
 // Artwork lookup in page coordinates. Exports whose proportions differ from
 // the paper are fitted, never stretched; the margin is unprinted paper.
-vec4 artwork(sampler2D image, vec2 uv, vec2 crop, vec2 fit) {
+vec4 artwork(sampler2D image, vec2 uv, vec4 crop, vec2 fit) {
   vec2 p = (uv - 0.5) / fit + 0.5;
   vec2 edge = fwidth(p) * 0.75 + 1e-5;
   vec2 inside2 = smoothstep(-edge, edge, p) * (1.0 - smoothstep(1.0 - edge, 1.0 + edge, p));
+  if (uSeam > 0.0 && vUV.x < 0.02 && fit.x > 0.999) inside2.x = mix(inside2.x, 1.0, uSeam);
   float inside = inside2.x * inside2.y;
   // A small negative LOD bias: a page drawn a little smaller than its image
   // would otherwise blend in a third of the next, half-size mip and go soft.
-  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, 1.0 - clamp(p.y, 0.0, 1.0)), -0.35).rgb;
+  vec3 c = texture(image, vec2(crop.x + clamp(p.x, 0.0, 1.0) * crop.y, crop.z + min(1.0 - clamp(p.y, 0.0, 1.0), uShown) * crop.w), -0.35).rgb;
   return vec4(mix(vec3(1.0), c, inside), inside);
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// The share of the room's light that a sheet lying over this one keeps from it.
+// At that sheet's edge it takes up half the room; further out less, the sooner
+// the closer the two lie.
+float overhead(vec2 p, vec4 over, vec2 gap, float slant) {
+  vec2 q = vec2(p.x, (p.y + over.w) * slant), own = vec2(q.x * over.y + q.y * over.z, q.y * over.y - q.x * over.z);
+  float d = length(max(own - vec2(1.0, over.w + uAspect * 0.5), 0.0)), high = max(gap.x + gap.y * p.y, 1e-4);
+  return over.x * 0.5 * (1.0 - d / sqrt(d * d + high * high));
+}
+float roomLight() {
+  if (uBehind < 0.001) return 1.0;
+  return 1.0 - uBehind * max(overhead(vWorld.xy, uOverPage, uOverGap.xy, 1.0), overhead(vWorld.xy, uOverSheet, uOverGap.zw, uSlant));
+}
 // GGX lobe of a light (without Fresnel), as the paper's below.
 float ggx(vec3 n, vec3 l, vec3 v, float a2) {
   vec3 h = normalize(l + v);
@@ -143,12 +199,13 @@ vec4 filmShade(vec3 art, vec2 uv, vec3 n, float s, float coverage) {
   float under = uShowThrough > 0.0005 ? silverOf(artwork(uReverse, vec2(1.0 - uv.x, uv.y), uReverseCrop, uReverseFit).rgb) : 0.0;
   vec3 T = uTint, T2 = T * T;
   vec3 v = normalize(uEye - vWorld), l = uLight, r = reflect(-v, n);
-  float shadow = uReceive > 0.5 ? leafShadow(vWorld) : 0.0;
-  float valley = 1.0 - uSpineShade * 0.42 * exp(-s / 0.05);
-  float lit = uAmbient * (0.62 + 0.38 * n.z) * valley + uKey * max(dot(n, l), 0.0) * (1.0 - shadow);
+  vec2 kept = uReceive > 0.5 ? leafShadow(vWorld) : vec2(0.0);
+  vec3 keyed = 1.0 - kept.x * (1.0 - uThrough);
+  float valley = (1.0 - uSpineShade * 0.42 * exp(-s / 0.05)) * roomLight();
+  vec3 lit = uAmbient * (0.62 + 0.38 * n.z) * valley * (1.0 - kept.y * (vWorld.x < 0.0 ? uRoom.x : uRoom.y)) + uKey * max(dot(n, l), 0.0) * keyed;
   vec3 dn1 = dFdx(n), dn2 = dFdy(n);
   float wide = min(2.0 * (dot(dn1, dn1) + dot(dn2, dn2)), 0.18) + uSoftness * 0.02;
-  float key = uKey * uSpecular * (1.0 - shadow);
+  vec3 key = uKey * uSpecular * keyed;
   float nv = max(dot(n, v), 1e-3), hv = max(dot(normalize(l + v), v), 0.0);
   // The metal: aluminium flakes in a cured resin, about 63 % reflective; a
   // little of the light scatters off the flakes' edges.
@@ -159,7 +216,7 @@ vec4 filmShade(vec3 art, vec2 uv, vec3 n, float s, float coverage) {
   // The bare film's surface: a sharp glint and the room, faintly.
   float glass = clamp(0.0001 + wide, 0.0006, 1.0);
   float filmF = 0.059 + 0.941 * pow(1.0 - hv, 5.0);
-  vec3 sheen = vec3(min(filmF * ggx(n, l, v, glass) * key, 2.0) + (0.059 + 0.941 * pow(1.0 - nv, 5.0)) * studio(r, 40.0, valley) * 0.5);
+  vec3 sheen = min(filmF * ggx(n, l, v, glass) * key, 2.0) + vec3((0.059 + 0.941 * pow(1.0 - nv, 5.0)) * studio(r, 40.0, valley) * 0.5);
   // Under the film: the mirror of the other ply's silver, or the book below.
   float mirror = clamp(0.0012 + wide, 0.0012, 1.0); // roughness about 0.19
   vec3 behindMirror = T2 * (metalF * (studio(r, 14.0, valley) + ggx(n, l, v, mirror) * key) + 0.05 * lit);
@@ -179,7 +236,8 @@ void main() {
   // would open a seam in the gutter. uInset moves the fade inwards on a stack
   // whose top leaf still lies over it, so the two edges never add up.
   float coverage = clamp(pixelsTo(1.0 - vUV.x, vUV.x) - uInset, 0.0, 1.0)
-                 * clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y) - uInset, 0.0, 1.0);
+                 * clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y) - uInset, 0.0, 1.0)
+                 * clamp(dot(uOutline, vec3(gl_FragCoord.xy, 1.0)), 0.0, 1.0);
   vec3 n = normalize(vNormal) * uNormalSign;
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
@@ -251,11 +309,26 @@ void main() {
   vec3 v = normalize(uEye - vWorld);
   vec3 l = uLight;
   float ndl = dot(np, l);
-  float shadow = uReceive > 0.5 ? leafShadow(vWorld) : 0.0;
+  // What the leaf in the air keeps from here: of the key light, of the room's.
+  vec2 kept = uReceive > 0.5 ? leafShadow(vWorld) : vec2(0.0);
+  vec3 keyed = 1.0 - kept.x * (1.0 - uThrough);
+  float open = 1.0 - kept.y * (vWorld.x < 0.0 ? uRoom.x : uRoom.y);
   // The binding valley sees less of the room.
-  float valley = 1.0 - uSpineShade * 0.42 * exp(-s / 0.05);
-  float hemisphere = 0.62 + 0.38 * np.z;
-  vec3 diffuse = albedo * (uAmbient * hemisphere * valley + uKey * max(ndl, 0.0) * (1.0 - shadow));
+  float valley = (1.0 - uSpineShade * 0.42 * exp(-s / 0.05)) * roomLight();
+  float room = uAmbient * (0.62 + 0.38 * np.z) * valley * open;
+  // A leaf that stands up looks half at the room and half at the pages and the
+  // table beside it, and those are paper too: they light it, as brightly as they
+  // are lit themselves. Beside its own shadow that is little, on its lit side a
+  // good deal. Lying down it sees the room only, as the pages do.
+  float upright = abs(uReceive) < 0.5 ? smoothstep(0.13, 0.42, 1.0 - n.z) : 0.0;
+  if (upright > 0.0) {
+    float high = max(vWorld.z, 0.02), level = clamp(log2(high * 0.5 * uMaskCells / uMaskSize.x), 2.0, 7.0);
+    vec4 dark = maskCurve((vWorld.xy + n.xy * high * 0.8 - uMaskMin) / uMaskSize, floor(level));
+    vec4 dark2 = maskCurve((vWorld.xy + n.xy * high * 0.8 - uMaskMin) / uMaskSize, floor(level) + 1.0);
+    float beside = 1.0 - mix(dark.r, dark2.r, fract(level)) * uKeyShare;
+    room = mix(room, uAmbient * 0.5 * (1.0 + np.z) + 0.66 * beside * 0.5 * (1.0 - np.z), upright);
+  }
+  vec3 diffuse = albedo * (room + uKey * max(ndl, 0.0) * keyed);
   // Light through a thin leaf lit from behind, carrying the reverse print.
   float behind = max(-dot(n, l), 0.0);
   diffuse += uTransmit * cloud * behind * uKey * uTint * (1.0 - 0.85 * reverseInk) * (1.0 - 0.6 * ink);
@@ -275,7 +348,7 @@ void main() {
   float vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-4);
   float f0 = 0.035 + 0.03 * uInkGloss * film;
   float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-  float spec = min(d * vis * fresnel * nl * uKey * uSpecular * (1.0 - shadow), 0.4);
+  float spec = min(d * vis * fresnel * nl * uKey * uSpecular * (1.0 - kept.x), 0.4);
 
   vec3 c = shoulder((diffuse + spec) * uExposure);
   if (uSeeThrough > 0.0005) {
@@ -320,79 +393,174 @@ void main() {
   float w = fwidth(f);
   float lines = mix(0.5 + 0.5 * cos(6.2831853 * f), 0.5, smoothstep(0.3, 0.7, w));
   vec3 albedo = uTint * (0.8 + 0.1 * lines) * (0.9 + 0.1 * vUV.y);
-  float shadow = leafShadow(vWorld);
-  vec3 c = albedo * (uAmbient * (0.62 + 0.38 * n.z) + uKey * max(dot(n, uLight), 0.0) * (1.0 - shadow));
+  vec2 kept = leafShadow(vWorld);
+  vec3 c = albedo * (uAmbient * (0.62 + 0.38 * n.z) * (1.0 - kept.y * (vWorld.x < 0.0 ? uRoom.x : uRoom.y)) + uKey * max(dot(n, uLight), 0.0) * (1.0 - kept.x * (1.0 - uThrough)));
   outColor = vec4(toSRGB(shoulder(c * uExposure)), 1.0);
 }`
 
 // Transparent table: only shadows are drawn, so the page background shows
-// through. Premultiplied alpha.
-// The book's static shadow is two blocks that meet at the spine, the left
-// and the right page. Their soft boxes sum exactly to one box across the
-// spread, so an open book has no seam; each block has a weight (uSides), so a
-// side that gains or loses its only leaf (the cover, the last leaf) fades its
-// shadow in as the leaf lands and out as it lifts. A block's spine edge is an
-// outer edge (with the contact rim) only while the other side is empty.
+// through. Premultiplied alpha. The table is lit as the pages are, so a shadow
+// that runs off a page goes on over the table as dark as it was: uKeyShare is
+// the key light's share of what falls on it, the room gives the rest.
+// The book's own shadow is worked out here, not in the mask: it is two blocks
+// that meet at the spine, the left and the right page. Their soft boxes sum
+// exactly to one box across the spread, so an open book has no seam; each has a
+// weight (uSides), so a side that gains or loses its only leaf (the cover, the
+// last leaf) takes its shadow on as the leaf lands and off as it lifts.
 export const floorFragment = `${common}
 in vec3 vWorld;
 in vec3 vNormal;
 in vec2 vUV;
 out vec4 outColor;
 uniform vec2 uSides;
-uniform float uBookHeight, uSoftness, uAspect;
-// A folded book (bookLayout's fold): the pages folded behind the page, whose
-// curl reaches uCurl.y left of the spine (weight uCurl.x). The curl stands
-// clear of the table, so no contact line runs along it, and its block of
-// shadow stays in under the paper: its soft edge would show as a grey band
-// beside the roll and square off its rounded ends. What shows is the drop
-// below the foot, continuing the page's.
-uniform vec2 uCurl;
+// How high the book lies at the spine, and how much higher the flat of its pages.
+uniform vec2 uBlock;
+uniform float uAspect, uSoftBox, uKeyShare, uLoose;
+// A folded book (bookLayout's fold) is held up by the sheets rolled back behind
+// its page, further at the head than at the foot. uGround: the height of the
+// table under the middle of the page, and how much that changes per page width
+// up. uRoll: how far the roll stands out to the left there, the same, and 1 when
+// it is there. uSheet: each sheet's cosine and sine of its turn about its tip,
+// how far that lies below the middle of the page, and how much it counts;
+// uSheetHigh: its height, as the table's.
+uniform vec3 uEye, uRoll;
+uniform vec2 uGround;
+uniform int uSheets;
+uniform vec4 uSheet[${FAN_SHEETS}];
+uniform vec2 uSheetHigh[${FAN_SHEETS}];
 ${shadowMask}
+${color}
+const float GUTTER = ${GUTTER.toFixed(4)}, TABLE = ${TABLE.toFixed(4)};
+// A pile of loose sheets is not a wall: it keeps less than half of the key light
+// from the table beside it, and never with an edge harder than this.
+const float PILE = 0.42, PILE_SOFT = 0.03;
 float box(vec2 p, vec4 r, float blur) {
   vec2 lo = smoothstep(vec2(r.x, r.z) - blur, vec2(r.x, r.z) + blur, p);
   vec2 hi = 1.0 - smoothstep(vec2(r.y, r.w) - blur, vec2(r.y, r.w) + blur, p);
   return lo.x * hi.x * lo.y * hi.y;
 }
+// The share of the room's light that a side of the pile keeps from the table: how
+// much of the sky it takes up from a place so far off it, with so much of it to
+// the one hand and to the other. Half the sky right at its foot, less by a corner.
+float side(float off, float one, float other, float high) {
+  return off <= 0.0 ? 0.0 : 0.25 * (1.0 - off / length(vec2(off, high))) * (one / length(vec2(one, off)) + other / length(vec2(other, off)));
+}
+// spine: how open its side at the spine is, left (x) or right (y) of it.
+float beside(vec2 p, vec4 r, float high, vec2 spine) {
+  vec2 lo = p - r.xz, hi = r.yw - p;
+  return side(-lo.y, lo.x, hi.x, high) + side(-hi.y, lo.x, hi.x, high) + side(-lo.x, lo.y, hi.y, high) * spine.x + side(-hi.x, lo.y, hi.y, high) * spine.y;
+}
+// What a sheet that stands over the table keeps from the place p on it, of the key
+// light (x) and of the room's (y). from: where it comes out of the roll, as seen
+// from above; further left there is none of it.
+vec2 standing(vec2 p, vec4 turn, vec2 at, float from) {
+  vec2 slope = -uLight.xy / uLight.z;
+  float h = uAspect * 0.5, ground = uGround.x + uGround.y * p.y, near = max(at.x + at.y * p.y - ground, 0.0);
+  float high = max(at.x + at.y * (p.y - slope.y * near) - ground, 0.0);
+  // From above a sheet that lies aslant looks shorter than it is.
+  vec2 slant = vec2(1.0, sqrt(1.0 + at.y * at.y)), q = (p - slope * high + vec2(0.0, turn.z)) * slant, o = (p + vec2(0.0, turn.z)) * slant;
+  float blur = max(uSoftBox * high / uLight.z, PILE_SOFT), inward = p.x - from, key = smoothstep(from - blur, from + blur, q.x);
+  q = vec2(q.x * turn.x + q.y * turn.y, q.y * turn.x - q.x * turn.y - turn.z);
+  o = vec2(o.x * turn.x + o.y * turn.y, o.y * turn.x - o.x * turn.y - turn.z);
+  key *= box(q, vec4(-9.0, 1.0, -h, h), blur);
+  float room = side(o.x - 1.0, o.y + h, h - o.y, near) + side(o.y - h, inward, 1.0 - o.x, near) + side(-h - o.y, inward, 1.0 - o.x, near);
+  return vec2(key, room);
+}
 void main() {
-  vec2 p = vWorld.xy;
-  float h = uAspect * 0.5;
+  vec2 p = vWorld.xy, slope = -uLight.xy / uLight.z;
+  float h = uAspect * 0.5, dip = 1.0 - min(abs(p.x) / GUTTER, 1.0);
+  // Under the pages nobody looks.
+  if (abs(p.x) < 0.96 && abs(p.y) < h - 0.04 && (p.x < 0.0 ? uSides.x : uSides.y) > 0.999) { outColor = vec4(0.0); return; }
   vec4 left = vec4(-1.0, 0.0, -h, h), right = vec4(0.0, 1.0, -h, h);
-  vec2 away = -uLight.xy / uLight.z * (uBookHeight + 0.02);
-  float blur = mix(0.02, 0.07, uSoftness);
-  vec4 curl = vec4(-0.6 * uCurl.y, 0.0, -h, h);
-  float leftSide = max(uSides.x, uCurl.x);
-  float drop = (max(uSides.x * box(p - away, left, blur), uCurl.x * box(p - away, curl, blur)) + uSides.y * box(p - away, right, blur)) * 0.2;
-  // Beside a curl the page's own contact line does not stop dead at the
-  // spine: the paper lifts into the fold, so it fades in from there.
-  float lifts = mix(1.0, smoothstep(0.0, 0.05, p.x), uCurl.x * (1.0 - uSides.x));
-  float rim = (uSides.x * box(p, left + vec4(-0.003, 0.003 * (1.0 - uSides.y), -0.003, 0.003), 0.006)
-             + uSides.y * lifts * box(p, right + vec4(-0.003 * (1.0 - leftSide), 0.003, -0.003, 0.003), 0.006)) * 0.32;
-  float a = max(max(drop, rim), leafShadow(vec3(p, 0.0)) * 0.85);
-  outColor = vec4(vec3(0.11, 0.1, 0.085) * a, a);
+  // The book. Its pages dip into the binding, and their shadow with them.
+  float high = TABLE + uBlock.x + uBlock.y * (1.0 - dip * dip * dip), blur = max(uSoftBox * high / uLight.z, PILE_SOFT);
+  vec2 q = p - slope * high;
+  float key = uSides.x * box(q, left, blur), room = uSides.x * beside(p, left, high, vec2(1.0, 1.0 - uSides.y));
+  if (uSheets == 0) {
+    key += uSides.y * box(q, right, blur); room += uSides.y * beside(p, right, high, vec2(1.0 - uSides.x, 1.0));
+  } else {
+    // The place on the table that is seen here: it lies lower than the page.
+    vec2 t = uEye.xy + (p - uEye.xy) * (uEye.z - uGround.x - uGround.y * uEye.y) / (uEye.z + uGround.y * (p.y - uEye.y));
+    float up = clamp(t.y, -h, h), roll = uRoll.x + uRoll.y * up;
+    vec2 most = uSides.y * standing(t, vec4(1.0, 0.0, 0.0, 1.0), vec2(high, 0.0), -0.6 * roll);
+    key += most.x; room += most.y;
+    for (int i = 0; i < uSheets; i++) {
+      most = uSheet[i].w * standing(t, uSheet[i], uSheetHigh[i], -0.6 * roll);
+      key = max(key, most.x); room = max(room, most.y);
+    }
+    // The roll stands clear of the table at its left edge, half way up.
+    room = max(room, uRoll.z * side(-roll - t.x, t.y + h, h - t.y, 0.5 * (high - uGround.x - uGround.y * up)));
+  }
+  key *= PILE; room *= 0.6;
+  // The leaf in the air. Still in its pile, or back in it (uLoose), it throws the
+  // pile's soft shadow.
+  float leaf = keptKey(p, 3.0 * (1.0 - uLoose)).y * mix(PILE, 1.0, uLoose);
+  vec3 lost = max(vec3(key), leaf * (1.0 - uThrough)) * uKeyShare;
+  lost += max(room, keptRoom(p) * (p.x < 0.0 ? uRoom.x : uRoom.y)) * (1.0 - uKeyShare);
+  // What is less than a level of grey ends here: a canvas may end sooner (a card's).
+  vec3 lit = toSRGB(1.0 - max(lost - 0.004, 0.0));
+  // Darkens whatever lies under it; a colour the leaf lets through is laid over.
+  // Half a level to and fro from pixel to pixel: over a page's width of soft edge
+  // the levels themselves would show as rings. (Nothing stays nothing.)
+  float a = 1.0 - min(min(lit.r, lit.g), lit.b);
+  outColor = vec4(lit - (1.0 - a), a + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0);
 }`
 
-// Light-space splat of the turning leaf into the shadow mask: R is how far
-// the leaf is lifted off the paper it would lie on (0 lying flat, 1 clear of
-// it), G the height weighted by it, so G / R is the lifted part's height.
+// The turning leaf as the light sees it, once for every ray (an instance each):
+// laid down along that ray onto the pages as they lie, it is there or it is not.
+// Each ray adds one share to what it covers, and no more than one: the rays are
+// drawn nearer and nearer, so a leaf that lies over itself along one ray fails the
+// depth test the second time. First the key light's rays (R), then the room's (G),
+// then the key's once more, down to the table (A).
+// Only what is lifted off the paper it would lie on counts, and each ray has its
+// own idea of how far that is (between CAST_START and CAST_FULL): a leaf lying
+// flat throws nothing, and as it lifts its shadow comes little by little. In the
+// same way B counts the key's rays for which it is higher than each ray's own
+// mark, so B / R is its height. Half a texel to and fro from ray to ray keeps a
+// clear edge from going in steps.
 export const maskVertex = `${common}
 in vec3 aPosition;
-uniform vec3 uLight;
+in vec2 aUV;
+uniform vec2 uRays[${KEY_RAYS + ROOM_RAYS}];
 uniform vec2 uMaskMin, uMaskSize;
-uniform float uMaskZ, uRest;
-out float vHeight;
+uniform float uMaskCells, uHinge;
+uniform vec4 uBed;
 out float vLift;
+flat out vec2 vLeast;
+flat out vec4 vShare;
+const float GUTTER = ${GUTTER.toFixed(4)}, TABLE = ${TABLE.toFixed(4)};
+const vec4 SHARES = vec4(${[KEY_RAYS, ROOM_RAYS, KEY_RAYS, KEY_RAYS].map((n) => (1 / n).toFixed(8)).join(", ")});
+// How high the leaf would lie at x: its bed on the left, on the right.
+float bed(float x) { vec2 b = x < 0.0 ? uBed.xy : uBed.zw; float t = 1.0 - min(abs(x) / GUTTER, 1.0); return b.x + b.y * (1.0 - t * t * t); }
 void main() {
-  vec2 q = aPosition.xy - uLight.xy / uLight.z * aPosition.z;
-  vHeight = aPosition.z / uMaskZ;
-  vLift = aPosition.z - uRest;
-  gl_Position = vec4((q - uMaskMin) / uMaskSize * 2.0 - 1.0, 0.0, 1.0);
+  bool table = gl_InstanceID >= ${KEY_RAYS + ROOM_RAYS};
+  int n = table ? gl_InstanceID - ${KEY_RAYS + ROOM_RAYS} : gl_InstanceID;
+  vec2 ray = uRays[n], q;
+  float i = float(n);
+  vLift = aPosition.z - bed(aPosition.x);
+  if (table) {
+    // At the spine the leaf stands in the pile, and the pile on the table: no
+    // light gets in under it. (uHinge: how far it has lifted there.)
+    bool foot = aUV.x < 1e-4;
+    q = aPosition.xy + ray * (foot ? 0.0 : max(aPosition.z + TABLE, 0.0));
+    if (foot) vLift = max(vLift, uHinge);
+  } else {
+    // Where the ray comes down on paper that is itself lower along the spine.
+    q = aPosition.xy + ray * max(vLift, 0.0);
+    q = aPosition.xy + ray * max(aPosition.z - bed(q.x), 0.0);
+  }
+  vLeast = vec2(mix(${CAST_START.toFixed(4)}, ${CAST_FULL.toFixed(4)}, fract(i * 1.4142136 + 0.5)), fract(i * 2.2360680 + 0.5));
+  vShare = SHARES * (table ? vec4(0.0, 0.0, 0.0, 1.0) : n < ${KEY_RAYS} ? vec4(1.0, 0.0, 1.0, 0.0) : vec4(0.0, 1.0, 0.0, 0.0));
+  vec2 shake = fract(vec2(i) * vec2(1.7320508, 2.6457513)) - 0.5;
+  gl_Position = vec4(((q - uMaskMin) / uMaskSize + shake / uMaskCells) * 2.0 - 1.0, 0.98 - 1.96 * float(gl_InstanceID) / ${(KEY_RAYS * 2 + ROOM_RAYS).toFixed(1)}, 1.0);
 }`
 
 export const maskFragment = `${common}
-in float vHeight;
 in float vLift;
+flat in vec2 vLeast;
+flat in vec4 vShare;
 out vec4 outColor;
 void main() {
-  float lifted = smoothstep(${LIFT_START.toFixed(4)}, ${LIFT_FULL.toFixed(4)}, vLift);
-  outColor = vec4(lifted, clamp(vHeight, 0.0, 1.0) * lifted, 0.0, 1.0);
+  if (vLift < vLeast.x) discard;
+  outColor = vShare * vec4(1.0, 1.0, vLift > vLeast.y ? 1.0 : 0.0, 1.0);
 }`

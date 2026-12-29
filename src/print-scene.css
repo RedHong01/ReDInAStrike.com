@@ -15,7 +15,8 @@
 }
 .ps-canvas[data-ready] { opacity: 1; }
 .ps-canvas[data-held] { cursor: grabbing; }
-.ps-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--case-accent, #fff); }
+/* (Inside its edge, over the picture: an inset shadow lay under it, unseen.) */
+.ps-canvas:focus-visible { outline: var(--rule-weight, 1px) solid #fff; outline-offset: -5px; }
 @media (prefers-reduced-motion: reduce) {
   .ps-canvas { transition: none; }
 }

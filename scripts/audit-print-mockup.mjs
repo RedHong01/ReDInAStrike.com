@@ -155,6 +155,21 @@ async function rest() {
   await chrome.evaluate(() => { const A = PrintMockup.printPublications.pitchfork.aspect; window.__embed.test.pose({ direction: 1, grip: [1, A / 2], theta: 1.75 }) })
   assert.notDeepEqual(await shoot(headerBand), lifted, "a turning page is drawn over the header too")
   await chrome.evaluate(() => window.__embed.test.clear())
+  // The enlarged book takes the pointer on two surfaces. Pressed on the one and
+  // let go over the other, the browser calls it a click on the page: the page must
+  // not hear it, or it closes the project. A real one it hears.
+  const heard = await chrome.evaluate(() => {
+    const heard = [], hear = (event) => heard.push(event.target.tagName)
+    const click = (pressed) => {
+      pressed.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 77, button: 1 }))
+      document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
+    }
+    document.addEventListener("click", hear)
+    click(document.querySelector(".pm-lift-hit")); click(document.querySelector(".pm-hit")); click(document.body)
+    document.removeEventListener("click", hear)
+    return heard
+  })
+  assert.deepEqual(heard, ["BODY"], "a press on the book is never a click beside the project")
   await chrome.evaluate(() => window.__embed.destroy())
   assert.equal(await chrome.evaluate(() => !!document.querySelector(".pm-lift")), false, "destroy removes the lifted layer")
   console.log("PASS chrome: lifted over a sticky header at rest and while turning; lifts and returns with its drawer without a pixel changing that nothing covers")

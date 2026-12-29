@@ -346,6 +346,8 @@ function isEligibleProjectImage(image) {
   if (!image.closest(PROJECT_BODY_SELECTOR)) return false
   if (image.closest(`.${LIGHTBOX_CLASS}`)) return false
   if (image.dataset.lightboxDisabled === "true") return false
+  // A page map opens its own pages (page-map.js).
+  if (image.closest(".page-map-sheet, .page-map-large")) return false
   if (image.closest("a[href], button, [role=\"button\"]")) return false
   return true
 }

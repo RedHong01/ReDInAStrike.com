@@ -107,7 +107,7 @@ async function look(path, width) {
         sizes: [...new Set(text.map((element) => Number.parseFloat(getComputedStyle(element).fontSize).toFixed(1)))],
         english: [...new Set([...article.querySelectorAll(".pa-lead[lang=en], .pa-column[lang=en], .pa-facts, .pa-media > .pa-figure:first-child")].map((element) => Math.round(left(element))))],
         chinese: [...new Set([...article.querySelectorAll(".pa-intro > .pa-lead[lang|=zh], .pa-column[lang|=zh]")].map((element) => Math.round(left(element))))],
-        rows: [...rows(".pa-media", "--span"), ...rows(".gdd-plates", "--plate-span")],
+        rows: [...rows(".pa-media", "--span"), ...rows(".gdd-plates", "--plate-span"), ...[...article.querySelectorAll(".page-map-sheets")].map((map) => (map.children.length % getComputedStyle(map).gridTemplateColumns.split(" ").length ? 1 : 12))],
         flat: [...article.querySelectorAll("[data-print-hang], [data-print-scene], .print-lead-stage, .detail-playable, .case-study-prototype-stage, .pa-frame, video")].filter((stage) => stage.getBoundingClientRect().height < 180).map((stage) => stage.className),
         missing: pictures.filter((picture) => !picture.naturalWidth).map((picture) => picture.getAttribute("src")),
         spills: text.filter((element) => range(element).right > innerWidth + 1).map((element) => element.textContent),

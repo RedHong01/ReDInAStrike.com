@@ -1640,6 +1640,10 @@ body[data-layout-transition="true"] .about-section {
   transform-origin: right center;
 }
 
+.catalog[data-filter-waits] .project-card {
+  pointer-events: none;
+}
+
 .catalog[data-filter-phase] .project-card {
   pointer-events: none;
   will-change: transform, opacity, clip-path;
@@ -1792,6 +1796,11 @@ body[data-layout-transition="true"] .about-section {
 
 .catalog .project-card[data-booklet-live="true"] {
   clip-path: none;
+}
+
+/* The card's clip hides its ring; without the clip it would come and go. */
+.catalog .project-card[data-booklet-live="true"]:focus-visible {
+  outline-color: transparent;
 }
 
 /* Optional per-project thumbnail scale (e.g. Serial Deminer logo at 85%). */

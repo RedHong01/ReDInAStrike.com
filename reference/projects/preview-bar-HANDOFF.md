@@ -15,7 +15,8 @@
 - 改的文件：`src/scroll-fold.js`、`project-bar-fold.js`、`project-bar-parts.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`header-nav-fold.js`、`main.js`（`headerTurn`、`paintHeaderInterior()`、`setHeaderTurn()`、`isProjectBarAway()`）、`styles.css`（`--nav-column-scale`；收缩中的条里图框的底色）。
 - 检查：`audit:scroll-fold` 重写了 `bars` 和 `header` 两组，现在直接问「停在这里是不是一个完整的排版」。`audit:preview-handoff` 的 `stack` 组跟着新规则改（换排版的那一步不再要求和滚动一比一）。
 - 跑过并通过：`audit:scroll-fold` 四组；`audit:preview-handoff` 十三组（`snapshot` 在负载 230 时误报过一次：项目字体来晚了，标题先用备用字体排成两行；单独重跑通过）；`audit:responsive` 的 `--details-only` 和 `--rules-only`（390、834、1440）。另外用同样的问题查了 12 种窗口尺寸（375×667 到 2560×1300，含手机横放，每种 22 个项目），Safari 内核查了 8 个项目、3 种宽度。
-- 没有在真 iPhone 和真触控板上试过。没有提交，没有重做 `docs/`，等 Red 说。
+- 没有在真 iPhone 和真触控板上试过。
+- 已经提交并推送：`31fef21`（Red，12-28 23:33，和另外几个会话的改动在同一次提交里）。`docs/` 没有重做，所以线上还是旧的，等 Red 说。
 
 **12-22 22 点后，新账号已接手**，做完了「还没做」第 0 项里的窗口宽度问题；其余都等 Red 决定。
 

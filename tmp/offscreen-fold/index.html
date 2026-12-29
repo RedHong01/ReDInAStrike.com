@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OFF SCREEN · 滚动方案</title>
+<style>
+@font-face{font-family:G;src:url(/fonts/EBGaramond-Regular.woff2)}@font-face{font-family:Z;src:url(/fonts/NotoSerifSC-Regular-Subset.woff2);font-weight:400}@font-face{font-family:Z;src:url(/fonts/NotoSerifSC-SemiBold-Subset.woff2);font-weight:600}@font-face{font-family:M;src:url(/fonts/CourierPrime-Regular.woff2)}
+:root{--ink:rgb(0 17 34);--soft:rgb(0 17 34/.72);--mute:rgb(0 17 34/.42);--pad:87px;--top:170px}
+*{box-sizing:border-box}html{background:#dadada}body{margin:0;color:var(--ink);font:18px/27px G,Z,"Songti SC",serif}
+.site{position:fixed;z-index:9;top:0;left:0;right:0;height:76px;background:#f3f3f1;display:flex;align-items:center;justify-content:flex-end;gap:26px;padding:0 24px;font-size:17px}
+.site a{color:var(--mute);text-decoration:none}.site a.on{color:var(--ink)}.site b{margin-right:auto;font-weight:400;color:var(--mute)}
+.bar{position:fixed;z-index:9;top:76px;left:0;right:0;height:94px;background:#b0141f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px}.bar img{height:34px;display:block}.bar span{font:14px/16px M,monospace}
+.words{padding:0 var(--pad);display:grid;grid-template-columns:1fr 1fr;column-gap:22px}.lead{font-size:27px;line-height:37px;max-width:21em;margin:0}.lead+.lead{font-size:23px}h2{font-size:1em;font-weight:600;margin:0}.words p{margin:0;max-width:31em}.words div p{color:var(--soft)}
+.intro{padding-top:calc(var(--top) + 90px);padding-bottom:110px}.next{padding-top:110px;padding-bottom:60vh}
+.run{position:relative}.stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}.stage canvas,.stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage svg{font-family:G,serif;overflow:visible;stroke-width:1;pointer-events:none}.cap{position:absolute;left:var(--pad);bottom:22px;display:flex;gap:24px;font-size:16px;line-height:24px;color:var(--mute)}.cap b{font-weight:400}.cap b.on{color:var(--ink)}
+.thumb{position:fixed;z-index:20;right:4px;top:0;width:7px;border-radius:4px;background:rgb(0 0 0/.45);display:none}
+@media(min-aspect-ratio:11/10){.cap.col{flex-direction:column;gap:0}}
+@media(max-width:700px){:root{--pad:18px;--top:150px}.site{height:64px;gap:16px;font-size:15px;padding:0 18px}.site b{display:none}.bar{top:64px;height:86px}.words{grid-template-columns:1fr;row-gap:14px}.lead{font-size:22px;line-height:30px}.lead+.lead{font-size:19px}.cap{gap:14px;font-size:14px;bottom:16px}}
+</style>
+<header class="site"><b>OFF SCREEN 滚动方案</b><a href="?v=1">一</a><a href="?v=2">二</a><a href="?v=3">三</a></header>
+<div class="bar"><img src="/assets/case-study/title-logos/off-screen.svg" alt="off screen"><span>Film Series Poster and Brochure</span></div>
+<section class="words intro"><p class="lead" lang="en">One big poster shows twelve A24 horror films. Cut it into six sheets, fold them, and you have the brochure.</p><p class="lead">一张大海报，放进十二部 A24 恐怖片。裁成六张，对折，就是节目册。</p></section>
+<section class="run" id="run"><div class="stage" id="stage"><svg id="under"></svg><div class="cap" id="cap"></div><canvas id="c"></canvas></div></section>
+<section class="words next"><div lang="en"><h2>You hear it first</h2><p>Horror is mostly what you can’t see. So each film gets its sound, [BUZZING] or [FOGHORN], in tiny red type that climbs the page like a volume meter.</p></div><div><h2>先听见</h2><p>恐怖片最吓人的，往往是看不见的东西。所以每部片子都配上声音：[BUZZING]、[FOGHORN]，很小的红字，像音量表一样往上爬。</p></div></section>
+<div class="thumb" id="thumb"></div>
+<script type="module">
+import { Paper, setBox } from "./gl.js"
+const q = new URLSearchParams(location.search), v = q.get("v") || "1", way = await import(`./${{ 1: "one", 2: "two", 3: "three" }[v]}.js`)
+document.querySelectorAll(".site a").forEach((a, i) => a.classList.toggle("on", String(i + 1) === v))
+const $ = (id) => document.getElementById(id), canvas = $("c"), run = $("run"), cap = $("cap"), film = q.has("film")
+cap.classList.toggle("col", !!way.column); cap.innerHTML = way.steps.map((s) => `<b>${s}</b>`).join("")
+const paper = new Paper(canvas, { mapSize: Number(q.get("map") || 1024) })
+let W, H, top, size
+function measure() {
+  W = document.documentElement.clientWidth; H = innerHeight; top = Math.round(document.querySelector(".bar").getBoundingClientRect().bottom)
+  const dpr = Math.min(devicePixelRatio, Number(q.get("dpr") || 2)); canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr)
+  size = { W, H, top, stage: H - top - 56 }; setBox(size); run.style.height = `${way.screens * H * (W < 700 ? 0.78 : 1) + H}px`; last = -1
+}
+// The page is the clock. What is shown follows it on one spring, home in about a sixth
+// of a second; how fast it is going is the wind the paper feels.
+let p = 0, speed = 0, wind = 0, last = -1, lastWind = 0
+const goal = () => { const r = run.getBoundingClientRect(); return Math.min(1, Math.max(0, -r.top / (r.height - H))) }
+function step(dt, snap = false, quiet = false) {
+  const g = goal(), w = 17
+  if (snap) { p = g; speed = 0; wind = 0 } else { for (let i = 0; i < 4; i++) { const h = dt / 4; speed += ((g - p) * w * w - 2 * w * speed) * h; p += speed * h } if (Math.abs(g - p) < 1e-6 && Math.abs(speed) < 1e-5) { p = g; speed = 0 } }
+  const want = Math.max(-1, Math.min(1, speed * way.screens * 0.55)); wind += (want - wind) * Math.min(1, dt * 8); if (Math.abs(wind) < 0.002 && !want) wind = 0
+  if (p === last && wind === lastWind) return false
+  last = p; lastWind = wind; if (!quiet) draw(p, wind); return true
+}
+function draw(p, wind = 0) {
+  const f = way.at(p, { ...size, wind }); paper.render(f)
+  $("under").innerHTML = (f.under || "") + (f.ink || "");[...cap.children].forEach((b, i) => b.classList.toggle("on", i === f.step))
+}
+window.lab = { step, draw, goal, way, measure, run, state: () => ({ p, wind }), paper }
+await paper.load(Array.from({ length: 12 }, (_, i) => `/assets/booklets/offscreen-${String(i + 1).padStart(2, "0")}.jpg`)); await document.fonts.ready
+measure(); step(0, true); draw(goal())
+if (film) { document.documentElement.style.scrollbarWidth = "none"; const thumb = $("thumb"); thumb.style.display = "block"; window.lab.thumb = () => { const all = document.documentElement.scrollHeight, h = Math.max(46, H * H / all); thumb.style.height = `${h}px`; thumb.style.transform = `translateY(${2 + (H - h - 4) * scrollY / (all - H)}px)` } }
+else { let t0 = 0; const loop = (t) => { const dt = t0 ? Math.min(0.05, (t - t0) / 1000) : 1 / 60; t0 = t; const r = run.getBoundingClientRect(); if (r.bottom > -200 && r.top < H + 200) step(dt); requestAnimationFrame(loop) }; requestAnimationFrame(loop); addEventListener("resize", () => { measure(); step(0, true) }) }
+window.ready = true
+</script></html>

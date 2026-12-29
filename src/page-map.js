@@ -9,11 +9,13 @@
 // There are three ways to try, asked for in the address (?map=room|plan|line);
 // until Red has chosen, `room` is the one that is shown:
 //   room  the pages themselves; one that is pressed comes out large, and the
-//         others make room beside it or above it and step back into their
-//         drawing: grey for a picture, a bar for a title, a hairline for a line
-//         of text. So the page that is read is the only real one in the map;
+//         others make room beside it or above it and step back into a drawing
+//         of themselves. So the page that is read is the only real one in the
+//         map;
 //   plan  the same, but drawn from the start, with a page always open;
 //   line  the booklet in one line, and under it the same line at reading size.
+// And four ways to draw a page (?wire=…, see `drawings`). With ?try all of them
+// can be changed under the map itself (page-map-try.js).
 //
 // What the maps found in use have in common, with their numbers:
 // reference/page-map-visualizer.md. State and open questions:
@@ -123,6 +125,9 @@ function freeWindow() {
 /* ---------- Large pictures ---------- */
 
 const base = () => document.body.dataset.base || "/"
+// What is asked for in the address the visit began with (?map=line): a
+// project's own address is traded for the home page's before its article opens.
+const asked = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search)
 const loaded = new Map()
 /** A picture, asked for once and ready to be drawn. */
 function fetchPicture(path) {
@@ -184,11 +189,14 @@ function largeSheet(item, pages, side, width) {
  * The booklet as one strip at reading size, from edge to edge of the window,
  * moved by the browser's own sideways scroll: a finger, a trackpad, keys. Its
  * units are sheets, or single pages on a phone. `moved()` is called as it
- * moves, `settled(unit)` when it has come to rest.
+ * moves, `settled(unit)` when it has come to rest. `lead`: a picture that stands
+ * before the first one, and its proportions.
  */
-function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
+function createFilm({ stage, sheets, items, one, clock, moved, settled, lead }) {
   const film = document.createElement("div")
   film.className = "page-map-film"
+  film.tabIndex = -1
+  if (lead) film.append(lead.element)
   const units = one ? sheets.flatMap((_, sheet) => [{ sheet, side: 0 }, { sheet, side: 1 }]) : sheets.map((_, sheet) => ({ sheet }))
   const elements = units.map(() => {
     const unit = document.createElement("div")
@@ -197,9 +205,11 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
     return unit
   })
   let size = { w: 0, h: 0, gap: 0 }
+  let start = 0
   let quiet = 0
   const step = () => size.w + size.gap
-  const at = () => (size.w ? clamp(film.scrollLeft / step(), 0, units.length - 1) : 0)
+  const placeOf = (unit) => start + unit * step()
+  const at = () => (size.w ? clamp((film.scrollLeft - start) / step(), 0, units.length - 1) : 0)
   const fill = (index) => {
     const unit = elements[index]
     if (!unit || unit.firstChild) return
@@ -218,8 +228,12 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
     element: film,
     units,
     at,
+    /** Where the strip's first sheet begins, from the strip's own start. */
+    get start() { return start },
     layout({ w, h, y, gap, pad }) {
       size = { w, h, gap }
+      if (lead) lead.element.style.width = px(h * lead.ratio)
+      start = lead ? h * lead.ratio + gap : 0
       const across = stage.clientWidth + 2 * pad
       Object.assign(film.style, { top: px(y), left: px(-pad), width: px(across), height: px(h) })
       film.style.setProperty("--film-gap", px(gap))
@@ -230,7 +244,7 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
     jump(index) {
       clock.stop(film)
       film.classList.add("is-carried")
-      film.scrollLeft = index * step()
+      film.scrollLeft = placeOf(index)
       free()
       near()
     },
@@ -238,7 +252,7 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
     carry(place) {
       clock.stop(film)
       film.classList.add("is-carried")
-      film.scrollLeft = clamp(place, 0, units.length - 1) * step()
+      film.scrollLeft = placeOf(clamp(place, 0, units.length - 1))
     },
     glide(index, ms, then) {
       const from = at(), to = clamp(index, 0, units.length - 1)
@@ -246,7 +260,7 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
       film.classList.add("is-carried")
       clock.run(film, {
         from: 0, to: 1, ms,
-        write: (value) => { film.scrollLeft = mix(from, to, soft(value)) * step() },
+        write: (value) => { film.scrollLeft = placeOf(mix(from, to, soft(value))) },
         landed: () => { free(); settled?.(to); then?.() },
       })
     },
@@ -265,23 +279,29 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled }) {
 // window comes from its side and what goes, goes the way it came, so there is
 // one mark that moves, and at the end of a row nothing crosses the pages.
 
-/** A rule under what is read. `place(sheet)`: its box in the map. */
+/**
+ * What is read lies between two rules, as an open project does; with `under`
+ * alone it has one. `place(sheet)`: its box in the map.
+ */
 function createRules(stage, place) {
   const rules = []
   return {
     draw(parts) {
-      while (rules.length < parts.length) {
+      const lines = parts.flatMap(({ sheet, from, to }) => {
+        const { x, w, top, foot, off } = place(sheet)
+        return [top === undefined ? null : top - off, foot + off].filter((y) => y !== null).map((y) => ({ x, w, y, from, to }))
+      })
+      while (rules.length < lines.length) {
         const rule = document.createElement("i")
         rule.className = "page-map-here"
         rule.setAttribute("aria-hidden", "true")
         rules.push(rule)
       }
       rules.forEach((rule, i) => {
-        const part = parts[i]
-        if (!part || part.to - part.from < 0.001) { rule.remove(); return }
-        const { x, w, foot, under } = place(part.sheet)
-        rule.style.width = px(w)
-        rule.style.transform = `translate(${px(x + w * part.from)}, ${px(foot + under)}) scaleX(${(part.to - part.from).toFixed(4)})`
+        const line = lines[i]
+        if (!line || line.to - line.from < 0.001) { rule.remove(); return }
+        rule.style.width = px(line.w)
+        rule.style.transform = `translate(${px(line.x + line.w * line.from)}, calc(${px(line.y)} - 50%)) scaleX(${(line.to - line.from).toFixed(4)})`
         if (!rule.isConnected) stage.prepend(rule)
       })
     },
@@ -289,32 +309,89 @@ function createRules(stage, place) {
   }
 }
 
+const ARRIVE_MS = 460
+const ARRIVE_STEP_MS = 70
+
 /**
- * The flatplan: a page that is not read steps back into its drawing, the way
- * the cards of the catalogue turn to dots when one of them is opened, and what
- * is read is the only real page. `draw(read, muted)`: `muted` is how far the
- * drawings have come out over the pages, 0 to 1. A pointer that comes onto a
- * drawing uncovers its page for as long as it is there.
+ * The flatplan. Every page has its drawing, and three things decide which of
+ * the two is seen, always along one hard edge:
+ * - it arrives: the map is a plan until a page's picture is loaded and the
+ *   reader is there, then the page comes over its drawing, sheet by sheet in
+ *   reading order, once (`arrives`);
+ * - it is not the one that is read: while a sheet is open, all others step back
+ *   into their drawing, the way the cards of the catalogue turn to dots when
+ *   one of them is opened. `draw(read, muted)`: what is read, and how far the
+ *   drawings have come out, 0 to 1;
+ * - a pointer is on it: that uncovers the page for as long as it stays.
  */
-function createPlan(host, items, sheets, clock) {
+function createPlan(host, items, sheets, clock, { arrives }) {
   const reals = items.map((item) => item.querySelector(".page-map-real"))
-  const parts = items.map(() => ({ from: 0, to: 0, hover: 0 }))
+  const parts = items.map(() => ({ from: 0, to: 0, hover: 0, there: arrives ? 0 : 1 }))
+  const { wire } = choice
   let muted = 0
   let drawn = false
   const show = (i) => {
-    const { from, to, hover } = parts[i]
-    // A page is seen from where its drawing ends, and where it is read.
+    const { from, to, hover, there } = parts[i]
     let left = muted, right = 1
     if (muted === 1) [left, right] = to - from >= hover ? [from, to] : [0, hover]
     else if (from <= 0 && to >= muted) left = 0
-    reals[i].style.clipPath = !drawn || (left < 0.001 && right > 0.999) ? "" : `inset(0 ${((1 - right) * 100).toFixed(2)}% 0 ${(left * 100).toFixed(2)}%)`
+    right = Math.min(right, soft(there))
+    reals[i].style.clipPath = !drawn || (left < 0.001 && right > 0.999) ? "" : `inset(0 ${((1 - right) * 100).toFixed(2)}% 0 ${(Math.min(left, right) * 100).toFixed(2)}%)`
+    items[i].classList.toggle("is-there", there === 1)
   }
-  import("./page-map-wires.js").then(({ pageWires }) => {
-    items.forEach((_, i) => reals[i].insertAdjacentHTML("beforebegin", sheets[i].map((page) => wireMarkup(pageWires[host.dataset.book][page.number - 1])).join("")))
+
+  // Loaded, and on the screen.
+  const waiting = new Map(items.map((item, i) => [item, { i, near: false, ready: false }]))
+  let next = 0
+  const look = () => {
+    if (!drawn) return
+    let turn = 0
+    for (const [item, { i, near, ready }] of waiting) {
+      if (!near || !ready) continue
+      waiting.delete(item)
+      sight?.unobserve(item)
+      // One after the other, also after those that are on their way.
+      const wait = Math.max(turn++ * ARRIVE_STEP_MS, next - performance.now())
+      next = performance.now() + wait + ARRIVE_STEP_MS
+      clock.run(`there ${i}`, { from: -wait / ARRIVE_MS, to: 1, ms: ARRIVE_MS, write: (value) => { parts[i].there = Math.max(0, value); show(i) } })
+    }
+  }
+  const sight = arrives && typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) if (waiting.has(target)) waiting.get(target).near = isIntersecting
+    look()
+  }, { threshold: 0.3 }) : null
+  if (sight) for (const [item, one] of waiting) {
+    sight.observe(item)
+    Promise.all([...item.querySelectorAll(".page-map-page")].map((picture) => (picture.complete ? null : new Promise((done) => { picture.addEventListener("load", done, { once: true }); picture.addEventListener("error", done, { once: true }) }))))
+      .then(() => { one.ready = true; look() })
+  }
+  /** All of them, now: somebody has begun to read. */
+  const arrive = () => {
+    sight?.disconnect()
+    waiting.clear()
+    parts.forEach((part, i) => { if (part.there < 1) clock.run(`there ${i}`, { from: Math.max(0, part.there), to: 1, ms: 200, write: (value) => { part.there = value; show(i) } }) })
+  }
+
+  // `fit()` keeps the drawings clear at the size they are read at: the hatching
+  // (in thousandths of a page's width, like everything in them) a hairline, and
+  // of lines that would run together only every other or every fourth.
+  let hatching = null
+  if (wire === "black") {
+    host.insertAdjacentHTML("beforeend", '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><pattern id="page-map-hatch" patternUnits="userSpaceOnUse" width="4" height="4"><path d="M0 0h1v4h-1z" fill="rgb(0 17 34)"/></pattern></svg>')
+    hatching = host.lastElementChild
+  }
+  drawings[wire](host.dataset.book, sheets).then((markup) => {
+    items.forEach((_, i) => reals[i].insertAdjacentHTML("beforebegin", markup[i]))
     drawn = true
     parts.forEach((_, i) => show(i))
+    look()
   }, () => {})
   return {
+    arrive,
+    fit(pageWidth) {
+      hatching?.firstElementChild.setAttribute("patternTransform", `rotate(45) scale(${(1000 / pageWidth).toFixed(3)})`)
+      if (wire !== "lines") import("./page-map-wires.js").then(({ linePitch }) => { const step = (linePitch[host.dataset.book] * pageWidth) / 1000; host.dataset.mapLines = step >= 2 ? "all" : step >= 1 ? "half" : "quarter" })
+    },
     draw(read, share) {
       const all = muted !== share
       muted = share
@@ -330,13 +407,46 @@ function createPlan(host, items, sheets, clock) {
       clock.run(`hover ${i}`, { from: parts[i].hover, to: on ? 1 : 0, ms: 280, write: (value) => { parts[i].hover = value; show(i) } })
     },
     /** How much of a sheet is uncovered. */
-    seen: (i) => (muted < 1 || !drawn ? 1 : Math.max(parts[i].to - parts[i].from, parts[i].hover)),
-    remove() { muted = 0; parts.forEach((part, i) => { part.from = part.to = 0; show(i) }) },
+    seen: (i) => (!drawn ? 1 : muted < 1 ? soft(parts[i].there) : Math.max(parts[i].to - parts[i].from, parts[i].hover)),
+    rest() { muted = 0; parts.forEach((part, i) => { part.from = part.to = 0; show(i) }) },
+    remove() {
+      sight?.disconnect()
+      waiting.clear()
+      hatching?.remove()
+      items.forEach((item, i) => { item.querySelector(".page-map-wire")?.remove(); item.classList.remove("is-there"); reals[i].style.clipPath = "" })
+      delete host.dataset.mapLines
+    },
   }
 }
-function wireMarkup({ h, g, p = {}, t = "", l = "" }) {
-  const greys = Object.entries(p).map(([tone, d]) => `<path class="page-map-tone-${tone}" d="${d}"/>`).join("")
-  return `<svg class="page-map-wire${g === 1 ? " is-dark" : ""}" viewBox="0 0 1000 ${h}" preserveAspectRatio="none" aria-hidden="true">${greys}${t && `<path class="page-map-bar" d="${t}"/>`}${l && `<path class="page-map-text" d="${l}"/>`}</svg>`
+
+/* ---------- How a page is drawn ---------- */
+
+// Four ways to try (?wire=lines|black|cut|dots). In all of them the edge of a
+// sheet is a hairline, and so is a line of text; a line of display type is a
+// bar. They differ in what else is there:
+//   lines  nothing: the edges, the fold and the page's number, straight on the
+//          ground, as if the sheet had been taken away;
+//   black  a picture is a black field, or a hatched one if it is light;
+//   cut    a picture is cut down to its black and its white shapes;
+//   dots   a picture is set in dots, as the cards of the catalogue are.
+const half = (dark, inside) => `<div class="page-map-half${dark ? " is-dark" : ""}">${inside}</div>`
+const sheetOf = (name, halves) => `<div class="page-map-wire is-${name}" aria-hidden="true">${halves.join("")}</div>`
+const drawnLayout = async (book, sheets, name, image) => {
+  const { pageWires } = await import("./page-map-wires.js")
+  const path = (kind, d) => (d ? `<path class="page-map-${kind}"${kind === "x" ? ' fill="url(#page-map-hatch)"' : ""} d="${d}"/>` : "")
+  return sheets.map((pages) => sheetOf(name, pages.map(({ number }) => {
+    const { h, g, p = [], t, l } = pageWires[book][number - 1]
+    // Type that lies on a picture is in the picture already, where that is one.
+    const type = ["on-white", "on-black", "on-white", "on-black"].slice(0, image ? 2 : 4).map((ground, i) => path(`bar ${ground}`, t[i]) + l[i].map((lines, part) => path(`text ${ground} is-part-${part}`, lines)).join("")).join("")
+    return half(g === 1, `${image ? image(number) : ""}<svg viewBox="0 0 1000 ${h}" preserveAspectRatio="none">${image ? "" : p.map(([kind, d]) => path(kind, d)).join("")}${type}</svg>`)
+  })))
+}
+const inkImage = (book, kind) => (number) => `<img src="${base()}assets/booklets/map/${book}-${String(number).padStart(2, "0")}-${kind}.png" alt="" decoding="async" draggable="false" data-lightbox-disabled="true" />`
+const drawings = {
+  lines: async (book, sheets) => sheets.map((pages) => sheetOf("lines", pages.map(({ number }) => half(false, `<span>${number}</span>`)))),
+  black: (book, sheets) => drawnLayout(book, sheets, "black"),
+  cut: (book, sheets) => drawnLayout(book, sheets, "cut", inkImage(book, "cut")),
+  dots: (book, sheets) => drawnLayout(book, sheets, "dots", inkImage(book, "dots")),
 }
 
 /* ---------- The map that makes room ---------- */
@@ -420,6 +530,7 @@ function mountRoom(host, { drawn = false } = {}) {
       // its place.
       plate: plate && beside && !stays ? -(pad + plate.offsetWidth + 4) : 0,
     }
+    plans.fit(map.at(0).w / 2)
   }
 
   // A sheet's place while the map makes room. Rows that get shorter: each sheet
@@ -450,13 +561,13 @@ function mountRoom(host, { drawn = false } = {}) {
 
   function paint() {
     if (room === 0 && !out.length) {
-      delete host.dataset.mapState
       stage.style.removeProperty("height")
       for (const element of [...items, plate]) element && ["transform", "--map-k"].forEach((name) => element.style.removeProperty(name))
-      plans.remove()
+      if (host.dataset.mapState) { plans.rest(); rules.remove() }
+      delete host.dataset.mapState
       return
     }
-    host.dataset.mapState = clock.has("room") ? "moving" : "open"
+    host.dataset.mapState = clock.has("room") || out.some((one) => clock.has(one)) ? "moving" : "open"
     const shorter = plan.map.columns < plan.rest.columns
     const edge = shorter ? stretch(room, 0, 0.62) : soft(room)
     stage.style.height = px(mix(plan.rested, plan.height, edge))
@@ -475,7 +586,7 @@ function mountRoom(host, { drawn = false } = {}) {
       const bare = one.bare < 1 ? mix(one.bare, 1, stretch(one.grown, 0, 0.4)) : 1
       one.element.style.clipPath = bare < 1 ? `inset(0 ${((1 - bare) * 100).toFixed(2)}% 0 0)` : ""
     }
-    plans.draw(read(), stretch(room, 0.08, 0.6))
+    paintRead(stretch(room, 0.08, 0.6))
     if (scroll) {
       const next = scroll.by * soft(room), before = window.scrollY
       // A reader who scrolls meanwhile has the page: the motion only adds to it.
@@ -485,6 +596,13 @@ function mountRoom(host, { drawn = false } = {}) {
     }
   }
   const clock = createClock(paint)
+
+  function paintRead(muted) {
+    const parts = read()
+    plans.draw(parts, muted)
+    // Between the rules once the others have stepped back.
+    rules.draw(muted < 1 ? parts.map((part) => ({ ...part, to: part.from + (part.to - part.from) * muted })) : parts)
+  }
 
   // What is being read, as shares of the sheets in the map.
   function read() {
@@ -504,7 +622,8 @@ function mountRoom(host, { drawn = false } = {}) {
     const on = newest.sheet * 2 + (newest.side || 0) > before.sheet * 2 + (before.side || 0)
     return join(on ? [share(before, k, 1), share(newest, 0, k)] : [share(newest, 1 - k, 1), share(before, 0, 1 - k)])
   }
-  const plans = createPlan(host, items, sheets, clock)
+  const plans = createPlan(host, items, sheets, clock, { arrives: !drawn })
+  const rules = createRules(stage, (sheet) => { const { x, y, w } = placeAt(sheet, room); return { x, w, top: y, foot: y + w / ratio, off: Math.min(5, plan.map.down / 2) } })
 
   // How far the page has to move so that the opened block is on screen.
   function roomToScroll() {
@@ -545,10 +664,10 @@ function mountRoom(host, { drawn = false } = {}) {
   function toFilm(one) {
     if (!film) {
       const quiet = () => film && !out.length
-      film = createFilm({ stage, sheets, items, one: plan.one, clock, moved: () => { if (quiet()) plans.draw(read(), 1) }, settled: (unit) => { if (quiet()) mark(film.units[unit].sheet) } })
+      film = createFilm({ stage, sheets, items, one: plan.one, clock, moved: () => { if (quiet()) paintRead(1) }, settled: (unit) => { if (quiet()) mark(film.units[unit].sheet) } })
       stage.append(film.element)
       // The next one stands just outside the window.
-      film.layout({ ...plan.large, gap: Math.max(plan.gap, plan.pad), pad: plan.pad })
+      film.layout({ ...plan.large, gap: plan.pad + (stage.clientWidth - plan.large.w) / 2, pad: plan.pad })
     }
     out = out.filter((other) => other !== one)
     film.put(unitOf(one), one.element)
@@ -580,6 +699,7 @@ function mountRoom(host, { drawn = false } = {}) {
   }
 
   function open(sheet, side = 0) {
+    plans.arrive()
     if (current < 0) {
       if (room === 0) {
         measure()
@@ -613,6 +733,42 @@ function mountRoom(host, { drawn = false } = {}) {
     clock.run("room", { from: room, to: 0, ms: BACK_MS, write: (value) => { room = value }, landed: () => { scroll = null; look() } })
   }
 
+  /* A finger drawn across the large one brings the next sheet out of the map,
+     as far as it goes, and lets it land or go back. */
+  let finger = null
+  const swipe = new AbortController()
+  const feel = (type, run) => stage.addEventListener(type, run, { signal: swipe.signal })
+  feel("pointerdown", (event) => {
+    if (event.pointerType === "mouse" || film || !event.target.closest(".page-map-large") || clock.has("room")) return
+    finger = { id: event.pointerId, x: event.clientX, one: null }
+  })
+  feel("pointermove", (event) => {
+    if (event.pointerId !== finger?.id) return
+    const far = event.clientX - finger.x, by = far < 0 ? 1 : -1
+    if (!finger.one) {
+      if (Math.abs(far) < 10 || !sheets[current + by]) return
+      Object.assign(finger, { by, x: event.clientX, from: current, one: take(current + by) })
+      stage.setPointerCapture?.(finger.id)
+    }
+    finger.one.grown = clamp((finger.by * -(event.clientX - finger.x)) / (plan.large.w * 0.55))
+    paint()
+  })
+  const lift = (event) => {
+    if (event.pointerId !== finger?.id) return
+    const { one, from } = finger
+    finger = null
+    if (!one) return
+    swiped = true
+    setTimeout(() => { swiped = false }, 0)
+    if (event.type === "pointerup" && one.grown > 0.18) {
+      mark(one.sheet)
+      grow(one, 1, NEXT_MS, () => landed(one))
+    } else grow(one, 0, NEXT_MS, () => { drop(one); mark(from); paint() })
+  }
+  feel("pointerup", lift)
+  feel("pointercancel", lift)
+  let swiped = false
+
   /** Opened without a motion. */
   function stand(sheet, side) {
     [...out].forEach(drop)
@@ -630,10 +786,11 @@ function mountRoom(host, { drawn = false } = {}) {
     landed(one)
   }
   if (drawn) stand(0)
+  else { measure(); plan = null }
 
   return {
     press: open,
-    pressLarge: close,
+    pressLarge() { if (!swiped) close() },
     step(by) {
       if (current < 0) return false
       if (film && !out.length) {
@@ -668,7 +825,15 @@ function mountRoom(host, { drawn = false } = {}) {
       placeAt: (i, k) => placeAt(i, k),
       get busy() { return clock.busy },
     },
-    destroy() { clock.stopAll(); film?.remove(); plans.remove(); out.forEach(({ element }) => element.remove()) },
+    destroy() {
+      swipe.abort()
+      clock.stopAll()
+      film?.remove()
+      ;[...out].forEach(drop)
+      room = 0
+      paint()
+      plans.remove()
+    },
   }
 }
 
@@ -684,20 +849,23 @@ function mountLine(host) {
   const list = stage.querySelector(".page-map-sheets")
   const items = [...list.children]
   const { ratio, sheets } = mapBook(host.dataset.book)
+  // A plate goes on the strip, before the cover.
+  const plate = stage.querySelector(".page-map-plate")
+  const lead = plate && { element: plate, ratio: Number(host.style.getPropertyValue("--map-plate")) }
   let plan = null
   let film = null
   let current = 0
 
   const rules = createRules(stage, (i) => {
     const { across, small, gap } = plan, down = gap / ratio
-    return { x: (i % across) * (small + gap), w: small, foot: Math.floor(i / across) * (small / ratio + down) + small / ratio, under: across < sheets.length ? Math.min(4, down / 2 - 0.5) : 4 }
+    return { x: (i % across) * (small + gap), w: small, foot: Math.floor(i / across) * (small / ratio + down) + small / ratio, off: across < sheets.length ? Math.min(4, down / 2) : 4 }
   })
   function draw() {
     if (!film) return
     const { one, large } = plan
     // What the window shows of the large line, in sheets.
     const span = one ? 2 * large.w + large.gap : large.w, step = span + large.gap
-    const from = film.element.scrollLeft - (host.clientWidth - large.w) / 2, to = from + host.clientWidth
+    const from = film.element.scrollLeft - film.start - (host.clientWidth - large.w) / 2, to = from + host.clientWidth
     rules.draw(sheets.map((_, sheet) => ({ sheet, from: clamp((from - sheet * step) / span), to: clamp((to - sheet * step) / span) })).filter((part) => part.to - part.from > 0.001))
   }
   const clock = createClock(draw)
@@ -706,17 +874,17 @@ function mountLine(host) {
     const style = getComputedStyle(list)
     const gap = Number.parseFloat(style.columnGap) || 0
     const across = style.gridTemplateColumns.split(" ").length
-    const width = stage.clientWidth, pad = (host.clientWidth - width) / 2, top = list.offsetTop
+    const width = stage.clientWidth, pad = (host.clientWidth - width) / 2
     const small = (width - (across - 1) * gap) / across
     const height = Math.ceil(sheets.length / across) * (small / ratio + gap / ratio) - gap / ratio
     const one = width < 520, shape = one ? ratio / 2 : ratio
-    const w = one ? width : Math.min(width, Math.max(width * 0.56, (freeWindow().height - height - gap) * shape))
+    const w = one ? width : Math.min(width, Math.max(width * 0.36, (freeWindow().height - height - gap) * shape))
     const place = film ? film.at() * (plan.one ? 0.5 : 1) : 0
     plan = { across, small, gap, one, large: { w, h: w / shape, gap: one ? pad : gap } }
     film?.remove()
-    film = createFilm({ stage, sheets, items, one, clock, moved: draw, settled: (unit) => tell(film.units[unit].sheet) })
+    film = createFilm({ stage, sheets, items, one, clock, lead, moved: draw, settled: (unit) => tell(film.units[unit].sheet) })
     stage.append(film.element)
-    const y = top + height + gap + 6
+    const y = height + gap + 6
     film.layout({ ...plan.large, y, pad })
     stage.style.height = px(y + plan.large.h)
     film.jump(Math.round(place * (one ? 2 : 1)) || (one ? 1 : 0))
@@ -764,7 +932,7 @@ function mountLine(host) {
   return {
     press(sheet, side) { if (ran) ran = false; else go(unitOf(sheet, side)) },
     pressLarge(target) {
-      const unit = [...film.element.children].indexOf(target.closest(".page-map-unit"))
+      const unit = [...film.element.querySelectorAll(".page-map-unit")].indexOf(target.closest(".page-map-unit"))
       if (unit >= 0) go(unit)
     },
     step(by) { go(Math.round(film.at()) + by); return true },
@@ -775,24 +943,30 @@ function mountLine(host) {
     get current() { return current },
     resize: layout,
     test: { get plan() { return plan }, get room() { return film.at() }, get film() { return film }, get busy() { return clock.busy } },
-    destroy() { clock.stopAll(); film?.remove(); rules.remove() },
+    destroy() {
+      clock.stopAll()
+      if (plate) list.before(plate), plate.style.removeProperty("width")
+      film?.remove()
+      rules.remove()
+      stage.style.removeProperty("height")
+      delete host.dataset.mapState
+    },
   }
 }
 
 /* ---------- Which map ---------- */
 
 const ways = { room: mountRoom, plan: (host) => mountRoom(host, { drawn: true }), line: mountLine }
-// Asked for in the address the visit began with (?map=line): a project's own
-// address is traded for the home page's before its article opens.
-const asked = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("map")
-const wayName = () => (Object.hasOwn(ways, asked || "") ? asked : "room")
+const pick = (list, name, usual) => (Object.hasOwn(list, asked.get(name) || "") ? asked.get(name) : usual)
+/** What is shown, until Red has chosen (page-map-try.js changes it in place). */
+export const choice = { map: pick(ways, "map", "room"), wire: pick(drawings, "wire", "lines") }
 
 /* ---------- The element ---------- */
 
 class PageMap extends (globalThis.HTMLElement || class {}) {
   connectedCallback() {
     if (this.map) return
-    this.dataset.mapWay = wayName()
+    this.dataset.mapWay = choice.map
     const map = (this.map = ways[this.dataset.mapWay](this))
     const items = [...this.querySelectorAll(".page-map-sheet")]
     const keys = items.map((item) => item.querySelector(".page-map-key"))
@@ -845,12 +1019,25 @@ class PageMap extends (globalThis.HTMLElement || class {}) {
       map.close()
     }, { capture: true })
 
-    const size = () => `${this.clientWidth} ${window.innerHeight}`
-    let was = size()
-    const resize = () => { if (size() !== was) { was = size(); map.resize() } }
+    // A finger's browser takes its own bars in and out as the page scrolls: that
+    // is no new window.
+    let was = [this.clientWidth, window.innerHeight]
+    const resize = () => {
+      const now = [this.clientWidth, window.innerHeight], bars = window.matchMedia("(pointer: coarse)").matches ? 160 : 0
+      if (now[0] === was[0] && Math.abs(now[1] - was[1]) <= bars) return
+      was = now
+      map.resize()
+    }
     this.sizes = new ResizeObserver(resize)
     this.sizes.observe(this)
     on(window, "resize", resize)
+    if (asked.has("try")) import("./page-map-try.js").then(({ offerChoice }) => offerChoice(this))
+  }
+
+  /** Again, with what is chosen now. */
+  rebuild() {
+    this.disconnectedCallback()
+    this.connectedCallback()
   }
 
   disconnectedCallback() {

@@ -6720,7 +6720,10 @@ function startCatalogFilterTransition() {
   if (closing) {
     const token = ++siteState.catalogFilterRetractToken
     siteState.catalogFilterPhase = "retracting"
+    // From the click on, as in the phases that follow, no card takes the pointer.
+    catalog.dataset.filterWaits = "true"
     closing.then(() => {
+      delete catalog.dataset.filterWaits
       if (token !== siteState.catalogFilterRetractToken || siteState.catalogFilterPhase !== "retracting") return
       siteState.catalogFilterPhase = "idle"
       startCatalogFilterTransition()
@@ -6884,7 +6887,8 @@ function setupFilteredCatalogRestore(catalog) {
     siteState.filteredRestoreCardsBound.add(card)
 
     const clearIntent = () => {
-      if (!card.classList.contains("is-muted-restore-intent")) return
+      // An open booklet closes first (print-mockup-entry.js).
+      if (!card.classList.contains("is-muted-restore-intent") || card.dataset.bookletLive) return
 
       window.clearTimeout(card.__catalogMutedReturnTimer)
       card.removeAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE)

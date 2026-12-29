@@ -2,7 +2,7 @@ import { printPublications, paperStocks } from "./print-mockup-data.js"
 import { PaperRenderer, pageTextureFit, primeFibre } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  turnCenter, glide, glideAt, stepLeaf, liftGoal, LIFT_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep, wrapperFaces, stackFoldAt,
+  heldPose, turnCenter, glide, glideAt, stepLeaf, liftGoal, LIFT_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, smoothstep, wrapperFaces, stackFoldAt,
 } from "./print-paper-model.js"
 export { printPublications }
 
@@ -811,18 +811,25 @@ export function mountPrintMockup(host, publication, options = {}) {
   // moving: past the spine it lands unless flicked back; short of the spine
   // only a quick flick carries it over.
   function release(t, cancel = false) {
-    const grip = leafPoint(poseOf(t), t.grip[0], t.grip[1], [0, 0, 0])
-    // A book that moves over is still behind the hand after a quick drag. The
-    // page counts as far over as it will be once the book has caught up, so a
-    // short, quick drag opens the cover as easily as a slow one.
-    const behind = place.x - placeGoal()
-    const travel = clamp((t.grip[0] - t.leaf.side * (grip[0] - behind)) / (2 * t.grip[0]))
+    const across = (pose) => t.leaf.side * leafPoint(pose, t.grip[0], t.grip[1], [0, 0, 0])[0]
+    let held = across(poseOf(t)), speed = t.thetaVel, upright = t.theta > PI / 2
+    // Where the book moves over with its page, both are still behind the hand
+    // when a quick drag ends: a cover is heavy, and the book follows it. What
+    // counts is what the hand did: where it wanted the page, and where that page
+    // is once the book has caught up. So a cover turns as easily as any page.
+    if (t.scene.centerTo !== t.scene.center) {
+      const asked = Math.max(t.theta, t.goal), at = (theta) => across(heldPose(t.leaf, layout, t.grip, t.tilt, theta))
+      held = at(asked) - t.leaf.side * (place.x - turnCenter(t.scene, asked))
+      speed = Math.max(speed, (t.goal - t.theta) * layout.mechanicsFor(t.leaf.leafIndex).omegaFollow / 2)
+      upright ||= held < at(PI / 2)
+    }
+    const travel = clamp((t.grip[0] - held) / (2 * t.grip[0]))
     // A flick is judged as the hand made it, on the screen: zoomed, the same
     // flick moves the page less, so its speed counts that many times more.
-    const v = t.thetaVel * Math.max(1, zoom.s)
+    const v = speed * Math.max(1, zoom.s)
     // Folded, the page fills a phone's width and the hand has little room
     // past the spine: a leaf let go past upright goes over.
-    const over = travel > 0.5 || (layout.fold && t.theta > PI / 2)
+    const over = travel > 0.5 || (layout.fold && upright)
     const commit = !cancel && (over ? v > -3 : v > 2.6 && travel > 0.03)
     t.mode = "free"
     t.target = commit ? PI : 0

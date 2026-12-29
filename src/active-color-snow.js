@@ -2871,6 +2871,8 @@ function bindCardHoverSnow(targetCatalog = catalog) {
 
     const cancelHoverSnow = (event) => {
       if (event?.pointerType === "touch") return
+      // An open booklet closes first (print-mockup-entry.js); then returnHover.
+      if (card.hasAttribute("data-booklet-live")) return
       if (pointerHoverSnowSuppressed(event)) {
         const state = cardStates.get(card)
         cancelHoverRestoreRetry(card)

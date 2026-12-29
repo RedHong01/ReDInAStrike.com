@@ -20,6 +20,7 @@
     "audit:responsive": "node scripts/audit-responsive.mjs",
     "audit:playable": "node scripts/audit-playable.mjs",
     "audit:inner-pages": "node scripts/audit-inner-pages.mjs",
+    "audit:page-map": "node scripts/audit-page-map.mjs",
     "audit:performance-equivalence": "node scripts/audit-performance-equivalence.mjs",
     "audit:lossless-images": "node scripts/audit-lossless-images.mjs",
     "audit:route-content": "node scripts/audit-route-content.mjs",

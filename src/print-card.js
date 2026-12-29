@@ -78,8 +78,9 @@ export function cardBook(id) {
     if ((publication.plies || 1) > 1) settings.showThrough *= 0.06
     // The closed booklet's cover as it lies: how high, and how much narrower
     // than flat, since it dips into the binding along the spine.
-    const closed = layout.scene(0).stacks.at(-1), far = leafPoint(stackPose({ side: 1, aspect: layout.aspect, mech: layout.inner, rise: closed.rise, base: closed.base }), 1, 0, [0, 0, 0])
-    books.set(id, { id, pages, stock, settings, layout, aspect: layout.aspect, height: far[2], lost: 1 - far[0], spreads: publication.preview.spreads, wrapped: Boolean(wrapper), cover: publication.preview.cover ? { ...cardPage({ src: publication.preview.cover }), src: publication.preview.cover, paper: PRINTED } : null })
+    const closed = layout.scene(0).stacks.at(-1), pose = stackPose({ side: 1, aspect: layout.aspect, mech: layout.inner, rise: closed.rise, base: closed.base })
+    const spine = leafPoint(pose, 0, 0, [0, 0, 0]), far = leafPoint(pose, 1, 0, [0, 0, 0])
+    books.set(id, { id, pages, stock, settings, layout, aspect: layout.aspect, height: far[2], low: spine[2], lost: 1 - far[0], spreads: publication.preview.spreads, wrapped: Boolean(wrapper), cover: publication.preview.cover ? { ...cardPage({ src: publication.preview.cover }), src: publication.preview.cover, paper: PRINTED } : null })
   }
   return books.get(id)
 }
@@ -147,7 +148,8 @@ function restStage(stage) {
   stage.live = null
   stage.canvas.remove()
   clearTimeout(stage.idle)
-  stage.idle = setTimeout(() => { if (!stage.live) dropStage(stage) }, STAGE_IDLE_MS)
+  // One stays as it is, programs built, until an article needs the memory.
+  stage.idle = setTimeout(() => { if (!stage.live && stages.size > 1) dropStage(stage) }, STAGE_IDLE_MS)
 }
 function takeStage(book) {
   if (unavailable) return null
@@ -183,7 +185,6 @@ function seat(it) {
   const down = (v) => Math.floor(v * dpr + 1e-3) / dpr, up = (v) => Math.ceil(v * dpr - 1e-3) / dpr
   const x0 = down(box.left), y0 = up(box.top - above), x1 = up(box.right), y1 = down(box.bottom + below)
   it.size = { width: box.width, height: box.height, dpr }
-  it.tall = it.picture.offsetHeight; it.wide = it.picture.offsetWidth
   it.overscan = { left: (box.left - x0) / box.width, right: (x1 - box.right) / box.width, top: (box.top - y0) / box.height, bottom: (y1 - box.bottom) / box.height }
   Object.assign(stage.canvas.style, { left: `${x0 - own.left}px`, top: `${y0 - own.top}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` })
   stage.renderer.setSize(x1 - x0, y1 - y0)
@@ -193,10 +194,15 @@ function seat(it) {
   const share = Number.parseFloat(getComputedStyle(media.querySelector("img")).getPropertyValue("--image-scale")) || 1
   // At its highest a page's edge stands one page width above the table (in
   // every preview, within 2 %), and a tenth is left over between it and the rule.
+  it.share = share
   const sheet = box.height * share, grow = 1 + ((box.height - sheet) / 2 + above) / (sheet / 2)
   const bare = it.book.aspect / 2 / share
   it.fov = Math.min(FOV, Math.atan(bare * (grow - 1) / grow / 1.1) * 360 / PI)
   it.reach = bare + it.book.height * Math.tan(it.fov * PI / 360)
+  // By how much its spine lies inside the picture's edge, in page widths: it is
+  // lower there, and so farther from the eye (trimPicture).
+  const eye = it.reach / Math.tan(it.fov * PI / 360)
+  it.hair = 0.5 - (0.5 - it.book.lost) * (eye - it.book.height) / (eye - it.book.low)
   it.pageWidth = sheet / it.book.aspect
   // The shadow of a page standing up falls this far below the sheet.
   const { settings, stock } = it.book, room = (box.height - sheet) / 2 + below
@@ -204,14 +210,28 @@ function seat(it) {
   it.light = { ...studioLight({ ...settings, lightElevation: clamp(low, settings.lightElevation, 80) }, stock.tint), specular: SHEEN }
   return true
 }
-// A wrapper's flap lies beside its still cover (layout.centerFor); on a narrow
-// card the book moves over as far as the flap needs.
+// A wrapper's flap lies beside its cover (layout.centerFor), and a card is
+// narrow: the book moves over as far as the flap needs.
 function centerOf(it, spread) {
   // Closed, what is printed on the cover lies on what is printed on the picture.
   if (spread === 0) return 0.5 - it.book.lost
-  const center = it.book.layout.centerFor(spread), room = Math.max(0, it.size.width / 2 / it.pageWidth - 1.03)
+  const center = it.book.layout.centerFor(spread), room = Math.max(0, it.size.width / 2 / it.pageWidth - 1.1)
   const beside = it.book.wrapped && (spread === 1 || spread === it.book.layout.maxSpread - 1)
   return beside ? Math.sign(center) * Math.min(Math.abs(center), room) : center
+}
+// Where the book is bound for. It goes with its page (turnCenter), but for the
+// wrapper between its closed cover and its flap: that flap takes all the room
+// there is, so the book is out of its way before it comes down, and stays there
+// until the flap stands upright again.
+function placeGoal(it) {
+  const t = it.turn
+  if (!t) return centerOf(it, it.spread)
+  const on = t.mode === "auto" || t.target === PI
+  if (it.book.wrapped && it.spread + t.to === 1) {
+    const right = t.leaf.side > 0
+    return centerOf(it, right === on || (right ? t.theta : PI - t.theta) > PI / 2 ? 1 : 0)
+  }
+  return turnCenter(t.scene, t.theta, on ? 1 : -1)
 }
 function cameraFor(it) {
   return bookCamera({ stageWidth: it.size.width, stageHeight: it.size.height, aspect: it.book.aspect, center: it.place.x, fov: it.fov, overscan: it.overscan, reach: it.reach })
@@ -224,6 +244,17 @@ function hidePicture(it, hidden) {
   it.hidden = hidden
   if (hidden) it.picture.style.setProperty("visibility", "hidden", "important")
   else it.picture.style.removeProperty("visibility")
+}
+
+// The booklet is a hair smaller than its picture: its cover dips into the binding
+// along the spine, and its edges are soft within the last pixel. The picture
+// gives way by as much while the two change places; else that hair would go, and
+// come back, in one frame.
+function trimPicture(it, share) {
+  const { style, naturalWidth: w, naturalHeight: h } = it.picture
+  if (!share) { style.removeProperty("clip-path"); return }
+  const shown = w * Math.min(it.size.width / w, it.size.height / h), pixel = 1 / it.size.dpr / it.share
+  style.setProperty("clip-path", `inset(${(1.3 * pixel * share).toFixed(3)}px 0 0 ${((it.size.width - shown) / 2 + (shown * it.hair + pixel / 2) * share).toFixed(3)}px)`, "important")
 }
 
 function turnTo(it, to) {
@@ -264,11 +295,11 @@ function step(it, dt) {
   const want = it.home ? 0 : 1
   if (it.alpha !== want) {
     it.alpha = clamp(it.alpha + Math.sign(want - it.alpha) * dt / SWAP_SECONDS)
+    trimPicture(it, it.alpha)
     if (it.alpha === 1) hidePicture(it, true)
   }
   const pace = it.leaving ? it.quick ? RUSH : HURRY : 1
-  const goal = it.turn ? turnCenter(it.turn.scene, it.turn.theta, it.turn.mode === "auto" || it.turn.target === PI ? 1 : -1) : centerOf(it, it.spread)
-  glide(it.place, goal, dt, it.leaving ? HOME_SECONDS * HURRY / pace : OVER_SECONDS)
+  glide(it.place, placeGoal(it), dt, it.leaving ? HOME_SECONDS * HURRY / pace : OVER_SECONDS)
   const t = it.turn
   if (!t) { it.looked += dt; return }
   let angle = t.target, omega = t.mech.omegaRelease * pace
@@ -292,16 +323,18 @@ function draw(it) {
   const { book, stage, turn } = it
   const scene = turn ? turn.scene : (it.rest?.spread === it.spread ? it.rest : (it.rest = { spread: it.spread, ...sceneOf(book, it.spread) }))
   const pose = turn && leafPose({ theta: turn.theta, bend: turn.bend, tilt: turn.tilt, grip: turn.grip, aspect: book.aspect, mech: turn.mech, side: turn.leaf.side, rise0: turn.leaf.rise0, rise1: turn.leaf.rise1, base0: turn.leaf.base0, base1: turn.leaf.base1 })
-  const ahead = nextSpread(it)
+  const ahead = nextSpread(it), next = ahead === null ? [] : pagesOf(sceneOf(book, it.spread, ahead))
   const ready = stage.renderer.render({
     camera: cameraFor(it), aspect: book.aspect, stacks: scene.stacks, leaf: turn?.leaf || null, leafPose: pose, leafFold: null, fold: false, single: false, loupe: false,
     leafKey: turn ? [book.id, it.spread, turn.to, turn.theta, turn.bend, turn.tilt].join("/") : "",
     mech: book.layout.inner, settings: book.settings, stock: book.stock, light: it.light, lighting: it.light,
     detail: { zoomed: false, pagePixels: it.pageWidth * it.size.dpr },
-    preload: it.leaving ? [] : [...(ahead === null ? [] : pagesOf(sceneOf(book, it.spread, ahead))), ...it.pages],
+    // On its way home it asks for nothing more, but keeps what it has: the
+    // cover it closes with was the first page it showed.
+    preload: it.leaving ? it.pages.filter((page) => stage.renderer.areReady([page])) : [...next, ...(book.cover ? [book.cover] : []), ...it.pages],
   })
   // It begins once its cover and the pages behind it are there.
-  if (!it.ready && ready && stage.renderer.areReady(ahead === null ? [] : pagesOf(sceneOf(book, it.spread, ahead)))) it.ready = true
+  if (!it.ready && ready && stage.renderer.areReady(next)) it.ready = true
   const seen = it.ready ? String(it.alpha) : "0"
   if (seen !== it.seen) stage.canvas.style.opacity = it.seen = seen
   // Passed on to a copy of its card (passCard): it is drawn there.
@@ -324,7 +357,7 @@ function tick(time) {
     if ((it.home && it.alpha === 0) || (it.paint && !it.card.isConnected)) { end(it); continue }
     const wait = it.ready ? decide(it) : null
     // The picture is back before the booklet begins to go.
-    if (it.home) hidePicture(it, false)
+    if (it.home) { trimPicture(it, it.alpha); hidePicture(it, false); it.beforeSwap?.(); it.beforeSwap = null }
     draw(it)
     if (it.paint && !it.turn && !(it.place.left > 0)) { end(it); continue }
     if (it.turn || it.place.left > 0 || it.alpha !== (it.home ? 0 : 1)) again = true
@@ -346,7 +379,8 @@ addEventListener("resize", () => { for (const it of [...live.values()]) end(it) 
 // column follows the header's logo). The picture says so, before the frame is
 // painted; its box would say so late (performance-prelude.js).
 const grown = new ResizeObserver((entries) => {
-  for (const { target } of entries) for (const it of live.values()) if (it.picture === target && it.size && (Math.abs(target.offsetHeight - it.tall) > 0.01 || Math.abs(target.offsetWidth - it.wide) > 0.01)) { if (seat(it)) draw(it) }
+  // In steps of a fifth of a pixel, which offsetWidth would not tell.
+  for (const { target, contentRect } of entries) for (const it of live.values()) if (it.picture === target && !it.paint && Math.max(Math.abs(contentRect.width - it.size.width), Math.abs(contentRect.height - it.size.height)) > 0.02) { if (seat(it)) draw(it) }
 })
 
 // The booklet is gone and the picture is back, now.
@@ -354,7 +388,7 @@ function end(it) {
   if (live.get(it.card) !== it) return
   live.delete(it.card)
   grown.unobserve(it.picture)
-  hidePicture(it, false)
+  hidePicture(it, false); trimPicture(it, 0)
   delete it.card.dataset.bookletLive
   restStage(it.stage)
   it.done.forEach((resolve) => resolve())
@@ -362,25 +396,29 @@ function end(it) {
 
 /* ---------- what the catalogue says ---------- */
 
-/** The pointer rests on this card. */
+/**
+ * The pointer rests on this card. false: not at this moment, ask again; null:
+ * not on this machine, or not with this picture.
+ */
 export function openCard(card) {
   const now = live.get(card)
   if (now) {
     // Back before it was home: from here on it opens again.
     if (!now.leaving) return true
     now.leaving = now.home = now.held = now.quick = false
+    now.beforeSwap = null
     if (now.turn && now.turn.to < now.spread) sendTurn(now, now.turn.theta > PI * 0.6)
     wake()
     return true
   }
   const book = cardBook(card.dataset.booklet), media = card.querySelector(".project-media"), picture = media?.querySelector(":scope > img")
-  if (reduced.matches || !book || !picture?.complete || !picture.naturalWidth) return false
-  const stage = takeStage(book)
-  if (!stage) return false
+  if (reduced.matches || unavailable || !book || !picture || (picture.complete && !picture.naturalWidth)) return null
+  const stage = picture.complete && takeStage(book)
+  if (!stage) return unavailable ? null : false
   const it = { card, media, picture, book, stage, place: glideAt(0.5), spread: 0, turn: null, looked: 0, alpha: 0, ready: false, leaving: false, home: false, hidden: false, pages: previewPagesOf(book), done: [] }
   stage.live = it
   live.set(card, it)
-  if (!seat(it)) { end(it); return false }
+  if (!seat(it)) { end(it); return null }
   it.place = glideAt(centerOf(it, 0))
   stage.canvas.style.opacity = "0"
   card.dataset.bookletLive = "true"
@@ -395,11 +433,15 @@ function previewPagesOf(book) {
   return previewed.get(book)
 }
 
-/** The pointer has left. Resolves once the card is a picture again. */
-export function closeCard(card, { quick = false } = {}) {
+/**
+ * The pointer has left. Resolves once the card is a picture again. beforeSwap is
+ * called when the closed booklet still covers that picture, exactly.
+ */
+export function closeCard(card, { quick = false, beforeSwap = null } = {}) {
   const it = live.get(card)
   if (!it) return Promise.resolve()
   it.quick ||= quick
+  it.beforeSwap = beforeSwap || it.beforeSwap
   if (!it.ready || it.alpha === 0) { end(it); return Promise.resolve() }
   it.held = false
   if (!it.leaving) {
@@ -407,8 +449,9 @@ export function closeCard(card, { quick = false } = {}) {
     // Not open yet: back to the picture. A page in the air falls back, or
     // lands if it is well over; then the book closes.
     if (it.turn && it.turn.to > it.spread) sendTurn(it, it.turn.theta > PI * 0.56)
-    wake()
   }
+  // Also if it was leaving already: held on its way, its clock stands still.
+  wake()
   return new Promise((resolve) => it.done.push(resolve))
 }
 
@@ -417,15 +460,17 @@ export function holdCard(card) { const it = live.get(card); if (it) it.held = tr
 
 /**
  * The card is needed now, but its row has been copied and goes out, its canvas
- * with it (`copy`). A page still in the air comes down in that copy on its way.
+ * with it (`copy`). A page still in the air comes down in that copy on its way,
+ * and a booklet still moving over gets there.
  */
 export function passCard(card, copy) {
-  const it = live.get(card), paint = it?.turn && copy?.getContext("2d")
+  const it = live.get(card)
   if (!it) return
+  const paint = (it.turn || it.place.left > 0) && copy?.getContext("2d")
   if (!paint) { end(it); return }
   live.delete(card)
   grown.unobserve(it.picture)
-  hidePicture(it, false)
+  hidePicture(it, false); trimPicture(it, 0)
   delete card.dataset.bookletLive
   it.stage.canvas.remove()
   it.done.splice(0).forEach((resolve) => resolve())

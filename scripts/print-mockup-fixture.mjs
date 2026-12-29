@@ -116,6 +116,13 @@ window.runPrintVerification=async function(){
    check(engine.getState().spread===was+1&&seen.has('turn')&&seen.has('wrap')&&!seen.has('unwrap'),'Folded, a turn lands its leaf beside the page, then wraps it round behind');
    await settle();seen=phasesOf(()=>engine.previous());
    check(engine.getState().spread===was&&seen.has('unwrap')&&seen.has('turn')&&!seen.has('wrap'),'Folded, a turn back first brings the leaf round from behind');
+   {// The turn onto the back cover takes the whole book along. It asks for a page's drag: not for a touch, nor for the width of the phone.
+    const last=PrintMockup.printPublications.pitchfork.pages.length/2-1,go=async n=>{for(let i=0;i<30&&engine.getState().spread!==n;i++){engine.getState().spread<n?engine.next():engine.previous();engine.test.advance(4);await settle()}};
+    const swipe=async(far,seconds)=>{await go(last);const one=engine.test.project([1,0,0])[0]-engine.test.project([0,0,0])[0],p0=engine.test.project([0.93,-0.2,0.01]),n=Math.round(seconds*60),points=[p0];
+     for(let i=1;i<=n;i++){const u=i/n;points.push([p0[0]-far*one*u*u*u*(10-15*u+6*u*u),p0[1]])}
+     engine.test.drag(points);engine.test.release();engine.test.advance(4);return engine.getState().spread===last+1};
+    const slow=await swipe(0.05,1.5),drag=await swipe(0.35,0.3),flick=await swipe(0.1,0.08);
+    check(!slow&&drag&&flick,'Folded, the back cover turns as an inner page does: a flick or a third of a page, not a touch ('+[slow,drag,flick]+')');await go(was)}
    host.style.maxWidth='';lead.style.removeProperty('--pm-lead-height');await delay(120);
    const back=engine.test.stage();check(engine.getState().fold===(back.height>=back.width*0.9)&&engine.getState().spread===was,'Back on a wide stage the book lies open again on its spread');}
   engine.destroy();check(lead.style.overflowX===''&&!host.printMockup,'Destroy hands the bleed element back as it was');

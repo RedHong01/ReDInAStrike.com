@@ -6,6 +6,8 @@
 // page and Chinese on the right half, line for line. What a page says is in
 // project-pages.js; how it is set is in project-article.css.
 
+import { pageMapMarkup } from "./page-map.js"
+
 export function projectArticleMarkup(project, page, tools) {
   const { escapeHtml, chinese, imageSourceAttrs, asset, prototypeMarkup, printLeadMarkup } = tools
   const name = escapeHtml(project.pageTitle)
@@ -53,6 +55,8 @@ export function projectArticleMarkup(project, page, tools) {
     // in main.js): the markup is that of a card outside the chosen category.
     cast: ({ people, note: words }) => `<div class="pa-media pa-cast catalog gdd-halftone-field" data-active-filter="halftone">${people.map((person) => `<div class="pa-figure" style="--span:2"><figure class="project-card is-filter-muted gdd-halftone-plate"><div class="project-media"><img ${imageSourceAttrs(person.image)} alt="${escapeHtml(person.name)}" loading="lazy" decoding="async" data-lightbox-disabled="true" /></div></figure><div class="pa-caption"><strong>${escapeHtml(person.name)}</strong>${both(person.line, "span")}</div></div>`).join("")}</div>${words ? row(note(words)) : ""}`,
     plates: ({ plates }) => `<div class="gdd-plates">${plates.map((plate) => `<figure class="gdd-plate" style="--plate-span:${plate.span};--plate-offset:${plate.offset};--plate-rotate:${plate.rotate}deg${plate.phone ? `;--plate-phone:${plate.phone}` : ""}${plate.order ? `;--plate-order:${plate.order}` : ""}"><div class="project-media"><img ${imageSourceAttrs(plate.image)} alt="${escapeHtml(plate.alt)}" loading="lazy" decoding="async" /></div></figure>`).join("")}</div>`,
+    // A whole booklet, every page in order (page-map.js).
+    pagemap: (block) => pageMapMarkup({ ...block, words: caption(block.caption) }, tools),
     // Live scenes (print-scene.js, print-hang.js): the stage keeps its place
     // here, the runtime moves in when the reader comes near.
     scene: (block) => `<figure class="pa-scene"><div class="pa-scene-stage" data-print-scene="${escapeHtml(block.id)}"><img class="ps-still" ${imageSourceAttrs(block.still)} alt="${escapeHtml(block.alt)}" decoding="async" /></div>${caption(block.caption)}</figure>`,

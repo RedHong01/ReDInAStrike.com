@@ -11,47 +11,10 @@
 
 const pair = (en, zh) => [en, zh]
 
-/* ---------- Booklet pages, laid out as a field of plates. Every run of spans
-   fills whole rows of twelve columns. On a phone a page takes half the width;
-   `phone` and `order` are for what is not one page: a spread, a poster. ---------- */
+/* ---------- A booklet, every page of it in order (page-map.js). Its pages are
+   listed in print-mockup-data.js, under the name given here. ---------- */
 
-const plates = (book, count, title, { spans, offsets, rotates, phone = [], order = [] }) =>
-  Array.from({ length: count }, (_, i) => ({
-    image: `assets/booklets/${book}-${String(i + 1).padStart(2, "0")}.jpg`,
-    span: spans[i],
-    offset: `${offsets[i]}px`,
-    rotate: rotates[i],
-    phone: phone[i],
-    order: order[i],
-    alt: `${title}, page ${i + 1}`,
-  }))
-
-const SIXTEEN = {
-  spans: [3, 4, 3, 2, 4, 2, 3, 3, 2, 4, 3, 3, 3, 3, 2, 4],
-  offsets: [0, 54, 18, 88, 62, 10, 34, 80, 22, 46, 12, 72, 50, 16, 28, 64],
-  rotates: [-0.6, 0, 0.5, 0, -0.4, 0, 0.6, 0, -0.5, 0, 0.4, 0, -0.6, 0, 0.5, 0],
-}
-
-const PITCHFORK = {
-  spans: [3, 6, 3, 4, 8, 5, 4, 3, 4, 5, 3],
-  offsets: [0, 42, 96, 12, 24, 74, 8, 54, 20, 36, 84],
-  rotates: [-0.5, 0, 0.6, 0, -0.4, 0, 0.5, 0, -0.6, 0, 0.4],
-  // The two covers side by side, then the spreads.
-  phone: [6, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6],
-  order: [-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1],
-}
-// The poster first, then the brochure it is cut into: the two covers, and the
-// ten pages between them.
-const offscreenPlates = [
-  { image: "assets/case-study/type3/offscreen-poster.jpg", span: 6, offset: "0px", rotate: 0, phone: 12, alt: "OFF SCREEN poster, 22 by 33 inches" },
-  { image: "assets/booklets/offscreen-01.jpg", span: 3, offset: "48px", rotate: -0.5, alt: "OFF SCREEN brochure, front cover" },
-  { image: "assets/booklets/offscreen-12.jpg", span: 3, offset: "96px", rotate: 0.5, alt: "OFF SCREEN brochure, back cover" },
-  ...plates("offscreen", 12, "OFF SCREEN brochure", {
-    spans: [0, 2, 3, 2, 3, 2, 3, 2, 3, 2, 2, 0],
-    offsets: [0, 0, 40, 12, 64, 20, 30, 76, 8, 52, 24, 0],
-    rotates: [0, -0.4, 0, 0.5, 0, -0.5, 0, 0.4, 0, -0.4, 0.5, 0],
-  }).slice(1, 11),
-]
+const pageMap = (book, more) => ({ kind: "pagemap", book, caption: pair("Click a page to open it, click it again to put it back", "点一页看大图，再点一下放回去"), ...more })
 
 /* ---------- Build and Shoot: three drawings on one kind of board. ---------- */
 
@@ -148,7 +111,7 @@ export const projectPages = {
           "The cover and the contents are black and white. Inside, the colours come from the albums: lime for Brat, pale blue for Short n’ Sweet.",
           "封面和目录是黑白的。翻开以后，颜色跟着专辑走：《Brat》是荧光绿，《Short n’ Sweet》是浅蓝。",
         ),
-        media: [{ kind: "plates", plates: plates("pitchfork", 11, "Pitchfork", PITCHFORK) }],
+        media: [pageMap("pitchfork")],
       },
     ],
   },
@@ -645,7 +608,7 @@ export const projectPages = {
           "One page shows how the z is cut, another the round part of the a. The sample sentences describe scenes from the film.",
           "一页看 z 的斜切，一页看 a 圆的那部分。用来试字的句子，写的都是电影里的画面。",
         ),
-        media: [{ kind: "plates", plates: plates("specimen", 16, "Untitled Sans specimen", SIXTEEN) }],
+        media: [pageMap("specimen")],
       },
     ],
   },
@@ -665,7 +628,7 @@ export const projectPages = {
           "Some lines are pulled out of the text and enlarged, and a row of dots keeps their place. The cover does the same on two sheets: the lines are on rice paper, the text they came from on the newsprint below.",
           "有些句子从正文里抽出来放大，原来的位置留一行小点。封面也这样做，用了两张纸：抽出来的句子印在上面的宣纸上，原文印在下面的新闻纸上。",
         ),
-        media: [{ kind: "plates", plates: plates("enlargements", 16, "Enlargements", SIXTEEN) }],
+        media: [pageMap("enlargements")],
       },
     ],
   },
@@ -685,7 +648,8 @@ export const projectPages = {
           "Horror is mostly what you can’t see. So each film gets its sound, [BUZZING] or [FOGHORN], in tiny red type that climbs the page like a volume meter.",
           "恐怖片最吓人的，往往是看不见的东西。所以每部片子都配上声音：[BUZZING]、[FOGHORN]，很小的红字，像音量表一样往上爬。",
         ),
-        media: [{ kind: "plates", plates: offscreenPlates }],
+        // The poster first, then the brochure it is cut into.
+        media: [pageMap("offscreen", { plate: { image: "assets/case-study/type3/offscreen-poster.jpg", ratio: 2 / 3, alt: "OFF SCREEN poster, 22 by 33 inches" } })],
       },
       {
         title: pair("In silver", "银色版本"),
@@ -713,7 +677,7 @@ export const projectPages = {
           "Every letter is built from the same seven shapes on a pixel grid. The shapes touch but never overlap.",
           "所有字母都由同样的七个形状拼成，排在像素格子上，彼此挨着，从不重叠。",
         ),
-        media: [{ kind: "plates", plates: plates("hohhot", 16, "Hohhot", SIXTEEN) }],
+        media: [pageMap("hohhot")],
       },
       {
         title: pair("In the street", "挂在街上"),

@@ -17,7 +17,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { readFile } from "node:fs/promises"
 import { build } from "esbuild"
-import { bookLayout, leafLoose, leafPose, leafPoint, restingBend, lightRays, shadowField, softBox, studioLight, CAST_START, GUTTER, KEY_RAYS, ROOM_RAYS } from "../src/print-paper-model.js"
+import { bookLayout, heightOf, leafLoose, leafPose, leafPoint, restingBend, lightRays, shadowField, softBox, studioLight, CAST_START, GUTTER, KEY_RAYS, ROOM_RAYS } from "../src/print-paper-model.js"
 import { paperStocks, printPublications } from "../src/print-mockup-data.js"
 import { poses, view } from "./shadow-reference/poses.mjs"
 
@@ -39,10 +39,10 @@ import { poses, view } from "./shadow-reference/poses.mjs"
     for (let spread = 0; spread <= layout.maxSpread; spread++) for (const direction of [1, -1]) {
       if (spread + direction < 0 || spread + direction > layout.maxSpread) continue
       const { leaf } = layout.scene(spread, { direction }), mech = layout.mechanicsFor(leaf.leafIndex), p = [0, 0, 0]
-      const pose = (theta, bend = 0) => leafPose({ theta, bend, aspect, mech, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
-      for (const [theta, base, rise] of [[0, leaf.base0, leaf.rise0], [Math.PI, leaf.base1, leaf.rise1]]) {
+      const pose = (theta, bend = 0) => leafPose({ theta, bend, aspect, mech, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 })
+      for (const [theta, base, rise, lies] of [[0, leaf.base0, leaf.rise0, leaf.lies0], [Math.PI, leaf.base1, leaf.rise1, leaf.lies1]]) {
         assert.equal(leafLoose(pose(theta), leaf), 0, "A page lying in its pile belongs to it")
-        for (let i = 0; i <= 60; i++) { leafPoint(pose(theta), i / 60, 0, p); const t = 1 - Math.min(Math.abs(p[0]) / GUTTER, 1); worst = Math.max(worst, p[2] - base - rise * (1 - t ** 3)) }
+        for (let i = 0; i <= 60; i++) { leafPoint(pose(theta), i / 60, 0, p); const t = 1 - Math.min(Math.abs(p[0]) / GUTTER, 1); worst = Math.max(worst, p[2] - (lies ? heightOf(lies, Math.abs(p[0])) : base + rise * (1 - t ** 3))) }
       }
       assert.equal(leafLoose(pose(1.9, restingBend(1.9, mech)), leaf), 1, "A page standing up does not")
       for (let theta = 0.1; theta < 3.1; theta += 0.3) for (const y of [-aspect / 2, aspect / 2]) { leafPoint(pose(theta, restingBend(theta, mech)), 1, y, p); assert([0, 1].every((k) => p[k] > field.min[k] && p[k] < field.min[k] + field.size[k]), "The mask holds the whole page"); turns++ }

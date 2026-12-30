@@ -1,0 +1,467 @@
+// A book that is taken apart into its sheets, and put together again: what happens between
+// Book and Sheet under the live mockup (print-mockup.js, "from book to sheets"). Pure
+// geometry, no drawing. looseAt(way, x) says where every sheet is at x: 0 the book as it
+// lies, 1 the page that is read, alone. Nothing here keeps a memory or knows the time, so
+// putting it together is taking it apart seen backwards, and it may turn round at any moment.
+//
+// It has two scenes, with a beat between them (Red, 30 Dec 2026: 「装订的好的书拆开……和已经被拆开的
+// 书页飞走其实应该是两段式的」; before that everything went on at once, and was over before one had
+// seen it):
+//   1 the binding lets go: the sheets no longer lie square on each other; and they come apart:
+//     they come to lie on the table one beside the other, all of them in the window, for which
+//     one steps back a little;
+//   2 then the others leave, one after the other, and one comes up to the page that is read.
+// Back, the sheets come in and lie there; they are gathered into a pile, and squared up; and that
+// is bound.
+//
+// How they lie on the table, and which way they leave, is the way's manner (MANNERS). The page
+// that is read keeps its place on the table all the time, and is always the uppermost.
+import { clamp, createGrid, fillLeaf, mix, rollFrame, saddleLies, sheetLies, smoothstep, stackPose, TABLE } from "./print-paper-model.js"
+import { STAPLES, STAPLE_X } from "./print-staples.js"
+
+// (Never a hair more than 1, as the sum may come to just before its end.)
+const smoother = (t) => { t = clamp(t); return Math.min(1, t * t * t * (t * (6 * t - 15) + 10)) }
+const span = (t, [a, b], ease = smoother) => ease(clamp((t - a) / (b - a)))
+
+// When things happen, in seconds from the click, at the ordinary pace (planLoose's pace: how many
+// times as long all of it takes).
+const K = {
+  // 1. Taken apart.
+  release: [0, 0.4], //   the pages come up out of the binding, and its shade goes
+  drawn: { first: 0.04, folded: 0.18, apart: 0.06, flight: 0.62 }, // the staples come out, the uppermost
+  //                      first; of a folded book when the sheets have come round out of its spine
+  pull: [0, 0.42], //     folded: the sheets behind come round out of their roll
+  outline: [0.01, 0.14], // (meanwhile the clear edge that is drawn round the roll at rest goes: it is no
+  //                     longer where the paper turns away from the eye)
+  settle: [0.12, 0.5], // and lie flat, as the table comes up under the book
+  round: [0, 0.5], //     a left page comes out from behind the page after it
+  apart: { open: 0.4, folded: 0.5 }, // now it is a pile of loose sheets: they no longer lie square on
+  jog: 0.3, //            each other (bound again, they are squared up first)
+  spread: { after: 0.2, lasts: 0.9 }, // and they come apart
+  beat: 0.3, //           so they lie, and nothing moves
+  // 2. Away.
+  flight: 0.82, //        how long each is on its way
+  every: 0.06, most: 0.3, // from one page's setting off to the next one's, and all of that together
+  land: 0.5, //           the page that is read comes down in the last of the time
+}
+export const ALONE = 0.0015 // how high one sheet lies on the table by itself, as the viewer shows it
+const HELD = 0.045 // how much higher than the others the page that is read lies meanwhile, in page widths
+const LAYER = 0.009 // how far above each other two sheets glide
+const JOG = 0.03 //    how far out of square a loose pile is
+const HIGH = 0.3 //   how high they come up as they leave
+const BEYOND = 0.42 // how far past the edge they go: their shadows leave with them
+const MOST = 10 //    so many of them fly at most, of a thicker book the uppermost: the light knows no
+//                    more than LOOSE_SHEETS (print-paper-shaders.js), with the page and what still lies
+// So long (seconds) the sheets behind a folded book's page keep the picture of their heads, the
+// only part of them that is seen until then (print-mockup.js, inTheAir).
+export const HEADS = 0.05
+// No two sheets lie quite alike: a little to the side, and a little askew.
+const RAND = [[0.6, -0.4], [-0.5, 0.7], [0.3, 0.5], [-0.7, -0.3], [0.5, 0.9], [-0.2, -0.6], [0.8, 0.1], [-0.4, -0.7], [0.1, 0.9], [-0.9, 0.3]]
+
+/* ---------- how they lie on the table ---------- */
+
+// side    in a row, as cards are spread: what comes before the page that is read to the left, what
+//         comes after to the right, each of them seen by a strip. They leave the same way.
+// fan     round a point under the page (open: at the foot of the spine), as cards in a hand. They
+//         swing on round it, and out.
+// laid    all of them side by side, none on another, as in a flatplan. They leave to all sides.
+// column  one above the other: what comes before upwards, what comes after downwards.
+export const MANNERS = ["side", "fan", "laid", "column"]
+
+// As cards are spread: a hand carries all of them along, and each stays where its place is; back it
+// takes them up one after the other. far: how far the hand is, of a sheet's own way.
+const spread = (far) => (far <= 0.7 ? far : far >= 1.3 ? 1 : far - (far - 0.7) ** 2 / 1.2)
+const turned = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]
+
+// The places of all sheets on the table, for a window like that (room, see looseAt), and how one
+// looks at them: { center, rise, reach } as bookCamera takes them. For each sheet { to, turn }: how far
+// it goes from where it lies in its pile, and how far it is turned; { dir, far }: which way it leaves
+// and how far; { pivot, arm, angle, end, out }: round what, if it goes round, and how far.
+function onTable(way, room) {
+  const key = [room.wide, room.tall, room.book, room.px, room.left, room.right, room.up, room.down].map((v) => v.toFixed(3)).join("/")
+  if (way.table?.key === key) return way.table
+  const { aspect, side, manner, before, after } = way, h = aspect / 2, cx = side / 2, most = Math.min(room.book, room.px), W = 0.94 * room.wide, H = 0.95 * room.tall, places = new Map(), nb = before.length, na = after.length
+  const sides = [[before, -1], [after, 1]], beside = (thing) => thing.home !== cx && !thing.under
+  let px = most
+  if (manner === "side" || manner === "column") {
+    // How many steps there are to see, and what there is without them.
+    const wide = manner === "side", GAP = 0.09, steps = sides.reduce((sum, [list]) => sum + (list.length ? list.length - (wide && beside(list[0]) ? 1 : 0) : 0), 0)
+    const bare = wide ? sides.reduce((sum, [list]) => sum + (list.length && beside(list[0]) ? 1 + GAP : 0), 1) : aspect, across = wide ? 0 : sides.some(([list]) => list.length && beside(list[0])) ? 2 + GAP : 1
+    // A good step, if the window is large enough; else one steps back, and then they lie closer.
+    const [size, good, least] = wide ? [W, 0.27, 0.07] : [H, 0.3, 0.12]
+    px = Math.min(most, Math.max(size / (bare + steps * good), Math.min(0.6 * most, size / (bare + steps * least)))); if (across) px = Math.min(px, W / across)
+    const step = steps ? Math.min(good, (size / px - bare) / steps) : 0
+    for (const [list, on] of sides) list.forEach((thing, q) => {
+      const own = beside(thing), [, rb] = RAND[thing.leaf % RAND.length], out = wide ? (own ? GAP + q * step : (q + 1) * step) : (q + 1) * step
+      const to = wide ? [(own ? thing.home : cx) + on * out, 0] : [own ? thing.home + on * GAP : cx, -on * out]
+      places.set(thing, { to: [to[0] - thing.home, to[1]], turn: 0.012 * rb, dir: wide ? [on, 0] : [0, -on] })
+    })
+  } else if (manner === "fan") {
+    const own = sides.some(([list]) => list.length && beside(list[0])), pivot = own ? [0, -h - 0.05] : [cx, -h - 0.45], all = Math.max(nb, na), each = Math.min(own ? 0.2 : 0.15, (own ? 0.8 : 0.6) / Math.max(1, all))
+    for (const [list, on] of sides) list.forEach((thing, q) => { const from = beside(thing) ? thing.home : cx, angle = -on * (q + 1) * each, arm = [from - pivot[0], -pivot[1]], [x, y] = turned(arm, angle); places.set(thing, { to: [pivot[0] + x - thing.home, pivot[1] + y], turn: angle, pivot, arm, angle, slip: from - thing.home, on }) })
+  } else {
+    // As few and as large as possible; full rows, if they do not get much smaller for it. (So many
+    // columns it stays, should the window change on the way.)
+    const n = nb + 1 + na, GAP = 0.1, fits = (c) => Math.min(most, W / (c + (c - 1) * GAP), H / (Math.ceil(n / c) * (aspect + GAP) - GAP)), all = Array.from({ length: n }, (_, i) => i + 1), best = Math.max(...all.map(fits)), full = all.filter((c) => n % c === 0 && fits(c) > 0.7 * best)
+    const columns = (way.columns ||= (full.length ? full : all).reduce((a, b) => (fits(b) > fits(a) ? b : a))), cell = (i) => [i % columns, Math.floor(i / columns)], [cc, cr] = cell(nb)
+    for (const [list, on] of sides) list.forEach((thing, q) => { const [c, r] = cell(nb + on * (q + 1)), to = [(c - cc) * (1 + GAP), -(r - cr) * (aspect + GAP)], l = Math.hypot(...to); places.set(thing, { to: [cx + to[0] - thing.home, to[1]], turn: 0, dir: [to[0] / l, to[1] / l], l }) })
+    // None lies on another here: the outermost leave first, and no other comes in their way.
+    for (const [list] of sides) { const when = list.map(({ from }) => from).sort((a, b) => a - b); [...list].sort((a, b) => places.get(b).l - places.get(a).l).forEach((thing, i) => { thing.from = when[i] }) }
+  }
+  // What all of that takes up, with the page that is read.
+  const box = [cx - 0.5, cx + 0.5, -h, h]
+  for (const [thing, { to, turn }] of places) for (const x of [-0.5, 0.5]) for (const y of [-h, h]) { const [a, b] = turned([x, y], turn), px_ = thing.home + to[0] + a, py = to[1] + b; box[0] = Math.min(box[0], px_); box[1] = Math.max(box[1], px_); box[2] = Math.min(box[2], py); box[3] = Math.max(box[3], py) }
+  px = Math.min(px, W / (box[1] - box[0]), H / (box[3] - box[2]))
+  // How far out of the window is, once one is back at the page that is read.
+  for (const [thing, place] of places) {
+    const { to, on } = place, at = [thing.home + to[0] - cx, to[1]], r = Math.hypot(0.5, h) + BEYOND
+    if (place.pivot) {
+      // (To the side and a little down, whichever way its arm points at first.)
+      const dir = turned([0, 1], -on * 1.9), [px_, py] = place.pivot, out = Math.min((on > 0 ? cx + room.right + r - px_ : px_ - cx + room.left + r) / Math.abs(dir[0]), (room.down + r + py) / Math.abs(dir[1]))
+      Object.assign(place, { dir, end: Math.atan2(...place.arm) - on * 1.9, out: Math.max(0, out - Math.hypot(...place.arm)) })
+    } else {
+      const [dx, dy] = place.dir, ways = [dx > 0.02 && (room.right + r - at[0]) / dx, dx < -0.02 && (room.left + r + at[0]) / -dx, dy > 0.02 && (room.up + r - at[1]) / dy, dy < -0.02 && (room.down + r + at[1]) / -dy].filter(Boolean)
+      place.far = Math.max(1, Math.min(...ways))
+    }
+  }
+  // (Where they leave to all sides they all go alike, or one would catch up with another.)
+  if (manner === "laid") { const far = Math.max(...[...places.values()].map((place) => place.far)); for (const place of places.values()) place.far = far }
+  return (way.table = { key, places, reach: room.tall / 2 / px, center: (box[0] + box[1]) / 2, rise: (box[2] + box[3]) / 2 })
+}
+// Where a sheet is, from its place in the pile: jog, 0 to 1, how far out of square that is; u, how far they
+// have come apart; v, how far it has left. (Paper that slides is slowed down evenly, so on its way back it comes to rest as the
+// square of the time says.)
+function placeAt(way, thing, place, jog, u, v, most) {
+  const gone = v * v, [ra, rb] = RAND[thing.leaf % RAND.length], askew = (come) => { const k = jog * (1 - come); return [JOG * ra * k, 0.8 * JOG * rb * k, 0.02 * (ra - rb) * k] }
+  if (place.pivot) {
+    // (It swings round until it is on its way out, and goes straight on from there.)
+    const w = Math.min(1, gone), angle = mix(place.angle * spread(1.3 * most * smoother(u) / Math.abs(place.angle)), place.end, w * (2 - w)), [x, y] = turned(place.arm.map((a) => a * (1 + place.out / Math.hypot(...place.arm) * gone)), angle), slips = place.slip * smoother(u), [dx, dy, da] = askew(Math.max(w, smoother(1.6 * u)))
+    return { at: [place.pivot[0] + x - thing.home + slips - place.slip + dx, place.pivot[1] + y + dy], turn: angle + da }
+  }
+  const far = Math.hypot(...place.to), come = way.manner === "laid" ? smoother(clamp(u * 1.3 - 0.3 * thing.later)) : far ? spread(1.3 * most * smoother(u) / far) : 1, drift = 0.05 * ra * gone, [dx, dy, da] = askew(come)
+  return { at: [place.to[0] * come + place.dir[0] * place.far * gone - place.dir[1] * drift + dx, place.to[1] * come + place.dir[1] * place.far * gone + place.dir[0] * drift + dy], turn: place.turn * come + 0.06 * rb * gone + da }
+}
+
+// How one looks at it at x. book, page: at the bound book and at the page alone, { center, rise,
+// reach }: the middle of what is looked at, and half the height of the stage in page widths.
+// The page that is read goes straight to its place on the screen meanwhile, and is never out of it.
+// (One steps back faster than it goes there: so none of the others is out of the window, either.)
+export function lookAt(way, x, room, book, page) {
+  const table = onTable(way, room), now = x * way.length, from = way.t.spread - 0.2, back = span(now, [from, way.t.spread + 0.63 * K.spread.lasts]), over = span(now, [from, way.t.spread + 0.95 * K.spread.lasts]), near = span(now, [way.t.leave + 0.06, way.length - 0.03]), on = (of, there) => mix(mix(of(book), of(table), there), of(page), near)
+  const cx = way.side / 2, reach = Math.exp(on((v) => Math.log(v.reach), back))
+  return { center: cx - reach * on((v) => (cx - v.center) / v.reach, over), rise: reach * on((v) => v.rise / v.reach, over), reach }
+}
+
+/* ---------- the slope they leave over ---------- */
+
+// Sheets that leave the same way glide off over the same soft slope, up to `high`. How a sheet is
+// bent depends on where it is and not on how long it has been on its way, so none ever goes
+// through another, and each is only bent, like a piece of a pipe, never stretched. dir: which
+// way it rises; from: how far from the middle of the pile it begins. (dir is one page width
+// long, or the paper would shrink.)
+// (Every place of every sheet asks it in every frame: so it is reckoned beforehand, for
+// STEPS places along it: out, up, and the sine and cosine of how steep it is there.)
+const STEPS = 96, LONG = 1.5
+function slopeOf(dir, from, high) {
+  const over = LONG, peak = 2 * high / over, step = over / STEPS, at = new Float64Array((STEPS + 1) * 4), angle = (i) => peak * Math.sin(Math.PI * i / STEPS) ** 2
+  at[3] = 1
+  for (let i = 1; i <= STEPS; i++) {
+    const a = angle(i - 0.5), o = i * 4
+    at[o] = at[o - 4] + Math.cos(a) * step; at[o + 1] = at[o - 3] + Math.sin(a) * step; at[o + 2] = Math.sin(angle(i)); at[o + 3] = Math.cos(angle(i))
+  }
+  return { dir, from, over, step, at, high }
+}
+const LEVEL = { dir: [1, 0], from: Infinity, over: 1, step: 1, at: new Float64Array(8), high: 0 }
+
+/* ---------- one sheet ---------- */
+
+// How a pile lies (a stack of bookLayout's scene, whatever that says of it) once its binding has
+// let go of it: bound 1 as in the book, 0 flat, as high as it is.
+export const letGo = (stack, bound) => ({
+  ...stack, rise: stack.rise * bound, base: mix(stack.top, stack.base, bound),
+  // (Of a booklet stapled through the fold the crease stops lifting the pages, and its open sheets no
+  // longer reach out under them.)
+  ...(stack.lies ? { lies: saddleLies({ bendLength: stack.lies.l }, stack.lies.angle * bound, stack.top) } : null), ...(stack.stair ? { stair: { ...stack.stair, out: stack.stair.out * bound } } : null),
+})
+// The net of a sheet, and how it lies on its pile, column by column (the same all the way up
+// the page). high: its highest place there.
+const newSheet = (columns, rows) => ({ grid: createGrid(columns, rows), line: createGrid(columns, 1), lies: "", high: 0 })
+function lieDown(sheet, stack, { aspect, mech }) {
+  const key = [stack.side, stack.rise, stack.base, stack.top, stack.lies?.of].join("/")
+  if (sheet.lies !== key) {
+    fillLeaf(sheet.line, stackPose({ ...stack, aspect, mech })); sheet.lies = key; sheet.high = -1
+    for (let i = 2; i < sheet.line.vertices.length / 2; i += 8) sheet.high = Math.max(sheet.high, sheet.line.vertices[i])
+  }
+  return sheet.line.vertices
+}
+// Where the places of a flat sheet are once it has gone `at` (x, y) and turned by `turn`
+// about its middle, and lies on its slope. ask(px, y): that place, seen from the middle;
+// the answer is in Q: x, y, height, and the way the paper faces there.
+const Q = new Float64Array(6)
+function onSlope({ at: [ax, ay], turn, slope: { dir: [dx, dy], from, over, step, at } }) {
+  const c = Math.cos(turn), s = Math.sin(turn), l0 = ax * dx + ay * dy, lx = c * dx + s * dy, ly = c * dy - s * dx, w0 = ay * dx - ax * dy, wx = s * dx - c * dy, wy = c * dx + s * dy, end = STEPS * 4
+  return (px, y) => {
+    const l = l0 + px * lx + y * ly, w = w0 + px * wx + y * wy; let out = l, up = 0, sn = 0, cs = 1
+    if (l > from + over) { out = from + at[end] + l - from - over; up = at[end + 1] } else if (l > from) {
+      const f = (l - from) / step, i = Math.min(Math.floor(f), STEPS - 1), t = f - i, o = i * 4
+      out = from + at[o] + (at[o + 4] - at[o]) * t; up = at[o + 1] + (at[o + 5] - at[o + 1]) * t; sn = at[o + 2] + (at[o + 6] - at[o + 2]) * t; cs = at[o + 3] + (at[o + 7] - at[o + 3]) * t
+    }
+    Q[0] = out * dx - w * dy; Q[1] = out * dy + w * dx; Q[2] = up; Q[3] = -sn * dx; Q[4] = -sn * dy; Q[5] = cs
+  }
+}
+// free: 0 it lies as in its pile, 1 as it glides, z over the table.
+function fillLoose(sheet, lies, { side, aspect, air, z, free }) {
+  const { columns, rows, vertices: v } = sheet.grid, ask = free > 0 ? onSlope(air) : null, still = 1 - free
+  for (let r = 0, i = 0; r <= rows; r++) {
+    const y = (r / rows - 0.5) * aspect
+    for (let q = 0, o = 0; q <= columns; q++, i += 8, o += 8) {
+      const s = lies[o + 6]
+      if (ask) {
+        ask(side * (s - 0.5), y)
+        v[i] = lies[o] * still + (side * 0.5 + Q[0]) * free; v[i + 1] = y * still + Q[1] * free; v[i + 2] = lies[o + 2] * still + (z + Q[2]) * free
+        const n0 = lies[o + 3] * still + Q[3] * free, n1 = Q[4] * free, n2 = lies[o + 5] * still + Q[5] * free, l = 1 / Math.sqrt(n0 * n0 + n1 * n1 + n2 * n2)
+        v[i + 3] = n0 * l; v[i + 4] = n1 * l; v[i + 5] = n2 * l
+      } else { v[i] = lies[o]; v[i + 1] = y; v[i + 2] = lies[o + 2]; v[i + 3] = lies[o + 3]; v[i + 4] = 0; v[i + 5] = lies[o + 5] }
+      v[i + 6] = s; v[i + 7] = r / rows
+    }
+  }
+}
+
+// A sheet that is rolled back behind a folded book's page (print-paper-model.js, "Folded
+// book"), on its way out: `pull` radians of it have come round the roll already. A cone is
+// the same all the way round, so the paper slides along itself; once all of it has come
+// round it lies square behind the page. settle: 0 it lies aslant, as the roll holds it, 1
+// flat, at height `flat`. free: how much of it is gliding by then (air, z).
+const FOLD_COLUMNS = 44, FOLD_BENDS = 38, FOLD_ROWS = 12
+function fillPulled(sheet, { roll, z0, pull, settle, flat, hair, dip, air, z, free }) {
+  const { columns, rows, vertices: v } = sheet.grid, { tip, taken, aspect } = roll, left = Math.max(taken - pull, 0), [l1, l2, l3] = roll.bends.map(([, l]) => l), q = 0.16, lines = []
+  for (let c = 0; c <= FOLD_BENDS; c++) {
+    const u = Math.max(0, c - 1) / (FOLD_BENDS - 1), on = u < q ? l1 * u / q : u > 1 - q ? taken - l3 * (1 - u) / q : l1 + l2 * (u - q) / (1 - 2 * q), angle = c ? on / taken * left : -hair
+    const [g, , b] = rollFrame(roll, 1, Math.max(0, angle + pull)); lines.push(1 / Math.cos(angle), Math.tan(angle), ...g, ...b)
+  }
+  const last = Math.max(taken, pull), [g, t, b] = rollFrame(roll, 1, last), a = last - pull, ca = Math.cos(a), sa = Math.sin(a), ta = Math.tan(a), ask = free > 0 ? onSlope(air) : null, still = 1 - free
+  for (let r = 0, i = 0; r <= rows; r++) {
+    const y = (r / rows - 0.5) * aspect, up = y + tip
+    for (let c = 0; c <= columns; c++, i += 8) {
+      let s, x, yy, zz, n0, n1, n2
+      if (c <= FOLD_BENDS) {
+        const o = c * 8, far = up * lines[o]; s = up * lines[o + 1]
+        x = far * lines[o + 2] - Math.min(0, s); yy = far * lines[o + 3] - tip; zz = z0 + far * lines[o + 4] - (c ? 0 : dip); n0 = lines[o + 5]; n1 = lines[o + 6]; n2 = lines[o + 7]
+      } else {
+        s = mix(up * ta, 1, (c - FOLD_BENDS) / (columns - FOLD_BENDS)); const p = s * sa + up * ca, w = s * ca - up * sa
+        x = p * g[0] + w * t[0]; yy = p * g[1] + w * t[1] - tip; zz = z0 + p * g[2] + w * t[2]; n0 = b[0]; n1 = b[1]; n2 = b[2]
+      }
+      if (settle > 0) { zz = mix(zz, flat, settle); n0 *= 1 - settle; n1 *= 1 - settle }
+      if (ask) {
+        // (The face that looks up is its other one: it was turned over with the book.)
+        ask(s - 0.5, y); x = x * still + (0.5 + Q[0]) * free; yy = yy * still + Q[1] * free; zz = zz * still + (z + Q[2]) * free
+        n0 = n0 * still - Q[3] * free; n1 = n1 * still - Q[4] * free; n2 = n2 * still - Q[5] * free
+      }
+      const l = 1 / (Math.sqrt(n0 * n0 + n1 * n1 + n2 * n2) || 1)
+      v[i] = x; v[i + 1] = yy; v[i + 2] = zz; v[i + 3] = n0 * l; v[i + 4] = n1 * l; v[i + 5] = n2 * l; v[i + 6] = s; v[i + 7] = r / rows
+    }
+  }
+}
+
+/* ---------- how the light sees them ---------- */
+
+// A sheet as print-paper-shaders.js (looseKept) takes it: a rectangle, as it is seen from above,
+// that goes up along the slope.
+//   place  its middle, and how it is turned (cosine, sine)
+//   lies   how high it lies; how that grows evenly; how far along the slope its middle is, in
+//          shares of it; and at what height it is as good as lying in its pile
+//   size   which way it goes up, in its own frame; half its width and half its height
+//   rest   how deep it dips into a binding; on which side that is, times how much the sheet
+//          counts; how many slopes make a page width; how high they go
+const lying = ({ side, base, rise = 0 }, aspect) => ({ place: [side * 0.5, 0, 1, 0], lies: [base, 0, 0, base + rise], size: [1, 0, 0.5, aspect / 2], rest: [rise, side, 1, 0] })
+function gliding({ side, base, rise }, { aspect, air, z, free }) {
+  const { turn, slope: { dir: [dx, dy], from, at, high } } = air, h = aspect / 2, c = Math.cos(turn), s = Math.sin(turn), across = Math.abs(dx) > Math.abs(dy), ask = onSlope(air), long = at[STEPS * 4]
+  // Its two ends along the slope, and its middle.
+  const [a, b] = [1, -1].map((to) => { if (across) ask(to * 0.5, 0); else ask(0, to * h); return [Q[0], Q[1]] }), half = Math.hypot(a[0] - b[0], a[1] - b[1]) / 2, x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2
+  return {
+    place: [side * 0.5 + x * free, y * free, Math.cos(turn * free), Math.sin(turn * free)],
+    lies: [mix(base, z, free), 0, long ? (x * dx + y * dy - from) / long : 0, base + rise],
+    size: [c * dx + s * dy, c * dy - s * dx, mix(0.5, across ? half : 0.5, free), mix(h, across ? h : half, free)], rest: [rise * (1 - free), side, long ? 1 / long : 1, long ? high * free : 0],
+  }
+}
+// One that is rolled back behind the page, pulled out of its roll by so much: it is turned
+// about the tip of that roll by what is left, and lies aslant. What is still on the roll is
+// no part of it.
+function rolling({ roll, z0, pull, settle, flat, air, z, free, aspect }) {
+  const turn = Math.max(roll.taken - pull, 0), cut = 0.22 * turn / roll.taken, c = Math.cos(turn), s = Math.sin(turn), u = (1 + cut) / 2, x = u * c - roll.tip * s, y = u * s + roll.tip * c - roll.tip
+  const [low, slope] = sheetLies({ roll, fold: 1, z0 }), height = mix(low + slope * y, flat, settle), lean = slope * (1 - settle), on = gliding({ side: 1, base: 0, rise: 0 }, { aspect, air, z, free: 1 })
+  const both = (a, b) => a.map((v, i) => mix(v, b[i], free))
+  return { place: both([x, y, c, s], on.place), lies: both([height, lean, on.lies[2], height], on.lies), size: both([s, c, (1 - cut) / 2, aspect / 2], on.size), rest: on.rest }
+}
+
+/* ---------- the whole book ---------- */
+
+// A way from the one state to the other.
+//   layout, spread  the book's (bookLayout), and where it is open
+//   page            the one that is read, by its number
+//   there(number)   whether the picture of a page is at hand. A sheet without one is left
+//                   out: it lies under others, and nobody has seen it yet. (Of those behind a folded
+//                   book's page one sees the heads: they come round with the others, and stay there.)
+//   fan             folded: the sheets behind that page as they lie (print-mockup.js, fanNow)
+//   manner, pace    how the sheets lie on the table (MANNERS), and how many times as long it takes
+// before, after: the sheets on either side of the page that is read, the nearest first. length: how long it takes at the ordinary pace, seconds: how long it really takes.
+export function planLoose({ layout, spread, page, there = () => true, fan = null, manner = MANNERS[0], pace = 1 }) {
+  if (!MANNERS.includes(manner)) manner = MANNERS[0]
+  const { leafCount, aspect } = layout, side = page % 2 ? -1 : 1, read = Math.floor(page / 2), rolled = Boolean(fan?.length), cx = side / 2
+  // The pile of which this leaf is the uppermost, lying as the whole one does: its pages lie in each
+  // other (but a wrapper's flap by itself has its own way), and what reaches out under it stays as it is.
+  const whole = Object.fromEntries(layout.scene(spread).stacks.map((stack) => [stack.side, stack]))
+  const pile = (leaf, on) => {
+    const stack = layout.scene(on > 0 ? leaf : leaf + 1).stacks.find((one) => one.side === on), as = whole[on]
+    return stack?.lies && as?.lies ? { ...stack, stair: as.stair, ...(stack.lies.l === as.lies.l ? { lies: saddleLies({ bendLength: as.lies.l }, as.lies.angle, stack.top) } : null) } : stack
+  }
+  const left = rolled ? [] : Array.from({ length: spread }, (_, i) => spread - 1 - i).filter((leaf) => (leaf !== read || side > 0) && there(leaf * 2 + 1))
+  const right = Array.from({ length: leafCount - spread }, (_, i) => spread + i).filter((leaf) => (leaf !== read || side < 0) && there(leaf * 2))
+  left.length = Math.min(left.length, Math.max(MOST / 2, MOST - right.length)); right.length = Math.min(right.length, MOST - left.length)
+  const lists = [[left, -1], [right, 1]].map(([leaves, on]) => leaves.map((leaf, order) => ({ leaf, side: on, order, of: leaves.length, home: on / 2, pile: pile(leaf, on) })))
+  // (A left page is not to be seen in a folded book: it goes round behind the one after it.)
+  const wraps = rolled && side < 0, behind = (rolled ? fan : []).filter((sheet) => !(wraps && sheet.leafIndex === read)).map((sheet, deep) => ({ sheet, leaf: sheet.leafIndex, deep, home: 0.5, under: true, stays: !there(sheet.leafIndex * 2) })), fly = behind.filter((thing) => !thing.stays)
+  fly.forEach((thing, order) => Object.assign(thing, { order, of: fly.length }))
+  // (Behind a folded book they lie the other way round, the front cover uppermost. Where they lie on
+  // each other the uppermost is the nearest, or it would hide all the others.)
+  const before = rolled ? (manner === "laid" ? [...fly].sort((a, b) => b.leaf - a.leaf) : fly) : lists[0], after = lists[1]
+  // From the lowest to the uppermost, as they lie in the pile and as they are drawn.
+  const lowest = [...[...fly].reverse(), ...[...lists[0]].reverse(), ...[...lists[1]].reverse()]
+  lowest.forEach((thing, rank) => { thing.rank = rank })
+  // Those that lie on others leave first, on either side by itself.
+  const t = { apart: rolled ? K.apart.folded : K.apart.open }, all = Math.max(1, before.length + after.length - 1); t.spread = t.apart + K.spread.after; t.leave = t.spread + K.spread.lasts + K.beat
+  for (const list of [before, after]) { const every = Math.min(K.every, K.most / Math.max(1, list.length - 1)), first = [...list].sort((a, b) => b.rank - a.rank); first.forEach((thing, i) => { thing.from = t.leave + i * every }) }
+  lowest.forEach((thing) => { thing.later = (all - thing.rank) / all })
+  const length = Math.max(t.leave + 0.2, ...lowest.map(({ from }) => from + K.flight))
+  return {
+    layout, spread, page, side, read, aspect, manner, pace, before, after, lowest, behind, t, length, seconds: length * pace, nets: new Map(), table: null, fan: rolled ? fan : null, round: wraps ? fan.find((sheet) => sheet.leafIndex === read) : null, pile: wraps ? null : pile(read, side), top: { [-1]: lists[0][0], [1]: lists[1][0] },
+  }
+}
+const netOf = (way, leaf, ...size) => { if (!way.nets.has(leaf)) way.nets.set(leaf, newSheet(...size)); return way.nets.get(leaf) }
+// Every x at which something in the reckoning is switched: the picture just before it has to be the
+// picture just after it (scripts/audit-print-loose.mjs).
+export const switches = (way) => [HEADS, ...K.release, ...K.pull, ...K.outline, ...K.settle, K.settle[1] + 0.15, ...K.round, way.t.apart, way.t.apart + 0.2, way.t.apart + K.jog, way.t.spread - 0.2, way.t.spread, ...[0.63, 0.95, 1].map((part) => way.t.spread + part * K.spread.lasts), way.t.leave, way.t.leave + 0.06, way.length - 0.03, way.length - K.land, ...way.lowest.map(({ from }) => from)].map((s) => s / way.length)
+
+// What there is to draw at x. room: how far it is from the middle of the page that is read
+// to where nobody sees a sheet any more, { left, right, up, down }, in page widths, once one is
+// back at that page; how large it is then (px, a page's width) and how large in the book (book); and
+// how much room there is for the sheets on the table, { wide, tall }, in px.
+//   sheets  those off their piles, in the order they are drawn, the page that is read last
+//   piles   for each side what still lies there: its stack (bookLayout) as its binding has let go of
+//           it, { leaf } the uppermost of it, { over } the last that lay on it; or null
+//   behind  folded: the sheets behind the page, from the inside out, on their way
+//   lights  all of them as the light sees them, in the order they lie one beside the other
+//   ground  how high the table is, and how much higher for every page width up
+//   gone    how much of the page beside the one that is read is gone (page-map.js)
+// Each of them knows what lies over it, for its shadows (above).
+export function looseAt(way, x, room) {
+  const { layout, aspect, side, read, t } = way, stuff = { aspect, mech: layout.inner }, h = aspect / 2, cx = side / 2, now = x * way.length, release = span(now, K.release), bound = 1 - release, { places } = onTable(way, room)
+  // How far they have come apart; how far they are off each other, as they glide; and how high they
+  // come up as they leave.
+  const jog = span(now, [t.apart, t.apart + K.jog]), u = clamp((now - t.spread) / K.spread.lasts), lay = smoothstep(t.apart, t.apart + 0.2, now), high = HIGH * span(now, [t.leave - 0.05, t.leave + 0.5]), loose = now > t.apart, shows = 1 - span(now, [t.apart, t.apart + 0.45])
+  const landing = span(now, [way.length - K.land, way.length]), floor = way.behind.length ? -0.0018 * (way.behind.length + 1) : 0.002, layer = (rank) => floor + LAYER * rank
+  // How far the hand goes that spreads them, on either side: as far as the furthest of them.
+  const most = new Map([way.before, way.after].flatMap((list) => { const far = Math.max(0, ...list.map((thing) => { const place = places.get(thing); return place.pivot ? Math.abs(place.angle) : Math.hypot(...place.to) })); return list.map((thing) => [thing, far]) }))
+  const slopes = new Map(), slopeFor = (thing, { dir, to, pivot }) => {
+    if (high < 1e-6) return LEVEL
+    const [dx, dy] = dir, across = Math.abs(dx) > Math.abs(dy)
+    // Those that lie under the page that is read come out from under it before they rise; those beside
+    // it, and those that lie on nothing, at once.
+    const from = pivot ? Math.max(0.16, (cx - thing.home) * dx + 0.5 * Math.abs(dx) + h * Math.abs(dy) + 0.16) : way.manner === "laid" ? (to[0] * dx + to[1] * dy) - 0.25 : thing.home !== cx && !thing.under ? (across ? 0.5 : h) - 0.34 : (across ? 0.54 : h + 0.04) + Math.abs(thing.home - cx) * (across ? 1 : 0)
+    const key = [dx, dy, from].map((v) => v.toFixed(5)).join("/"); if (!slopes.has(key)) slopes.set(key, slopeOf([dx, dy], from, high))
+    return slopes.get(key)
+  }
+  // (Once off, a sheet goes on as long as anything moves: one still stands further back then, and sees further.)
+  const pose = new Map(way.lowest.map((thing) => { const place = places.get(thing), v = Math.max(0, now - thing.from) / K.flight; return [thing, { v, slope: slopeFor(thing, place), ...placeAt(way, thing, place, jog, u, v, most.get(thing)) }] }))
+  // Two that lie on each other have their edges at the same place: the lower one's keeps inside, until
+  // they part. (upper: null is the page that is read.)
+  const parted = (thing, upper) => { const a = pose.get(thing), b = upper ? pose.get(upper) : { at: [0, 0], turn: 0 }; return smoothstep(0, 0.03, Math.hypot(a.at[0] - b.at[0] + thing.home - (upper ? upper.home : cx), a.at[1] - b.at[1]) + 0.6 * Math.abs(a.turn - b.turn)) }
+  const lights = [], piles = { [-1]: null, [1]: null }, sheets = [], behind = [], ground = [-TABLE, 0]
+  const lifted = HELD * smoothstep(t.apart, t.apart + 0.35, now) * (1 - landing)
+  for (const on of [-1, 1]) {
+    const list = way.lowest.filter((thing) => thing.pile && thing.side === on), top = way.top[on], under = on === side && !way.round
+    if (!list.length) continue
+    // Until then it is a pile of which one sees the uppermost.
+    if (!loose) { const lies = letGo(top.pile, bound); piles[on] = { ...lies, side: on, leaf: top.leaf, over: under ? read : null, inset: under ? 1 : 0, light: lying(lies, aspect) }; continue }
+    for (const thing of list) {
+      const upper = list[list.indexOf(thing) + 1] || null, lies = letGo(thing.pile, bound), net = netOf(way, thing.leaf, ...(thing.order ? [32, 14] : [64, 26])), line = lieDown(net, lies, stuff), { v, slope, at, turn } = pose.get(thing), glide = { aspect, air: { slope, at, turn }, z: layer(thing.rank), free: lay }
+      fillLoose(net, line, { ...glide, side: on })
+      sheets.push({ leaf: thing.leaf, side: on, rank: thing.rank, net, inset: upper || under ? 1 - parted(thing, upper) : 0, spine: bound * (1 - lay), shows, free: Math.max(lay, release), rest: net.high, under: thing.order < thing.of - 1 ? 1 - parted(list[list.indexOf(thing) - 1] || thing, thing) : 0, light: gliding(lies, glide) })
+    }
+  }
+  // The page that is read. Its type stands still and level all the way.
+  // (A left one that has come round from behind a folded book lies there as any other.)
+  let page = null, round = null
+  if (!way.round || loose) {
+    const lies = way.round ? { side, rise: 0, base: way.round.z0, top: way.round.z0 } : letGo(way.pile, bound), net = netOf(way, read, 64, 26), line = lieDown(net, lies, stuff), z = mix(mix(net.high, layer(way.lowest.length), lay) + lifted, ALONE, landing), glide = { aspect, air: { slope: LEVEL, turn: 0, at: [0, 0] }, z, free: release }, next = way.lowest.filter((thing) => thing.pile && thing.side === side).at(-1)
+    fillLoose(net, line, { ...glide, side })
+    page = { leaf: read, side, net, read: true, spine: bound, shows, free: release, rest: net.high, under: next ? (loose ? 1 - parted(next, null) : 1) : 0, light: gliding(lies, glide) }
+    page.light.lies[3] = mix(net.high, ALONE, landing)
+  }
+  // Folded: the sheets behind it.
+  if (way.fan) {
+    const settle = span(now, K.settle), pulled = span(now, K.pull), [low, slant] = sheetLies({ ...way.fan.at(-1), fold: 1 })
+    ground[0] = mix(low, -TABLE, settle); ground[1] = slant * (1 - settle)
+    for (const thing of way.behind) {
+      // (One that stays is gone as soon as the page hides it, and its shadow goes little by little.)
+      const { sheet, leaf, deep, stays } = thing, counts = stays ? 1 - span(now, [K.settle[1], K.settle[1] + 0.15]) : 1; if (counts === 0) continue
+      const { slope, at, turn } = pose.get(thing) || { slope: LEVEL, at: [0, 0], turn: 0 }, free = stays ? 0 : lay, flat = -0.0018 * (deep + 1), pull = sheet.roll.taken * pulled, net = netOf(way, `behind ${leaf}`, FOLD_COLUMNS, FOLD_ROWS), air = { slope, at, turn }
+      // (Over the innermost of them lies the lowest sheet of the pile on that side.)
+      const upper = way.behind.slice(0, deep).reverse().find((one) => !one.stays) || way.after.at(-1) || null, going = { roll: sheet.roll, z0: sheet.z0, pull, settle, flat, air, z: layer(thing.rank ?? 0), free }
+      fillPulled(net, { ...going, hair: 0.0015 * bound, dip: 0.01 * bound })
+      behind.push({ ...sheet, over: sheet.over + lifted, net, inset: settle * (stays || !loose ? 1 : 1 - parted(thing, upper)), back: 1 - Math.max(free, settle), spine: bound, shows, free: Math.max(free, pulled), outlined: 1 - span(now, K.outline), light: rolling({ ...going, aspect }) })
+      behind.at(-1).light.rest[1] *= counts; behind.at(-1).at = thing
+    }
+    if (way.round && !loose) {
+      const goes = 1 - span(now, K.round), z = way.round.z0
+      round = { ...way.round, fold: goes, strip: false, from: undefined, hair: 0.0015 * bound, outlined: 1, back: goes, spine: bound, shows, free: release, light: { ...lying({ side: -1, base: z }, aspect), rest: [0, smoothstep(0, 0.15, goes) - 1, 1, 0] } }
+    }
+  }
+  // One beside the other as they lie, in the order of the book: the light asks of each what it shares
+  // with the two before it. (Of those behind a folded book's page the innermost comes last, next to it.)
+  const add = (thing) => { if (thing) lights.push(thing) }, lit = (thing) => (thing.sheet ? behind.find((one) => one.at === thing) : sheets.find((one) => one.leaf === thing.leaf))
+  behind.filter((one) => one.at.stays).forEach(add)
+  if (loose) { (way.fan ? way.behind.filter((thing) => !thing.stays) : [...way.before]).reverse().forEach((thing) => add(lit(thing))); add(page); way.after.forEach((thing) => add(lit(thing))) } else { if (round) add(round); behind.filter((one) => !one.at.stays).reverse().forEach(add); add(piles[-1]); add(page); add(piles[1]) }
+  // In the order they are drawn, from the lowest up; what is drawn later may lie over what is
+  // drawn before. First the one side and then the other, as at rest: at the spine they meet.
+  if (page) sheets.push(page)
+  const order = [...[...behind].reverse(), piles[-1], ...sheets.filter((one) => one.side < 0 && !one.read), piles[1], ...sheets.filter((one) => one.side > 0 && !one.read), page].filter(Boolean), cross = way.manner === "laid" || way.manner === "fan"
+  if (round) order.unshift(round)
+  order.forEach((thing, i) => { thing.rank = i })
+  for (const thing of order) {
+    const [px, py] = thing.light.place
+    // (Those that go off to the other side are too far away to throw a shadow here.)
+    thing.above = lights.filter((other) => other.rank > thing.rank && (cross || other.read || other.side !== -thing.side) && Math.abs(other.light.place[0] - px) < 1.4 && Math.abs(other.light.place[1] - py) < aspect + 0.4).map((other) => other.light)
+  }
+  return { x, now, release, sheets, piles, behind: round ? [...behind, round] : behind, lights: lights.map((thing) => thing.light), ground, gone: span(now, [t.leave, t.leave + 0.5]) }
+}
+
+// The staples of a book that is held by them (OFF SCREEN: publication.staples), at x. frame: what
+// looseAt says there. Taken apart, they are drawn out of the pile first, straight up until their
+// legs are free; then they turn on their side, so that one sees what they are, and go up along the
+// spine, out of the window. To bind it they come down from there, stand up, go in, and the pile is
+// pressed together. On a cover that is read one sees them lie; in an open book the pages on both
+// sides hide them, until those part. Answers for each { at, face, air, fat }: where it is, in page
+// widths, which way the paper faces that it lies on, how much it is in the air, and how much
+// thicker its wire is drawn there.
+export function staplesAt(way, x, room, frame) {
+  const { aspect, spread, side, layout, fan } = way, now = x * way.length, h = aspect / 2, { apart, flight } = K.drawn, first = fan ? K.drawn.folded : K.drawn.first, page = frame.sheets.at(-1), further = Math.max(1, onTable(way, room).reach * 2 * room.px / room.tall)
+  // On the cover: where that is now, and as it is bent there. (Folded, inside the roll at the spine.)
+  let place = fan ? [-0.02, 0, -0.04] : [-side * 0.03, 0, 0.001], face = [0, 0, 1]
+  if (page?.read && (spread === 0 || spread === layout.maxSpread)) {
+    const { vertices: v } = page.net.grid; let i = 0
+    while (v[i + 14] < STAPLE_X) i += 8
+    const f = (STAPLE_X - v[i + 6]) / (v[i + 14] - v[i + 6]), at = (k) => mix(v[i + k], v[i + 8 + k], f)
+    place = [at(0), 0, at(2)]; face = [at(3), at(4), at(5)]
+  }
+  return STAPLES.flatMap((y, j) => {
+    // (One steps back meanwhile, and sees further up.)
+    const t = clamp((now - first - j * apart) / flight), up = smoothstep(0, 0.22, t), lean = 1.2 * smoothstep(0.14, 0.62, t), s = Math.sin(lean) * side, c = Math.cos(lean)
+    const air = smoothstep(0, 0.12, t), n = [face[0] * (1 - up), face[1] * (1 - up), mix(face[2], 1, up)]
+    return t < 1 ? [{ at: [place[0] - (fan ? 0.035 * up : 0), y * h + (room.up + h + 0.2) * further * t * t, place[2] + 0.09 * up + 0.35 * t * t], face: [n[0] * c + n[2] * s, n[1], n[2] * c - n[0] * s], air, fat: clamp(1.4 / room.px - 0.0035, 0, 0.0042) * air }] : []
+  })
+}
+
+// The small picture of a page, as a card of the catalogue shows it (scripts/make-card-pages.mjs);
+// null for a page that has none.
+export const smallPage = (page) => (/^assets\/booklets\/[^/]+\.jpg$/.test(page?.src || "") ? { ...page, src: page.src.replace("booklets/", "booklets/card/"), hd: null, spare: true } : null)

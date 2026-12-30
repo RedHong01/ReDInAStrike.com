@@ -169,9 +169,10 @@
     const nav = document.querySelector(".nav-list")
     if (!nav) return
     bind(nav)
-    // While the menu folds, its words are on their way (header-nav-fold.js),
-    // and that way already ends where this guard would have them.
-    if (nav.hasAttribute("data-nav-folding")) return
+    // While the menu folds, its words are on their way (header-nav-fold.js; on
+    // a touch screen, where nothing is marked, header-touch-fold.js), and that
+    // way already ends where this guard would have them.
+    if (nav.hasAttribute("data-nav-folding") || nav.isFolding) return
 
     const items = [...nav.querySelectorAll(".nav-item[data-nav-category]")]
     if (items.length < 2 || !navUsesHorizontalLayout(nav)) {

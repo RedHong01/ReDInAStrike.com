@@ -62,7 +62,7 @@ for (const [name, engine] of Object.entries(engines)) {
       true,
       `${name}: invert cursor active class`,
     )
-    assert.match(cursor.transform, /^matrix\(1, 0, 0, 1, 93, 93\)$/, `${name}: pointer alignment`)
+    assert.match(cursor.transform, /^matrix\(1, 0, 0, 1, 100, 100\)$/, `${name}: pointer alignment`)
 
     const darkShot = await page.screenshot()
     const darkPixel = rgbAt(darkShot, 100, 100)

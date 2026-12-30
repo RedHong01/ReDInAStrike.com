@@ -25,8 +25,9 @@ try { playwright = require("playwright") } catch {
 }
 const base = process.argv[2] || "http://127.0.0.1:5173/"
 const only = process.argv[3]?.split(",")
-// Of the cover, in pixels. There is nothing sharp in a shadow.
-const HEIGHT = 440, REACH = 0.12
+// Of the cover, in pixels: as many as the largest card shows. (The line where a booklet touches the table is
+// a pixel or two wide. OFF SCREEN's shadow is soft throughout, and none the worse for it.)
+const HEIGHT = 1040, REACH = 0.12
 const folder = new URL("../public/assets/booklets/card/", import.meta.url)
 await mkdir(folder, { recursive: true })
 const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })

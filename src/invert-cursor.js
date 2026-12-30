@@ -7,6 +7,12 @@
   const CURSOR_SIZE = 14
   const LABEL_TEXT = "Click again to view"
   const POINTER_MEDIA = "(any-hover: hover) and (any-pointer: fine)"
+  // An iPhone Duo and phones with a pen say so as well, whether there is a mouse
+  // or not. Where it is not what the device is used with first, the cursor waits
+  // for one to move: whatever lies in the top layer has a backdrop as large as
+  // the window, and Safari then cuts the page off above its own bar.
+  const OWN_POINTER_MEDIA = "(hover: hover) and (pointer: fine)"
+  const AFTER_TOUCH_MS = 1200
   // Match --nav-ease used across the paper UI.
   const MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
   const EXPAND_MS = 420
@@ -428,8 +434,39 @@
     if (document.hidden) hideCursor()
   }
 
+  // Calls `ready` once there is a mouse or a trackpad: at once where the device
+  // is used with one first, else with its first move. A tap leaves a mouse
+  // behind that is not there, and it "moves" at the place of the tap.
+  let touched = null
+  window.addEventListener("touchstart", (event) => {
+    const { clientX, clientY } = event.changedTouches[0]
+    touched = { x: clientX, y: clientY, at: performance.now() }
+  }, { passive: true, capture: true })
+  function whenMouse(ready) {
+    if (!window.matchMedia || window.matchMedia(OWN_POINTER_MEDIA).matches) {
+      ready()
+      return
+    }
+    window.addEventListener("pointermove", function first(event) {
+      if (event.pointerType !== "mouse") return
+      if (touched && (performance.now() - touched.at < AFTER_TOUCH_MS || Math.hypot(event.clientX - touched.x, event.clientY - touched.y) < 4)) return
+      window.removeEventListener("pointermove", first)
+      ready(event)
+    }, { passive: true })
+  }
+  // The caret of the running text waits for it as well (main.js).
+  window.__RED_MOUSE__ = { when: whenMouse }
+
   function start() {
     if (mounted || !window.matchMedia?.(POINTER_MEDIA).matches) return
+    whenMouse((event) => {
+      if (mounted) return
+      mount()
+      if (event) handlePointerMove(event)
+    })
+  }
+
+  function mount() {
     mounted = true
     ensureStyle()
     setNativeCursorHidden(true)

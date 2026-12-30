@@ -39,7 +39,7 @@ export function leafShape(book, state, { config, cover = false } = {}) {
   const publication = printPublications[book], { aspect } = publication
   const settings = { light: -0.52, lightElevation: 55, stock: publication.stock, ...config }
   const stock = { ...paperStocks[settings.stock], ...config }, plies = publication.plies || 1
-  const mech = paperMechanics({ caliper: stock.caliper * plies, gsm: stock.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: stock.curl, drape: stock.drape ?? 0, pageWidthMm: publication.pageWidthMm, cover })
+  const mech = paperMechanics({ caliper: stock.caliper * plies, gsm: stock.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: stock.curl, drape: stock.drape ?? 0, pageWidthMm: publication.pageWidthMm, cover: cover && !publication.selfCover })
   const { theta, direction: side } = state, grip = state.grip ? [state.grip.s, state.grip.y] : [0.97, -aspect * 0.32]
   // Without the live book's hollow along the spine: here a leaf lies on a flat
   // sheet, and is exactly as large as its page when it does.

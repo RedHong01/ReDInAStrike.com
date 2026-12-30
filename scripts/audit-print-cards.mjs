@@ -6,7 +6,7 @@
 //   npm run audit:print-cards -- --parts=hover,click --engines=webkit
 //   BASE=http://127.0.0.1:5173     the one that is always running
 //
-// Parts: ground, fit, shadow, hover, end, home, room, mind, tone, click, pair, undo,
+// Parts: ground, fit, shadow, edges, hover, end, home, room, mind, tone, click, pair, undo,
 // dots, category, quiet. They
 // do not depend on each other, so they can run side by side, each in a process of its
 // own; that is also the fastest way.
@@ -21,7 +21,7 @@ const require = createRequire(import.meta.url)
 let playwright
 try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
 const flag = (name, fallback) => (process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] || fallback).split(",")
-const parts = flag("parts", "ground,fit,shadow,hover,end,home,room,mind,tone,click,pair,undo,dots,category,quiet"), engines = flag("engines", "chromium,webkit")
+const parts = flag("parts", "ground,fit,shadow,edges,hover,end,home,room,mind,tone,click,pair,undo,dots,category,quiet"), engines = flag("engines", "chromium,webkit")
 const BOOKS = Object.keys(printPublications).filter((id) => printPublications[id].preview)
 // Where a booklet lies on its back cover. A wrapper is a leaf of its own at each end.
 const lastSpread = (id) => printPublications[id].pages.length / 2 + (printPublications[id].wrapper ? 2 : 0)
@@ -185,16 +185,23 @@ const audits = {
           return { x: Math.round(box.left + (box.width + w) / 2), y: Math.round(box.bottom), across: Math.round(box.left + box.width / 2), down: Math.round(box.top + box.height / 2), spine: Math.round(box.left + (box.width - w) / 2), head: Math.round(box.top) }
         }, id)
         const look = async () => {
-          const tones = []
+          const tones = [], lines = []
           for (const [clip, down] of [[{ x: at.x - 2, y: at.down - 5, width: 16, height: 10 }, false], [{ x: at.across - 5, y: at.y - 2, width: 10, height: 16 }, true]]) {
             const shot = (await page.screenshot({ clip })).toString("base64")
-            tones.push(...await page.evaluate(async ({ shot, down }) => {
+            const seen = await page.evaluate(async ({ shot, down }) => {
               const image = new Image(); image.src = `data:image/png;base64,${shot}`; await image.decode()
               const c = document.createElement("canvas"); c.width = image.width; c.height = image.height
               const g = c.getContext("2d"); g.drawImage(image, 0, 0)
-              // 2, 5 and 9 px from the cover's edge.
-              return [4, 7, 11].map((d) => { const { data } = down ? g.getImageData(0, d * 2, c.width, 2) : g.getImageData(d * 2, 0, 2, c.height); let sum = 0; for (let i = 0; i < data.length; i += 4) sum += data[i]; return sum * 4 / data.length })
-            }, { shot, down }))
+              const tone = (at, high) => { const { data } = down ? g.getImageData(0, at, c.width, high) : g.getImageData(at, 0, high, c.height); let sum = 0; for (let i = 0; i < data.length; i += 4) sum += data[i]; return sum * 4 / data.length }
+              // 5 and 9 px from the cover's edge. And how far from it the dark line goes where the booklet touches the
+              // table: that is a pixel or two, and in it a level says less than its place.
+              const light = tone(22, 2) - 12
+              let end = 16
+              while (end > 4 && tone(end, 1) >= light) end--
+              const [last, next] = [tone(end, 1), tone(end + 1, 1)]
+              return { tones: [tone(14, 2), tone(22, 2)], line: Math.max(0, (end + (light - last) / Math.max(1, next - last) - 4) / 2) }
+            }, { shot, down })
+            tones.push(...seen.tones); lines.push(seen.line)
           }
           // Along the spine, half a pixel at a time from 4 px beside the cover to 4 px on it. (On
           // white: on black its edge alone, half a pixel further in or out, is a hundred levels.)
@@ -207,7 +214,7 @@ const audits = {
               return Array.from({ length: c.width }, (_, x) => { const { data } = g.getImageData(x, 0, 1, c.height); let sum = 0; for (let i = 0; i < data.length; i += 4) sum += data[i]; return sum * 4 / data.length })
             }, shot))
           }
-          return tones
+          return Object.assign(tones, { lines })
         }
         const step = (what) => page.evaluate(async ([id, what]) => {
           const { openCard, closeCard, holdCard, cardTest } = window.__books, card = window.__card(id)
@@ -220,18 +227,19 @@ const audits = {
           return cardTest.state(card)?.alpha ?? null
         }, [id, what])
         const film = [await look()]
-        assert.ok(film[0][0] < 236 && film[0][3] < 238, `${id}: a shadow at its right and lower edge at rest (${film[0].slice(0, 6).map(Math.round)})`)
+        assert.ok(film[0][0] < 240 && film[0][2] < 240 && film[0].lines.every((line) => line > 0.3), `${id}: a shadow at its right and lower edge at rest (${film[0].slice(0, 4).map(Math.round)}; the line where it lies ${film[0].lines.map((v) => v.toFixed(1))} px)`)
         // Always, not only under the pointer (Red, 2026-12-29: 「每一个booklet的正侧方阴影也应该
         // 保持一直存在」): darkest where the sheet goes into the binding, and still in shade 4 px on.
-        const along = film[0].slice(6)
+        const along = film[0].slice(4)
         if (along.length) assert.ok(Math.min(...along) < 232 && along.at(-1) > Math.min(...along) + 6 && along.at(-1) < 246, `${id}: in shade along its spine at rest (${along.map(Math.round)})`)
         await step("open")
         for (let i = 0; i < 11; i++) { await step(); film.push(await look()) }
         await step("close")
         for (let i = 0; i < 12; i++) { const alpha = await step(); film.push(await look()); if (alpha === null) break }
         const jump = Math.max(...film.slice(1).flatMap((tones, i) => tones.map((tone, k) => Math.abs(tone - film[i][k])))), off = Math.max(...film.flatMap((tones) => tones.map((tone, k) => Math.abs(tone - film[0][k]))))
-        assert.ok(jump < 3.5 && off < 9, `${id}: nothing changes beside it as the booklet comes and goes (${jump.toFixed(1)} levels from frame to frame, ${off.toFixed(1)} at most)`)
-        out.push(`${id} ${off.toFixed(1)}`)
+        const moved = Math.max(...film.flatMap(({ lines }) => lines.map((line, k) => Math.abs(line - film[0].lines[k]))))
+        assert.ok(jump < 3.5 && off < 9 && moved < 1.3, `${id}: nothing changes beside it as the booklet comes and goes (${jump.toFixed(1)} levels from frame to frame, ${off.toFixed(1)} at most; the line where it lies ${moved.toFixed(1)} px)`)
+        out.push(`${id} ${off.toFixed(1)}, ${moved.toFixed(1)} px`)
         await page.evaluate(() => window.__books.cardTest.hold(false))
       }
       const shade = (scope) => page.evaluate((scope) => [...document.querySelectorAll(`${scope} :is(.card-shadow, .card-spine)`)].map((shadow) => (getComputedStyle(shadow).visibility === "hidden" ? 0 : Number(getComputedStyle(shadow).opacity))), scope)
@@ -248,7 +256,7 @@ const audits = {
       assert.ok((await shade(".project-card.is-filter-muted")).every((opacity) => opacity === 0), "dots throw no shadow")
       assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".is-project-preview :is(.card-shadow, .card-spine)")].map((shadow) => getComputedStyle(shadow).display)), ["none", "none"], "nor does the cover on the bar")
       assert.deepEqual(errors, [])
-      return `${out.join(", ")} levels off at most as the booklet comes and goes; none with dots`
+      return `${out.join(", ")} levels off at most, and the line where it lies, as the booklet comes and goes; none with dots`
     } finally { await browser.close() }
   },
 
@@ -468,6 +476,53 @@ const audits = {
   // The same, with a pointer that cannot make up its mind: gone and back while the book
   // closes, and gone during the turn that takes the whole book along.
   mind(engine) { return audits.room(engine, true) },
+
+  // All round a cover nothing comes or goes in one frame as booklet and picture change
+  // places. They differ by a pixel there; on a dark cover that is a line on the page.
+  // (On 30 Dec the first row of every cover jumped, live, and no other part saw it.)
+  async edges(engine) {
+    const { browser, page, errors } = await open(engine, "#graphic", { dpr: 2 }), out = []
+    try {
+      for (const id of ["offscreen", "hohhot"]) {
+        await centre(page, id)
+        const box = await page.evaluate((id) => { const img = window.__card(id).querySelector(".project-media > img"), r = img.getBoundingClientRect(), w = r.height * img.naturalWidth / img.naturalHeight; return [r.left + (r.width - w) / 2, r.top, w, r.height] }, id)
+        const clip = { x: Math.floor(box[0]) - 6, y: Math.floor(box[1]) - 6, width: Math.ceil(box[2]) + 14, height: Math.ceil(box[3]) + 14 }
+        // Of every line of pixels within 5 px of an edge: its mean change since the frame before.
+        const look = async () => page.evaluate(async ({ shot, at: [l, t, r, b] }) => {
+          const image = new Image(); image.src = `data:image/png;base64,${shot}`; await image.decode()
+          const c = document.createElement("canvas"), W = c.width = image.width, H = c.height = image.height
+          const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(image, 0, 0)
+          const now = g.getImageData(0, 0, W, H).data, was = window.__seen; window.__seen = now
+          if (!was) return [0, 0, 0, 0]
+          const most = (at, from, to, down) => { let worst = 0; for (let k = at - 10; k < at + 10; k++) { let sum = 0; for (let q = from + 40; q < to - 40; q++) { const o = (down ? k * W + q : q * W + k) * 4; sum += Math.abs(now[o] - was[o]) + Math.abs(now[o + 1] - was[o + 1]) + Math.abs(now[o + 2] - was[o + 2]) } worst = Math.max(worst, sum / 3 / (to - from - 80)) } return worst }
+          return [most(t, l, r, true), most(r, t, b, false), most(b, l, r, true), most(l, t, b, false)]
+        }, { shot: (await page.screenshot({ clip })).toString("base64"), at: [box[0] - clip.x, box[1] - clip.y, box[0] + box[2] - clip.x, box[1] + box[3] - clip.y].map((v) => Math.round(v * 2)) })
+        const step = (what) => page.evaluate(async ([id, what]) => {
+          const { openCard, closeCard, holdCard, cardTest } = window.__books, card = window.__card(id)
+          if (what === "open") {
+            window.__seen = null; cardTest.hold(true); openCard(card); holdCard(card)
+            for (let i = 0; i < 400 && !cardTest.state(card).ready; i++) { cardTest.advance(1 / 60); await new Promise((r) => setTimeout(r, 15)) }
+          } else if (what === "close") closeCard(card)
+          else cardTest.advance(1 / 60)
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          return cardTest.state(card)
+        }, [id, what])
+        const film = []
+        await step("open"); await look()
+        for (let i = 0; i < 20; i++) { await step(); film.push(await look()) }
+        assert.deepEqual(await page.evaluate((id) => { const { alpha, picture } = window.__books.cardTest.state(window.__card(id)); return [alpha, picture] }, id), [1, false], `${id}: the booklet is there, its picture gone`)
+        await step("close")
+        for (let i = 0; i < 24; i++) { const state = await step(); film.push(await look()); if (!state) break }
+        const worst = [0, 1, 2, 3].map((k) => Math.max(...film.map((edges) => edges[k])))
+        assert.ok(worst.every((most) => most < 50), `${id}: no edge of it comes or goes in one frame (head, fore-edge, foot, spine: ${worst.map(Math.round)} levels at most)`)
+        assert.equal(await page.evaluate((id) => { const card = window.__card(id); return [".project-media > img", ".card-spine", ".card-shadow"].map((q) => card.querySelector(q).style).map((style) => style.visibility + style.opacity + style.transition + style.clipPath).join("") }, id), "", `${id}: nothing is left behind on its picture`)
+        out.push(`${id} ${worst.map(Math.round).join("/")}`)
+        await page.evaluate(() => window.__books.cardTest.hold(false))
+      }
+      assert.deepEqual(errors, [])
+      return `head/fore-edge/foot/spine, most in one frame: ${out.join(", ")}`
+    } finally { await browser.close() }
+  },
 
   // The closed booklet looks like the picture it stands in for.
   async tone(engine) {

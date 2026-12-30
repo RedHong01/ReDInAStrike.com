@@ -1,0 +1,217 @@
+// The site header's fold on a touch screen (Red, 30 December 2026: 「给触摸屏端的放大和缩小
+// 做一下单独的优化，包括通用的安卓机型等」).
+//
+// On a quick pull the header's upper half stood off the screen, its words lay on the logo,
+// and for up to half a second both were gone (recorded on an iPhone Duo). The script was
+// late, and the inside, pinned in a box that is pinned itself, was left behind by Safari.
+//
+// So here the script draws nothing while the page moves. It works out the whole way of
+// every part beforehand and hands it to the browser (scroll-clock.js): the logo's size,
+// the middle everything stands about, each word's way from the column to the row
+// (header-nav-fold.js, the same way as with a mouse). It goes with the finger 1:1: the
+// beat behind (scroll-fold.js) is for the steps of a mouse wheel.
+//
+// Nothing is laid out on the way, only moved and scaled. Two layouts lie under it as
+// ever, the large header's and the small one's, each sharp at its own end, where
+// nothing moves it. Both have the whole way, so it does not matter when the one takes the
+// other's place, and it is not seen. That is done while the page lies still: in the middle
+// of a pull Chrome showed the parts for a frame where the script had last heard of them.
+// Only Safari paints a small layer once and then enlarges the painting, so there the
+// large layout is in place from the first frame of the way back.
+//
+// In a browser without such a clock the page draws the whole header by itself (`late`),
+// lower edge and all. It comes a moment after the finger then, but as one piece: with
+// only its edge moved by the browser, the logo stood cut off at the top until the script
+// had caught up.
+import { hasScrollClock, scrollWay } from "./scroll-clock.js"
+
+const FINGER = "(hover: none) and (pointer: coarse)"
+// So many straight pieces make a word's curved way.
+const PIECES = 24
+// No scroll for so long: the page lies still.
+const AT_REST_MS = 120
+const ENLARGES_PAINTINGS = typeof GestureEvent !== "undefined"
+
+const linear = (from, to) => (at) => from + (to - from) * at
+const px = (value) => `${value.toFixed(3)}px`
+
+/**
+ * `readMetrics()`: the header's two heights and logo sizes. `nav`: the menu's fold
+ * (header-nav-fold.js). `setLayout(small)` puts the menu's column or row into effect,
+ * `setStyle()` writes a property the header reads. `resync()` asks the page to say
+ * again where the scroll stands (`sync()`), when a finger or a mouse has taken over.
+ */
+export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, resync }) {
+  const root = document.documentElement
+  // element -> its ways: moves, and what is cut off a line, which not every browser can
+  // do beside the script, on its own.
+  const ways = new Map()
+  // The detail lines' ways. At rest a line is the spacing guard's (nav-spacing-guard.js).
+  let lines = []
+  let distance = 0
+  let finger = matchMedia(FINGER).matches
+  let on = false
+  let small = false
+  let progress = 0
+  let frame = 0
+  let resting = 0
+
+  const inner = () => document.querySelector(".header-inner")
+  const brand = () => inner()?.querySelector(".brand")
+  const list = () => inner()?.querySelector(".nav-list")
+
+  // `looks`: how it looks at even places of the way, the first large, the last small.
+  function send(element, looks, part = "move") {
+    if (!element) return
+    const stops = looks.map((look, index) => [index / (looks.length - 1) * distance, look])
+    const own = ways.get(element) || {}
+    if (own[part]) own[part].set(stops)
+    else own[part] = scrollWay(element, stops)
+    ways.set(element, own)
+  }
+
+  function drop(element) {
+    for (const way of Object.values(ways.get(element) || {})) way.drop()
+    ways.delete(element)
+  }
+
+  const clear = () => {
+    for (const element of [...ways.keys()]) drop(element)
+  }
+
+  // On the way the words belong to it alone; at rest at the end their layout is for,
+  // to that layout, with its hover, its detail line and the room that takes. That is
+  // said beside the styles: an attribute that restyled the words in the middle of a
+  // pull made Safari show them for two frames where they had been before.
+  function mark() {
+    const folding = small ? progress < 1 : progress > 0
+    if (list()) list().isFolding = folding
+    for (const [detail, moves, cuts] of lines) {
+      if (!folding) drop(detail)
+      else if (!ways.has(detail)) {
+        send(detail, moves)
+        send(detail, cuts, "cut")
+      }
+    }
+  }
+
+  // The ways, seen from the layout in effect.
+  function draw() {
+    const metrics = readMetrics()
+    distance = metrics.distance
+    if (!ways.has(inner())) clear()
+    const height = linear(metrics.fullHeight, metrics.compactHeight)
+    const logo = linear(metrics.fullLogo, metrics.compactLogo)
+    const lies = small
+      ? { height: metrics.compactHeight, logo: metrics.compactLogo }
+      : { height: metrics.fullHeight, logo: metrics.fullLogo }
+    // The inside stands on the header's lower edge, which goes up with the page until the
+    // header is small (styles.css). About the middle of what is still seen of the header
+    // it stands half as far down as that has come up.
+    send(inner(), [0, 1].map((at) => ({ transform: `translateY(${px((lies.height - height(at)) / 2)})` })))
+    send(brand(), [0, 1].map((at) => ({ transform: `scale(${(logo(at) / lies.logo).toFixed(5)})` })))
+
+    const words = nav.way(small, PIECES, (at) => ({ height: height(at), logo: logo(at) })) || []
+    const kept = new Set([inner(), brand(), ...words.map(({ item }) => item)])
+    for (const element of [...ways.keys()]) if (!kept.has(element)) drop(element)
+    lines = []
+    for (const { item, detail, origin, frames, line } of words) {
+      item.style.transformOrigin = origin
+      send(item, frames.map(({ x, y, scale }) => ({ transform: `translate(${px(x)}, ${px(y)}) scale(${scale.toFixed(5)})` })))
+      if (line) lines.push([detail, line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`, scale: scale.toFixed(5) })), line.map(({ cut }) => ({ clipPath: cut }))])
+    }
+    mark()
+  }
+
+  function lay(next) {
+    small = next
+    const metrics = readMetrics()
+    setStyle("--header-interior-logo-size", `${small ? metrics.compactLogo : metrics.fullLogo}px`)
+    setStyle("--header-interior-height", `${small ? metrics.compactHeight : metrics.fullHeight}px`)
+    setLayout(small)
+    draw()
+  }
+
+  // The layout for the end the header has come to, or is nearer to being large at.
+  function rest() {
+    resting = 0
+    if (on && small !== progress >= 1) lay(progress >= 1)
+  }
+
+  function leave() {
+    on = false
+    cancelAnimationFrame(frame)
+    clearTimeout(resting)
+    frame = resting = 0
+    clear()
+    lines = []
+    for (const item of list()?.querySelectorAll(".nav-item") || []) item.style.removeProperty("transform-origin")
+    if (list()) list().isFolding = false
+    delete root.dataset.headerFold
+  }
+
+  const took = (next) => {
+    if (finger === next) return
+    finger = next
+    resync()
+  }
+  addEventListener("touchstart", () => took(true), { passive: true, capture: true })
+  addEventListener("wheel", () => took(false), { passive: true, capture: true })
+  // Taken out of the browser's memory of pages, older Safaris leave the clock standing.
+  addEventListener("pageshow", ({ persisted }) => {
+    if (!persisted || !on) return
+    clear()
+    draw()
+  })
+
+  return {
+    /**
+     * The scroll stands at `next` (0 large, 1 small). `byScroll`: the header is where the
+     * scroll has it, and not held anywhere by the page.
+     */
+    sync(next, byScroll) {
+      progress = next
+      if (!(hasScrollClock && finger && byScroll && inner() && list())) {
+        if (on) leave()
+        return
+      }
+      if (!on) {
+        on = true
+        nav.release()
+        root.dataset.headerFold = "touch"
+        lay(progress >= 1)
+      } else if (small && progress < 1 && ENLARGES_PAINTINGS) lay(false)
+      else if (distance !== readMetrics().distance || !ways.has(inner())) lay(progress >= 1)
+      else mark()
+      clearTimeout(resting)
+      resting = setTimeout(rest, AT_REST_MS)
+    },
+    /** Something in the menu is not what the ways were made for. */
+    again() {
+      if (!on || frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        if (on) draw()
+      })
+    },
+    /** Run `task` with the words where their layout has them. */
+    bare(task) {
+      const held = [...ways]
+        .filter(([element]) => element !== inner() && element !== brand())
+        .flatMap(([, own]) => Object.values(own))
+        .map(({ animation }) => [animation, animation.effect])
+      for (const [animation] of held) animation.effect = null
+      try {
+        return task()
+      } finally {
+        for (const [animation, effect] of held) animation.effect = effect
+      }
+    },
+    /** Whether the browser draws the header's inside. */
+    get on() { return on },
+    /** It is a finger that moves the page. */
+    get finger() { return finger },
+    /** A finger moves it, and the browser cannot take the inside along with it. */
+    get late() { return finger && !hasScrollClock },
+  }
+}

@@ -51,7 +51,7 @@ async function render(spread, turn = null, overrides = {}) {
   let pose = null, key = ""
   if (turn) {
     const m = layout.mechanicsFor(scene.leaf.leafIndex)
-    pose = leafPose({ theta: turn.theta, bend: restingBend(turn.theta, m), tilt: -0.2, grip: [1, -0.6], aspect: book.aspect, mech: m, side: scene.leaf.side, rise0: scene.leaf.rise0, rise1: scene.leaf.rise1, base0: scene.leaf.base0, base1: scene.leaf.base1 })
+    pose = leafPose({ theta: turn.theta, bend: restingBend(turn.theta, m), tilt: -0.2, grip: [1, -0.6], aspect: book.aspect, mech: m, side: scene.leaf.side, rise0: scene.leaf.rise0, rise1: scene.leaf.rise1, base0: scene.leaf.base0, base1: scene.leaf.base1, lies0: scene.leaf.lies0, lies1: scene.leaf.lies1 })
     key = `${spread}/${turn.direction}/${turn.theta}`
   }
   const before = renderer.totalUploads, beforeDraws = draws
@@ -95,7 +95,7 @@ for (let spread = 0; spread < layout.maxSpread; spread++) {
     const sheets = folded.fan(spread, going ?? 0).map((sheet, i) => ({ ...sheet, fold: 1, z0: left.foldTop - sheet.drop, over: left.foldTop, ...(i < spread - 1 || going >= 0.5 ? { strip: true, from: FAN_STRIP.head } : {}) }))
     const leaf = going === null ? null : folded.scene(spread, { direction: 1 }).leaf
     if (leaf) sheets.push({ up: leaf.down, down: leaf.up, roll: shareRoll(folded.rolled, 1, book.aspect), fold: going, lift: 0, z0: left.foldTop, over: left.foldTop })
-    const pose = leaf && leafPose({ theta: Math.PI, aspect: book.aspect, mech: folded.inner, side: 1, rise0: 0, rise1: 0, base0: leaf.base0, base1: leaf.base1 })
+    const pose = leaf && leafPose({ theta: Math.PI, aspect: book.aspect, mech: folded.inner, side: 1, rise0: 0, rise1: 0, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 })
     const camera = bookCamera({ stageWidth: 354, stageHeight: 442, aspect: book.aspect, center: scene.center, rise: folded.riseFor(scene.center), fold: true }), before = renderer.totalUploads
     renderer.render({ camera, aspect: book.aspect, stacks: right, leaf, leafPose: pose, leafKey: `${spread}/${going}`, rounding: Boolean(leaf), fan: sheets, fanArt: art, fold: true, mech: folded.inner, settings, stock, light, lighting: light, preload: [], single: false })
     const stats = renderer.getStats()

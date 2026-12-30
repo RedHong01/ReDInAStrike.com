@@ -43,6 +43,12 @@
           contain: layout style;
         }
 
+        /* As large as the window, it counts as something that stands at its
+           edges, and Safari keeps the page from going on under its own bar. */
+        .site-header .${LAYER_CLASS}:empty {
+          display: none;
+        }
+
         .site-header .${SLICE_CLASS} {
           position: fixed;
           overflow: hidden;
@@ -681,6 +687,15 @@
       lastRenderSignature = ""
       return
     }
+    // On a touch screen the browser moves the header's words by itself, beside
+    // this script (header-touch-fold.js): cut out here, a letter would lie where
+    // its word was a moment ago.
+    if (document.documentElement.dataset.headerFold === "touch" && headerMotionActive()) {
+      header.querySelector(`:scope > .${LAYER_CLASS}`)?.replaceChildren()
+      lastRenderSignature = ""
+      return
+    }
+
     bindHeader(header)
     clearLegacyAttributes(header)
 

@@ -10,17 +10,22 @@
 // What is on trial is kept for this tab alone (sessionStorage): the same address
 // in any other tab, in other conversations too, shows the site as it is.
 // `?trial=grid` on the address opens a version directly.
+//
+// Apart from these: which way a booklet's sheets go between Book and Sheet (sheets.js). Its strip
+// comes with the first press of one of the two buttons; `?sheets=fan` opens it with that way.
 (() => {
   const KEY = "red-trials"
   const here = new URL("./", document.currentScript.src)
   const VERSIONS = ["now", "grid", "sheet", "late"]
-  const DEFAULTS = { version: "now", span: 6, gutter: 20, margin: 20, guide: false, open: false }
+  const DEFAULTS = { version: "now", span: 6, gutter: 20, margin: 20, guide: false, open: false, sheets: "side", pace: 1 }
 
   const state = { ...DEFAULTS }
   try { Object.assign(state, JSON.parse(sessionStorage.getItem(KEY)) || {}) } catch {}
   const asked = new URLSearchParams(location.search).get("trial")
   if (asked !== null) state.version = asked
   if (!VERSIONS.includes(state.version)) state.version = "now"
+  const sheets = new URLSearchParams(location.search).get("sheets")
+  if (sheets !== null) state.sheets = sheets
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)) } catch {} }
 
   const root = document.documentElement
@@ -122,6 +127,11 @@
   }
   apply()
   if (state.version === "late") loadDotsLate()
+
+  // (Not while a script drives the browser: a check looks at the site, unless it asks for the strip.)
+  if (!navigator.webdriver || sheets !== null) window.addEventListener("click", (event) => {
+    if (event.target.closest?.(".pm-caption [data-view]")) import(new URL("sheets.js", here).href).then((strip) => strip.come())
+  }, { capture: true })
 
   let panel = null
   const openPanel = () => { panel ||= import(new URL("panel.js", here).href) }

@@ -7,16 +7,101 @@
 
 ## Status
 
+### Book and Sheet: it is taken apart in two scenes, and put together again (30 Dec) — **Red still has to choose which way the sheets go**
+
+Red: 「我希望你在每一个断点下，用户在切换booklet和sheet的时候，都做它解除装订/从新装订在一起的这种motion transition，可以参考off screen里的那种逻辑，把页面都聚合在一起或者解散」. Before, the two views swapped in one frame. A first version did all of it at once in about a second, and Red said: 「我希望你给我考虑不同方向的这种书页拆开和聚拢的动画，因为目前感觉从屏幕上下而且速度那么的快可能啊看不清，并且需要分清楚，吧装订的好的书拆开（作为sequnce1）和已经被拆开的书页飞走其实应该是两段式的……让整个过程过于smooth，什么都没看清就结束了」. So now there are two scenes, slower, and four ways to choose from. For every booklet, at every width, in the studio too. Not committed.
+
+**What is seen.** Sheet has always shown one page alone, at every width, so that is where it ends.
+1. **Taken apart** (about 1.5 s; folded 0.1 s more). The binding lets go: the gutter comes up flat and its shade goes, on a phone the pages behind come round out of their roll. Now it is a pile of loose sheets, and one sees that: they no longer lie square on each other, and a picture that runs across the gutter breaks. They come apart and lie on the table one beside the other, all of them in the window, for which one steps back; the page that is read is a little higher than the others.
+2. **A beat** (0.3 s) in which nothing moves.
+3. **Away** (about 1.1 s). The others leave, one after the other, and one comes up to the page that is read.
+
+Book is the same way backwards, in the same time: they come in and lie there; a beat; they are gathered into a pile, and that is squared up; and it is bound. 2.7 to 3.0 s in all.
+
+**Four manners, for Red to choose from** (`MANNERS` in `src/print-loose-model.js`)
+
+| | on the table | they leave |
+| --- | --- | --- |
+| `side` 左右, what the site has now | in a row, as cards are spread: what comes before to the left, what comes after to the right, a strip of each to be seen | the same way |
+| `fan` 扇形 | round a point at the foot of the spine, as cards in a hand | swinging on round it, and out |
+| `laid` 铺开 | all side by side, none on another, as in a flatplan | to all sides, the outermost first |
+| `column` 上下 | one above the other: before upwards, after downwards | the same way |
+
+**To compare them:** on the local server press Book or Sheet; a strip comes at the lower edge of the window (at its side where that is wide and low) with the four manners and three paces (0.7, 1, 1.5 times as long). What is pressed there is played at once. It is remembered in that tab alone. `?sheets=fan` on the address opens it with that one. (`src/trials/sheets.js`, its lines in `gate.js` and `trials.css`. It is not on the public site, and does not come for a script that drives the browser.)
+**Once Red has chosen:** put that manner first in `MANNERS` and the pace into `K`; drop the others there (`onTable`, `placeAt`), `sheets.js`, its lines in `gate.js` and `trials.css`, and `loose.manner` in `print-mockup.js`; `audit-print-loose.mjs` goes through whatever is in `MANNERS`.
+
+**How it is built** (`src/print-loose-model.js`; "from book to sheets" in `print-mockup.js`)
+- **One thing in two states**, as with the folding at 640 px: one clock, `loose.x`, 0 bound, 1 the page alone, at an even pace. `looseAt(way, x, room)` is a pure function of it and keeps no memory, so it may turn round at any moment, and there and back cannot differ. The timetable is in seconds, `K`, at the top.
+- **The table.** `onTable(way, room)` gives every sheet its place for that window, and says how one looks at them; `lookAt` is the camera, from the book to the table to the page. It steps back faster than it moves over, so no sheet is out of the window as they come apart. The page that is read goes straight to its places on the screen.
+- **The slope.** Sheets that leave the same way glide over one and the same soft slope (`slopeOf`, `onSlope`): how a sheet is bent depends on where it is, not on how long it has been going. So none goes through another, and none is stretched. They set off as the square of the time says, and so come to rest on the way back as paper does that slides on paper.
+- **Each book by its own binding.** On record are OFF SCREEN's four side staples (drawn out one by one, and driven in again: `staplesAt`; the steel is shared with the scroll piece, `steelInAir` in `print-staples.js`) and Enlargements' rice paper, which comes off as a sheet of its own. How Pitchfork, Untitled Sans, Hohhot and the inside of Enlargements are bound nobody has written down. The next section draws them as stapled through the fold, which is an assumption, too; no staples are drawn here, and they come apart as single leaves, as the engine has always had them. If they are stapled, it should be folded sheets of four pages. See Decisions for Red.
+- **The light** is the same soft box and the same room. What lies there are at most a dozen nearly flat sheets, so each place asks every sheet over it (`looseKept` in `print-paper-shaders.js`) instead of counting rays, and what two of them hide together is counted once (each asks the two before it in the list: so the list goes from the lowest to the uppermost, and by side). 1 to 10 levels of 255 off a ray tracer. At both ends it goes over into the book's own resting shadow (`loose.bound`, `share`).
+- **What it costs:** a book in the air lies up to ten sheets deep. First only the depth is drawn (`hide`, `coverFragment`), so what a sheet hides is not worked out, nor the table under it; and only what is in the window is drawn (`seen`, a scissor). At most twice a frame of a turning page (6.4 ms against 4.8 at 1440 px, 4.5 against 2.2 on a phone, two pixels to one, drawn and read back), and 120 frames a second in a real click on an M3 Max at two and three pixels to one, beside other work.
+- **Small pictures.** The renderer keeps ten pages; the sheets that lie under others have the catalogue cards' small ones (`smallPage`; the red film's twelve are new, `make-card-pages.mjs` makes them). They are fetched 0.9 s after the book has come to rest, or when a hand comes near the buttons. A sheet whose picture is not there yet is left out. Those behind a folded book's page show their heads, so they come round with the others and stay under the page. Back into the book it waits for the pages that will be seen, 3 s at most.
+- **The loupe's canvas**, as large as the window, is used meanwhile for every book.
+
+**On the way.** The buttons and the caption answer at once. An arrow, a pull, Home and End count for when it is done; so does another version (Paper, Red film). A page in the air comes down first, one in the hand is given back; an enlarged book gets small on the way. It waits for a folding at 640 px, and that waits for it. At once: less motion, no WebGL, a hidden tab, out of the window, or while OFF SCREEN's film has the picture (a click goes to the book first, then it moves). `api.setView(view)` stays immediate for scripts and checks; `setView(view, true)` moves.
+
+**The strip under the book** gets `apart` with every frame (`placeOfBook` in `page-map.js`): the page beside goes as it does in the book, and none turns. A page that was turning when Sheet was pressed turns there to the end, too.
+
+**What was found on the way** (two independent readers, and the check itself; all mended)
+- An ease that comes to 1.0000000000000002 just before its end made `e < 1` false while `e === 1` was false, too: one frame with the page at half its size. `smoother` is never more than 1.
+- Two soft edges on one pixel line at the spine, and the left and the right side drawn in another order from one frame to the next: a line of one pixel changed as each sheet took off. The side's pile and its sheets are drawn together now, the left side first, as at rest.
+- A roll that was drawn with a clear edge lost it in one frame; now that edge moves off (`K.outline`).
+- Sheet pressed while a page was held left the book waiting for ever; pressed while one turned, the words under it named the page before.
+- `fan`: the first sheets swung on past their way out and came back into the window from the other side. They swing round once and go straight on.
+- `laid`: each sheet had a speed of its own, and one caught up with another and went through it. They all go alike.
+- The check looked at a window that the site does not have (a page of 340 px at 1440; it is 478 there), and so missed sheets that hung out of it. It reckons with `stageReach` now.
+
+**Checked:** `npm run audit:print-loose` (new; both engines): the geometry of 284 ways in all four manners (they begin as the book lies and end as the page alone; between the scenes nothing moves, all sheets are in the window and of each a strip is seen; none goes through another), the light against a ray tracer, the two ends as drawn, the picture just before and just after everything that is switched on the way (about 25 moments a book, twelve books and pages, each manner), pictures that come late, real clicks, keys and pulls, other sizes, scrolled away, a hidden tab, the project closed, OFF SCREEN's film, less motion, no WebGL, the strip, the cost. By eye frame by frame at 390, 820, 1440 and 2560 px, both ways. Not tried on a real phone. `test.loose(x)` stops it anywhere; `test.air()` says what is in the air.
+**To tune:** `K`; `JOG` (how far out of square a loose pile is), `HELD` (how high the page that is read lies), `HIGH` (the slope), `BEYOND` (how far they go past the edge).
+
+### Four booklets as thick as their paper, and a finger that carries their pages over (30 Dec, night)
+
+Red: 「检查一下其他的册子的厚度，根据他们的物理特性等」; and of the pages that turn under the pointer on the cards: they should go over as in OFF SCREEN's play, 「有一个优雅的曲度，基于这个纸张的物理性能，以及类似于人去捏一个页脚（不一定需要固定捏页脚，但是一定会根据手指的翻页的位置有一个tension point）」. Not committed.
+
+**What was wrong.** Every booklet was drawn as a slab about 4 mm high that floated 4 mm over the table, whatever its paper: constants made most of it (`0.011`, `0.0015`, `TABLE`), one leaf lay as high as nine, Hohhot's, really the thickest, was drawn the lowest, covers were 1.7 times as heavy as their pages, and no page edge was ever to be seen. Paper: Pitchfork 1.19 mm, Untitled Sans 0.95, Enlargements 0.97 with its wrapper, Hohhot 1.20.
+
+**What a stapled booklet does** (worked out as beams with crease springs, then ray traced; no photograph or real copy was measured, and that all four are nested sheets, stapled through the fold and trimmed closed, is an assumption: ask Red). It lies on the table. A crease springs open, so a page comes up out of the fold in an arch and is down on the pile again after 12 to 16 cm (rice paper after 4, Hohhot's narrow page only at its edge): thin at the edges, 4 to 7 mm near the spine. Opened, the outer sheets reach out under the inner ones.
+
+- **`binding: "saddle"`, `selfCover: true`** (`print-mockup-data.js`) for the four; OFF SCREEN keeps its own way. `saddleLies()` is the arch of a heavy strip, `z = c·x·(L − x)³`, from the paper's bending length and the angle at the fold; `stair` the open sheets' steps (twice as far where the book is folded back, on a phone); `mixLies()` goes between two such shapes (never blend `of` and `reach` apart: that leaves a step in the paper).
+- **True, and a little more** (`SADDLE`): the angle is 14 degrees (10 pressed, 16 for a single leaf, 20 just read), the pile 1.6 times its paper (1.15 with the air in it). At true size white paper on this light ground lost its head and its fore-edges. The shade the room leaves round it is reckoned as if it were 3.5 % of a page higher (`STANDS`), for the same reason.
+- **Shadow** (`floorFragment`): as high as the pages where the light comes past them, so a gull's wing under the arch and a hair's breadth at the corners; dark (`CONTACT`), as clear as the lamp's size leaves it, never harder than a pixel; narrower than a pixel it is as much fainter. Against new ray-traced pictures 7.2 levels of 255 off, 7.8 before (`scripts/shadow-reference`, half a minute in Blender).
+- **Edges** (`edgeFragment`): the open sheets as strips of paper, each in the shadow of the one on it on the side away from the lamp. Aslant (Paper & light) head and foot show the hollow under the pages.
+- **The shade in the fold** is half of what it was, for the arch is lit by itself; on a closed cover it keeps its strength, because Red wants it there always (next section).
+- **Phone:** a closed booklet lies there as it does anywhere (`shut`), and beside a page the edges of those under it can be seen. Between the two layouts everything goes over with the turn, or with the window (`audit:print-refit`).
+- **A single Sheet** still floats with the old soft shadow.
+
+**The carried page** (`carried()`, `coneOf()`, `curlAt()` in the model; `step()` in `print-card.js`). It used to be lifted for 0.3 s and let go, a board that was thrown. Now a finger has it, low on its outer edge and never twice in the same place (`HOLDS`), and takes it 1.1 to 1.4 s, the softer the paper the longer.
+
+- **First try, rejected by Red the same night:** 「做的有点像是一块布了，看起来有点太柔韧了 … 没有那么像是纸张的physical reaction … 找到那个sweet point」. Every line of the page had an angle of its own, the further from the finger the later. That is what cloth does: the page was stretched by up to a third, its outer edge ran in an S (7 hundredths of a page to one side, 15 to 50 to the other), its far end came 1.6 to 1.8 radians late.
+- **Paper bends one way at a time.** So the page is a cone now: its bend runs along straight lines that meet beyond the held end, in line with the spine. There it is bent tighter and is ahead, the other end is opener and follows, 0.2 to 0.4 radians behind on Hohhot, 0.3 to 0.6 on bond and newsprint, up to 0.8 on rice paper. Most of the bend is at the spine and little of it at the finger (`taut`), as in a stiff strip pulled by its end. At the finger the edge has its furthest point, by 1 to 8 hundredths of a page (`curl`); this does stretch it, by 2 % on Hohhot and 6 on rice paper where it is most.
+- **By the paper:** at most bent by 0.63 radians on uncoated (Hohhot), 0.83 on bond (Pitchfork, Untitled Sans), 0.93 on newsprint, 1.15 on rice paper.
+- **The finger lets go** at seven tenths of its way (`LETS_GO`). The page then straightens by its own stiffness, the stiffer the quicker (`springs` in `stepLeaf()`), and comes down.
+- The hand that closes the booklet bends it in the same way. On the way to the back cover the book waits until the whole page is up, or its corner would be cut off by the side of the card. A page that stands up straight reaches higher than the cloth did: the lens over a card is a little longer (`lensOver()`).
+- In the project itself ← → and a click still lift and let go.
+
+**After a change of paper, thickness, light or pages:** `make-card-pages.mjs … enlargements`, `make-card-shadows.mjs`, and `capture-print-stills.mjs` (the pictures a project's drawer opens on); the ray-traced pictures too if the leaf or the light changes. The cards' shadows are 1040 px high now, 17 to 22 KB: the line where paper touches the table is a pixel or two.
+
+**Checked** on the site's files: `audit:print-physics` (over the arch a page held in its middle is up to 1.4 % too long; nothing dips into the pile; a carried page is paper: one bow, hardly stretched, its far end close behind), `-shadows`, `-render-budget`, `-assets`, `-mockup`, `-refit`, `-cards` in both engines, `-fold`. `shadow` in `-cards` measures where the line under a cover ends instead of its level 2 px on.
+
+### Booklet and picture change places without a pixel jumping (30 Dec, 3 a.m.)
+
+- **What was wrong:** the first row of pixels of every cover came and went in one frame as the booklet took over (129 levels of 255 on OFF SCREEN, 212 on Hohhot). It was live from 01:55 on (`34b1178`) until this went out. The resting hair had been kept as `it.rest`, a name `draw()` uses for the resting scene, so the cut came out as NaN and the browser dropped it. The fore-edge (up to 102) and, in Safari's engine, the first column along the spine (up to 187) had always done the same: no cut meets a soft sheet all round.
+- **Now** nothing is cut while they change places. The booklet comes over the picture (0.14 s), and only then the picture goes from under it, in 0.1 s, while the first page already begins to lift; on the way home it is back before the booklet begins to go. `it.alpha` and `it.under` in `print-card.js`, written to the page in one place, `layUnder()`. `trimPicture()` and `hidePicture()` are gone.
+- No line of pixels at any edge changes by more than 33 levels in a frame, in both engines, at 1280, 1512 and 2560 px.
+- **Checked:** new part `edges` of `audit:print-cards`; it fails on `34b1178`. The other parts had all passed: they looked from 2 px beside the cover, or at its mean. An independent reviewer with a held clock found it.
+
 ### The shade along the spine stays as well (30 Dec, after midnight)
 
 Red, with the left edge of Untitled Sans' resting cover circled: 「每一个booklet的正侧方阴影也应该保持一直存在，现在很自由hover在对应区域了它才会显现阴影是不对的」. The shadow round the covers was there by then (below). What was missing lay on the cover: at rest its spine side was flat white, and 10 % darker the moment the live booklet took over. `docs/` not rebuilt.
 
 - **`.card-spine`** (`styles.css`, put in by `projectCard()`): a gradient on the resting picture, over the first eighth of the cover. Its numbers are the engine's: `coverSpine()` in `print-card.js` draws the closed booklet with nothing printed on it, `scripts/make-card-shadows.mjs` writes them to `src/card-spines.js`. A gradient and no picture: nothing to load, nothing to be late. It has the picture's own box, the frame, and the same `clip-path`: a box of its own shape, cut on its own, was a third of a pixel off in Safari's engine (a dark line) and half a pixel in Firefox.
 - **The sheet begins a hair inside its picture** (0.3 to 0.6 % of the width, `--cover-hair`): there it goes into the binding, and the table's shadow is darkest beside it. The resting picture is cut there too now, and the baked shadow goes up to the very paper (`coverShadow()`: four times as fine, never lighter nearer to the paper, and the sheet told from the table by its colour, not by how opaque it is: a soft last pixel taken for shadow gave Pitchfork a dark line on the right). Without that a white cover in its new shade had the tone of the page beside it and lost its left edge.
-- **It goes with the picture**, not with the shadow: no fade, the same rules that hide or show the picture. With the shadow's fade the covers stood flat for a third of a second after every change of category. `hidePicture()` and `trimPicture()` take both; the canvas comes and goes over both, so the shade is never doubled.
+- **It goes with the picture**, not with the shadow: no fade, the same rules that hide or show the picture. With the shadow's fade the covers stood flat for a third of a second after every change of category. `layUnder()` takes both; the canvas comes and goes over both, so the shade is never doubled.
 - **All five have it.** Enlargements' two pictures of the closed booklet had the shade printed in, and the engine added its own when it drew them: 33 levels darker beside the spine in the first frame off the back cover, 4 now. `coverPicture()` takes the shade out again (`lightAcross()`), draws three times as large (the engine reads its print softly since 29 Dec) and takes the sheet alone (a dark line of 1.4 px ran down its left edge, the table's shadow). On Hohhot's black cover the shade can hardly be seen, at rest or live.
-- **The light** of all these pictures is that of a laptop's window, 74 degrees (`RESTING`). The live one stands between 64 and 82, by the room under the card; at rest and live differ by 2 to 4 levels.
-- **After a change of paper, thickness or pages** of a booklet, or of the cards' light: `node scripts/make-card-pages.mjs http://127.0.0.1:5173/ enlargements`, then `node scripts/make-card-shadows.mjs`.
+- **The light** of all these pictures is that of a laptop's window (`RESTING`, `lampOver()`): 74 degrees over a letter page, 66 over OFF SCREEN's narrow one. The live one stands between 64 and 82, by the room under the card; at rest and live differ by 2 to 4 levels.
+- **After a change of paper, thickness or pages** of a booklet, or of the cards' light: see the section above.
 - **An older fault, found on the way:** every change of category loaded 28 to 32 pictures again, and after About the covers in sight were empty for a frame or two. The live cards were moved through a `<template>`, which is a document of its own; `reconcileCatalogRows()` (`main.js`) imports it into the page's now. No picture is asked for again.
 - **Checked:** `audit:print-cards` in both engines. `shadow` looks at the edge along the spine half a pixel at a time, `fit` at the place, `dots` and `category` at every frame: a shade without its cover, or a cover without its shade, fails.
 
@@ -951,6 +1036,8 @@ Red, on the mockup: the pages show crop marks, and in places the tint behind the
 
 ## Decisions for Red
 
+- **Which way the sheets go between Book and Sheet, and how fast** (30 Dec). Four manners and three paces are in a strip on the local server (press Book or Sheet). Until Red has chosen, the site has 左右 at the middle pace.
+- **How Pitchfork, Untitled Sans, Enlargements and Hohhot are bound** (30 Dec). Only OFF SCREEN's staples and Enlargements' rice paper wrapper are on record. At rest the four are drawn as stapled through the fold; taken apart for Sheet they come apart as single leaves, without staples. Stapled, they would come apart in folded sheets of four pages.
 - While zoomed in a drawer, the enlarged book covers the site header and the drawer title, and takes input where it covers them. To reach them, zoom out (Escape, a double click, pinch, or `0`). The alternative is to let clicks over the header pass through to it, which would put hidden links under the visible book.
 - The folded book on phones: the stage's proportion there (1.25 × its width, `--pm-lead-tall` in `src/styles.css`) and where folding starts (`foldWanted`: a stage at least 0.9 as tall as it is wide). Red chose right-hand pages facing the viewer, like Paper Mono.
 - Which spread each drawer opens on. This is `book: { publication, start }` in `src/project-pages.js`, and again in `leads` of `scripts/capture-print-stills.mjs`: Pitchfork 2 (contents), Untitled Sans 1, OFF SCREEN 1, Hohhot 4. Enlargements opens on 2 (Pages 2–3), past its rice paper wrapper; 0 would open on the stacked cover.

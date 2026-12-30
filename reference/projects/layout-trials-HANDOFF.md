@@ -19,6 +19,8 @@
 | 3 项目收成一张纸 | 同一组栏；打开的项目不铺满窗口，条和文章与网格同宽 | `codex/scroll-grid-bounds` |
 | 4 点阵脚本晚一点加载 | 画面不变，点阵的脚本等第一屏出来以后再加载 | `perf-professional-polish-20260908`（PR 1） |
 
+**和这个面板分开的另一条（12-30 加）：小册子的书页往哪边散。** 在本机点任何一本册子下面的 Book 或 Sheet，会出来一条小的选项：左右、扇形、铺开、上下，加快、中、慢。点哪个就当场演哪个；窗口窄时在底边，横的宽窗口在左边，不挡册子自己的按钮。地址加 `?sheets=fan` 也能打开。文件是 `src/trials/sheets.js`，做法和选定以后怎么收拾写在 `print-mockup-HANDOFF.md` 最上面一节。
+
 ## 为什么这样做
 
 - **一条中线。** 现在 1440 宽时，条里的标题从 766px 开始，右列卡片从 743px，文章的中文从 730px。网格版三处都是 730。
@@ -34,6 +36,7 @@
 - `src/trials/trials.css`：两种版式、网格线、面板的样式。全部挂在 `data-trial-*` 属性下。
 - `src/trials/panel.js`：面板；「两种各加载五次来比」会轮流重新加载十次，取中位数。
 - `src/trials/late-dots.js`、`no-dots.js`：第 4 个版本。
+- `src/trials/sheets.js`：书页去向那一条，第一次点 Book 或 Sheet 时才加载（自动化的浏览器里不出来，除非地址里写了 `?sheets=`）。
 - `index.html` 里 `LOCAL_TRIALS_START` 到 `LOCAL_TRIALS_END`：只在本机。
 - 正式代码只改了两处，默认结果不变：`src/project-bar-motion.js`（底色的裁切）和 `src/main.js` 的 `createProjectPreviewSourceLayer()`（被推走的行）都读 `--project-bar-hundredth`，没有就是 `1vw`。不要写成 `%`：检查按像素读这条边。
 

@@ -199,9 +199,10 @@ const between = (here, there) => here.map((word, index) => {
 
 /**
  * `setLayout(small)` puts the menu's column or row into effect, for the
- * measuring as for the page.
+ * measuring as for the page. `touch()`: the fold on a touch screen
+ * (header-touch-fold.js), which has the words while it is on.
  */
-export function createHeaderNavFold(setLayout) {
+export function createHeaderNavFold(setLayout, touch = () => null) {
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)")
   let plan = null
   // The last painting while the menu is on its way, else null.
@@ -250,8 +251,11 @@ export function createHeaderNavFold(setLayout) {
   // nothing of it is painted.
   const measure = (nav, small) => {
     const folding = nav.hasAttribute("data-nav-folding")
+    const onTheWay = nav.isFolding
+    nav.isFolding = false
     release(nav)
-    const next = atOnce(nav, () => {
+    const bare = touch()?.on ? touch().bare : (task) => task()
+    const next = atOnce(nav, () => bare(() => {
       let large = null
       let row = null
       let mark = null
@@ -274,8 +278,9 @@ export function createHeaderNavFold(setLayout) {
         if (line.hangsUnder.length || pushed) line.typed = lettersOf(lineOf(items(nav)[index]))
       })
       return { key: key(nav), large, small: row, mark }
-    })
+    }))
     if (folding) nav.setAttribute("data-nav-folding", "")
+    nav.isFolding = onTheWay
     return next
   }
 
@@ -286,7 +291,9 @@ export function createHeaderNavFold(setLayout) {
       const run = () => {
         const nav = list()
         if (!nav || last || performance.now() - changedAt < AT_REST - 50) return
-        if (plan?.key !== key(nav)) plan = measure(nav, document.body.dataset.headerCompact === "true")
+        if (plan?.key === key(nav)) return
+        plan = measure(nav, document.body.dataset.headerCompact === "true")
+        touch()?.again()
       }
       if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 2000 })
       else run()
@@ -297,6 +304,7 @@ export function createHeaderNavFold(setLayout) {
     changedAt = performance.now()
     if (last) paint(...last)
     else prepare()
+    if (touch()?.on && list()?.isFolding) touch().again()
   }
 
   // Typed letters, a word chosen or pointed at. This runs before the frame is
@@ -398,5 +406,61 @@ export function createHeaderNavFold(setLayout) {
   }
   document.fonts?.addEventListener?.("loadingdone", remeasure)
 
-  return { paint, remeasure }
+  /**
+   * The whole way at once, for a browser that goes it by itself: every word's moves at
+   * `pieces` + 1 even places from the column (0) to the row (1), from where the layout in
+   * effect (`small`) has it. `inside(fold)`: the header's `height` and `logo` there.
+   */
+  function way(small, pieces, inside) {
+    const nav = list()
+    if (!nav) return null
+    watch(nav)
+    if (plan?.key !== key(nav)) plan = measure(nav, small) || plan
+    if (!plan) return null
+    // The room a chosen word's line takes, for the layout that is in effect now.
+    const folding = nav.isFolding
+    nav.isFolding = false
+    touch().bare(() => atOnce(nav, () => window.__RED_NAV_SPACING__?.settle()))
+    nav.isFolding = folding
+    const base = small ? plan.small : plan.large
+    const stops = Array.from({ length: pieces + 1 }, (_, index) => {
+      const fold = index / pieces
+      const { height, logo } = inside(fold)
+      return places(plan, fold, height, logo)
+    })
+    return items(nav).flatMap((item, index) => {
+      const lies = base[index]
+      if (!lies || !stops[0][index]) return []
+      const frames = stops.map((words) => {
+        const [x, y, size] = parts(words[index])
+        // From where it is painted at rest: what room it makes for a line is the guard's.
+        return { x: (x - lies.right) / lies.scale, y: (y - lies.top) / lies.scale, scale: size / lies.size }
+      })
+      const typed = plan.small[index].line?.typed
+      const line = lies.line && stops[0][index].line && stops.map((words, stop) => {
+        const [, , , lineX, lineY, lineSize] = parts(words[index])
+        const grown = frames[stop].scale
+        const shown = typed ? typed[Math.round(words[index].line.shown * (typed.length - 1))] : 1
+        return {
+          x: (lineX / grown - lies.line.lies) / lies.scale,
+          y: (lineY / grown - lies.line.top) / lies.scale,
+          scale: lineSize / lies.line.size / grown,
+          cut: `inset(-4px ${((1 - shown) * 100).toFixed(2)}% -4px ${shown ? "-4px" : "0px"})`,
+        }
+      })
+      return [{ item, detail: item.querySelector(".nav-detail"), origin: lies.origin, frames, line }]
+    })
+  }
+
+  /** The words back to their layout: somebody else has them from here on. */
+  function letGo() {
+    const nav = list()
+    window.cancelAnimationFrame(frame)
+    frame = 0
+    away = null
+    last = null
+    if (nav) release(nav)
+  }
+
+  return { paint, remeasure, way, release: letGo }
 }

@@ -6,8 +6,8 @@ import { printPublications, paperStocks } from "../src/print-mockup-data.js"
 import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
-  leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, rollReach, rollFrame, rollOutline, sheetRoll, sheetLies, fanShares, fanOutline, hitFan, fanStrip, FAN_STRIP, FOLD_GRID, stackFoldAt, fillFold, freeFold, glide, glideAt, smoothstep,
-  landingAngle, landingBrake, stepLeaf, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, FOLDED_GLIDE_SECONDS,
+  leafLanding, leafRest, heightOf, liftWeight, wrapperFaces, foldPoint, rollReach, rollFrame, rollOutline, sheetRoll, sheetLies, fanShares, fanOutline, hitFan, fanStrip, FAN_STRIP, FOLD_GRID, stackFoldAt, fillFold, freeFold, glide, glideAt, smoothstep,
+  landingAngle, landingBrake, carried, mix, stepLeaf, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, FOLDED_GLIDE_SECONDS,
 } from "../src/print-paper-model.js"
 import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
 
@@ -29,7 +29,7 @@ assert(mech.washi.bendLength < mech.laserBond.bendLength && mech.laserBond.bendL
 console.log(`PASS material: bending length newsprint ${mech.newsprint.bendLengthMm.toFixed(0)} mm < washi ${mech.washi.bendLengthMm.toFixed(0)} < coated ${mech.coated.bendLengthMm.toFixed(0)}, laser bond ${mech.laserBond.bendLengthMm.toFixed(0)} < uncoated ${mech.uncoated.bendLengthMm.toFixed(0)} < card ${mech.card.bendLengthMm.toFixed(0)} mm`)
 
 /* Geometry: length-preserving, never below the paper it lies on, continuous at both ends. */
-let worstLength = 0, worstGap = Infinity, worstEndpoint = 0, poses = 0, samples = 0, worstGapAt = null
+let worstLength = 0, worstArched = 0, worstGap = Infinity, worstEndpoint = 0, poses = 0, samples = 0, worstGapAt = null
 const p = [0, 0, 0], q = [0, 0, 0], n = [0, 0, 0]
 for (const [bookId, book] of Object.entries(printPublications)) for (const stockId of Object.keys(paperStocks)) {
   const settings = { ...paperStocks[stockId] }
@@ -45,13 +45,16 @@ for (const [bookId, book] of Object.entries(printPublications)) for (const stock
       for (let k = 0; k <= 24; k++) for (const extra of [0, 0.5, -0.5]) {
         const theta = PI * k / 24
         const tilt = foldTilt(grip, A, m, theta, drag)
-        const pose = leafPose({ theta, bend: restingBend(theta, m) + extra, tilt, grip, aspect: A, mech: m, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
+        const pose = leafPose({ theta, bend: restingBend(theta, m) + extra, tilt, grip, aspect: A, mech: m, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 })
         poses++
-        for (const y of [-A / 2, 0, A / 2]) { let L = 0; leafPoint(pose, 0, y, p); for (let j = 1; j <= 120; j++) { leafPoint(pose, j / 120, y, q); L += dist(p, q); p.splice(0, 3, ...q) } worstLength = Math.max(worstLength, Math.abs(L - 1)) }
-        for (const s of [0.3, 1]) { let L = 0; leafPoint(pose, s, -A / 2, p); for (let j = 1; j <= 120; j++) { leafPoint(pose, s, -A / 2 + A * j / 120, q); L += dist(p, q); p.splice(0, 3, ...q) } worstLength = Math.max(worstLength, Math.abs(L / A - 1)) }
+        // (Bent over the arch in which a stapled booklet's page lies, it is a little longer or shorter: a page let go or
+        // held by its edge a few tenths of a per cent.)
+        const stretch = (off) => { if (leaf.lies0) worstArched = Math.max(worstArched, Math.abs(off)); else worstLength = Math.max(worstLength, Math.abs(off)) }
+        for (const y of [-A / 2, 0, A / 2]) { let L = 0; leafPoint(pose, 0, y, p); for (let j = 1; j <= 120; j++) { leafPoint(pose, j / 120, y, q); L += dist(p, q); p.splice(0, 3, ...q) } stretch(L - 1) }
+        for (const s of [0.3, 1]) { let L = 0; leafPoint(pose, s, -A / 2, p); for (let j = 1; j <= 120; j++) { leafPoint(pose, s, -A / 2 + A * j / 120, q); L += dist(p, q); p.splice(0, 3, ...q) } stretch(L / A - 1) }
         // Clearance above the stack the leaf is leaving and the one it lands on.
         for (const stack of scene.stacks) {
-          const sp = stackPose({ side: stack.side, aspect: A, mech: m, rise: stack.rise, base: stack.base })
+          const sp = stackPose({ side: stack.side, aspect: A, mech: m, rise: stack.rise, base: stack.base, lies: stack.lies })
           for (let a = 0; a <= 10; a++) for (let b = 0; b <= 6; b++) {
             leafPoint(pose, a / 10, (b / 6 - 0.5) * A, p, n); samples++
             assert(p.every(Number.isFinite) && n.every(Number.isFinite), "Finite geometry")
@@ -64,7 +67,7 @@ for (const [bookId, book] of Object.entries(printPublications)) for (const stock
           }
         }
         if (extra === 0 && (k === 0 || k === 24) && !drag) {
-          const restPose = k === 0 ? stackPose({ side: leaf.side, aspect: A, mech: m, rise: leaf.rise0, base: leaf.base0 }) : stackPose({ side: -leaf.side, aspect: A, mech: m, rise: leaf.rise1, base: leaf.base1 })
+          const restPose = k === 0 ? stackPose({ side: leaf.side, aspect: A, mech: m, rise: leaf.rise0, base: leaf.base0, lies: leaf.lies0 }) : stackPose({ side: -leaf.side, aspect: A, mech: m, rise: leaf.rise1, base: leaf.base1, lies: leaf.lies1 })
           for (let a = 0; a <= 10; a++) for (const y of [-A / 2, 0, A / 2]) {
             leafPoint(pose, a / 10, y, p); leafPoint(restPose, a / 10, y, q)
             worstEndpoint = Math.max(worstEndpoint, dist(p, q))
@@ -75,10 +78,10 @@ for (const [bookId, book] of Object.entries(printPublications)) for (const stock
     assert((!under || start.top > under.top) && landing.top > 0, "Stacks rise by the leaf they gain")
   }
 }
-assert(worstLength < 0.002, `Paper keeps its dimensions (worst ${(worstLength * 100).toFixed(3)}%)`)
+assert(worstLength < 0.002 && worstArched < 0.02, `Paper keeps its dimensions (worst ${(worstLength * 100).toFixed(3)}%, over an arch ${(worstArched * 100).toFixed(3)}%)`)
 assert(worstGap > 0, `The turning leaf never dips into the stack below: ${JSON.stringify(worstGapAt)}`)
 assert(worstEndpoint < 1e-6, `No snap where a turn starts or lands (${worstEndpoint})`)
-console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} clearance samples: length error ${(worstLength * 100).toFixed(3)}%, min clearance ${worstGap.toFixed(5)} page widths, endpoint error ${worstEndpoint.toExponential(1)}`)
+console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} clearance samples: length error ${(worstLength * 100).toFixed(3)}% (over an arch ${(worstArched * 100).toFixed(1)}%), min clearance ${worstGap.toFixed(5)} page widths, endpoint error ${worstEndpoint.toExponential(1)}`)
 
 /* The grip is the focus of the fold. */
 {
@@ -110,6 +113,42 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
   }
   assert(worst < 0.004, `The held point stays under the pointer (worst ${worst.toFixed(4)} page widths)`)
   console.log(`PASS grip focus: corner grips lift their own corner, a mid-edge grip lifts evenly, an inner grip swings, newsprint curls ${(Math.abs(newsPose.k) / Math.abs(cardPose.k)).toFixed(1)}x tighter than card; pointer pinning error ${worst.toFixed(4)} page widths`)
+}
+
+/* A page that a finger carries over (the booklets on the cards) is paper: bent one way at a time, hardly stretched,
+   its edge one bow and no wave, its far end not far behind. As a piece of cloth, which it was once, its edge waved
+   by 7 hundredths of a page, it was stretched by a third and its far end came 1.8 radians late. */
+{
+  const papers = { hohhot: "uncoated", pitchfork: "laserBond", enlargements: "newsprintRough", rice: "ricePaper" }, most = { wave: 0, stretch: 0, late: 0, gap: Infinity }, bends = []
+  for (const [id, stock] of Object.entries(papers)) {
+    const book = printPublications[id] || printPublications.enlargements, A = book.aspect, layout = bookLayout({ ...book, wrapper: null }, { ...paperStocks[stock] }, paperStocks[stock]), scene = layout.scene(1, { direction: 1 }), { leaf } = scene, m = layout.mechanicsFor(leaf.leafIndex)
+    let bend = 0
+    for (const at of [-0.8, -0.66, -0.4, -0.26, 0.5]) for (let i = 0; i <= 50; i++) {
+      const hand = carried(i / 50, at, m), held = { ...hand, curl: { much: hand.curl, at }, grip: [0.97, at * A / 2], aspect: A, mech: m, side: leaf.side }, alone = leafPose(held), pose = leafPose({ ...held, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 })
+      const point = (s, y) => leafPoint(pose, s, y * A / 2, [0, 0, 0]), facing = (y) => { const out = [0, 0, 0]; leafPoint(pose, 1, y * A / 2, [0, 0, 0], out); return out }
+      bend = Math.max(bend, pose.beta)
+      // Its edge beside the straight line from corner to corner: to one side only.
+      const edge = Array.from({ length: 41 }, (_, j) => point(1, j / 20 - 1)), off = edge.map((e, j) => [0, 2].map((k) => e[k] - mix(edge[0][k], edge[40][k], j / 40))), bow = off.reduce((a, b) => (Math.hypot(...b) > Math.hypot(...a) ? b : a)), far = Math.hypot(...bow) || 1
+      most.wave = Math.max(most.wave, -Math.min(...off.map((o) => (o[0] * bow[0] + o[1] * bow[1]) / far)))
+      const [near, end] = [facing(at), facing(-Math.sign(at))]
+      most.late = Math.max(most.late, Math.acos(Math.min(1, near[0] * end[0] + near[1] * end[1] + near[2] * end[2])))
+      // (Without the arch it lies in, which has its own share: above.)
+      const spot = (a, b) => leafPoint(alone, a / 24, b * A / 24, [0, 0, 0])
+      for (let a = 3; a < 24; a++) for (let b = -12; b < 12; b++) { const here = spot(a, b); for (const [c, d] of [[1, 0], [0, 1], [1, 1]]) most.stretch = Math.max(most.stretch, Math.abs(dist(here, spot(a + c, b + d)) / Math.hypot(c / 24, d * A / 24) - 1)) }
+      for (const stack of scene.stacks) {
+        const lies = stackPose({ side: stack.side, aspect: A, mech: m, rise: stack.rise, base: stack.base, lies: stack.lies })
+        for (let a = 1; a <= 20; a++) for (let b = -4; b <= 4; b++) { const here = point(a / 20, b / 4), s = stack.side * here[0]; if (s > 0.001 && s < 1 && Math.abs(here[1]) < A / 2) most.gap = Math.min(most.gap, here[2] - leafPoint(lies, s, here[1], [0, 0, 0])[2]) }
+      }
+      if (i === 0 || i === 50) for (const y of [-1, 0, 1]) for (const s of [0, 0.5, 1]) assert(dist(point(s, y), leafPoint(leafPose({ theta: i ? PI : 0, grip: [1, 0], aspect: A, mech: m, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 }), s, y * A / 2, [0, 0, 0])) < 1e-6, "Carried from rest to rest")
+    }
+    bends.push(bend)
+  }
+  assert(most.wave < 0.02, `The edge of a carried page is one bow (it waves by ${most.wave.toFixed(3)} page widths)`)
+  assert(most.stretch < 0.08, `A carried page is bent, not stretched (${(most.stretch * 100).toFixed(1)} %)`)
+  assert(most.late < 0.9, `The far end of a carried page follows closely (${most.late.toFixed(2)} radians behind)`)
+  assert(most.gap > -1e-4, `A carried page does not go into the pile (${most.gap.toFixed(4)})`)
+  assert(bends.every((b, i) => !i || b > bends[i - 1] + 0.02), `The stiffer the paper, the less it is bent (${bends.map((b) => b.toFixed(2))})`)
+  console.log(`PASS a page carried over by a finger is paper: its edge one bow (waves ${most.wave.toFixed(3)} page widths), stretched by ${(most.stretch * 100).toFixed(1)} % at most, its far end ${most.late.toFixed(2)} radians behind; bent by ${bends.map((b) => b.toFixed(2)).join(" < ")} (uncoated, bond, newsprint, rice paper)`)
 }
 
 /* Motion is independent of the display's refresh rate. */
@@ -182,7 +221,7 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
         const omega = held ? 26 : down === PI ? own.omegaRelease : landingBrake(own.omegaRelease, t.thetaVel, down - t.theta)
         stepLeaf(t, { goal: held ? Math.min(liftGoal(clock), down) : down, omega, held }, own, aspect, F)
         if (!held) rose = Math.max(rose, laid - t.theta)
-        const pose = leafPose({ theta: t.theta, bend: t.bend, tilt: t.tilt, grip, aspect, mech: own, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
+        const pose = leafPose({ theta: t.theta, bend: t.bend, tilt: t.tilt, grip, aspect, mech: own, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 })
         for (const y of [aspect / 2, -aspect / 2]) { leafPoint(pose, 1, y, p); out = Math.max(out, Math.abs(p[0] - place.x) / (1 - p[2] / camera.distance) - half) }
       }
       assert(rose < 0.02, `${id}, ${name}: a page that has come down does not rise again (${(rose * 180 / PI).toFixed(0)}°)`)
@@ -207,7 +246,7 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
     const camera = bookCamera({ stageWidth: W, stageHeight: H, aspect: A, center: 0, tilt, overscan })
     for (const [s, y, side] of [[0.9, -0.5, 1], [0.4, 0.3, -1], [0.05, 0, 1]]) {
       const stack = stacks.find((st) => st.side === side)
-      const world = leafPoint(stackPose({ side, aspect: A, mech: layout.inner, rise: stack.rise, base: stack.base }), s, y, [0, 0, 0])
+      const world = leafPoint(stackPose({ side, aspect: A, mech: layout.inner, rise: stack.rise, base: stack.base, lies: stack.lies }), s, y, [0, 0, 0])
       const [px, py] = projectToStage(camera, world, W, H)
       const hit = hitStack(cameraRay(camera, px, py, W, H), stacks, A, layout.inner)
       assert(hit?.side === side && Math.abs(hit.s - s) < 1e-3 && Math.abs(hit.y - y) < 1e-3, `tilt ${tilt}: pointer hit returns the material point`)
@@ -236,13 +275,14 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
     for (let spread = 0; spread <= layout.maxSpread; spread++) for (const direction of [-1, 1]) {
       if (spread + direction < 0 || spread + direction > layout.maxSpread) continue
       const leaf = layout.scene(spread, { direction }).leaf, m = layout.mechanicsFor(leaf.leafIndex)
-      const pose = (theta, bend = 0) => leafPose({ theta, bend, tilt: foldTilt([1, -A / 2], A, m, theta), grip: [1, -A / 2], aspect: A, mech: m, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
+      const pose = (theta, bend = 0) => leafPose({ theta, bend, tilt: foldTilt([1, -A / 2], A, m, theta), grip: [1, -A / 2], aspect: A, mech: m, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 })
       const start = leafLanding(pose(0), leaf), end = leafLanding(pose(PI), leaf)
       assert(start.from === 1 && start.to === 0 && end.from === 0 && end.to === 1, "A leaf at rest belongs wholly to its stack")
       const p = [0, 0, 0]
       for (const theta of [0, PI]) for (let a = 0; a <= 20; a++) for (let b = 0; b <= 6; b++) {
         leafPoint(pose(theta), a / 20, (b / 6 - 0.5) * A, p)
-        assert(liftWeight(p[2] - leafRest(leaf, theta)) === 0, "A resting leaf casts no shadow of its own")
+        const lies = theta ? leaf.lies1 : leaf.lies0 // (a stapled booklet's page in its arch)
+        assert(liftWeight(p[2] - (lies ? heightOf(lies, Math.abs(p[0])) : leafRest(leaf, theta))) === 0, "A resting leaf casts no shadow of its own")
       }
       // Continuous in the angle (fine steps), and gradual in time on the real
       // release spring at 60 Hz, where the landing share rises over the last

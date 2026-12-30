@@ -1,6 +1,8 @@
 // The pages a catalogue card's booklet shows (src/print-card.js), at the size a
 // card shows them: public/assets/booklets/card/. A card's page is two or three
 // hundred pixels wide; the project's own page images are 250 to 500 KB each.
+// (The live booklet takes them too, for the sheets that lie under others while it is taken
+// apart: print-loose-model.js, smallPage.)
 // And the heads of all the pages in one picture, for the pages that show behind a
 // booklet folded back on itself, on a phone: public/assets/booklets/fan/.
 //
@@ -36,7 +38,12 @@ try {
   const wanted = await page.evaluate(async (only) => {
     const { previewPages } = await import("/src/print-card.js")
     const { printPublications } = await import("/src/print-mockup-data.js")
-    return [...new Map(Object.keys(printPublications).filter((id) => printPublications[id].preview && (!only || only.includes(id))).flatMap((id) => previewPages(id).filter((entry) => entry.hd !== entry.src).map((entry) => [entry.src, entry.hd])))]
+    const { smallPage } = await import("/src/print-loose-model.js")
+    const ids = Object.keys(printPublications).filter((id) => !only || only.includes(id))
+    const onCards = ids.filter((id) => printPublications[id].preview).flatMap((id) => previewPages(id).filter((entry) => entry.hd !== entry.src).map((entry) => [entry.src, entry.hd]))
+    // A version with pages of its own (OFF SCREEN on red film) is on no card; the live booklet needs them.
+    const ofVersions = ids.flatMap((id) => (printPublications[id].versions || []).flatMap((version) => version.pages || [])).map((page) => [smallPage(page).src, page.src])
+    return [...new Map([...onCards, ...ofVersions])]
   }, only)
   // The cover of a booklet whose paper is the point is a picture of the booklet
   // (preview.cover, and preview.back for its other side): its card shows that, and

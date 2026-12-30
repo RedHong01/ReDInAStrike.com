@@ -32,7 +32,16 @@ import {
   placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth, wipePart, wipePicture,
 } from "./project-bar-parts.js"
 
-const STACKED_QUERY = "(max-width: 980px), (orientation: portrait)"
+const STACKED_QUERY = [
+  "(max-width: 639.98px)",
+  "(min-width: 981px) and (orientation: portrait)",
+  "(min-width: 640px) and (max-width: 980px) and (hover: hover)",
+  "(min-width: 640px) and (max-width: 980px) and (pointer: fine)",
+  "(min-width: 640px) and (max-width: 980px) and (pointer: none)",
+  "(min-width: 640px) and (max-width: 980px) and (max-height: 519.98px)",
+  "(min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000)",
+  "(min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000)",
+].join(", ")
 const stackedMedia = window.matchMedia?.(STACKED_QUERY) || null
 
 /** Cards stack in one column, so the open bar is a stack and pins by itself. */

@@ -7,9 +7,10 @@
 // height on the page (-aspect/2..aspect/2).
 //
 // The turning leaf is a developable surface: a rigid hinge at the spine, a
-// cylindrical bend about a fold line whose angle follows the grip, and a
-// shallow gutter curve where the paper enters the binding. Every part is a
-// rotation or a bend of a flat sheet, so printed artwork is never stretched.
+// cylindrical bend about a fold line whose angle follows the grip (a page that
+// turns by itself on a card: a conical one, coneOf), and a shallow gutter curve
+// where the paper enters the binding. Every part is a rotation or a bend of a
+// flat sheet, so printed artwork is never stretched.
 export const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x))
 export const mix = (a, b, t) => a + (b - a) * t
 export const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
@@ -93,7 +94,7 @@ export function foldTilt(grip, aspect, mech, theta, drag = null) {
 // A pose fixes every term that does not depend on the sample point.
 // side: +1 for a leaf that starts on the right, -1 for one starting left.
 // rise/base: gutter rise and spine height at the start (0) and landing (1).
-export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect, mech, side = 1, rise0 = 0.006, rise1 = 0.006, base0 = 0.003, base1 = 0.003 }) {
+export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect, mech, side = 1, rise0 = 0.006, rise1 = 0.006, base0 = 0.003, base1 = 0.003, lies0 = null, lies1 = lies0, curl = null, taut = null }) {
   const cphi = Math.cos(tilt), sphi = Math.sin(tilt)
   // The fold may not enter the gutter band: the binding is stiff there, and
   // bending on top of the gutter curve would stretch the print.
@@ -108,9 +109,10 @@ export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect,
   // A grip close to the spine has no lever to bend the sheet with, so the
   // same pull becomes rotation about the hinge instead of curl.
   const lever = want > 0 ? Math.min(Math.sqrt(clamp(available / want)), 0.15 + 0.85 * smoothstep(0.12, 0.8, gripN)) : 0
-  let beta = bend * lever
+  let beta = taut === null ? bend * lever : bend
   const alpha = clamp(theta - beta, 0, PI)
   beta = clamp(beta, -alpha, PI - alpha)
+  const cone = taut === null ? null : coneOf(beta, tilt, grip, aspect, taut)
   const k = arc > 1e-5 ? beta / arc : 0
   // A hand inside the protected band bends nothing: the leaf hinges and
   // only the overhang beyond the band sags.
@@ -131,10 +133,13 @@ export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect,
   const gamma = 3 * rise / GUTTER
   const spineZ = mix(base0, base1, open)
   const gutterSign = Math.cos(alpha)
+  // Of a booklet stapled through the fold (saddleLies) a page has its arch as long as it lies.
+  const settled = lies0 ? 1 - smoothstep(0.02, 0.7, Math.min(alpha, PI - alpha)) : 0
   // Integrate the hinge-plus-gutter centreline once per pose.
   const step = 1.5 / LUT
   const bx = new Float64Array(LUT + 1), bz = new Float64Array(LUT + 1), bp = new Float64Array(LUT + 1)
-  const angle = (x) => { const g = x < GUTTER ? gamma * (1 - x / GUTTER) ** 2 : 0; return alpha + g * gutterSign }
+  const angle = lies0 ? (x) => alpha + Math.atan(mix(slopeOf(lies0, x), slopeOf(lies1, x), open)) * gutterSign * settled
+    : (x) => { const g = x < GUTTER ? gamma * (1 - x / GUTTER) ** 2 : 0; return alpha + g * gutterSign }
   bz[0] = spineZ; bp[0] = angle(0)
   for (let i = 1; i <= LUT; i++) {
     const a0 = bp[i - 1], a1 = angle(i * step), am = angle((i - 0.5) * step)
@@ -142,17 +147,18 @@ export function leafPose({ theta = 0, bend = 0, tilt = 0, grip = [1, 0], aspect,
     bz[i] = bz[i - 1] + step * (Math.sin(a0) + 4 * Math.sin(am) + Math.sin(a1)) / 6
     bp[i] = a1
   }
-  return { theta, alpha, beta, k, k2, arc, fold, cphi, sphi, side, aspect, grip, tilt, step, bx, bz, bp, lever, overhang }
+  return { theta, alpha, beta, k, k2, arc, fold, cphi, sphi, side, aspect, grip, tilt, step, bx, bz, bp, lever, overhang, cone, curl: curl?.much ? { ...curl, alpha } : null }
 }
 
 // Writes the world position (and unit normal of the face that started up)
 // for material point (s, y) of the leaf.
 export function leafPoint(pose, s, y, out, normal) {
-  const { cphi, sphi, fold, arc, k, k2 } = pose
+  const { cphi, sphi, fold, arc, k, k2, cone } = pose
   const along = s * cphi + y * sphi, across = -s * sphi + y * cphi
-  const d = along - fold
+  const d = cone ? s - cone.from : along - fold
   let a = along, lift = 0, turn = 0
-  if (d > 0) {
+  if (cone) conePoint(cone, s, y)
+  else if (d > 0) {
     // Bend from the fold to the hand, then the sag of any overhang.
     const inArc = Math.min(d, arc)
     let ax = inArc, az = 0
@@ -164,13 +170,14 @@ export function leafPoint(pose, s, y, out, normal) {
     }
     a = fold + ax; lift = az
   }
-  const x = a * cphi - across * sphi, yy = a * sphi + across * cphi
+  const x = cone ? onCone[0] : a * cphi - across * sphi, yy = cone ? onCone[1] : a * sphi + across * cphi
+  if (cone) lift = onCone[2]
   // Base centreline at x (linear interpolation; extrapolated along the last
   // tangent). A curl that rolls back over the gutter (a point beyond a fold
   // that lies on the flat part, carried back to x < GUTTER) hangs from the
   // fold: it stays on the flat part's plane rather than being wrapped round
   // the gutter's curve, which would stretch it. Nothing else changes.
-  const hang = d > 0 && x < GUTTER && fold * cphi - across * sphi >= GUTTER
+  const hang = d > 0 && x < GUTTER && (cone || fold * cphi - across * sphi >= GUTTER)
   const f = x / pose.step
   let px, pz, psi
   if (hang || f >= LUT) { psi = pose.bp[LUT]; const r = x - LUT * pose.step; px = pose.bx[LUT] + r * Math.cos(psi); pz = pose.bz[LUT] + r * Math.sin(psi) }
@@ -180,16 +187,97 @@ export function leafPoint(pose, s, y, out, normal) {
   out[0] = pose.side * (px - lift * sn); out[1] = yy; out[2] = pz + lift * c
   if (normal) {
     const st = Math.sin(turn), ct = Math.cos(turn)
-    const lx = -st * cphi, ly = -st * sphi, lz = ct
+    const lx = cone ? onCone[3] : -st * cphi, ly = cone ? onCone[4] : -st * sphi, lz = cone ? onCone[5] : ct
     normal[0] = pose.side * (lx * c - lz * sn); normal[1] = ly; normal[2] = lx * sn + lz * c
   }
+  if (pose.curl) curled(pose, s, y, out, normal)
   return out
 }
 
-// The top of a resting stack is the same leaf with no turn applied.
-export function stackPose({ side, aspect, mech, rise, base }) {
-  return leafPose({ theta: 0, bend: 0, tilt: 0, grip: [1, 0], aspect, mech, side, rise0: rise, rise1: rise, base0: base, base1: base })
+// A page that a finger carries over by its edge. Paper bends and does not stretch, so its bend runs along straight
+// lines. Held nearer one end, these all meet at a point beyond that end, in line with the spine: a cone. There the
+// page is bent tighter and is ahead; the other end is opener and comes after it. taut: 0, bent evenly from the spine
+// to the finger; 1, most at the spine and no more at the finger, as a stiff strip is that is fixed at one end and
+// pulled at the other. Beyond the finger it is straight. tilt: the slant of the line through the middle of the edge.
+const CONE = 48
+function coneOf(bend, tilt, grip, aspect, taut) {
+  const from = GUTTER + SPINE_GUARD * 0.3, end = tilt > 0 ? 1 : -1, far = Math.max((1 - from) / Math.tan(Math.max(1e-3, Math.abs(tilt))), aspect / 2 + 0.3)
+  const angle = (s, y) => Math.atan2(s - from, far - end * y), step = angle(1, end * aspect / 2) / CONE, held = Math.max(1e-3, angle(...grip))
+  const turned = (i) => { const u = Math.min(1, i * step / held); return u * (1 + taut * (1 - u)) }
+  // Its lines from that point (c), and the way the paper faces along each of them (n), one after the other: along
+  // the spine, away from it, up. Between two of them it is bent evenly, which is a turn about one axis.
+  const lines = new Float64Array((CONE + 1) * 6), c = [1, 0, 0], t = [0, 1, 0], n = [0, 0, 1]
+  for (let i = 0; ; i++) {
+    lines.set(c, i * 6); lines.set(n, i * 6 + 3)
+    if (i === CONE) return { from, end, far, step, lines }
+    const k = bend * (turned(i + 1) - turned(i)) / step, w = Math.hypot(1, k), cs = Math.cos(w * step), sn = Math.sin(w * step) / w, ax = (1 - cs) / (w * w)
+    for (let j = 0; j < 3; j++) {
+      const C = c[j], T = t[j], N = n[j], axis = (N + k * C) * ax
+      c[j] = C * cs + T * sn + axis * k; t[j] = T * cs + (k * N - C) * sn; n[j] = N * cs - k * T * sn + axis
+    }
+  }
 }
+// The point (s, y) of such a page beside its flat root, as leafPoint has it: across, up the page, off it; and its normal.
+const onCone = new Float64Array(6)
+function conePoint({ from, end, far, step, lines }, s, y) {
+  if (s <= from) { onCone[0] = s; onCone[1] = y; onCone[2] = onCone[3] = onCone[4] = 0; onCone[5] = 1; return }
+  const u = s - from, v = far - end * y, r = Math.hypot(u, v), f = Math.atan2(u, v) / step, i = Math.min(CONE - 1, Math.floor(f)) * 6, t = f - i / 6
+  const at = (j) => mix(lines[i + j], lines[i + j + 6], t)
+  onCone[0] = from + r * at(1); onCone[1] = end * (far - r * at(0)); onCone[2] = r * at(2); onCone[3] = at(4); onCone[4] = -end * at(3); onCone[5] = at(5)
+}
+
+// Where the finger is, there is the furthest point of the page's edge: to either side of it the edge falls back a
+// little, in one even arc. curl: { much, how far it does at a third of the page's height from the finger (radians,
+// at the outer edge); at, where the finger is (-1 the foot, 1 the head) }. Only a little: this does stretch the page,
+// by three or four hundredths where it is most. With ten times as much it was a piece of cloth.
+export function curlAt({ much, at, alpha = PI }, y) {
+  const arc = (d) => Math.hypot(d, 0.3) - 0.3, a = -much * arc(y - at) / arc(0.67)
+  return a < 0 && alpha > 1e-4 ? alpha * (Math.exp(a / alpha) - 1) : 0 // (no further back than it has been lifted, or it would go into the pile)
+}
+function curled({ curl, side, aspect, bz }, s, y, out, normal) {
+  if (curl.y !== y) { curl.y = y; curl.lead = curlAt(curl, y / (aspect / 2)) } // (the same for a whole row of the mesh)
+  const a = curl.lead * s, k = 1 - a * a / 6, x = side * out[0] * k, z = (out[2] - bz[0]) * k, c = Math.cos(a), sn = Math.sin(a)
+  out[0] = side * (x * c - z * sn); out[2] = bz[0] + x * sn + z * c
+  if (normal) { const c2 = Math.cos(2 * a), s2 = Math.sin(2 * a), nx = side * normal[0]; normal[0] = side * (nx * c2 - normal[2] * s2); normal[2] = nx * s2 + normal[2] * c2 }
+}
+
+// How a finger carries a page over, q of its way (0 to 1), the hand going from rest to rest. at: where it has the
+// page (as above). Red, 30 Dec 2026, of the booklets on the cards: an elegant curve, by what the paper is, with a
+// point of tension where the finger is. And of the first try: 「有点像是一块布了，看起来有点太柔韧了」, a piece of cloth,
+// too supple: every line of the page had an angle of its own. So the page is a cone (coneOf), and the stiffer its
+// paper, the less it is bent and the nearer to the spine.
+export function carried(q, at, mech) {
+  const s = mech.softness, theta = PI * q * q * q * (q * (6 * q - 15) + 10), up = Math.sin(PI * q)
+  // Bent by what the paper lets it be, and never so far that the root stays behind: it comes along from the start.
+  const most = (0.3 + 1.15 * s) * Math.sin(theta) ** 0.8, along = 0.78 * theta
+  return {
+    theta, taut: 0.7 - 0.5 * s,
+    bend: theta > 1e-6 ? most * along / Math.hypot(most ** 2, along ** 2) ** 0.5 : 0,
+    tilt: Math.sign(at) * Math.abs(at) ** 0.5 * 0.7 * up * (1 - 0.3 * q),
+    curl: (0.01 + 0.06 * s) * up,
+  }
+}
+
+// The top of a resting stack is the same leaf with no turn applied.
+export function stackPose({ side, aspect, mech, rise, base, lies = null }) {
+  return leafPose({ theta: 0, bend: 0, tilt: 0, grip: [1, 0], aspect, mech, side, rise0: rise, rise1: rise, base0: base, base1: base, lies0: lies })
+}
+
+// A booklet of sheets folded once, one inside the other, and stapled through the fold (publication.binding
+// "saddle"). Its pages do not lie flat: a crease springs back. So a page comes up out of the fold at an
+// angle, carries its own weight and comes down on the pile again, the arch of a heavy strip:
+// z = c·x·(L − x)³ with c = 1 / 24ℓ³ (ℓ, the bending length) and L = ∛(24·angle)·ℓ; a page too stiff for that
+// in its width rests on its edge. top: how high the pile is there, all of it paper. As a polynomial
+// (of), so that the shaders reckon it as well; it ends at reach.
+export function saddleLies({ bendLength: l }, angle, top) {
+  const c = 1 / (24 * l ** 3), L = Math.cbrt(24 * angle) * l
+  const of = L < 1 ? [angle, -3 * c * L * L, 3 * c * L, -c] : [angle, -1.5 * (angle + c), angle / 2 + 2.5 * c, -c]
+  return { top, of, reach: Math.min(L, 1), l, angle }
+}
+// Between two such ways to lie.
+export const mixLies = (a, b, k) => saddleLies({ bendLength: mix(a.l, b.l, k) }, mix(a.angle, b.angle, k), mix(a.top, b.top, k))
+export const heightOf = ({ top, of: [a, b, c, d], reach }, x) => top + (x > 0 && x < reach ? x * (a + x * (b + x * (c + x * d))) : 0)
+const slopeOf = ({ of: [a, b, c, d], reach }, x) => (x < reach ? a + x * (2 * b + x * (3 * c + x * 4 * d)) : 0)
 
 /* ------------------------------------------------------------------ */
 /* Publication layout                                                  */
@@ -210,6 +298,9 @@ export function wrapperFaces(pages, wrapper, paper) {
 // millimetres over the first tenth of the page, deeper as the pages on that side
 // grow. In a folded book the binding is flat. dips: 1 open, 0 folded, and between
 // the two while a book goes from the one to the other.
+// A booklet stapled through the fold: how far (radians) its creases lift the pages, and how much thicker than
+// its paper it is, lying loose: the sheets are a little wavy.
+export const SADDLE = { lift: 0.25, air: 1.6, open: 0.55, shut: 1 }
 export const pageLies = (h, dips = 1) => ({ rise: (0.011 + h * 0.6) * dips, base: h * (1 - 0.65 * dips) })
 
 // Leaves, not images: leaf k carries page 2k on its recto and 2k+1 on its
@@ -236,7 +327,8 @@ export function bookLayout(publication, settings, stock, options = {}) {
   // sheet twice as thick (eight times): taken as plies² (the modulus over plies).
   const plies = Math.max(1, Math.round(publication.plies || 1))
   const common = { caliper: settings.caliper * plies, gsm: settings.gsm * plies, modulus: (stock.modulus ?? 4.5) / plies, curl: settings.curl, drape: stock.drape ?? 0, pageWidthMm }
-  const inner = paperMechanics(common), cover = paperMechanics({ ...common, cover: true })
+  // (selfCover: its cover is of the same paper as its pages.)
+  const inner = paperMechanics(common), cover = paperMechanics({ ...common, cover: !publication.selfCover })
   // A leaf may be of another stock than the book (page.paper on its faces:
   // Enlargements' rice paper wrapper, folded round the booklet). It bends and
   // stacks as that stock, and a book with such a leaf has no heavier cover:
@@ -252,19 +344,43 @@ export function bookLayout(publication, settings, stock, options = {}) {
   const mechanicsFor = (leafIndex) => { const paper = paperOf(leafIndex); return paper ? ownMechanics(paper) : isCover(leafIndex) ? cover : inner }
   // Rendered stack thickness is exaggerated so a 20-page magazine still reads
   // as an object with depth at screen resolution.
-  const leafDepth = (leaf) => Math.max(0.0007, mechanicsFor(leaf).thickness * 1.5)
+  // (A booklet stapled through the fold is as thick as its paper, with a little air between the sheets.)
+  const saddle = publication.binding === "saddle", leafDepth = saddle ? (leaf) => mechanicsFor(leaf).thickness * SADDLE.air : (leaf) => Math.max(0.0007, mechanicsFor(leaf).thickness * 1.5)
   const depth = (from, to) => { let h = 0; for (let leaf = from; leaf < to; leaf++) h += leafDepth(leaf); return h }
-  const top = (from, to) => 0.0015 + depth(from, to)
-  const dips = fold ? options.dips ?? 0 : 1, profile = (h) => pageLies(h, dips)
+  const top = (from, to) => (saddle ? 0 : 0.0015) + depth(from, to)
+  // (Folded, too, it lies closed before its first page and after its last: a booklet stapled through the fold then
+  // lies as it does anywhere.)
+  const closed = (spread) => spread === 0 || (spread === maxSpread && pages.length % 2 === 0), dipsAt = (spread) => (!fold || (saddle && closed(spread)) ? 1 : options.dips ?? 0)
+  // (One arch for all of its pages: they lie in each other, or one would come through the one on it. Only a
+  // wrapper's flap that lies on the table by itself has its own, and rice paper is down again after a thumb's breadth.)
+  const profile = (h, from, to, dips) => {
+    if (!saddle) return pageLies(h, dips)
+    const own = paperOf(from), alone = own && Array.from({ length: to - from }, (_, i) => paperOf(from + i)).every((paper) => paper === own)
+    return { rise: 0, base: h, lies: saddleLies(alone ? ownMechanics(own) : inner, Math.max(1e-4, dips * SADDLE.lift), h) }
+  }
   // Height of the flat part of a page lying on a stack of that profile (beyond
   // the gutter curve). A turning leaf is "lifted" by how far it is above it.
-  const surface = (h) => { const { rise, base } = profile(h); return leafPoint(leafPose({ aspect, mech: inner, rise0: rise, rise1: rise, base0: base, base1: base }), 0.6, 0, [0, 0, 0])[2] }
+  const surface = ({ rise, base, lies }) => leafPoint(leafPose({ aspect, mech: inner, rise0: rise, rise1: rise, base0: base, base1: base, lies0: lies }), 0.6, 0, [0, 0, 0])[2]
+  // A turning leaf, from how it lay to how it is to lie.
+  // (stair0, stair1: that of its pile, with it on top.)
+  const lying = (from, to, before, after) => ({ rise0: from.rise, base0: from.base, rise1: to.rise, base1: to.base, startZ: surface(from), endZ: surface(to), ...(saddle ? { lies0: from.lies, lies1: to.lies, stair0: stair(...before), stair1: stair(...after) } : null) })
   // The camera centres a closed book on its cover and an open one on the
   // spine. A wrapper leaf lifts off its cover without moving the book: the
   // camera stays on the cover under it, so the sheet is seen leaving the
   // page it lay on, and re-centres only when that cover turns.
+  // Trimmed closed, a booklet's sheets are the longer the further out they are: each goes round those
+  // inside it. Opened, those that are open lie flat and reach out under the pages on them, one after the
+  // other; folded back on itself, twice as far. How far, and how many steps that is.
+  // (ply: how thick one of them is. low: how much of the pile lies under the hollow its pages leave as they come
+  // up out of the fold: none of it where every sheet is open, half of those that are still closed.)
+  const stair = (from, to) => {
+    const n = to - from, half = leafCount / 2, open = Math.min(n, leafCount - n), ply = leafDepth(Math.floor(half)), low = n > half ? ply * (n + open) / 2 : 0
+    const round = (sheet) => { let r = 0; for (let j = Math.floor(half) - 1; j > sheet; j--) r += leafDepth(j); return r + leafDepth(sheet) / 2 }
+    const inner = n > half ? round(open) : round(open - 1) * PI / 2, steps = n > half ? open : open - 1
+    return { ply, low, ...(open && steps ? { out: (round(0) * PI / 2 - inner) * (fold ? 2 - (options.dips ?? 0) : 1), steps } : { out: 0, steps: 0 }) }
+  }
   const wrapFront = wrapped && paperOf(0) ? 1 : 0, wrapBack = wrapped && leafCount > 1 && paperOf(leafCount - 1) ? 1 : 0
-  const closedBack = (spread) => spread === maxSpread && pages.length % 2 === 0
+  const closedBack = (spread) => spread > 0 && closed(spread)
   // Folded, it centres the page and the roll beside it.
   const rolled = foldRoll(inner, aspect), foldCenter = 0.5 - rolled.head / 2
   // It looks a little above the middle of the page then, so that the fan above
@@ -275,10 +391,11 @@ export function bookLayout(publication, settings, stock, options = {}) {
   const centerFor = fold
     ? (spread) => (closedBack(spread) ? -0.5 : spread === 0 ? 0.5 : foldCenter)
     : (spread) => (spread <= wrapFront && leafCount > 0 ? 0.5 : spread >= maxSpread - wrapBack && pages.length % 2 === 0 ? -0.5 : 0)
-  const stack = (side, page, from, to) => {
+  // (dips: how its pages dip or rise at the spine, before a turn and after it.)
+  const stack = (side, page, from, to, dips, then = dips) => {
     if (!pages[page] || to <= from) return null
     const h = top(from, to)
-    return { side, page: pages[page], pageIndex: page, leaves: to - from, top: h, ...profile(h) }
+    return { side, page: pages[page], pageIndex: page, leaves: to - from, top: h, ...profile(h, from, to, dips), ...(saddle ? { stair: stair(from, to) } : null), ...(saddle && then !== dips ? { liesTo: profile(h, from, to, then).lies } : null) }
   }
   // Folded, the left-hand pages are rolled round the spine from the right-hand
   // page's height (foldTop) behind it (fan). They lie open only on a closed back
@@ -287,7 +404,7 @@ export function bookLayout(publication, settings, stock, options = {}) {
   const folded = (spread) => fold && !closedBack(spread)
   // (foldTops: that height before a turn and after it, one leaf more or less.)
   const leftStack = (spread, from, to, before, after = before) => {
-    const s = stack(-1, spread * 2 - 1, 0, spread)
+    const s = stack(-1, spread * 2 - 1, 0, spread, saddle && (from === 0 || to === 0) ? 1 : dipsAt(spread))
     if (!s || !fold) return s
     return { ...s, fold: from, foldTo: to, foldTop: before, foldTops: [before, after] }
   }
@@ -314,7 +431,7 @@ export function bookLayout(publication, settings, stock, options = {}) {
   function scene(spread, turn = null) {
     if (!turn) {
       const f = folded(spread) ? 1 : 0
-      return { center: centerFor(spread), stacks: [leftStack(spread, f, f, top(spread, leafCount)), stack(1, spread * 2, spread, leafCount)].filter(Boolean), leaf: null }
+      return { center: centerFor(spread), stacks: [leftStack(spread, f, f, top(spread, leafCount)), stack(1, spread * 2, spread, leafCount, dipsAt(spread))].filter(Boolean), leaf: null, shut: closed(spread) ? 1 : 0 }
     }
     const direction = turn.direction
     const next = turn.to ?? spread + direction
@@ -325,18 +442,18 @@ export function bookLayout(publication, settings, stock, options = {}) {
       // Folded, the leaf lands level with the page it leaves, beside it, and
       // then wraps round behind it (wrap).
       const start = top(index, leafCount), end = folded(next) ? top(next, leafCount) : top(0, next)
-      stacks = [leftStack(spread, foldOf(spread), foldOf(next), start, top(next, leafCount)), stack(1, next * 2, next, leafCount)]
+      stacks = [leftStack(spread, foldOf(spread), foldOf(next), start, top(next, leafCount)), stack(1, next * 2, next, leafCount, dipsAt(spread), dipsAt(next))]
       leaf = { side: 1, leafIndex: index, up: pages[index * 2], down: pages[next * 2 - 1], upIndex: index * 2, downIndex: next * 2 - 1, cover: isCover(index),
-        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
+        ...lying(profile(start, index, leafCount, dipsAt(spread)), profile(end, 0, next, dipsAt(next)), [index, leafCount], [0, next]), startTop: start, endTop: end }
       if (folded(next)) folding = { wrap: true, foldTop: end }
     } else {
       const index = next
       // Folded, the leaf first comes round from behind (unwrap) to lie beside
       // the page, level with it, then turns back onto it.
       const start = folded(spread) ? top(spread, leafCount) : top(0, spread), end = top(index, leafCount)
-      stacks = [leftStack(next, foldOf(spread), foldOf(next), top(spread, leafCount), end), stack(1, spread * 2, spread, leafCount)]
+      stacks = [leftStack(next, foldOf(spread), foldOf(next), top(spread, leafCount), end), stack(1, spread * 2, spread, leafCount, dipsAt(spread), dipsAt(next))]
       leaf = { side: -1, leafIndex: index, up: pages[spread * 2 - 1], down: pages[index * 2], upIndex: spread * 2 - 1, downIndex: index * 2, cover: isCover(index),
-        rise0: profile(start).rise, base0: profile(start).base, rise1: profile(end).rise, base1: profile(end).base, startTop: start, endTop: end, startZ: surface(start), endZ: surface(end) }
+        ...lying(profile(start, 0, spread, dipsAt(spread)), profile(end, index, leafCount, dipsAt(next)), [0, spread], [index, leafCount]), startTop: start, endTop: end }
       if (folded(spread)) folding = { unwrap: true, foldTop: start }
     }
     // A wrapper leaf's turn moves the book (where the stage needs it to, see
@@ -347,9 +464,9 @@ export function bookLayout(publication, settings, stock, options = {}) {
     // up (a soft one later), or it would carry it off the screen.
     const soft = wrapped && paperOf(leaf.leafIndex)
     const span = fold ? { centerSpan: soft ? [0.3, 0.9] : [0.12, 0.88] } : soft ? { centerSpan: leaf.side === coverSide ? [0.55, 0.95] : [0.05, 0.45] } : {}
-    return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf, ...span, ...folding }
+    return { center: centerFor(spread), centerTo: centerFor(next), stacks: stacks.filter(Boolean), leaf, shut: closed(spread) ? 1 : 0, shutTo: closed(next) ? 1 : 0, ...span, ...folding }
   }
-  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover, fold, dips, fan, lone, rolled, riseFor }
+  return { aspect, pages, leafCount, maxSpread, centerFor, scene, mechanicsFor, inner, cover, isCover, fold, dips: fold ? options.dips ?? 0 : 1, profile, fan, lone, rolled, riseFor }
 }
 
 /* ------------------------------------------------------------------ */
@@ -595,8 +712,8 @@ export function leafLanding(pose, leaf) {
   let from = 0, to = 0
   for (const [s, v] of LANDING_SAMPLES) {
     leafPoint(pose, s, (v - 0.5) * pose.aspect, p)
-    if (leaf.side * p[0] > 0) from += 1 - liftWeight(p[2] - leaf.startZ)
-    else to += 1 - liftWeight(p[2] - leaf.endZ)
+    if (leaf.side * p[0] > 0) from += 1 - liftWeight(p[2] - (leaf.lies0 ? heightOf(leaf.lies0, s) : leaf.startZ))
+    else to += 1 - liftWeight(p[2] - (leaf.lies1 ? heightOf(leaf.lies1, s) : leaf.endZ))
   }
   return { from: from / LANDING_SAMPLES.length, to: to / LANDING_SAMPLES.length }
 }
@@ -607,7 +724,7 @@ export function leafLoose(pose, leaf) {
   let most = 0
   for (const [s, v] of LANDING_SAMPLES) {
     leafPoint(pose, s, (v - 0.5) * pose.aspect, p)
-    most = Math.max(most, p[2] - (leaf.side * p[0] > 0 ? leaf.startZ : leaf.endZ))
+    most = Math.max(most, p[2] - (leaf.lies0 ? heightOf(leaf.side * p[0] > 0 ? leaf.lies0 : leaf.lies1, s) : leaf.side * p[0] > 0 ? leaf.startZ : leaf.endZ))
   }
   return smoothstep(0.08, 0.45, most)
 }
@@ -668,7 +785,7 @@ export function glide(g, goal, dt, seconds) {
 // Fills a pose description for a held leaf at angle theta.
 export function heldPose(leaf, layout, grip, tilt, theta, extraBend = 0) {
   const mech = layout.mechanicsFor(leaf.leafIndex)
-  return leafPose({ theta, bend: restingBend(theta, mech) + extraBend, tilt, grip, aspect: layout.aspect, mech, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
+  return leafPose({ theta, bend: restingBend(theta, mech) + extraBend, tilt, grip, aspect: layout.aspect, mech, side: leaf.side, lies0: leaf.lies0, lies1: leaf.lies1, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1 })
 }
 
 // Inverse of the grip path: which leaf angle puts the held point under the
@@ -729,9 +846,11 @@ export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt
   // pulled); free paper trails its own motion through the air, then
   // relaxes flat as it lands. Stiffness and weight set the response; a
   // sheet that drapes (rice paper) is caught by the air three times as much.
+  // (springs: a page let go of in the middle of its bend, which its paper
+  // straightens by itself, the stiffer the quicker.)
   const base = restingBend(t.theta, mech)
   const air = 1 + 2 * (mech.drape || 0)
-  let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
+  let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : (t.springs ? 0 : base * 0.45) - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
   if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
   ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex * (1 + lands), mix(mech.zetaFlex, 1, lands), dt)
   const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, drag) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
@@ -964,10 +1083,10 @@ export function rayAtHeight(ray, z) {
 export function hitStack(ray, stacks, aspect, mech) {
   let best = null
   for (const stack of stacks) {
-    const pose = stackPose({ side: stack.side, aspect, mech, rise: stack.rise, base: stack.base })
+    const pose = stackPose({ side: stack.side, aspect, mech, rise: stack.rise, base: stack.base, lies: stack.lies })
     let z = stack.top, point = rayAtHeight(ray, z)
     const p = [0, 0, 0]
-    for (let i = 0; i < 3 && point; i++) {
+    for (let i = 0; i < (stack.lies ? 8 : 3) && point; i++) {
       const s = clamp(stack.side * point[0], 0, 1.2)
       leafPoint(pose, s, point[1], p)
       point = rayAtHeight(ray, p[2])

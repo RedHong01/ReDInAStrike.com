@@ -198,11 +198,7 @@ in vec3 vP; in vec3 vN; in vec2 vS; out vec4 o; uniform float uAir, uLit; unifor
 ${COLOR}${steel}
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vP);
-  // In the air it stands against the light ground: grey steel, dark where it turns from the light,
-  // with one bright line along the wire and a fainter one down each leg.
-  float up = dot(n, vec3(-0.45, 0.25, 0.857)), side = max(dot(n, vec3(-0.92, -0.37, 0.13)), 0.0);
-  vec3 air = mix(vec3(0.01, 0.018, 0.032), vec3(0.17, 0.18, 0.2), smoothstep(-0.35, 0.95, up)) + 0.6 * pow(max(up, 0.0), 18.0) + 0.22 * pow(side, 9.0);
-  vec3 c = mix(steelShade(n, v, uLight, uLit), air, uAir);
+  vec3 c = mix(steelShade(n, v, uLight, uLit), steelInAir(n), uAir);
   o = vec4(srgb(shoulder(c)), 1.0);
 }`
 

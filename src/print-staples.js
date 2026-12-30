@@ -39,24 +39,32 @@ export const steel = `
 vec3 steelShade(vec3 n, vec3 v, vec3 l, float key) {
   vec3 r = reflect(-v, n); float sky = 0.16 + 0.5 * smoothstep(-0.3, 1.0, r.z);
   return vec3(0.78, 0.79, 0.82) * (sky + 1.5 * pow(max(dot(r, l), 0.0), 7.0) * key) + 0.05;
+}
+// In the air it stands against the light ground: grey steel, dark where it turns from the light,
+// with one bright line along the wire and a fainter one down each leg.
+vec3 steelInAir(vec3 n) {
+  float up = dot(n, vec3(-0.45, 0.25, 0.857)), side = max(dot(n, vec3(-0.92, -0.37, 0.13)), 0.0);
+  return mix(vec3(0.01, 0.018, 0.032), vec3(0.17, 0.18, 0.2), smoothstep(-0.35, 0.95, up)) + 0.6 * pow(max(up, 0.0), 18.0) + 0.22 * pow(side, 9.0);
 }`
 
-// On a cover of the site's mockup (print-paper-renderer.js, drawStaples). uAt puts the wire on
-// the paper. Its edge is as soft as one pixel, as the paper's is: there is no other smoothing.
+// On a cover of the site's mockup (print-paper-renderer.js, drawStaples), and in the air while that
+// is taken apart (uAir; uFat: how much thicker, for a wire of less than a pixel or two is not seen
+// there). uAt puts the wire on the paper. Its edge is as soft as one pixel, as the paper's is:
+// there is no other smoothing.
 export const stapleVertex = `#version 300 es
 precision highp float;
 in vec3 aPosition; in vec3 aNormal;
-uniform mat4 uViewProjection, uAt;
+uniform mat4 uViewProjection, uAt; uniform float uFat;
 out vec3 vWorld; out vec3 vNormal;
-void main() { vec4 p = uAt * vec4(aPosition, 1.0); vWorld = p.xyz; vNormal = mat3(uAt) * aNormal; gl_Position = uViewProjection * p; }`
+void main() { vec4 p = uAt * vec4(aPosition + aNormal * uFat, 1.0); vWorld = p.xyz; vNormal = mat3(uAt) * aNormal; gl_Position = uViewProjection * p; }`
 export const stapleFragment = `#version 300 es
 precision highp float;
 in vec3 vWorld; in vec3 vNormal; out vec4 outColor;
-uniform vec3 uEye, uLight;
+uniform vec3 uEye, uLight; uniform float uAir;
 ${steel}
 void main() {
   vec3 n = normalize(vNormal), v = normalize(uEye - vWorld);
   float facing = dot(n, v), cover = clamp(facing / max(fwidth(facing), 1e-4), 0.0, 1.0);
-  vec3 c = min(steelShade(n, v, uLight, 1.0), 1.0);
+  vec3 c = min(mix(steelShade(n, v, uLight, 1.0), steelInAir(n), uAir), 1.0);
   outColor = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)) * cover, cover);
 }`

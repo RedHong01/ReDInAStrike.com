@@ -42,7 +42,10 @@
    (--picture-ink-mid, from the project data), and under the picture the bar
    keeps the room of the card's caption. A content box whose paddings differ by
    twice that shift is centred exactly there. */
-@media (min-width: 981px) and (orientation: landscape) {
+@media
+  (min-width: 981px) and (orientation: landscape),
+  (hover: none) and (pointer: coarse) and (min-height: 520px) and (min-width: 640px) and (max-width: 743.98px) and (min-aspect-ratio: 7/10),
+  (hover: none) and (pointer: coarse) and (min-height: 520px) and (min-width: 744px) and (max-width: 980px) and (min-aspect-ratio: 17/20) {
   .catalog .project-row > .project-card.is-project-preview[data-title-logo="true"] .project-preview-copy {
     --title-logo-caption: calc(var(--project-caption-step) * 3);
     --title-logo-paint: min(

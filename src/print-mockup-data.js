@@ -36,6 +36,7 @@ export const printPublications = {
     pageWidthMm: 215.9,
     // Red printed it on a regular colour laser on bond, every black as rich black.
     stock: "laserBond",
+    binding: "saddle", selfCover: true,
     pages: [
       { src: image("pitchfork", 1), alt: "Pitchfork front cover" },
       ...Array.from({ length: 9 }, (_, i) => [
@@ -58,6 +59,7 @@ export const printPublications = {
     pageWidthMm: 234.95,
     // Printed like Pitchfork: colour laser on bond, every black as rich black.
     stock: "laserBond",
+    binding: "saddle", selfCover: true,
     pages: Array.from({ length: 16 }, (_, i) => ({
       src: image("specimen", i + 1), hd: detail("specimen", i + 1), alt: `Untitled Sans specimen ${sayPage(bookletFolios.specimen[i])}`,
     })),
@@ -77,6 +79,7 @@ export const printPublications = {
     pageWidthMm: 215.9,
     // Shown on rough newsprint, Red's pick (12 Dec): the paper of a drawing pad.
     stock: "newsprintRough",
+    binding: "saddle", selfCover: true,
     // The cover is two sheets (Red, 13 Dec): a rice paper wrapper printed with
     // the title and the phrases lifted out of the text, over the newsprint
     // cover printed with the rest of the text, those phrases left out as
@@ -145,6 +148,7 @@ export const printPublications = {
     aspect: 1842 / 1192,
     pageWidthMm: 139.7,
     stock: "uncoated",
+    binding: "saddle", selfCover: true,
     pages: Array.from({ length: 16 }, (_, i) => ({
       src: image("hohhot", i + 1), hd: detail("hohhot", i + 1), alt: `Hohhot specimen ${sayPage(bookletFolios.hohhot[i])}`,
     })),

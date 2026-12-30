@@ -173,9 +173,12 @@ function swept(low, high, edge) {
     spine behind the right one (`folded`, 0 to 1). From where on the sheet is
     seen meanwhile: the page's edge, as from above, until it is upright. */
 const seenFrom = (folded) => (1 - Math.max(0, Math.cos(Math.PI * folded))) / 2
-/** Where a state of the live book (print-mockup.js) lies in the map. */
-function placeOfBook({ view, spread, page, fold, folded = fold ? 1 : 0 }, { sheets, leaves }) {
-  const count = sheets.length
+/** Where a state of the live book (print-mockup.js) lies in the map. `apart`: it is taken
+    apart into its sheets, or put together: which page stays, and how much of the one beside
+    it is gone. No page is turned then, so none is here: the one beside it goes as it does there. */
+function placeOfBook({ view, spread, page, fold, folded = fold ? 1 : 0, apart = null }, map) {
+  const { sheets, leaves } = map, count = sheets.length
+  if (apart) return between(placeOfBook({ view: "book", spread, folded }, map), placeOfBook({ view: "sheet", page: apart.page }, map), apart.gone)
   if (view === "sheet") {
     const number = clamp(page - 2 * leaves, 1, 2 * count)
     return partOf({ sheet: Math.floor(number / 2) % count, side: number % 2 })
@@ -498,8 +501,10 @@ function createStand(stage, place) {
   const paint = () => { const k = soft(out); rules.draw(at && k > 0.001 ? [share(at, (1 - k) / 2, (1 + k) / 2)] : []) }
   const clock = createClock(paint)
   const go = () => {
-    const away = out > 0 && !(to && same(at, to))
+    const away = Boolean(at) && out > 0 && !(to && same(at, to))
     if (!away) at = to
+    // (Called off before they had begun to come: then nothing is there.)
+    if (!away && !to) { clock.stop("out"); out = 0 }
     if (away || to) clock.run("out", { from: out, to: away ? 0 : 1, ms: away ? RULES_GO_MS : RULES_COME_MS, write: (value) => { out = value }, landed: () => { if (away) go() } })
   }
   return {

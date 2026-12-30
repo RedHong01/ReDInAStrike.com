@@ -20,6 +20,9 @@ import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictur
 import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
 import { createScrollFold } from "./scroll-fold.js"
 import { createHeaderNavFold } from "./header-nav-fold.js"
+import { createHeaderTouchFold } from "./header-touch-fold.js"
+import { layProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
+import { pastPinnedBar, syncSideStrip } from "./side-strip.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
 import {
@@ -408,6 +411,9 @@ const HEADER_TRACK_SETTLE_MS = 140
 // Which of the menu's two layouts (column, row) lies under its words while
 // they are on their way between the two (header-nav-fold.js): the nearer one,
 // with a dead band.
+// Where the catalogue's rows stand clear of the logo (styles.css), and so get
+// wider as it shrinks.
+const CATALOGUE_BESIDE_LOGO = window.matchMedia("(min-width: 981px) and (orientation: landscape)")
 const HEADER_COMPACT_ENTER = 0.74
 const HEADER_COMPACT_EXIT = 0.66
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
@@ -3719,7 +3725,13 @@ function readHeaderMetrics() {
     return siteState.headerMetrics
   }
 
-  const width = window.innerWidth
+  // The width the styles go by. Android's browsers report a wider window as long
+  // as anything hangs out of the page, and at the first layout the menu still
+  // does: a phone of 390 px was measured as 560, and got a tablet's header. A
+  // scrollbar takes less than this.
+  const inner = window.innerWidth
+  const page = document.documentElement.clientWidth
+  const width = page && inner - page > 24 ? page : inner
   const fullHeight = width < 760 ? 186 : width < 1120 ? 210 : 200
   const compactHeight = width < 560 ? 84 : width < 760 ? 88 : 78
   const fullLogo = 150
@@ -3936,6 +3948,7 @@ function syncHeaderFlowGap(height = siteState.headerVisualBottom, scrollTop = wi
 function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scrollY || window.pageYOffset || 0) {
   const fromScroll =
     coverProgress === 0 &&
+    !headerTouchFold.late &&
     !isHomeReturnTransitionActive() &&
     Math.abs(progress - clamp(Math.max(0, scrollTop) / readHeaderMetrics().distance, 0, 1)) < 0.002
   const root = document.documentElement
@@ -3944,6 +3957,17 @@ function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scro
   } else if (root.dataset.headerEdge) {
     delete root.dataset.headerEdge
   }
+  headerTouchFold.sync(progress, fromScroll)
+}
+
+// How far down an open project's bar is held: at the masthead's painted edge.
+// While the scroll draws that edge nothing reaches it before the masthead is
+// small. A finger can bring a bar there before this is written, so on a touch
+// screen it is said once and for all: written too late, a strip of bare page
+// stood between the masthead and the bar.
+function pinProjectBar(headerBottom) {
+  const top = headerTouchFold.on ? readHeaderMetrics().compactHeight : headerBottom
+  setRootStyleProperty("--project-preview-sticky-top", `${top.toFixed(2)}px`)
 }
 
 // The masthead's inside: the logo's size, and the menu between its column and
@@ -3962,7 +3986,17 @@ const headerFold = createScrollFold((fold) => {
   siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
   if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
 })
-const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
+const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small), () => headerTouchFold)
+// On a touch screen the browser draws the inside, by the scroll itself.
+const headerTouchFold = createHeaderTouchFold({
+  readMetrics: readHeaderMetrics,
+  nav: headerNavFold,
+  setLayout: (small) => setHeaderNavLayout(small),
+  setStyle: setRootStyleProperty,
+  resync: () => {
+    if (!isHomeReturnTransitionActive()) applyHeaderProgress(siteState.visualProgress)
+  },
+})
 
 function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
   const held = Math.max(interior, headerFold?.target || 0)
@@ -4034,26 +4068,39 @@ function applyHeaderProgress(progress, options = {}) {
   // a layout of the whole page, in every frame of the fold.
   const scrollTop = window.scrollY || window.pageYOffset || 0
 
-  setRootStyleProperty("--header-height", `${height.toFixed(2)}px`)
-  setRootStyleProperty("--logo-size", `${logo.toFixed(2)}px`)
-  setRootStyleProperty("--header-full-height", `${metrics.fullHeight}px`)
-  setRootStyleProperty("--header-compact-height", `${metrics.compactHeight}px`)
-  setRootStyleProperty("--detail-opacity", detailOpacity.toFixed(4))
-  setRootStyleProperty("--glass-alpha", glassAlpha.toFixed(4))
-  setRootStyleProperty("--glass-blur", `${glassBlur.toFixed(2)}px`)
-  setRootStyleProperty("--header-glass-shadow-alpha", glassShadowAlpha.toFixed(4))
-  setRootStyleProperty("--header-rule-alpha", ruleAlpha.toFixed(4))
-  setRootStyleProperty("--project-preview-sticky-top", `${height.toFixed(2)}px`)
+  // Once the browser draws the inside (header-touch-fold.js) nothing that is
+  // seen of the header waits for these while a finger moves it, and each frame
+  // that writes them styles the page anew. They are written when it has come to
+  // rest (scheduleHeaderTrackSettle). Only a catalogue that stands beside the
+  // logo widens with it, on a tablet held sideways.
+  const touch = headerTouchFold.on
+  if (!(touch && options.follow && !CATALOGUE_BESIDE_LOGO.matches)) {
+    setRootStyleProperty("--header-height", `${height.toFixed(2)}px`)
+    setRootStyleProperty("--logo-size", `${logo.toFixed(2)}px`)
+    setRootStyleProperty("--header-full-height", `${metrics.fullHeight}px`)
+    setRootStyleProperty("--header-compact-height", `${metrics.compactHeight}px`)
+    setRootStyleProperty("--detail-opacity", detailOpacity.toFixed(4))
+    setRootStyleProperty("--glass-alpha", glassAlpha.toFixed(4))
+    setRootStyleProperty("--glass-blur", `${glassBlur.toFixed(2)}px`)
+    setRootStyleProperty("--header-glass-shadow-alpha", glassShadowAlpha.toFixed(4))
+    setRootStyleProperty("--header-rule-alpha", ruleAlpha.toFixed(4))
+    syncHeaderFlowGap(height, scrollTop)
+  }
   siteState.headerVisualBottom = height
   // Header progress already knows the intended painted bottom. Reuse it for
   // the sticky detail seam; a native rect is only needed after a mount or a
   // breakpoint change where the browser may have introduced a new offset.
   siteState.detailHeaderLiveBottom = height
   siteState.detailHeaderLiveBottomDirty = false
-  syncHeaderFlowGap(height, scrollTop)
-  if (options.follow) headerFold.to(progress)
-  else headerFold.jump(progress)
-  syncHeaderEdgeMode(progress, coverProgress, scrollTop)
+  if (touch) syncHeaderEdgeMode(progress, coverProgress, scrollTop)
+  if (!headerTouchFold.on) {
+    // Handed back by the browser, the inside is put where the edge is; so it is
+    // where a finger moves the page and only the script can move the header.
+    if (options.follow && !touch && !headerTouchFold.late) headerFold.to(progress)
+    else headerFold.jump(progress)
+    if (!touch) syncHeaderEdgeMode(progress, coverProgress, scrollTop)
+  }
+  pinProjectBar(height)
   requestProjectDetailHeaderUpdate()
   requestLayoutEffectsUpdate({
     rules: siteState.hasProjectRuleTargets,
@@ -4086,9 +4133,7 @@ function requestProjectDetailHeaderUpdate() {
     siteState.detailHeaderLiveBottom = liveHeaderBottom
     siteState.detailHeaderLiveBottomDirty = false
   }
-  if (liveHeaderBottom > 0) {
-    setRootStyleProperty("--project-preview-sticky-top", `${liveHeaderBottom.toFixed(2)}px`)
-  }
+  if (liveHeaderBottom > 0) pinProjectBar(liveHeaderBottom)
   // Measure the travel from the same edge the card is pinned to. The sticky
   // top written just above is the header's live painted bottom, while
   // headerVisualBottom is the height the header animation last intended; while
@@ -4194,12 +4239,48 @@ function requestProjectDetailHeaderUpdate() {
   // open a paper gap above the article now that the flow footprint no longer
   // tracks the animated height. The bar's inside is a different matter: it
   // follows the edge a beat behind (project-bar-fold.js).
+  if (drawerRect) groundProjectBar(card, { progress, openHeight, top: drawerRect.top + scrollY - openHeight, end: drawerRect.bottom + scrollY })
   writeProjectBarEdge(card, progress, openHeight, compactHeight)
   foldProjectBar(card, { progress, openHeight, compactHeight })
   if (!closing) {
     const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
     syncProjectDetailRule(drawerState, drawerRect, headerHeight, seam)
   }
+}
+
+// A finger's scroll is seen before the bar has been given its height for it: its
+// slot in the page, `top` px down, keeps its colour (project-bar-ground.js). At
+// `end` the page carries the bar off.
+function groundProjectBar(card, { progress, top, openHeight, end }) {
+  if (!headerTouchFold.finger) {
+    takeProjectBarGround()
+    return
+  }
+  const { fullHeight, compactHeight } = readHeaderMetrics()
+  layProjectBarGround(card, {
+    top,
+    height: openHeight,
+    compact: projectBarCompactHeight(openHeight),
+    header: compactHeight,
+    headerFull: fullHeight,
+    end,
+    progress,
+    plain: !isStackedProjectBar(),
+  })
+}
+
+// There the lower rule is the first row of what is under the bar, not the last of
+// the bar, and so it is where a bar on its way in or out has it.
+const ruleUnderBar = () => (headerTouchFold.finger && isStackedProjectBar() ? 1 : 0)
+
+function groundProjectPreview(card, progress, openHeight, travel) {
+  const catalog = card.closest(".catalog")
+  const scrollTop = window.scrollY || window.pageYOffset || 0
+  const top = projectPreviewLeadFlowTop(card)
+  if (!catalog || !Number.isFinite(top)) return
+  // It is pinned until what follows the catalogue has come up to it; the
+  // catalogue itself ends one fold lower (syncProjectPreviewRunway).
+  groundProjectBar(card, { progress, openHeight, top: top + scrollTop, end: catalog.getClientRects()[0].bottom - travel + scrollTop })
 }
 
 // How far the bar's edge has come: the card's height and what it gives back to
@@ -4253,7 +4334,9 @@ function syncProjectDetailRule(state, drawerRect, headerBottom, seam) {
   // While the article is still coming out, and until it has been scrolled
   // under the bar, the card's own ::after keeps the seam: the two lie a row of
   // pixels apart, and the change must not be seen on a page at rest.
-  const visible = state.element.dataset.drawerState === "settled" && !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
+  // Under a finger the card keeps its own line. A fixed one that blends with the
+  // page makes Safari cut the page off above its bar.
+  const visible = !headerTouchFold.finger && state.element.dataset.drawerState === "settled" && !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
     drawerRect?.top <= edge - 1 && drawerRect.bottom > edge &&
     drawerRect.height > PROJECT_DETAIL_SEAM_RULE_PX
   rule.hidden = !visible
@@ -4488,6 +4571,7 @@ function foldProjectPreviewLead({ settled = false } = {}) {
   const arriving = (folded || settled) && isProjectBarAway(card, PROJECT_BAR_REST_EPSILON)
   if (progress <= PROJECT_BAR_REST_EPSILON && !arriving) {
     releaseProjectPreviewLead({ keepState: true })
+    groundProjectPreview(card, 0, openHeight, travel)
     return
   }
 
@@ -4498,6 +4582,7 @@ function foldProjectPreviewLead({ settled = false } = {}) {
     writeProjectPreviewLeadCopyInsets(card, state.rest)
   }
   state.progress = progress
+  groundProjectPreview(card, progress, openHeight, travel)
   writeProjectBarEdge(card, progress, openHeight, compactHeight)
   if (!folded) {
     card.setAttribute("data-project-detail-open", "true")
@@ -4551,6 +4636,7 @@ function releaseProjectPreviewLead({ keepState = false } = {}) {
   }
   row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
   if (keepState) return
+  takeProjectBarGround()
   if (state.columnFrame) cancelAnimationFrame(state.columnFrame)
   state.column?.disconnect()
   siteState.projectPreviewLead = null
@@ -7172,6 +7258,7 @@ function scheduleHeaderTrackSettle(delay) {
       return
     }
     siteState.headerTrackSettleTimer = 0
+    if (headerTouchFold.on) applyHeaderProgress(siteState.visualProgress)
     publishHeaderMotionState(false)
   }, delay)
 }
@@ -7224,7 +7311,7 @@ function flushScrollEffects() {
 function followPaintedHeader() {
   if (!activeProjectPreview() && !activeProjectDetailDrawer()) return
   siteState.detailHeaderLiveBottomDirty = true
-  setRootStyleProperty("--project-preview-sticky-top", `${paintedHeaderBottom().toFixed(2)}px`)
+  pinProjectBar(paintedHeaderBottom())
   requestProjectDetailHeaderUpdate()
 }
 
@@ -7261,6 +7348,7 @@ function startResponsiveLayoutTransition() {
 }
 
 function setupHeader() {
+  syncSideStrip(readHeaderMetrics())
   siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
   siteState.galleryObservedScrollY = readFooterGalleryScrollY()
   if (isHomeReturnTransitionActive()) {
@@ -7327,6 +7415,7 @@ function setupHeader() {
     // see the new width, not the previous one.
     siteState.headerMetricsWidth = -1
     siteState.headerMetrics = null
+    syncSideStrip(readHeaderMetrics())
     siteState.detailHeaderLiveBottomDirty = true
     // A sheet in motion was measured at the old width: it lands now.
     const moving = activeProjectDetailDrawer()
@@ -8089,7 +8178,7 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeam
   let still = 1
   const drawSeams = () => {
     const box = card.getClientRects()[0]
-    if (box) seams.paint(still, { left: box.left, right: box.right, top: box.top, bottom: box.bottom - drift * still })
+    if (box) seams.paint(still, { left: box.left, right: box.right + pastPinnedBar(), top: box.top, bottom: box.bottom - drift * still + ruleUnderBar() * (1 - still) })
   }
   let landed = false
   const groundLanded = () => {
@@ -8098,6 +8187,7 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeam
     ground.clear()
     seams.remove()
     card.removeAttribute("data-project-bar-seams")
+    updateProjectPreviewLead()
     sourceLayer?.remove()
     footprint?.(0)
     if (!kept) return
@@ -8727,9 +8817,9 @@ function runProjectPreviewExitGhost(
     const slab = exitMotion.slab?.getBoundingClientRect()
     seams.paint(gone, {
       left: box.left,
-      right: box.right,
+      right: box.right + pastPinnedBar(),
       top: box.top,
-      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone,
+      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone + ruleUnderBar() * (1 - gone),
     })
   }
   // While the site header unfolds, the column and the row in it change after
@@ -8770,7 +8860,7 @@ function runProjectPreviewExitGhost(
       ground.paint(gone, taller * gone)
       slabGround?.paint(gone, taller * gone)
       exitMotion.footprint?.(1 - gone)
-      shift = -sign * sourceRect.width * (1 - gone)
+      shift = -sign * (sourceRect.width + pastPinnedBar()) * (1 - gone)
       pulled?.style.setProperty("transform", `translate3d(${shift.toFixed(2)}px, 0, 0)`, "important")
       if (kept) {
         const down = keptPage - window.scrollY
@@ -10485,7 +10575,14 @@ function handlePopState() {
 // A text-aware hover caret gives selectable paragraphs the same spatial cue as
 // a text cursor. Its height follows the actual line box beneath the pointer,
 // so large display type and compact detail copy each get the correct scale.
+// Only once there is a mouse or a trackpad: under a finger it stood where the last
+// tap had been. And whatever lies in the top layer has a backdrop as large as the
+// window, which makes Safari cut the page off above its own bar, seen or not.
 function installParagraphHoverCaret() {
+  window.__RED_MOUSE__?.when(mountParagraphHoverCaret)
+}
+
+function mountParagraphHoverCaret() {
   if (document.querySelector("[data-paragraph-hover-caret]")) return
   const caret = document.createElement("span")
   caret.dataset.paragraphHoverCaret = "true"

@@ -11,7 +11,15 @@
    header), its picture in the card's own picture box, so a flat logo stays
    level with the card it pushes out and the bar is never shorter than it
    (Red, 2026-12-20). What does not fit under the picture makes it longer. */
-@media (max-width: 980px), (orientation: portrait) {
+@media
+  (max-width: 639.98px),
+  (min-width: 981px) and (orientation: portrait),
+  (min-width: 640px) and (max-width: 980px) and (hover: hover),
+  (min-width: 640px) and (max-width: 980px) and (pointer: fine),
+  (min-width: 640px) and (max-width: 980px) and (pointer: none),
+  (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
   /* ---- The bar pins by itself ------------------------------------------
      A row holds two stacked cards, so pinning the row would carry the other
      card along. While a preview is open its row steps out of the layout

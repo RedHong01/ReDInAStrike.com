@@ -110,8 +110,8 @@ tab; **Run workflow** there publishes `main` once more.
 **Settings -> Pages -> Source** has to stay on **GitHub Actions**. Leave **Custom
 domain** empty unless you later buy and configure a domain.
 
-`docs/` holds the last build published the old way, of 23 December 2026. Nothing
-reads it any more.
+Until then a build was made by hand and committed in `docs/`. That folder is gone;
+the last of it is in the history (`git show 18b3ade:docs/index.html`).
 
 ## Preserve playable project pages
 

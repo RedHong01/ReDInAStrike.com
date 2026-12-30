@@ -4,7 +4,7 @@
 > 精确的本地路径（字体和 logo 源文件、测试脚本、工作流日志）不进公开仓库，写在仓库外：`~/Downloads/preview-bar-handoff/README.md`。
 > 规则依据：`MOTION_SYSTEM_SPEC.md` 第 7、9 节。
 >
-> **12-30 起，推送到 `main` 就会自动上线**（Red：「改成每次推送都自动生成并发布；没做完的改动也会马上公开」）。GitHub 自己生成并发布，几分钟后更新（`.github/workflows/publish.yml`，说明见 `README.md` 的 GitHub Pages）。`docs/` 不再用来发布，不用再生成，也别再提交；下面各处写的「`docs/` 没有重做」都是那之前的事。只提交、不推送，线上不会变。提交和推送照旧等 Red 说。
+> **12-30 起，推送到 `main` 就会自动上线**（Red：「改成每次推送都自动生成并发布；没做完的改动也会马上公开」）。GitHub 自己生成并发布，几分钟后更新（`.github/workflows/publish.yml`，说明见 `README.md` 的 GitHub Pages）。`docs/` 已经删掉（Red 同意，同一天），别再生成；下面各处写的「`docs/` 没有重做」都是那之前的事。只提交、不推送，线上不会变。提交和推送照旧等 Red 说。
 
 ## 当前状态
 

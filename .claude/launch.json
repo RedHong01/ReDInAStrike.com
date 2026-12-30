@@ -5,16 +5,6 @@
       "name": "redinastrike-dev",
       "url": "http://127.0.0.1:5173",
       "port": 5173
-    },
-    {
-      "name": "redinastrike-docs",
-      "runtimeExecutable": "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node",
-      "runtimeArgs": [
-        "server.mjs",
-        "docs",
-        "4178"
-      ],
-      "port": 4178
     }
   ]
 }

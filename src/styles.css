@@ -1868,13 +1868,15 @@ body[data-layout-transition="true"] .about-section {
 /* And the cover is not flat: along its spine it goes down into the binding and is in
    shade there, always as well (Red, 2026-12-29: 「每一个booklet的正侧方阴影也应该保持一直
    存在」; it came only with the live booklet, under the pointer). The closed booklet's own
-   again (card-spines.js, from scripts/make-card-shadows.mjs). It lies on the picture, and on
-   its very pixels: a box of its shape, as high and in the middle, is laid out like it. */
+   again (card-spines.js, from scripts/make-card-shadows.mjs). It has the picture's own box,
+   the frame, and begins inside it where the cover does. */
 .card-spine {
   position: absolute;
   inset: 0;
-  height: 100%;
-  margin: auto;
+  box-sizing: border-box;
+  padding: 0 calc(50% - 28.125% * var(--cover-shape, 0));
+  background-origin: content-box;
+  background-repeat: no-repeat;
   pointer-events: none;
   visibility: hidden;
   opacity: 1;
@@ -1900,13 +1902,10 @@ body[data-layout-transition="true"] .about-section {
 }
 
 /* Lying in the binding, the sheet begins a hair further in than its picture does. What
-   shows beside it is the shadow, up to the very paper, as with the live booklet. */
-.project-card[data-booklet]:not(.is-project-preview) .project-media > img {
+   shows beside it is the shadow, up to the very paper, as with the live booklet. One cut
+   for both, on one box: cut each on its own, they were a third of a pixel apart in Safari. */
+.project-card[data-booklet]:not(.is-project-preview) .project-media > :is(img, .card-spine) {
   clip-path: inset(0 0 0 calc(50% - 56.25% * var(--cover-shape, 0) * (0.5 - var(--cover-hair, 0)) + 0.25px));
-}
-
-.project-card[data-booklet]:not(.is-project-preview) .card-spine {
-  clip-path: inset(0 0 0 calc(100% * var(--cover-hair, 0) + 0.25px));
 }
 
 .project-card[data-booklet]:not(.is-project-preview) > .project-media,

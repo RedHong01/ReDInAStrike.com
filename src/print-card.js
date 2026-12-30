@@ -314,9 +314,8 @@ function trimPicture(it, share) {
   // (Not where the dots are under the booklet by now: they throw none.)
   shadow?.setProperty("transition", "none"); shadow?.setProperty("opacity", it.dots ? "0" : (1 - share).toFixed(3))
   const shown = w * Math.min(it.size.width / w, it.size.height / h), pixel = 1 / it.size.dpr / it.share
-  const cut = (shown * it.rest + 0.25) * (1 - share) + (shown * it.hair + pixel / 2) * share, clip = (beside) => `inset(${(1.3 * pixel * share).toFixed(3)}px 0 0 ${(beside + cut).toFixed(3)}px)`
-  style.setProperty("clip-path", clip((it.size.width - shown) / 2), "important")
-  it.spine?.style.setProperty("clip-path", clip(0), "important")
+  const cut = (it.size.width - shown) / 2 + (shown * it.rest + 0.25) * (1 - share) + (shown * it.hair + pixel / 2) * share
+  for (const node of [it.picture, it.spine]) node?.style.setProperty("clip-path", `inset(${(1.3 * pixel * share).toFixed(3)}px 0 0 ${cut.toFixed(3)}px)`, "important")
 }
 
 function turnTo(it, to) {
@@ -702,14 +701,15 @@ export async function coverPicture(id, width, { back = false } = {}) {
  * cover's, in pixels; `reach`: how far the picture goes on round it, in heights.
  */
 export async function coverShadow(id, height, reach) {
-  const book = cardBook(id), room = Math.round(height * reach), width = Math.round(height / book.aspect), fine = 4, drawn = await closedBook(book, { width, height, room, fine })
+  const book = cardBook(id), room = Math.round(height * reach), width = Math.round(height / book.aspect), fine = 4, drawn = await closedBook(book, { width, height, room, fine, bare: true })
   const { width: W, height: H } = drawn.canvas, image = drawn.getImageData(0, 0, W, H), { data } = image, alpha = new Uint8Array(W * H)
-  // Where the sheet lies there is the booklet itself. The shadow goes on under its
-  // edges as it is just outside them, and fades out further in.
+  // Where the sheet lies there is the booklet itself, to its last soft pixel (it is white:
+  // the shadow alone is black). The shadow goes on under its edges as it is just outside
+  // them, and fades out further in.
   let left = W, right = 0, top = H, bottom = 0
   for (let i = 0; i < alpha.length; i++) {
     alpha[i] = data[i * 4 + 3]
-    if (alpha[i] < 80) continue
+    if (!data[i * 4]) continue
     const x = i % W, y = (i - x) / W
     if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y
   }

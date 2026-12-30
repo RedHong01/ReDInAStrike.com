@@ -2796,7 +2796,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
     : ""
   // And the shade on it, along its spine, where it goes down into the binding (.card-spine).
   const spine = coverHeight && cardSpines[booklet]
-    ? `<span class="card-spine" aria-hidden="true" style="aspect-ratio: ${coverWidth} / ${coverHeight}; background: linear-gradient(90deg, ${cardSpines[booklet].shade}) 0 0 / ${(cardSpines[booklet].wide * 100).toFixed(2)}% 100% no-repeat"></span>`
+    ? `<span class="card-spine" aria-hidden="true" style="background-image: linear-gradient(90deg, ${cardSpines[booklet].shade}); background-size: ${(cardSpines[booklet].wide * 100).toFixed(2)}% 100%"></span>`
     : ""
 
   return `

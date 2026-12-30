@@ -154,8 +154,8 @@ const audits = {
             const picture = new Image(); picture.src = /url\("(.+)"\)/.exec(getComputedStyle(shadow).backgroundImage)[1]; await picture.decode()
             const reach = parseFloat(getComputedStyle(shadow).getPropertyValue("--reach")) * h
             // And the shade along its spine, on the cover itself.
-            const spine = card.querySelector(".project-media > .card-spine"), on = spine.getBoundingClientRect()
-            found.push({ id, high: h - media.height, top: y - media.top, off: Math.max(Math.abs(lies.left - x + reach), Math.abs(lies.top - y + reach), Math.abs(lies.right - x - w - reach), Math.abs(lies.bottom - y - h - reach)), shape: Math.abs(picture.naturalWidth / picture.naturalHeight / (lies.width / lies.height) - 1), opacity: Number(getComputedStyle(shadow).opacity), shaded: getComputedStyle(spine).visibility === "visible", beside: Math.max(Math.abs(on.left - x), Math.abs(on.top - y), Math.abs(on.width - w), Math.abs(on.height - h)), fit: getComputedStyle(img).objectFit })
+            const spine = card.querySelector(".project-media > .card-spine"), on = spine.getBoundingClientRect(), inside = parseFloat(getComputedStyle(spine).paddingLeft), cut = (node) => getComputedStyle(node).clipPath
+            found.push({ id, high: h - media.height, top: y - media.top, off: Math.max(Math.abs(lies.left - x + reach), Math.abs(lies.top - y + reach), Math.abs(lies.right - x - w - reach), Math.abs(lies.bottom - y - h - reach)), shape: Math.abs(picture.naturalWidth / picture.naturalHeight / (lies.width / lies.height) - 1), opacity: Number(getComputedStyle(shadow).opacity), shaded: getComputedStyle(spine).visibility === "visible", beside: cut(spine) === cut(img) ? Math.max(Math.abs(on.left + inside - x), Math.abs(on.top - y), Math.abs(on.width - inside * 2 - w), Math.abs(on.height - h)) : Infinity, fit: getComputedStyle(img).objectFit })
           }
           return found
         }, BOOKS)

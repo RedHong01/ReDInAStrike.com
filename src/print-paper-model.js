@@ -54,7 +54,7 @@ export function paperMechanics({ caliper = 120, gsm = 120, modulus = 4.5, curl =
     omegaFlex: mix(clamp(modal * 1.7, 7, 26), 13, limp),
     zetaFlex: mix(0.4 + 0.42 * (1 - softness), 1, limp),
     omegaFollow: clamp(34 / Math.sqrt(Math.max(0.45, areal / 0.12)), 20, 40),
-    omegaRelease: clamp((9.5 + 4 * (1 - softness)) * (areal / 0.12) ** 0.08, 8, 15) * (1 - 0.35 * limp),
+    omegaRelease: clamp((11 + 4.6 * (1 - softness)) * (areal / 0.12) ** 0.08, 9.2, 17.2) * (1 - 0.35 * limp),
   }
 }
 
@@ -637,6 +637,14 @@ export function turnCenter(scene, theta, bound = 0) {
 // `seconds` away from it; once the goal stands, it is there `seconds` later,
 // and lies still. Sent back half way, it slows down and turns round.
 // g: { x, v, a, goal, left }, from glideAt(x). True as long as it moves.
+// In this time (s). On a click it is there with the page: both come to rest as one.
+// With a page in the hand it stays a little behind that hand; let go, it goes the
+// rest of the way. On a phone the back cover takes it over by a whole page, most of
+// what the screen shows: there it stays closer to its page. (Red, 2026-12-29: 「目前
+// 这个平滑可能有点慢，我希望你把它调的更利索一些（同时也要保证自然）」. On a click it was
+// 1.1 s, and still on its way when the page had long landed.)
+export const GLIDE_SECONDS = { auto: 0.76, held: 0.52, free: 0.68 }
+export const FOLDED_GLIDE_SECONDS = { auto: 0.6, held: 0.28, free: 0.52 }
 export const glideAt = (x) => ({ x, v: 0, a: 0, goal: x, left: 0 })
 export function glide(g, goal, dt, seconds) {
   if (Math.abs(goal - g.goal) > 1e-5) { g.goal = goal; g.left = seconds }
@@ -708,8 +716,13 @@ export function springStep(x, v, goal, omega, zeta, dt) {
 // free, it finishes at t.target. still: it has come to the hand and rests
 // there. settled: what is left of its motion is less than one frame of it, so
 // the resting book can take it over without a step.
+// A free leaf comes down softly, but it does not dawdle: from LANDS_FROM on
+// (radians) the air under it is out, it goes down a little quicker, and what it lies
+// on stops its trembling.
+const LANDS_FROM = 0.4
 export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt) {
-  ;[t.theta, t.thetaVel] = springStep(t.theta, t.thetaVel, goal, omega, 1, dt)
+  const lands = held ? 0 : 1 - smoothstep(0, LANDS_FROM, Math.abs(t.theta - t.target))
+  ;[t.theta, t.thetaVel] = springStep(t.theta, t.thetaVel, goal, omega * (1 + 0.65 * lands), 1, dt)
   if (t.theta <= 0) { t.theta = 0; if (t.thetaVel < 0) t.thetaVel = 0 }
   if (t.theta >= PI) { t.theta = PI; if (t.thetaVel > 0) t.thetaVel = 0 }
   // Bend: held paper leads with the hand (more curl the faster it is
@@ -720,7 +733,7 @@ export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt
   const air = 1 + 2 * (mech.drape || 0)
   let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : base * 0.45 - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
   if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
-  ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex, mech.zetaFlex, dt)
+  ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex * (1 + lands), mix(mech.zetaFlex, 1, lands), dt)
   const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, drag) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
   ;[t.tilt, t.tiltVel] = springStep(t.tilt, t.tiltVel, tiltGoal, 14, 1, dt)
   return {
@@ -730,7 +743,7 @@ export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt
 }
 // A click, or a book that turns its own pages: a hand lifts the page this far
 // in this time and lets go. Where its hand is, `clock` seconds in.
-export const LIFT_SECONDS = 0.36
+export const LIFT_SECONDS = 0.3
 export const liftGoal = (clock) => PI * 0.62 * smoothstep(0, LIFT_SECONDS, clock)
 
 // A page that comes down beside a book which is still moving over needs the

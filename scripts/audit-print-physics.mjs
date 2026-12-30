@@ -7,7 +7,7 @@ import {
   paperMechanics, restingBend, foldTilt, leafPose, leafPoint, stackPose, bookLayout, heldPose, solveGrip, turnCenter,
   springStep, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, createGrid, fillLeaf, framebufferSize, framebufferBudget, fitOverscan,
   leafLanding, leafRest, liftWeight, wrapperFaces, foldPoint, rollReach, rollFrame, rollOutline, sheetRoll, sheetLies, fanShares, fanOutline, hitFan, fanStrip, FAN_STRIP, FOLD_GRID, stackFoldAt, fillFold, freeFold, glide, glideAt, smoothstep,
-  landingAngle, landingBrake, stepLeaf, liftGoal, LIFT_SECONDS,
+  landingAngle, landingBrake, stepLeaf, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, FOLDED_GLIDE_SECONDS,
 } from "../src/print-paper-model.js"
 import { makePaperFibre, makeKozoFibre, makeGroundwoodFibre, makeRiceFibre, artworkSize } from "../src/print-paper-renderer.js"
 
@@ -130,19 +130,19 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
   const film = (g, goalAt, seconds, over) => { const x = []; for (let t = 0; t < over; t += dt) { glide(g, goalAt(t), dt, seconds); x.push(g.x) } return x }
   const steps = (x) => x.slice(1).map((v, i) => (v - x[i]) / dt)
   const peak = (v) => v.reduce((m, q) => Math.max(m, Math.abs(q)), 0)
-  // A click: half a page width in 1.1 s, from rest to rest.
-  const g = glideAt(0.5), x = film(g, () => 0, 1.1, 1.3), v = steps(x), a = steps(v)
+  // A click: half a page width, from rest to rest.
+  const all = GLIDE_SECONDS.auto, g = glideAt(0.5), x = film(g, () => 0, all, all + 0.2), v = steps(x), a = steps(v)
   assert(g.x === 0 && g.left === 0 && g.v === 0, "The book ends exactly where it is bound for, and lies still")
   assert(x.every((q, i) => i === 0 || q <= x[i - 1] + 1e-12), "It goes there without swinging past")
-  assert(peak(v) < 0.5 * 1.9 / 1.1 && peak(a) < 0.5 * 5.9 / 1.1 ** 2 && Math.abs(x[0] - 0.5) < 1e-5, "It sets off softly: no faster and no harder than the smoothest way there is")
+  assert(peak(v) < 0.5 * 1.9 / all && peak(a) < 0.5 * 5.9 / all ** 2 && Math.abs(x[0] - 0.5) < 1e-5, "It sets off softly: no faster and no harder than the smoothest way there is")
   // The same way at any refresh rate.
-  const after = (hz) => { const q = glideAt(0.5); for (let i = 0; i < hz / 2; i++) glide(q, 0, 1 / hz, 1.1); return q.x }
+  const after = (hz) => { const q = glideAt(0.5); for (let i = 0; i < hz / 2; i++) glide(q, 0, 1 / hz, all); return q.x }
   for (const hz of [30, 60, 144]) assert(Math.abs(after(hz) - after(120)) < 1e-6, `${hz} Hz: the book goes the same way`)
   // Sent back half way it turns round: its speed never jumps.
-  const back = steps(film(glideAt(0.5), (t) => (t < 0.5 ? 0 : 0.5), 1.1, 2.2))
-  assert(peak(steps(back)) < 4.5 && Math.abs(back.at(-1)) < 1e-9, "Sent back half way, it slows down and turns round")
+  const back = steps(film(glideAt(0.5), (t) => (t < all * 0.45 ? 0 : 0.5), all, all * 2))
+  assert(peak(steps(back)) < 5.4 / all ** 2 && Math.abs(back.at(-1)) < 1e-9, "Sent back half way, it slows down and turns round")
   // A hand that trembles does not shake the book.
-  const shake = film(glideAt(0.25), (t) => 0.25 + 0.03 * Math.sin(2 * PI * 6 * t), 0.8, 2)
+  const shake = film(glideAt(0.25), (t) => 0.25 + 0.03 * Math.sin(2 * PI * 6 * t), GLIDE_SECONDS.held, 2)
   assert(Math.max(...shake) - Math.min(...shake) < 0.06 * 0.06, `A trembling hand moves the book by less than a sixteenth of its own way (${(Math.max(...shake) - Math.min(...shake)).toFixed(4)})`)
   // Where it is bound for.
   const scene = { center: 0.5, centerTo: 0 }, sheet = { ...scene, centerSpan: [0.55, 0.95] }
@@ -154,7 +154,7 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
   const mech = layout.mechanicsFor(0), grip = [0.95, -0.2], book = glideAt(0.5), p = [0, 0, 0]
   let theta = 0, speed = 0, slip = 0
   for (let t = 0; t < 2.5; t += dt) {
-    glide(book, turnCenter(turn, theta), dt, 0.8)
+    glide(book, turnCenter(turn, theta), dt, GLIDE_SECONDS.held)
     const pointer = 0.45 - 0.75 * smoothstep(0, 0.6, t)
     ;[theta, speed] = springStep(theta, speed, solveGrip(turn.leaf, layout, grip, 0, pointer + book.x + book.v * 2 / mech.omegaFollow), mech.omegaFollow, 1, dt)
     leafPoint(heldPose(turn.leaf, layout, grip, 0, theta), ...grip, p)
@@ -174,7 +174,7 @@ console.log(`PASS ${poses.toLocaleString()} poses / ${samples.toLocaleString()} 
       const t = { theta: flick ? 0.5 : 0, thetaVel: flick ? 9 : 0, bend: 0, bendVel: 0, tilt: 0, tiltVel: 0, grip, target: PI }
       let clock = flick ? 1 : 0, time = 0, out = 0, laid = 0, rose = 0
       for (; time < 4 && t.theta < PI * 0.99; time += F) {
-        glide(place, turnCenter(scene, t.theta, 1), F, fold ? (flick ? 0.7 : 0.8) : flick ? 0.95 : 1.1)
+        glide(place, turnCenter(scene, t.theta, 1), F, (fold ? FOLDED_GLIDE_SECONDS : GLIDE_SECONDS)[flick ? "free" : "auto"])
         clock += F
         const held = clock < LIFT_SECONDS
         if (!held) laid = Math.max(laid, t.theta)

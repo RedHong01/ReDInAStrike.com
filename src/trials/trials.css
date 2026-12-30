@@ -1,0 +1,188 @@
+/* Three versions of the site under trial, seen only through the developer's
+   panel (Shift+T, src/trials/). Every rule hangs on an attribute the panel puts
+   on <html>; the build leaves this folder out of the public site.
+
+   data-trial-grid    one page grid of eight columns. The masthead stands on its
+                      first and last line; the catalogue, the bar and the article
+                      stand on columns 2 to 7, three and three, or on all eight
+                      (data-trial-span="8").
+   data-trial-sheet   the same grid, and an open project is a sheet as wide as
+                      the grid instead of a bar from edge to edge of the window.
+
+   Two measures decide everything: --grid-margin and --grid-gutter. A phone keeps
+   its own composition, which already stands on its margins. */
+
+html {
+  --grid-page: calc(100vw - var(--page-gutter, 0px));
+  --grid-column: calc((var(--grid-page) - 2 * var(--grid-margin) - 7 * var(--grid-gutter)) / 8);
+}
+html[data-trial-grid] {
+  /* Where the catalogue, the bar's parts and the article's words begin. */
+  --grid-edge: calc(var(--grid-margin) + var(--grid-column) + var(--grid-gutter));
+  --grid-sheet: calc(var(--grid-page) - 2 * var(--grid-margin));
+}
+html[data-trial-grid][data-trial-span="8"] { --grid-edge: var(--grid-margin); }
+
+@media (min-width: 701px) {
+  html[data-trial-grid] {
+    /* Logo and menu stand on the first and the last line of the grid. */
+    --header-pad: var(--grid-margin);
+    --project-card-column-gap: var(--grid-gutter);
+  }
+}
+
+/* ---- Two columns of cards ------------------------------------------------ */
+@media (min-width: 981px) and (orientation: landscape) {
+  /* The cards keep their columns while the masthead folds: the logo no longer
+     decides how wide they are. */
+  html[data-trial-grid] { --content-edge-pad: var(--grid-edge); }
+
+  /* The bar's words begin where the card beside it began: on the one line on
+     which the second column of cards and the article's Chinese begin. */
+  html[data-trial-grid] .project-card.is-project-preview.is-project-preview.is-project-preview[data-card-side="left"]:not(.project-preview-exit-ghost, [data-project-detail-open="true"]) .project-preview-copy {
+    padding-left: calc(var(--grid-gutter) / 2);
+  }
+  html[data-trial-grid] .project-card.is-project-preview.is-project-preview.is-project-preview[data-card-side="right"]:not(.project-preview-exit-ghost, [data-project-detail-open="true"]) .project-preview-copy {
+    padding-right: calc(var(--grid-gutter) / 2);
+  }
+
+  /* The article's twelve columns are the six of the page, each in two. */
+  html[data-trial-grid] .project-article { --pa-pad: var(--grid-edge); --pa-gap: var(--grid-gutter); }
+}
+
+/* About, from the width at which its parts are placed by hand: heading and text
+   on the list's edge, the contacts on the middle line, portrait and name on the
+   columns after it. */
+@media (min-width: 1181px) and (orientation: landscape) {
+  html[data-trial-grid] .about-section { --about-column: calc(var(--grid-column) + var(--grid-gutter)); --about-half: calc((100% + var(--grid-gutter)) / 2); }
+  html[data-trial-grid] .about-copy { width: min(656px, calc(var(--about-half) - var(--about-column) / 2)); }
+  html[data-trial-grid] .contact-copy { left: var(--about-half); right: auto; text-align: left; }
+  html[data-trial-grid] .contact-links { align-items: flex-start; text-align: left; }
+  html[data-trial-grid] .profile-portrait { left: calc(var(--about-half) + var(--about-column)); }
+  html[data-trial-grid] .profile-card { left: calc(var(--about-half) + 2 * var(--about-column)); width: calc(2 * var(--grid-column) + var(--grid-gutter)); }
+  html[data-trial-grid] .resume-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--grid-gutter); }
+  html[data-trial-grid] .resume-projects { padding-right: calc(var(--grid-column) / 2); }
+}
+
+/* ---- One column of cards, wider than a phone ----------------------------- */
+@media (min-width: 701px) and (max-width: 980px), (min-width: 981px) and (orientation: portrait) {
+  html[data-trial-grid] {
+    --content-edge-pad: var(--grid-margin);
+    --content-width-tablet: calc(100% - 2 * var(--grid-margin));
+  }
+  html[data-trial-grid] .project-article { --pa-pad: var(--grid-margin); --pa-gap: var(--grid-gutter); }
+
+  /* A sheet needs ground round what is printed on it: the column stands in by a
+     gutter, and the picture keeps its place and size as the sheet opens. */
+  html[data-trial-sheet] {
+    --content-edge-pad: calc(var(--grid-margin) + var(--grid-gutter));
+    --content-width-tablet: calc(100% - 2 * (var(--grid-margin) + var(--grid-gutter)));
+  }
+  html[data-trial-sheet] .project-article { --pa-pad: var(--grid-gutter); }
+  html[data-trial-sheet] .catalog .project-row > .project-card.is-project-preview.is-project-preview[data-project-card][data-card-side] {
+    width: var(--grid-sheet);
+    margin-left: calc((100% - var(--grid-sheet)) / 2);
+    padding-inline: calc((var(--grid-sheet) - 100%) / 2);
+  }
+}
+
+/* ---- A sheet as wide as the grid ----------------------------------------- */
+@media (min-width: 701px) {
+  html[data-trial-sheet] { --project-bar-hundredth: calc(var(--grid-sheet) / 100); }
+
+  /* The article comes out from under the bar, so it is as wide. What runs from
+     edge to edge of the window in it (booklets, stages) reads --page-gutter, and
+     runs from edge to edge of the sheet. */
+  html[data-trial-sheet] .project-detail-drawer {
+    --page-gutter: calc(100vw - var(--grid-sheet));
+    width: var(--grid-sheet);
+    margin-left: calc((100% - var(--grid-sheet)) / 2);
+  }
+  html[data-trial-sheet] .project-detail-invert-rule { inset-inline: var(--grid-margin); }
+}
+@media (min-width: 981px) and (orientation: landscape) {
+  html[data-trial-sheet] .project-card.is-project-preview.is-project-preview.is-project-preview:not(.project-preview-exit-ghost),
+  html[data-trial-sheet] .catalog .project-card.is-project-preview.is-project-preview[data-project-detail-open="true"] {
+    width: var(--grid-sheet);
+    margin-left: calc((100% - var(--grid-sheet)) / 2);
+  }
+  /* Measured from the sheet's own edge, the content begins a margin sooner. */
+  html[data-trial-sheet] .project-card.is-project-preview { --content-edge-pad: calc(var(--grid-edge) - var(--grid-margin)); }
+  html[data-trial-sheet] .project-article { --pa-pad: calc(var(--grid-edge) - var(--grid-margin)); }
+}
+
+/* ---- The grid itself, to look at (G) ------------------------------------- */
+.trial-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  column-gap: var(--grid-gutter);
+  padding-inline: var(--grid-margin);
+  padding-right: calc(var(--grid-margin) + var(--page-gutter, 0px));
+  pointer-events: none;
+}
+.trial-guide > i { background: rgb(255 81 77 / 0.1); box-shadow: inset 1px 0 rgb(255 81 77 / 0.32), inset -1px 0 rgb(255 81 77 / 0.32); }
+.trial-guide[hidden] { display: none; }
+@media (max-width: 700px) {
+  .trial-guide { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 12px; padding-inline: 18px; }
+  .trial-guide > i:nth-child(n + 5) { display: none; }
+}
+
+/* ---- The panel ------------------------------------------------------------ */
+.trial-panel {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2147482500;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  column-gap: var(--grid-gutter);
+  padding: 20px calc(var(--grid-margin) + var(--page-gutter, 0px)) 22px var(--grid-margin);
+  border-top: var(--rule-weight) solid var(--rule);
+  background: var(--paper);
+  color: var(--rich-black);
+  font: 400 16px/24px "Red EB Garamond", "Songti SC", "Noto Serif CJK SC", serif;
+  transform: translateY(101%);
+  visibility: hidden;
+  transition: transform 280ms var(--project-preview-surface-ease), visibility 0s 280ms;
+}
+.trial-panel[data-open] { transform: none; visibility: visible; transition: transform 280ms var(--project-preview-surface-ease); }
+.trial-panel :is(h2, p, ol) { margin: 0; padding: 0; list-style: none; font: inherit; }
+.trial-panel :is(button, output, input) { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.trial-panel button { appearance: none; color: var(--muted); }
+.trial-panel button:is([aria-pressed="true"], :hover, [data-do]) { color: var(--rich-black); }
+.trial-panel :is(button:focus-visible, label:has(:focus-visible) > span) { outline: 0; text-decoration: underline; text-underline-offset: 0.2em; }
+.trial-panel [hidden] { display: none; }
+.trial-name { grid-column: 1; }
+.trial-name p { color: var(--muted); }
+.trial-versions { grid-column: 2 / span 2; }
+.trial-versions span { display: inline-block; width: 1.5em; }
+.trial-measures { grid-column: 4 / span 2; }
+/* Where cards stack they take all of the columns. */
+@media (max-width: 980px), (orientation: portrait) { .trial-panel .trial-paired { display: none; } }
+.trial-line { display: grid; grid-template-columns: 4.5em minmax(0, 1fr) 2em; align-items: center; min-height: 24px; }
+.trial-line > span:nth-child(2) { grid-column: 2 / -1; }
+.trial-line output { text-align: right; font-variant-numeric: tabular-nums; }
+.trial-choice { display: flex; flex-wrap: wrap; column-gap: 1.25em; }
+.trial-note { grid-column: 6 / span 3; display: grid; align-content: space-between; max-width: 34em; }
+.trial-note .trial-choice span { margin-right: auto; color: var(--muted); }
+/* The hairline, and the square of the site's cursor on it. */
+.trial-panel input[type="range"] { appearance: none; width: 100%; height: 24px; background: linear-gradient(var(--rule), var(--rule)) center / 100% var(--rule-weight) no-repeat; }
+.trial-panel input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border: 0; border-radius: 0; background: var(--rich-black); }
+.trial-panel input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 0; background: var(--rich-black); }
+@media (max-width: 1180px) {
+  .trial-name { display: none; }
+  .trial-versions, .trial-measures { grid-column: span 3; }
+  .trial-note { grid-column: span 2; }
+}
+@media (max-width: 980px) {
+  .trial-panel { row-gap: 12px; }
+  .trial-versions, .trial-measures { grid-column: span 4; }
+  .trial-note { grid-column: 1 / -1; max-width: none; }
+}
+@media (max-width: 700px) {
+  .trial-panel { max-height: 62vh; max-height: 62svh; padding-inline: 18px; overflow-y: auto; overscroll-behavior: contain; }
+  .trial-versions, .trial-measures { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .trial-panel, .trial-panel[data-open] { transition: none; } }

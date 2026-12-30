@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises"
 import { resolve, join } from "node:path"
 import { build } from "esbuild"
 import { printPublications } from "../src/print-mockup-data.js"
+import { GLIDE_SECONDS } from "../src/print-paper-model.js"
 
 export async function createPrintFixture(output = "/tmp/red-print-mockup/preview.html") {
   const result = await build({ entryPoints: ["src/print-mockup.js"], bundle: true, format: "iife", globalName: "PrintMockup", write: false, target: "es2022" })
@@ -68,11 +69,15 @@ window.runPrintVerification=async function(){
   {// The book moves over as its cover opens: softly, past the landing of the page, and it lies still where it is bound for.
    const at=[],frame=1/60;engine.next();for(let i=0;i<120&&moving();i++){engine.test.advance(frame);at.push(engine.getState())}
    const step=at.slice(1).map((s,i)=>at[i].center-s.center),land=at.findIndex(s=>!s.turning);
-   check(at[0].center>0.499&&at.at(-1).center===0&&step.every(d=>d>=-1e-9&&d<0.5*1.9/1.1*frame),'The cover opens over a book that glides, never faster than the smoothest way over');
-   const jump=step.slice(1).map((d,i)=>Math.abs(d-step[i]));check(Math.max(...jump)<0.0014,'Its speed never jumps, not as the page lands either');
+   check(at[0].center>0.499&&at.at(-1).center===0&&step.every(d=>d>=-1e-9&&d<0.5*1.9/${GLIDE_SECONDS.auto}*frame),'The cover opens over a book that glides, never faster than the smoothest way over');
+   const jump=step.slice(1).map((d,i)=>Math.abs(d-step[i]));check(Math.max(...jump)<0.0017/${GLIDE_SECONDS.auto}**2,'Its speed never jumps, not as the page lands either');
    check(land<0||at[land].center<0.12,'It is nearly there when the page has landed');
    engine.previous();for(let i=0;i<10;i++)engine.test.advance(frame);const mid=engine.getState();check(mid.gliding&&Math.abs(engine.test.camera().center-mid.center)<1e-12,'What is drawn and what lies under the pointer share the place of the book');
    engine.test.advance(3);check(engine.getState().center===0.5&&engine.getState().page===1,'And back');
+   // A click while a page comes down is meant for the next: it goes as soon as this one lies, and not before; one made while it goes up is not.
+   engine.next();engine.test.advance(3);const page=engine.getState().page,till=(ok)=>{let t=0;for(;t<3&&!ok(engine.getState());t+=frame)engine.test.advance(frame,frame);return t};engine.next();engine.test.advance(0.2,frame);engine.next();const down=till(s=>s.theta>Math.PI-0.3);engine.next();const lay=till(s=>s.page===page+2);const goes=engine.getState();engine.test.advance(3);
+   check(goes.turning&&goes.theta<0.2&&lay<0.45&&engine.getState().page===page+4&&!engine.getState().turning,'A click as a page comes down turns the next one as soon as it lies ('+(0.2+down+lay).toFixed(2)+' s), one while it goes up is let go');
+   engine.previous();engine.test.advance(3);engine.previous();engine.test.advance(3);engine.previous();engine.test.advance(3);check(engine.getState().page===1,'Back on the cover');
    // A third of a second, from the fore-edge to half a page past the middle of the stage: the book is still on its way.
    const s=engine.test.stage(),k=engine.test.project([1,0,0])[0]-engine.test.project([0,0,0])[0],p0=engine.test.project([0.93,-0.2,0.01]),quick=[p0];for(let i=1;i<=21;i++){const u=i/21;quick.push([p0[0]+(s.width/2-0.5*k-p0[0])*u*u*(3-2*u),p0[1]])}
    engine.test.drag(quick);engine.test.release();engine.test.advance(3);check(engine.getState().page===3,'A short, quick drag opens the cover before the book has caught up');

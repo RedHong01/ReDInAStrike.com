@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url"
 const args = process.argv.slice(2), option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const size = option("size", "1536x960@2"), [WH, dpr = "2"] = size.split("@"), [W, H] = WH.split("x").map(Number), F = Number(option("fps", "60")), phone = W < 700
 const base = process.env.BASE || "http://127.0.0.1:5173", part = option("part", null)
-const run = (command, list) => new Promise((done, fail) => { const child = spawn(command, list, { stdio: ["ignore", "inherit", "inherit"] }); child.on("error", fail); child.on("exit", (code) => (code ? fail(new Error(`${command} ended with ${code}`)) : done())) })
+const run = (command, list) => new Promise((done, fail) => { const child = spawn(command, list, { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (text) => { said += text }); child.on("error", fail); child.on("close", (code) => (code ? fail(new Error(`${command} ended with ${code}`)) : done(said.trim()))) })
 
 // The film is made in parts, four at a time. A part begins in the plain scroll (0, or 5.7 to 26 s) or,
 // after that, where everything lies still: it has to have turned the booklet's pages first.
@@ -28,8 +28,10 @@ const PARTS = [[34.7, 45.8], [0, 9], [9, 13], [13, 17], [17, 21], [21, 26], [26,
 if (!part) {
   const film = resolve(args.find((a) => !a.startsWith("--")) || "off-screen.mp4"), frames = args.includes("--keep") ? `${film.replace(/\.\w+$/, "")}-frames` : mkdtempSync(join(tmpdir(), "print-fold-"))
   mkdirSync(frames, { recursive: true }); mkdirSync(dirname(film), { recursive: true })
-  const waiting = [...PARTS], worker = async () => { for (let p; (p = waiting.shift());) await run(process.execPath, [fileURLToPath(import.meta.url), frames, `--part=${p.join("-")}`, `--size=${size}`, `--fps=${F}`]) }
+  const waiting = [...PARTS], tops = [], worker = async () => { for (let p; (p = waiting.shift());) tops.push(await run(process.execPath, [fileURLToPath(import.meta.url), frames, `--part=${p.join("-")}`, `--size=${size}`, `--fps=${F}`])) }
   await Promise.all(Array.from({ length: 4 }, worker))
+  // Every part is a page of its own: they fit together only if the header came out the same in each.
+  if (new Set(tops).size > 1) throw new Error(`the parts do not fit together, the stage begins at ${[...new Set(tops)].join(" and ")} px`)
   const want = Math.round(END * F), got = readdirSync(frames).length; if (got !== want) throw new Error(`${got} frames of ${want}`)
   await run("ffmpeg", ["-y", "-v", "error", "-framerate", String(F), "-i", join(frames, "%05d.png"), "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=tv", "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-x264-params", "aq-mode=3:deblock=-1,-1", "-tag:v", "avc1", "-movflags", "+faststart", "-an", film])
   if (!args.includes("--keep")) rmSync(frames, { recursive: true })
@@ -42,6 +44,10 @@ if (!part) {
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: Number(dpr), ...(phone ? { hasTouch: true, isMobile: true } : {}) }), page = await context.newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   await page.goto(`${base}/off-screen`); await page.waitForFunction(() => document.querySelector("[data-print-fold]")?.dataset.state === "live", null, { timeout: 60000 })
+  // The card the project was opened from slides off to the right; on a phone the page is wider until it is
+  // gone, and the header would keep the size it took for that width.
+  await page.waitForFunction(() => !document.querySelector(".project-preview-source-layer") && innerWidth - document.documentElement.clientWidth < 24, null, { timeout: 60000 })
+  await page.evaluate(() => dispatchEvent(new Event("resize")))
   await page.waitForTimeout(6000) // every program is built, the live book is ready
 
   // From here on time is what __tick says.
@@ -116,4 +122,5 @@ if (!part) {
     if (n >= Math.round(begin * F)) writeFileSync(join(out, `${String(n).padStart(5, "0")}.png`), Buffer.from((await tools.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true })).data, "base64"))
   }
   await browser.close(); if (errors.length) throw new Error(errors[0])
+  console.log(at.top)
 }

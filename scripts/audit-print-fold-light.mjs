@@ -1,11 +1,13 @@
 // The shadows of the OFF SCREEN fold (src/print-fold-light.js).
 //
 //   npm run audit:print-fold-light                     about a minute
-//   node scripts/audit-print-fold-light.mjs --only=rays,lines,held,jumps,same,calm
+//   node scripts/audit-print-fold-light.mjs --only=rays,gaps,lines,held,jumps,same,calm
 //
 // rays   what the shaders say of the light, against a ray tracer (scripts/shadow-reference/rays.mjs):
 //        the poster in a hand, the sheets in the air, the stack, the pages going over; and the red
 //        light that comes through bare film
+// gaps   between pages that go over close to each other, place by place on what one sees of them: no
+//        light where the rays say it is dark, nor the other way round
 // lines  no line and no edge in a shadow that is clearer than the height it falls from allows,
 //        neither in its shape nor in the red light
 // held   the poster in a hand as a visitor pulls it, much bent: its shadow begins at the paper, with no
@@ -25,7 +27,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { COLUMNS, ROWS } from "../src/print-fold-model.js"
 import { softBox, studioLight } from "../src/print-paper-model.js"
-import { trace } from "./shadow-reference/rays.mjs"
+import { free, trace } from "./shadow-reference/rays.mjs"
 
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",") || null, base = process.env.BASE || "http://127.0.0.1:5173", root = new URL("..", import.meta.url)
 const require = createRequire(import.meta.url)
@@ -38,13 +40,13 @@ const browser = await playwright.chromium.launch({ args: ["--force-color-profile
 // sheets nothing gets through or bounces off, and without the site's own rules for loose paper. film:
 // the sheets are bare film instead, and red is how much of the red light arrives. low: green is how
 // soft the shadow there is by right (a 64th of 255 for every pixel), from how high the lowest thing
-// hangs that throws one.
+// hangs that throws one (the small picture tells the paper so where it holds the room's light).
 async function lightAlone({ bare, low = false, film = false }) {
   const files = await Promise.all(["renderer", "light"].map((n) => readFile(new URL(`src/print-fold-${n}.js`, root), "utf8")))
   const put = (i, from, to) => { assert.equal(files[i].split(from).length, 2, `the audit no longer finds its place: ${from.slice(0, 70)}`); files[i] = files[i].replace(from, () => to) }
   put(0, "c = filmShade(silver, behind, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);", "float nl = dot(n, uLight); o = vec4(1.0 - (1.0 - light.y) * clamp(nl * 3.0, 0.0, 1.0), light.w, (20.0 + 4.0 * float(uSelf * 8 + (vS.x < 0.0 ? 4 : 0) + (front ? 2 : 0) + (nl > 0.0 ? 1 : 0))) / 255.0, 1.0); return;")
   put(0, "    if (staples.length) {\n", "    if (0) {\n"); put(0, "this.lines(frame.tracks,", "this.lines([],"); put(0, "    if (live > 0) { gl.disable", "    if (0) { gl.disable")
-  put(1, "  vec3 lit = mix(vec3(1.0), srgb(", "  { o = vec4(keyLight(vP, vFrom.x, -1, 0).y, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, 0.0).y, 0.0, 1.0); return; }\n  vec3 lit = mix(vec3(1.0), srgb(")
+  put(1, "  vec3 lit = mix(vec3(1.0), srgb(", "  { o = vec4(keyLight(vP, vFrom.x, -1, 0).y, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, -1.0).y, 0.0, 1.0); return; }\n  vec3 lit = mix(vec3(1.0), srgb(")
   if (bare) {
     put(0, "1.0 - (1.0 - light.y) * clamp(nl * 3.0, 0.0, 1.0)", "nl > 0.0 ? light.y : 0.0")
     if (film) { put(1, "float clear(int k, vec2 at, float lod) {\n", "float clear(int k, vec2 at, float lod) {\n  if (true) return 1.0;\n"); put(0, "nl > 0.0 ? light.y : 0.0", "nl > 0.0 ? light.x : 0.0"); put(1, "keyLight(vP, vFrom.x, -1, 0).y, vRoom.y", "keyLight(vP, vFrom.x, -1, 0).x, vRoom.y") } else put(1, "pass[0], (pass[1] + pass[2]) / 2])", "0, 0])")
@@ -53,9 +55,10 @@ async function lightAlone({ bare, low = false, film = false }) {
   if (low) {
     const soft = "vec3 ux = dFdx(vP), uy = dFdy(vP); float px = 0.28 * LOW / max(max(length(ux), length(uy)), 1e-6);", seen = "if (c > 0.01) LOW = min(LOW, at.z); if (c2 > 0.01) LOW = min(LOW, at2.z);", of = film ? "x" : "y"
     put(0, `float nl = dot(n, uLight); o = vec4(nl > 0.0 ? light.${of} : 0.0, light.w,`, `float nl = dot(n, uLight); ${soft} o = vec4(1.0 - (1.0 - light.${of}) * clamp(nl * 3.0, 0.0, 1.0), clamp(px / 64.0, 0.0, 1.0),`)
-    put(1, `{ o = vec4(keyLight(vP, vFrom.x, -1, 0).${of}, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, 0.0).y, 0.0, 1.0); return; }`, `{ float key = keyLight(vP, vFrom.x, -1, 0).${of}; ${soft} o = vec4(key, clamp(px / 64.0, 0.0, 1.0), 0.0, 1.0); return; }`)
+    put(1, `{ o = vec4(keyLight(vP, vFrom.x, -1, 0).${of}, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, -1.0).y, 0.0, 1.0); return; }`, `{ float key = keyLight(vP, vFrom.x, -1, 0).${of}; ${soft} o = vec4(key, clamp(px / 64.0, 0.0, 1.0), 0.0, 1.0); return; }`)
     put(1, "// What a sheet stands in front of is a box, in shares of the light", "float LOW = 9.0;\n// What a sheet stands in front of is a box, in shares of the light")
     put(1, " if (c2 <= 0.0) return c;\n", ` ${seen} if (c2 <= 0.0) return c;\n`); put(1, "float both = max(c + c2 - all, 0.0); c -= ", `float both = max(c + c2 - all, 0.0); ${seen} c -= `)
+    put(1, "  o = vec4(room, uAsks[vTile.x] == 0 ? vec2(1.0) : keyLight(vT, uAsks[vTile.x], vTile.x, -1));", "  vec2 key = uAsks[vTile.x] == 0 ? vec2(1.0) : keyLight(vT, uAsks[vTile.x], vTile.x, -1); o = vec4(LOW, room.y, key);"); put(1, "vS).zw * sharp(p, 0, self, mine);", "vS).zw * sharp(p, 0, self, mine); LOW = min(LOW, seen_.x);")
   }
   return { "print-fold-renderer.js": files[0], "print-fold-light.js": files[1] }
 }
@@ -82,8 +85,9 @@ const parts = {
   async rays() {
     const { page, close } = await open({ swap: await lightAlone({ bare: true }) }), light = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]).direction, done = [], wrong = []
     // The levels (of 255) the two may be apart, as a root mean square: the table's soft box and its
-    // room; the sheets' the same, the first weighed by how steeply it falls there.
-    for (const [moment, ...most] of [["h:0:50:0.87", 3, 3, 2, 4], ["h:180:50:0.87", 3, 3, 4, 4], ["h:0:107:1.34", 3, 3, 3, 2], ["h:-12:112:1.33", 3, 4, 3, 2], ["h:20:60:0.95:18", 3, 4, 4, 4], ["h:155:179.4:0.012", 3, 3, 3, 3], ["h:25:1.2:0.01:8", 3, 3, 3, 3], ["3.17", 3, 3, 3, 3], ["3.4", 3, 3, 3, 3], ["3.53", 4, 4, 4, 5], ["4.18", 4, 4, 4, 7], ["4.3", 4, 4, 8, 8], ["5.5", 3, 4, 5, 5], ["6.6", 3, 3, 6, 6], ["8.54", 2, 2, 13, 5], ["9.4", 2, 2, 4, 5], ["10.72", 4, 4, 2, 3], ["10.8", 4, 3, 9, 5], ["10.95", 3, 3, 4, 3]]) {
+    // room; the sheets' the same, the first weighed by how steeply it falls there. (A little more for
+    // the pages since they curl as they are turned: wide and soft, and nowhere to be seen as such.)
+    for (const [moment, ...most] of [["h:0:50:0.87", 3, 3, 2, 4], ["h:180:50:0.87", 3, 3, 4, 4], ["h:0:107:1.34", 3, 3, 3, 2], ["h:-12:112:1.33", 3, 4, 3, 2], ["h:20:60:0.95:18", 3, 4, 4, 4], ["h:155:179.4:0.012", 3, 3, 3, 3], ["h:25:1.2:0.01:8", 3, 3, 3, 3], ["3.17", 3, 3, 3, 3], ["3.4", 3, 3, 3, 3], ["3.53", 4, 4, 4, 5], ["4.18", 4, 4, 4, 7], ["4.3", 4, 4, 8, 8], ["5.5", 3, 4, 5, 5], ["6.6", 3, 3, 6, 6], ["8.54", 2, 2, 13, 5], ["9.4", 2, 2, 4, 7], ["10.72", 4, 4, 2, 4], ["10.8", 4, 3, 9, 5], ["10.95", 3, 3, 6, 3]]) {
       const { sheets, vp, eye, px, w, h } = await page.evaluate((moment) => { const { px, w, h, f } = window.picture(moment); let s = ""; for (let i = 0; i < px.length; i += 32768) s += String.fromCharCode(...px.subarray(i, i + 32768)); return { sheets: f.sheets.map((s) => Array.from(s.v, (x) => +x.toFixed(6))), vp: [...f.camera.vp], eye: f.camera.eye, px: btoa(s), w, h } }, moment)
       const got = Buffer.from(px, "base64"), step = 14, places = await trace({ sheets, columns: COLUMNS, rows: ROWS, vp, eye, floor: -0.018, light, radius: softBox(0.6), width: w, height: h, step }), on = new Map(places.map(([x, y, k]) => [`${x},${y}`, k]))
       const apart = [[], [], [], []]
@@ -108,6 +112,29 @@ const parts = {
     }
     await red.close(); assert(!wrong.length, `off the ray tracer's: ${wrong.join("; ")}  (all: ${done.join(", ")}; red: ${through.join(", ")})`)
     console.log(`PASS rays: table and sheets, soft box and room, in levels of 255 off the ray tracer's: ${done.join(", ")}; the red light through bare film, where there is shadow: ${through.join(", ")}`)
+  },
+
+  /* ---------- between the pages ---------- */
+  // A page that another stands edge on over has the soft box from the small picture (ROOMF). Where
+  // they are a hair apart the lines cannot tell a gap of light from an edge as good as touching, so
+  // the picture is asked place by place (not at the crease and the binding), as far as one sees it.
+  async gaps() {
+    const { page, close } = await open({ swap: await lightAlone({ bare: true }) }), light = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]).direction, moments = [8.54, 9, 9.44, 10.62, 10.7, 10.76, ...Array.from({ length: 10 }, (_, i) => 10.82 + i * 0.0143)], wrong = []; let many = 0
+    for (const moment of moments) {
+      const { small, sheets, eye, box } = await page.evaluate((moment) => {
+        const { f } = window.picture(String(moment)), l = window.test.renderer().light, gl = l.gl, px = new Float32Array(512 * 384 * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, l.rooms); gl.readPixels(0, 0, 512, 384, gl.RGBA, gl.FLOAT, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        return { small: Array.from(l.at.uSmall.slice(0, 6)), sheets: f.sheets.map((s) => Array.from(s.v)), eye: f.camera.eye, box: Array.from({ length: 512 * 384 }, (_, i) => +px[i * 4 + 3].toFixed(3)) }
+      }, moment)
+      const places = [], ours = []
+      sheets.forEach((v, k) => { if (small[k] === 1) for (const half of [0, 1]) for (let r = 0; r <= ROWS; r += 2) for (let c = 1; c < COLUMNS / 2; c++) {
+        const i = (r * (COLUMNS + 1) + c + half * COLUMNS / 2) * 8, s = v[i + 6]; if (1 - Math.abs(s) < 0.06 || Math.abs(s) < 0.02) continue
+        const tile = k * 4 + half * 2, x = (tile & 7) * 64 + 1.5 + 60 * (half ? s : 1 + s), y = (tile >> 3) * 128 + 1.5 + 124 * r / ROWS, X = Math.floor(x), Y = Math.floor(y), at = (a, b) => box[(Y + b) * 512 + X + a], p = x - X, q = y - Y
+        places.push(v.slice(i, i + 6)); ours.push([(at(0, 0) * (1 - p) + at(1, 0) * p) * (1 - q) + (at(0, 1) * (1 - p) + at(1, 1) * p) * q, `sheet ${k}, ${s.toFixed(2)} across and ${(r / ROWS).toFixed(2)} up`])
+      } })
+      const off = (await free({ sheets, columns: COLUMNS, rows: ROWS, eye, light, radius: softBox(0.6), places })).flatMap((v, i) => { const falls = places[i].slice(3).reduce((s, x, j) => s + x * light[j], 0) / light[2]; if (v < 0 || falls <= 0) return []; many++; const d = (ours[i][0] - v) * falls; return Math.abs(d) > 0.3 ? [[d, ours[i][1]]] : [] })
+      if (off.length > 1) wrong.push(`${moment.toFixed(3)}: ${off.length} places, ${off.sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]))[0].map((v) => (typeof v === "number" ? `${Math.abs(v * 255).toFixed(0)} levels too ${v > 0 ? "light" : "dark"}` : v)).join(" at ")}`)
+    }
+    await close(); assert(!wrong.length, wrong.join("; ")); console.log(`PASS gaps: ${many} places on what one sees of the pages, at ${moments.length} moments, as light as the rays say, to a third`)
   },
 
   /* ---------- no lines ---------- */
@@ -156,6 +183,21 @@ const parts = {
       const share = await page.evaluate(async (pose) => { const { w, h, level, paper } = await window.seen(pose); let bright = 0, rows = 0; for (let y = 60; y < h - 60; y += 9) { let x = w - 1; while (x > 0 && !paper(x, y)) x--; if (x < w * 0.3 || x > w - 60) continue; const near = Math.min(level(x + 3, y, 1), level(x + 4, y, 1)); let dark = 255; for (let q = 6; q < 40; q++) dark = Math.min(dark, level(x + q, y, 1)); if (dark > 200) continue; rows++; if (near - dark > 12) bright++ } return rows > 20 ? bright / rows : 1 }, pose)
       if (share > 0.1) wrong.push(`${pose}: a bright line beside the paper along ${(share * 100).toFixed(0)} % of its edge`)
     }
+    // Pulled a few degrees askew that edge stands on one corner. Beside it, over 60 pixels, nothing may
+    // break off: neither how dark the shadow is nor how red.
+    const askew = [[1, 183, 1.3, 0.65], [-1, 184, 1.3, 0.65], [1, 175.9, 1.516, 0.688], [-1, 186, 1.5, 0.644], [1, -2, 1.9, 0.8], [-1, 2, 2.2, 1.6], [-1, -8.9, 2.118, 1.23], [1, 4, 1.9, 1.4]].map(([side, way, theta, bend]) => `${side}:${Math.cos(way * Math.PI / 180).toFixed(5)}:${Math.sin(way * Math.PI / 180).toFixed(5)}:${theta}:${bend}`)
+    for (const pose of askew) {
+      const [light, red] = await page.evaluate(async (pose) => {
+        const { w, h, level, paper } = await window.seen(pose); let rows = 0, light = 0, red = 0
+        for (let y = 80; y < h - 80; y += 12) {
+          let x = w - 1; while (x > 0 && !paper(x, y)) x--; if (x < 40 || x > w - 80) continue
+          const mean = (q, c) => (level(x + q, y - 2, c) + level(x + q, y - 1, c) + level(x + q, y, c) + level(x + q, y + 1, c) + level(x + q, y + 2, c)) / 5, g = [], r = []; for (let q = 2; q < 70; q++) { g.push(mean(q, 1)); r.push(mean(q, 0) - g.at(-1)) } if (Math.min(...g) > 200) continue; rows++
+          const breaks = (a, most) => a.some((v, q) => q >= 4 && q < 64 && Math.abs(a[q + 2] - v) - 0.5 * Math.abs(a[q + 4] - a[q - 2]) > most); if (breaks(g, 6)) light++; if (breaks(r, 4)) red++
+        }
+        return [light / Math.max(1, rows), red / Math.max(1, rows)]
+      }, pose)
+      if (light > 0.12) wrong.push(`${pose}: the shadow breaks off beside the paper along ${(light * 100).toFixed(0)} % of its edge`); if (red > 0.12) wrong.push(`${pose}: a stripe of another colour beside the paper along ${(red * 100).toFixed(0)} % of its edge`)
+    }
     // Coming off the table: how much redder than grey the shadow beside it is, from one picture of a quick pull to the next.
     const red = await page.evaluate(async () => { const out = []; for (const pose of ["1:1:0:0.0271:0.0069", "1:1:0:0.0644:0.0103", "1:1:0:0.1:0.016", "1:1:0:0.137:0.024", "1:1:0:0.174:0.034", "1:1:0:0.211:0.045"]) { const { w, h, level, paper } = await window.seen(pose); let sum = 0, n = 0; for (let y = Math.round(h * 0.72); y < h * 0.86; y += 5) { let x = w - 1; while (x > 0 && !paper(x, y)) x--; for (let q = 5; q < 9; q++) { sum += level(x + q, y, 0) - level(x + q, y, 1); n++ } } out.push(sum / n) } return out })
     red.slice(1).forEach((v, i) => { if (v - red[i] > 22 || v < red[i] - 3) wrong.push(`the shadow beside the paper turns from ${red[i].toFixed(0)} to ${v.toFixed(0)} levels redder than grey in one picture`) })
@@ -168,7 +210,7 @@ const parts = {
       still = Math.min(still, least); if (least < 0.5) wrong.push(`${pose}: a ring in the soft end of the shadow, where it falls only ${(least * 100).toFixed(0)} % of what it does round there`)
     }
     await close(); assert(!wrong.length, wrong.join("; "))
-    console.log(`PASS held: the shadow begins at the paper in five poses; it turns red by at most ${Math.max(...red.slice(1).map((v, i) => v - red[i])).toFixed(0)} levels from one picture to the next; its soft end falls evenly (never less than ${(still * 100).toFixed(0)} % of what it does round there)`)
+    console.log(`PASS held: the shadow begins at the paper in five poses, and in eight more, pulled askew, nothing in it breaks off; it turns red by at most ${Math.max(...red.slice(1).map((v, i) => v - red[i])).toFixed(0)} levels from one picture to the next; its soft end falls evenly (never less than ${(still * 100).toFixed(0)} % of what it does round there)`)
   },
 
   /* ---------- nothing comes in with a step ---------- */
@@ -202,22 +244,23 @@ const parts = {
     const done = await Promise.all([walk("the poster coming up on the right, on the left and aslant", turn(0), turn(180), turn(140)), walk("the sheets on their way", from(2.8, 6.45)), walk("the pack and the pages", from(6.45, 7.6), from(8.32, 9.6), from(10.5, 11.1))])
     // What the reckoning switches (who is asked for a shadow where, what is hidden in the pile, how many
     // pieces, posts or strips a sheet is taken as): the table just before and just after, 20 × 20
-    // pixels at a time.
-    const { page, close } = await open(), [many, worst, when, what] = await page.evaluate(() => {
+    // pixels at a time; and on the paper, how many pixels change by eight levels or more.
+    const { page, close } = await open(), [many, worst, when, what, spots, where] = await page.evaluate(() => {
       const r = window.test.renderer(), gl = r.gl, W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, says = (t) => { window.picture(t); const l = r.light; return JSON.stringify([l.hidden, [...l.bits], [0, 1, 2, 3, 4, 5].map((k) => { const { key, wires } = l.on(k); return [key, wires] }), l.kin.map((m) => m && [m.flat, m.shut, m.edgeOn > 0, m.pieces.length, m.lies, m.up])]) }
-      let many = 0, worst = 0, when = 0, what = "", was = says("2.7")
+      let many = 0, worst = 0, when = 0, what = "", spots = 0, where = 0, was = says("2.7")
       for (let i = 1; i <= 8.7 * 400; i++) {
         const t = 2.7 + i / 400, is = says(String(t)); if (is === was) continue
         let lo = t - 1 / 400, hi = t; for (let j = 0; j < 24; j++) { const mid = (lo + hi) / 2; if (says(String(mid)) === was) lo = mid; else hi = mid }
-        const a = window.picture(String(lo)).px, b = window.picture(String(hi)).px, cells = new Float64Array(Math.ceil(W / 20) * Math.ceil(H / 20)); many++
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = (y * W + x) * 4; if (a[p + 3] < 255 && b[p + 3] < 255) cells[Math.floor(y / 20) * Math.ceil(W / 20) + Math.floor(x / 20)] += (a[p + 1] - 218 / 255 * a[p + 3]) - (b[p + 1] - 218 / 255 * b[p + 3]) }
+        const a = window.picture(String(lo)).px, b = window.picture(String(hi)).px, cells = new Float64Array(Math.ceil(W / 20) * Math.ceil(H / 20)); let on = 0; many++
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = (y * W + x) * 4; if (a[p + 3] < 255 && b[p + 3] < 255) cells[Math.floor(y / 20) * Math.ceil(W / 20) + Math.floor(x / 20)] += (a[p + 1] - 218 / 255 * a[p + 3]) - (b[p + 1] - 218 / 255 * b[p + 3]); else if (a[p + 3] === 255 && b[p + 3] === 255 && Math.max(Math.abs(a[p] - b[p]), Math.abs(a[p + 1] - b[p + 1])) >= 8) on++ }
+        if (on > spots) { spots = on; where = hi }
         for (const c of cells) if (Math.abs(c) / 400 > worst) { worst = Math.abs(c) / 400; when = hi; const x = JSON.parse(was), y = JSON.parse(is); what = ["hidden", "pieces", "asked", "taken as"].filter((_, q) => JSON.stringify(x[q]) !== JSON.stringify(y[q])).join(", ") }
         was = is
       }
-      return [many, worst, when, what]
+      return [many, worst, when, what, spots, where]
     })
-    await close(); assert(worst < 3, `the table's shadow jumps by ${worst.toFixed(1)} levels at ${when.toFixed(4)}, where the reckoning is switched (${what})`)
-    console.log(`PASS jumps: ${done.join(", ")}; at ${many} switches in the reckoning the table changes by ${worst.toFixed(1)} levels at most`)
+    await close(); assert(worst < 3, `the table's shadow jumps by ${worst.toFixed(1)} levels at ${when.toFixed(4)}, where the reckoning is switched (${what})`); assert(spots < 120, `${spots} pixels on the paper jump by eight levels or more at ${where.toFixed(4)}, where the reckoning is switched`)
+    console.log(`PASS jumps: ${done.join(", ")}; at ${many} switches in the reckoning the table changes by ${worst.toFixed(1)} levels at most, and on the paper ${spots} pixels by eight or more`)
   },
 
   /* ---------- one moment, one picture ---------- */

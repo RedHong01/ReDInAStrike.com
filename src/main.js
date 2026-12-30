@@ -8427,7 +8427,8 @@ function createProjectPreviewSourceLayer(card) {
   let gone = 0
   let fit = null
   const paint = () => {
-    const value = `translate3d(calc(${gone.toFixed(4)}vw + ${(fit?.dx || 0).toFixed(2)}px), ${(fit?.dy || 0).toFixed(2)}px, 0)${fit?.scale || ""}`
+    // As far as the bar is wide, which is the window unless a layout says otherwise.
+    const value = `translate3d(calc(${gone.toFixed(4)} * var(--project-bar-hundredth, 1vw) + ${(fit?.dx || 0).toFixed(2)}px), ${(fit?.dy || 0).toFixed(2)}px, 0)${fit?.scale || ""}`
     for (const layer of [body, lineLayer]) {
       layer.style.setProperty("transform-origin", fit?.origin || "0 0", "important")
       layer.style.setProperty("transform", value, "important")

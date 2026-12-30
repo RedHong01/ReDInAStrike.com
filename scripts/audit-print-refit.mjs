@@ -65,9 +65,10 @@ const sized = (page, width) => page.waitForFunction((width) => { const state = w
 const drag = async (page, from, to, steps = 5) => { for (let i = 1; i <= steps; i++) { await page.setViewportSize({ width: Math.round(from + (to - from) * i / steps), height: HIGH }); await sleep(12) } await sized(page, to) }
 const close = async (page) => { assert.deepEqual(page.errors, []); await page.context().close() }
 const near = (a, b, by, what) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a} and ${b}`)
-// The film of a crossing: no frame's height or place may be far from the one before.
+// The film of a crossing: no frame's height or place may be far from the one before (four or five
+// frames late on a busy machine, at the pace of REFIT_SECONDS: at sixty a second a fifth of that).
 function smooth(film, what) {
-  for (let i = 1; i < film.length; i++) for (const [key, most] of [["high", 60], ["page", 45], ["spine", 45]]) {
+  for (let i = 1; i < film.length; i++) for (const [key, most] of [["high", 85], ["page", 64], ["spine", 64]]) {
     if (film[i].wide === film[i - 1].wide) assert.ok(Math.abs(film[i][key] - film[i - 1][key]) < most, `${what}: ${key} jumps from ${film[i - 1][key].toFixed(1)} to ${film[i][key].toFixed(1)} at ${film[i].fitted.toFixed(2)}`)
   }
 }

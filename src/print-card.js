@@ -18,15 +18,15 @@
 // Used through print-mockup-entry.js, which loads it when it is wanted.
 import { printPublications, paperStocks } from "./print-mockup-data.js"
 import { PaperRenderer, primeFibre } from "./print-paper-renderer.js"
-import { bookLayout, bookCamera, leafPose, leafPoint, stackPose, foldTilt, turnCenter, glide, glideAt, stepLeaf, liftGoal, LIFT_SECONDS, studioLight, wrapperFaces, clamp } from "./print-paper-model.js"
+import { bookLayout, bookCamera, leafPose, leafPoint, stackPose, foldTilt, turnCenter, glide, glideAt, stepLeaf, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, studioLight, wrapperFaces, clamp } from "./print-paper-model.js"
 
 const PI = Math.PI
 // The picture and the booklet change places in this time (s), at rest.
 const SWAP_SECONDS = 0.14
 // How long an open spread is looked at before the next page goes, from landing.
 const LOOK_SECONDS = 0.6
-// How long the book takes to move over (glide): opening, and going home.
-const OVER_SECONDS = 1.05, HOME_SECONDS = 0.7
+// How long the book takes to move over (glide): opening, as in the project, and going home.
+const OVER_SECONDS = GLIDE_SECONDS.auto, HOME_SECONDS = 0.5
 // Going home everything is a little quicker than a page turned to be read; and
 // quicker still when the whole catalogue waits for it.
 const HURRY = 1.45, RUSH = 2.2

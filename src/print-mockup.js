@@ -3,7 +3,7 @@ import { sayPages } from "./booklet-folios.js"
 import { PaperRenderer, pageTextureFit, primeFibre } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  heldPose, turnCenter, glide, glideAt, stageReach, stackPose, pageLies, stepLeaf, landingAngle, landingBrake, liftGoal, LIFT_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, mix, smoothstep, wrapperFaces, stackFoldAt, foldPoint, fanOutline, hitFan, shareRoll, FAN_STRIP, FOLD_LOWER,
+  heldPose, turnCenter, glide, glideAt, stageReach, stackPose, pageLies, stepLeaf, landingAngle, landingBrake, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, FOLDED_GLIDE_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, mix, smoothstep, wrapperFaces, stackFoldAt, foldPoint, fanOutline, hitFan, shareRoll, FAN_STRIP, FOLD_LOWER,
 } from "./print-paper-model.js"
 export { printPublications }
 
@@ -24,19 +24,11 @@ const LOUPE_SCROLL_ROOM = 0.35
 // goes on round behind it in the same swing, from this far above it (radians),
 // in this time. A turn back brings it round first; it lifts before it has come
 // to lie flat, this far into that.
-const ROUND_FROM = 0.5, WRAP_SECONDS = 0.7, UNWRAP_SECONDS = 0.6, UNWRAP_LIFTS = 0.6
+const ROUND_FROM = 0.5, WRAP_SECONDS = 0.5, UNWRAP_SECONDS = 0.42, UNWRAP_LIFTS = 0.6
 // The turn onto a closed back cover swings all the pages behind out from there,
 // and the turn from it folds them back: a whole booklet, so it takes its time,
 // whatever the leaf does (a hand that has the leaf takes it along).
-const PACK_SECONDS = { auto: 0.75, held: 0.45, free: 0.65 }
-// How long the book takes to move over when its cover opens or closes (glide,
-// print-paper-model.js): on a click, together with the page and a little after
-// it has landed; with a page in the hand, this far behind the hand; the rest of
-// the way once that page is let go.
-const GLIDE_SECONDS = { auto: 1.1, held: 0.8, free: 0.95 }
-// On a phone the back cover takes the book over by a whole page, most of what
-// the screen shows: the book stays closer to its page.
-const FOLDED_GLIDE_SECONDS = { auto: 0.8, held: 0.35, free: 0.7 }
+const PACK_SECONDS = { auto: 0.55, held: 0.35, free: 0.5 }
 // How fast a page sinks while it waits for the book to clear its place (rad/s).
 const SINK = 0.3
 // A window that becomes narrow folds the book, one that becomes wide opens it
@@ -46,7 +38,7 @@ const SINK = 0.3
 // inside ones have to stay ahead of the outermost: only their heads are printed
 // (FAN_STRIP), and behind it the blank rest of them would come into sight.
 // Meanwhile a hand has it off the table, by so much of a page width.
-const REFIT_SECONDS = 1.25, REFIT_ROUND = [0.62, 0.74], REFIT_FIT = [0.14, 1], REFIT_RAISED = 0.2
+const REFIT_SECONDS = 0.85, REFIT_ROUND = [0.62, 0.74], REFIT_FIT = [0.14, 1], REFIT_RAISED = 0.2
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const backgrounds = { stone: "#e8e7df", white: "#f9f9f6", dark: "#292b29" }
 const stockKeys = ["grain", "curl", "roughness", "inkGloss", "showThrough", "caliper", "gsm"]
@@ -306,7 +298,7 @@ export function mountPrintMockup(host, publication, options = {}) {
         // A cropped spread needs a viewport rather than stretching the full
         // spread into a portrait. The original file remains linked below.
         const panel = document.createElement("div")
-        panel.style.cssText = `width:${shown.length === 1 ? "70%" : "50%"};max-height:100%;position:relative;overflow:hidden;aspect-ratio:${1 / aspect};flex:0 1 auto;`
+        panel.style.cssText = `width:${shown.length === 1 ? "70%" : "50%"};max-height:100%;position:relative;overflow:hidden;background:#fff;aspect-ratio:${1 / aspect};flex:0 1 auto;`
         image.style.cssText = `position:absolute;height:100%;width:${100 / page.crop[1]}%;max-width:none;object-fit:fill;left:${-page.crop[0] / page.crop[1] * 100}%;top:0;`
         image.onload = () => {
           const [x, y] = pageTextureFit(image.naturalWidth, image.naturalHeight, page.crop, aspect)
@@ -314,6 +306,10 @@ export function mountPrintMockup(host, publication, options = {}) {
           image.style.height = `${y * 100}%`
           image.style.left = `${(1 - x) * 50 - page.crop[0] / page.crop[1] * x * 100}%`
           image.style.top = `${(1 - y) * 50}%`
+          // Where it is narrower than the paper only this page's part of it, or a strip of
+          // the page beside it stands in the margin (a hair less: the last column is of both).
+          const [from, share] = page.crop
+          if (x < 1) image.style.clipPath = `inset(0 ${(1 - from - share) * 100 + 0.1}% 0 ${from * 100 + 0.1}%)`
         }
         panel.append(image)
         fallback.append(panel)
@@ -802,7 +798,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       pointer = null
     }
     const way = refit.goal > refit.x ? 1 : -1
-    refit.v += (way / REFIT_SECONDS - refit.v) * (1 - Math.exp(-dt / 0.07))
+    refit.v += (way / REFIT_SECONDS - refit.v) * (1 - Math.exp(-dt / 0.05))
     refit.x = clamp(refit.x + refit.v * dt)
     if ((refit.x - refit.goal) * way >= 0) refit.x = refit.goal
     if (!between()) refit.v = 0
@@ -1002,7 +998,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     t.lift = lift
     if (t.mode === "free" && lift < ROUND_FROM && speed <= 0 && (t.scene.wrap ? t.target === PI : t.scene.unwrap && t.target === 0)) {
       goRound(t, lift, speed, lever)
-    } else if (t.mode === "free" && settled && goal === t.target && !(t.pack?.left > 0)) finishTurn()
+    } else if (t.mode === "free" && (settled || (t.next && lies(t))) && goal === t.target && !(t.pack?.left > 0)) finishTurn()
     else if (t.mode === "hover" && t.goal === 0 && t.theta < 2e-4 && Math.abs(t.bend) < 1.5e-4 && Math.abs(t.bendVel) < 0.01) { turn = null }
   }
   // A page let go comes down as there is room for it beside the book
@@ -1023,7 +1019,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   // round (a hand on the enlarged book) turns back from where it is.
   function goRound(t, lift, speed, lever) {
     const u = clamp(t.foldClock / UNWRAP_SECONDS)
-    t.round = t.phase === "unwrap" && t.fold > 0 ? { x: t.fold, v: -6 * u * (1 - u) / UNWRAP_SECONDS, a: 0, goal: 1, left: WRAP_SECONDS * (1 - t.fold / 2) } : null
+    t.round = t.phase === "unwrap" && t.fold > 0 ? { x: t.fold, v: -6 * u * (1 - u) / UNWRAP_SECONDS, a: 0, goal: 1, left: WRAP_SECONDS * (1 - t.fold / 2) }
+      : { x: 0, v: clamp(-speed / PI, 0, 0.8 / WRAP_SECONDS), a: 0, goal: 1, left: WRAP_SECONDS }
     t.settle = { x: lift, v: speed, a: 0, goal: 0, left: clamp(2.2 * lift / Math.max(0.01, -speed), 0.12, 0.4) }
     Object.assign(t, { phase: "wrap", foldClock: 0, lever, freed: t.free })
   }
@@ -1056,10 +1053,18 @@ export function mountPrintMockup(host, publication, options = {}) {
     glide(t.pack, bound, dt, PACK_SECONDS[t.mode] ?? PACK_SECONDS.free)
   }
   function finishTurn() {
+    const { next } = turn
     if (turn.target === PI) spread += turn.direction
     turn = null
     announce()
+    if (next) step(...next)
   }
+  // Who asks for the next page while this one is coming down means the one after it: that is
+  // remembered (turn.next), and goes as soon as this one lies, to a third of a pixel at its
+  // edge. Every click used to be lost until the last tremble was over, half a second after the
+  // page was seen to lie. (While it still goes up a click is the second half of a double one.)
+  const comesDown = () => turn?.mode === "free" && (turn.phase === "wrap" || (turn.phase === "turn" && Math.abs(turn.theta - turn.target) < PI / 2))
+  const lies = (t) => Math.abs(t.theta - t.target) < 0.0015 && Math.abs(t.bend) < 0.01
   // Finish or return, from where the held point is and how fast it was
   // moving: past the spine it lands unless flicked back; short of the spine
   // only a quick flick carries it over.
@@ -1245,7 +1250,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     return true
   }
   function step(direction, grip = null) {
-    if (turn && turn.mode !== "hover") return
+    if (turn && turn.mode !== "hover") { if (comesDown()) turn.next = [direction, grip]; return }
     // A turn keeps the loupe: the next spread lands under the same magnification.
     const [index, max] = bounds()
     if (index + direction < 0 || index + direction > max) return
@@ -1412,7 +1417,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     }
     const fallbackSide = x > stage.width / 2 ? 1 : -1
     if (renderer && root.dataset.ready === "true" && view === "book" && !hit) return
-    if (turn && turn.mode !== "hover") return
+    if (turn && turn.mode !== "hover" && !comesDown()) return
     const direction = hit ? hit.side : fallbackSide
     pointer = { id: event.pointerId, el: event.currentTarget, type: event.pointerType, x0: event.clientX, y0: event.clientY, time: performance.now(), dragging: false, direction, hit }
     // Focus for the arrow keys, without a focus ring: a ring is for keyboard
@@ -1481,6 +1486,8 @@ export function mountPrintMockup(host, publication, options = {}) {
       // hand's reach: a drag from the curl, or back across the page, turns it
       // back on its own, as a click on the curl or ← does.
       if (layout.fold && view === "book" && !zoomed() && (pointer.hit?.curl || (pointer.direction > 0 && dx > Math.abs(dy)))) { pointer = null; step(-1); return }
+      // The page before is still coming down: the hand has the next as soon as that lies.
+      if (turn && turn.mode !== "hover") return
       if (!canTurn(pointer.direction) || view !== "book" || reduced.matches || !renderer || !turnReady(pointer.direction)) { if (zoomed()) panInstead(); return }
       pointer.dragging = true
       try { pointer.el.setPointerCapture(event.pointerId) } catch { /* synthetic or already released pointer */ }

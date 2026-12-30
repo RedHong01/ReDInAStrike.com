@@ -148,6 +148,25 @@ vec2 onPicture(vec2 p, vec4 crop) {
   p = clamp(p, 0.0, 1.0);
   return vec2(crop.x + p.x * crop.y, crop.z + min(1.0 - p.y, uShown) * crop.w);
 }
+// One read of the picture round p, as wide as gx and gy say. Pitchfork's spreads are one
+// picture for two pages, and a read takes in what lies round its place: the dark photograph
+// on page 13 stood as a grey line down the white edge of page 12. So close to the other page
+// a read gets narrower, and it stays off it by a texel and a half, as the last column may be
+// of both, or by as much as its mip level mixes. (The heads that share a picture have their
+// own edges carried on round them: fanStrip.)
+vec3 readAt(sampler2D image, vec2 p, vec4 crop, vec2 gx, vec2 gy) {
+  vec2 at = onPicture(p, crop);
+  if (crop.y < 1.0 && uShown == 1.0) {
+    vec2 size = vec2(textureSize(image, 0)), wide = max(sqrt(gx * gx + gy * gy) * size, 1e-3); // in texels
+    float other = crop.x > 0.0 ? crop.x : crop.y, away = crop.x > 0.0 ? size.x : -size.x;
+    float far = (at.x - other) * away, off = max(2.3 * wide.y, 1.5);
+    if (far < off + 0.5 * wide.x) {
+      float slim = clamp(2.0 * (far - off) / wide.x, min(wide.y / wide.x, 1.0), 1.0);
+      at.x = other + max(far, off) / away; gx.x *= slim; gy.x *= slim;
+    }
+  }
+  return textureGrad(image, at, gx, gy).rgb;
+}
 // The picture as one pixel sees it. A single read, sharpened (a LOD bias of -0.35),
 // passed over part of any line finer than a pixel: Hohhot's 3 pt grid came out now
 // dark, now pale, in bands that ran over the page as it turned. A softer read is no
@@ -168,7 +187,7 @@ vec3 seenAs(sampler2D image, vec2 p, vec4 crop) {
   vec2 at = vec2(0.125, 0.375) * reach, gx = dx * part, gy = dy * part;
   vec3 c = vec3(0.0), dark = vec3(1.0), light = vec3(0.0);
   for (int i = 0; i < 4; i++) {
-    vec3 one = textureGrad(image, onPicture(p + dx * at.x + dy * at.y, crop), gx * 0.65, gy * 0.65).rgb;
+    vec3 one = readAt(image, p + dx * at.x + dy * at.y, crop, gx * 0.65, gy * 0.65);
     c += one; dark = min(dark, one); light = max(light, one);
     at = vec2(-at.y, at.x);
   }

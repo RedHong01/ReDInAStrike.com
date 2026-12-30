@@ -7,6 +7,53 @@
 
 ## Status
 
+### A brisker pace, and no click is lost (29 Dec, evening)
+
+Red: 「目前这个平滑可能有点慢，我希望你把它调的更利索一些（同时也要保证自然）」. 「平滑」 is Red's word for the book moving over (28 Dec, below). Not committed; `docs/` not rebuilt.
+
+**Two things made it slow.** The book took 1.1 s to move over and was still on its way when its page had long landed. And the next click was only taken once the last tremble of the page was over, half a second after it was seen to lie: of five clicks a second apart two did nothing.
+
+**Now**, everything about a third quicker, in the same proportions, so that nothing comes apart:
+
+| | was | now |
+|---|---|---|
+| the book moves over: on a click, behind a hand, let go (`GLIDE_SECONDS`, in the model) | 1.1 / 0.8 / 0.95 s | 0.76 / 0.52 / 0.68 |
+| the same on a phone (`FOLDED_GLIDE_SECONDS`) | 0.8 / 0.35 / 0.7 | 0.6 / 0.28 / 0.52 |
+| a click lifts the page (`LIFT_SECONDS`) | 0.36 | 0.3 |
+| the page lies, to a degree | 0.92 | 0.72 |
+| on a phone it goes round behind, comes round (`WRAP_SECONDS`, `UNWRAP_SECONDS`) | 0.7, 0.6 | 0.5, 0.42 |
+| all pages swing out at the back cover (`PACK_SECONDS`, on a click) | 0.75 | 0.55 |
+| a window becomes narrow or wide (`REFIT_SECONDS`) | 1.25 | 0.85 |
+| page after page, clicking as fast as it takes them | 1.45 s a page | 0.87 |
+
+- **Natural** is that the shape of every motion stayed: the book still goes from rest to rest with the least jerk, and comes to rest with its page. Only the last bit of a page's fall is new (`LANDS_FROM`, `stepLeaf`): from 0.4 rad on it goes down a little quicker instead of creeping, and what it lies on stops its trembling. It never speeds up again on the way.
+- **A click while a page comes down** is meant for the next one: it is remembered (`turn.next`, `comesDown`), one at a time, and goes as soon as the page lies to a third of a pixel at its edge (`lies`). A click while the page still goes up is let go: it is the second half of a double one. The cards' rule for this (0.01 rad) would not do here; the edge of so large a page would hop by two pixels.
+- The booklets on the cards move with the same numbers (`OVER_SECONDS` in `print-card.js`), and so does the poster in the hand on OFF SCREEN (`print-fold-hand.js` uses the same leaf).
+- **To tune:** the constants above; the checks read them, so nothing has to be changed there (only the limits in `smooth`, `audit-print-refit.mjs`, go with `REFIT_SECONDS`).
+
+**Checked:** `audit:print-mockup` (now 60 checks at each width), `-physics`, `-refit` in both engines, `-cards` (hover, click, pair), `-fold`, `audit:page-map`; on the real page 120 frames a second as before. Not tried: a hand on a real phone.
+
+### No line beside the spine where two pages share a picture (29 Dec)
+
+Red: 「修掉灰线」. Pitchfork's page 12 had a grey line, one pixel wide, down its white edge just left of the spine, as tall as the black picture on page 13. In `src/`, not committed; `docs/` not rebuilt.
+
+**What was wrong.** Pitchfork's spreads are one picture for two pages (`crop` in `print-mockup-data.js`). A read takes in what lies round its place, so at the shared edge it took in the page beside it, from half of a pixel to all of it, on the page lying and on the page in the air. And the last column of a picture may itself be of both pages: some originals are an odd number of pixels wide. The same fault made a pale line along the spine of page 7, which is blue, and a grey one on page 10 as it turned.
+
+**Now** (`readAt` in `print-paper-shaders.js`, for each of the four reads of `seenAs`): close to the other page a read gets narrower, and it stays off that page by a pixel and a half, or a texel and a half if that is more. Only where a picture is shared, and only in the two or three pixels beside the other page: the rest of Pitchfork and all of the other booklets are drawn as before, to the bit (in Firefox a few pixels in a million differ by one level).
+- Keeping the reads off alone is no way out. It takes more then, and the stem of the T that stands on the spine of pages 8–9 fades, or goes, while the page turns.
+- **To tune:** `2.3` is that pixel and a half (a read is 0.65 of a pixel wide). At one pixel 5 levels of a black page come back on a white one, at one and a quarter 4; more than one and a half shows as a smear sooner.
+- What merely shines through from the reverse is still read as before. Between a black page and a white one that leaves 3 levels; on these pages nothing.
+
+**The flat pages** (no WebGL; `showFallback`) had it worse. On pages 0–1, 4–5 and 12–13 the artwork is narrower than the paper, and a strip of the page beside it stood in the margin: on page 12 a black one, 6 px wide. There the picture is clipped to the page's own half, and the paper is white, as in the live book.
+
+**Measured** against pages that each have a picture of their own (largest difference in one column of pixels, averaged over 40 rows):
+- Pitchfork: 53 to 63 levels at rest on page 12 → 2 or less; in the air 19 to 92 → 5 or less. What is left is the last pixel of a photograph, not a line.
+- A black page against a white one, the hardest case: 23 to 93 → 3 or less (5 in one pose at 1024 × 700).
+- Worked out for every size and slant (0.2 to 11 texels a pixel, up to 40 times foreshortened): at most 0.6 % of the other page gets into a pixel; before, 50 to 100 %.
+- A frame on an M3 Max at 1512 × 923, 2×, old and new drawn by turns: 0.83 → 0.82 ms at rest, 1.17 → 1.18 with a page in the air; much the same in Safari's engine.
+
+**Checked:** `audit:print-mockup` (58 checks at each width), `-physics`, `-shadows`, `-render-budget`, `-assets`, `-cards` (all ten parts) and `-refit` (all nine) in both engines; the folded book on a phone, the book enlarged 2.5 times and Firefox by eye. The page map cuts its small pictures out beforehand and never had the line. (An independent review was begun and broken off by the network.)
+
 ### A fine grid turns without moiré, and no page turns sharp in one frame (29 Dec)
 
 Red, on Hohhot's pages 08–09 (a 3 pt grid over the whole page): 「这一页在翻页的时候，页面上的网格造成了摩尔纹」. Not committed; `docs/` not rebuilt.
@@ -31,7 +78,7 @@ Red, on Hohhot's pages 08–09 (a 3 pt grid over the whole page): 「这一页�
 **Checked:** four independent reviews (motion by key and by hand, the other booklets, zoom and phones, the code). `audit:print-physics`, `-mockup` (58 checks at each width), `-render-budget`, `-assets`, `-shadows`, `-cards` (all ten parts, both engines), `-fold` (`land`; it runs out of time on a busy machine, with this change or without). Not tried: a real phone, Safari itself, a weak graphics card.
 
 **Seen on the way, older than this and not touched:**
-- Pitchfork 12–13: a grey line one pixel wide down page 12, just left of the spine, as tall as the black picture opposite. Both pages share one picture: at the page's very edge half of what is read is the neighbour's, and in the base picture the last column of page 12 is itself half dark. Keeping `onPicture` a texel and a half inside the page's part, where a picture is shared (`crop.y` < 1), removes it (tried in a copy, not in the code).
+- ~~Pitchfork 12–13: a grey line beside the spine of page 12.~~ Gone, see above.
 - OFF SCREEN's grey pages 3, 5 and 6: the last pixel row of `offscreen-05`, `-07`, `-08`, `offscreen-film-05` and `-08` is reddish, a hairline along the foot.
 - Playwright's WebKit at 2× draws the canvas one device pixel taller or shorter where its height is no whole CSS pixel (a window 923 px high), which softens level lines in the lower part of a page. Chromium does so only under an emulated scale, so it may be the test's doing; not looked at in Safari itself.
 - A detail picture that fails to load holds up the next one until something else redraws the book (`loadDetail`'s failure does not ask for a frame).
@@ -43,7 +90,7 @@ The tools (film a turn frame by frame, the same pose with several ways to read t
 
 Red, with two screenshots of Pitchfork at 700 and 634 px: 「当它从大断点变成小断点的motion transition，比如说在这里的booklet不应该直接折起来（刷的一下就像是变换了图片）而是有一个它物理上真的折起来然后从新fit这个画幅的motion transition」. Before, crossing 640 px swapped the open book for the folded one in one frame; its frame jumped from about 340 to 745 px, and the page was scrolled by the difference to hold the line under the book, so the book's head left the window. Not committed; `docs/` not rebuilt.
 
-**Now** ("from wide to narrow" in `print-mockup.js`): one clock, `refit.x`, 0 the book lies open in a landscape frame, 1 it is folded in a portrait one, 1.25 s from end to end at an even pace; what follows it is eased. So it may turn round at any moment, and back is the same way backwards.
+**Now** ("from wide to narrow" in `print-mockup.js`): one clock, `refit.x`, 0 the book lies open in a landscape frame, 1 it is folded in a portrait one, 0.85 s from end to end at an even pace (1.25 until that evening); what follows it is eased. So it may turn round at any moment, and back is the same way backwards.
 - **The pages** (`roundAt`): the left-hand ones go round the spine behind the page, the inside ones a little ahead. The geometry is the folded book's own (`layout.fan`, `fillFold`). An open book's pages dip into the binding and a folded one's do not: the right-hand pages lose their dip with `bookLayout`'s `dips` (`pageLies`), the left-hand sheets are blended from the open stack's shape (`lies` in `fillFold`). So the first frame is the open book at rest and the last the folded one, to less than two levels of 255.
 - **The frame** (`fitAt`): starts a little later and takes the room that the pages leave. `.case-print-lead` in `styles.css` has both heights, `--pm-lead-open` and `--pm-lead-tall`; `--pm-upright` says which one this window calls for, `--pm-fit` (0 to 1) which it has. The controller sets `--pm-fit` inline from the first moment, so a media query never moves the stage. `main.js` writes the same value into the markup.
 - **The size of a page** goes from the one to the other in even proportions (`pageSize`, through `bookCamera`'s `reach`), whatever the stage's height is just then.
@@ -148,7 +195,7 @@ Not committed; `docs/` not rebuilt.
 ### The book moves over softly; the booklets on the catalogue's cards (28 Dec)
 
 **1. The book moving over.** Red: 「它左右 shift its location 来 fit 这个 page flipping 的 reaction 太 immediate 了」. Its place was a function of the leaf's angle: half a page width in 0.3 s, up to 1,700–2,800 px/s after a quick drag.
-- Now the place is a state of its own (`place` in `print-mockup.js`), moved by `glide()` in `print-paper-model.js`: a fifth-order curve from rest to rest (least jerk). `turnCenter(scene, theta, bound)` says where the book is bound for: a click or a page let go sends it off at once, a page in the hand takes it along, a wrapper's sheet has to be clear of its cover first (13 Dec rule). `GLIDE_SECONDS`: 1.1 on a click, 0.8 behind the hand, 0.95 once let go.
+- Now the place is a state of its own (`place` in `print-mockup.js`), moved by `glide()` in `print-paper-model.js`: a fifth-order curve from rest to rest (least jerk). `turnCenter(scene, theta, bound)` says where the book is bound for: a click or a page let go sends it off at once, a page in the hand takes it along, a wrapper's sheet has to be clear of its cover first (13 Dec rule). `GLIDE_SECONDS`: 1.1 on a click, 0.8 behind the hand, 0.95 once let go (quicker since 29 Dec: above).
 - What is drawn and what lies under the pointer both read `place`. A held page stays in hand while the book moves under it (the leaf aims for where the book will be, `heldGoal`).
 - `release()`: on a turn that moves the book, both the heavy cover and the book are still behind the hand when a quick drag ends. It judges what the hand asked for (`t.goal`, its speed, and where that page lies once the book has caught up), so a cover turns as easily as any page. Flicks from 0.05 to 0.1 of a page wide do it (0.1 to 0.35 on the old engine); on a phone the back cover no longer goes over at the slightest touch, and takes a shorter drag than an inner page. Inner pages are judged as before.
 - **In a window that is not wide** the page needs the room the book still lies in: with a slower book it came down past the window's edge (60 px at 1024 px, 80 on an iPad, two thirds of a phone's screen on the back cover). `landingAngle()` lets a page down only as far as its outer edge stays inside, and the rest of the way as the book clears it. In a wide window it never waits. On a phone, where the back cover takes the book over by a whole page, the book also stays closer to its page (`FOLDED_GLIDE_SECONDS`) and starts once the sheet is up (`centerSpan` in `scene()`). Where a page has to wait it has lost its speed by the time it is there (`landingBrake`), sinks a little meanwhile (`SINK`) and never rises again (`t.laid`). Now 0 to 5 px outside at any size. `audit:print-physics` goes through it at four window sizes.
@@ -163,7 +210,7 @@ Not committed; `docs/` not rebuilt.
 - Which: every project whose page has a `book` (`project-pages.js`). `projectBooklet()` in `main.js` writes `data-booklet` on the card and keeps its colour for the bar (`--preview-media-bg`).
 - `src/print-card.js`: one canvas and renderer per open booklet, at most two; loaded after the first mouse move. The turn is the mockup's own (`stepLeaf`, shared). Several leaves go over as one block (`scene(spread, { to })`), so a booklet closes in one swing.
 - `src/print-mockup-entry.js`: when. A dotted card's own leave handlers do nothing while it has `data-booklet-live` (one line each in `active-color-snow.js` and `main.js`); once the booklet has closed, `letGo()` calls `returnHover` of the colour engine.
-- A category chosen while a booklet is open waits for it (`closeCardBooklets`: 0.6 to 0.7 s from an open booklet, up to 1.2 s for Enlargements, less by the time the hand has reached the menu). From the click on no card takes the pointer (`data-filter-waits`): a hand that came back would open the booklet again, and the catalogue would wait for good. A dotted card is dots again under its closed booklet by the time it leaves (`beforeSwap`).
+- A category chosen while a booklet is open waits for it (`closeCardBooklets`: about 0.5 s from an open booklet, longer for Enlargements, less by the time the hand has reached the menu). From the click on no card takes the pointer (`data-filter-waits`): a hand that came back would open the booklet again, and the catalogue would wait for good. A dotted card is dots again under its closed booklet by the time it leaves (`beforeSwap`).
 - Both cards of a row can have a booklet open, when the hand has just come over. Each goes out in its own copy of the row (`copyOf`), never in the first canvas found.
 - Enlargements' flap takes all the room beside its cover, and the canvas ends at the card: on a card the book is out of its way before the flap comes down, and stays there until it stands upright again (`placeGoal`).
 - The closed booklet is a hair smaller than its picture (its cover dips into the binding, its edges are soft). The picture gives way by as much while the two change places (`trimPicture`); before, one device pixel of black came and went in one frame.

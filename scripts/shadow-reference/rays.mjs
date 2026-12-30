@@ -58,7 +58,9 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 if (!isMainThread) {
   const { sheets, columns, rows, eye, back, floor, light, radius, width, height, step, lines, keys, room, film } = workerData, tree = boxes(sheets, columns, rows), shoot = shooter(tree)
   const a = unit([-light[1], light[0], 0]), b = cross(light, a), box = Array.from({ length: keys }, (_, i) => { const [u, v] = spiral(i, keys).map((x) => x * radius); return unit(light.map((x, j) => x + u * a[j] + v * b[j])) }), out = []
-  for (const y of lines) for (let x = step >> 1; x < width; x += step) {
+  // places on the sheets, instead of places in a picture: less than nothing where nobody sees them
+  if (workerData.places) for (const [x, y, z, ...n] of workerData.places) { const from = [x, y, z].map((v, i) => v + n[i] * 4e-4), to = unit(eye.map((e, i) => e - from[i])); out.push(dot(n, to) <= 0 || shoot(from, to, true) ? -1 : dot(n, light) > 0 ? box.reduce((s, q) => s + (shoot(from, q, true) ? 0 : 1), 0) / keys : 0) }
+  else for (const y of lines) for (let x = step >> 1; x < width; x += step) {
     const nx = (x + 0.5) / width * 2 - 1, ny = 1 - (y + 0.5) / height * 2, w = [0, 1, 2, 3].map((r) => back[r] * nx + back[4 + r] * ny + back[8 + r] + back[12 + r]), d = unit([0, 1, 2].map((i) => w[i] / w[3] - eye[i])), hit = shoot(eye, d, false)
     let p, n = [0, 0, 1], sheet = -1
     if (hit) {
@@ -92,4 +94,10 @@ export async function trace({ sheets, columns, rows, vp, eye, floor, light, radi
   const all = []; for (let y = step >> 1; y < height; y += step) all.push(y)
   const n = Math.max(2, Math.min(8, cpus().length - 2)), data = { sheets, columns, rows, eye, back: inverse(vp), floor, light, radius, width, height, step, keys, room, film }
   return (await Promise.all(Array.from({ length: n }, (_, i) => new Promise((done, fail) => { const w = new Worker(new URL(import.meta.url), { workerData: { ...data, lines: all.filter((_, j) => j % n === i) } }); w.on("message", done); w.on("error", fail) })))).flat()
+}
+// How much of the soft box is free from places on the sheets ([x, y, z, and the way it faces there]);
+// less than nothing where the eye does not see them.
+export async function free({ sheets, columns, rows, eye, light, radius, places, keys = 48 }) {
+  const n = Math.max(2, Math.min(8, cpus().length - 2)), size = Math.ceil(places.length / n)
+  return (await Promise.all(Array.from({ length: n }, (_, i) => new Promise((done, fail) => { const w = new Worker(new URL(import.meta.url), { workerData: { sheets, columns, rows, eye, light, radius, keys, places: places.slice(i * size, (i + 1) * size) } }); w.on("message", done); w.on("error", fail) })))).flat()
 }

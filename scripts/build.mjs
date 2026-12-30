@@ -60,14 +60,17 @@ function renderTemplate(base) {
     .replaceAll("%BASE%", base)
 }
 
-const production = await productionAssets(root, await readFile(join(root, "index.html"), "utf8"))
+// The trials and their panel are for the local server only (src/trials/).
+const page = (await readFile(join(root, "index.html"), "utf8"))
+  .replace(/    <!-- LOCAL_TRIALS_START -->[\s\S]*?<!-- LOCAL_TRIALS_END -->\n/, "")
+const production = await productionAssets(root, page)
 const template = production.template
 
 async function writeSite(outRoot, { clean = false } = {}) {
   if (clean) await rm(outRoot, { recursive: true, force: true })
   await mkdir(outRoot, { recursive: true })
   await cp(join(root, "public"), outRoot, { recursive: true })
-  await cp(join(root, "src"), join(outRoot, "src"), { recursive: true })
+  await cp(join(root, "src"), join(outRoot, "src"), { recursive: true, filter: (from) => from !== join(root, "src", "trials") })
   await production.write(outRoot)
 
   for (const route of routes) {

@@ -93,7 +93,8 @@ export function projectBarGround(bar, side) {
   const upper = bar.hasAttribute("data-project-preview-header-seam") || bar.hasAttribute("data-project-bar-push") ? "-1px" : "0px"
   return {
     paint(share, lower = 0) {
-      const travel = `${(share * 100).toFixed(4)}vw`
+      // As far as the bar is wide, which is the window unless a layout says otherwise.
+      const travel = `calc(${(share * 100).toFixed(4)} * var(--project-bar-hundredth, 1vw))`
       const end = `${lower.toFixed(2)}px`
       bar.style.setProperty("clip-path", side === "right" ? `inset(${upper} 0px ${end} ${travel})` : `inset(${upper} ${travel} ${end} 0px)`, "important")
       if (lower < 0) bar.style.setProperty("box-shadow", `0 ${(-lower).toFixed(2)}px 0 0 ${color}, 0 -1px 0 0 ${color}`, "important")

@@ -508,24 +508,16 @@ void main() {
   frag = vec4(s, 1.0);
 }`
 
-function compile(gl, type, src) {
-  const sh = gl.createShader(type)
-  gl.shaderSource(sh, src)
-  gl.compileShader(sh)
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(sh)
-    gl.deleteShader(sh)
-    throw new Error(`Shader: ${log}`)
-  }
-  return sh
+// Asking how a shader does waits for the compiler, in the middle of the scroll that brings the
+// scene in: all of them are only started, and finished once the driver has them (load, below).
+function startProgram(gl, vs, fs) {
+  const p = gl.createProgram(), shaders = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, src]) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); return sh })
+  gl.linkProgram(p)
+  return { p, shaders }
 }
 
-function program(gl, vs, fs) {
-  const p = gl.createProgram()
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs))
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs))
-  gl.linkProgram(p)
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program: ${gl.getProgramInfoLog(p)}`)
+function finishProgram(gl, { p, shaders }) {
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program: ${shaders.map((sh) => gl.getShaderInfoLog(sh)).find(Boolean) || gl.getProgramInfoLog(p)}`)
   const u = {}
   const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS)
   for (let i = 0; i < n; i++) {
@@ -591,6 +583,7 @@ function quadBuffer(corners, n) {
 }
 
 // ---------------------------------------------------------------- the renderer
+const IMG_UPLOADS = /^Apple/.test(globalThis.navigator?.vendor || "") || typeof createImageBitmap !== "function"
 let prepared
 export const prepareScene = () => (prepared ||= prepareShaders([[LIT_VS, LIT_FS], [PRINT_VS, PRINT_FS], [GLASS_VS, GLASS_FS], [BLUR_VS, BLUR_FS]]))
 
@@ -600,10 +593,8 @@ export class SceneRenderer {
     if (!gl) throw new Error("WebGL2 unavailable")
     this.gl = gl
     this.canvas = canvas
-    this.lit = program(gl, LIT_VS, LIT_FS)
-    this.print = program(gl, PRINT_VS, PRINT_FS)
-    this.glassProg = program(gl, GLASS_VS, GLASS_FS)
-    this.blur = program(gl, BLUR_VS, BLUR_FS)
+    this.compiler = gl.getExtension("KHR_parallel_shader_compile")
+    this.starting = { lit: startProgram(gl, LIT_VS, LIT_FS), print: startProgram(gl, PRINT_VS, PRINT_FS), glassProg: startProgram(gl, GLASS_VS, GLASS_FS), blur: startProgram(gl, BLUR_VS, BLUR_FS) }
     this.blurVao = gl.createVertexArray()
     this.targets = null
     this.size = [0, 0]
@@ -615,8 +606,18 @@ export class SceneRenderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
   }
 
+  // Resolves once the programs can be used without waiting for the compiler.
+  async compiled() {
+    const gl = this.gl, all = Object.entries(this.starting)
+    while (this.compiler && !gl.isContextLost() && !all.every(([, { p }]) => gl.getProgramParameter(p, this.compiler.COMPLETION_STATUS_KHR))) await new Promise((resolve) => setTimeout(resolve, 24))
+    if (gl.isContextLost()) return
+    for (const [name, started] of all) this[name] = finishProgram(gl, started)
+    this.starting = null
+  }
+
   async load(scene, resolve) {
     const gl = this.gl
+    await this.compiled(); if (this.starting) return
     this.scene = scene
     const geo = buildSceneGeometry(scene)
     // opaque, one interleaved buffer: pos 3, normal 3, uv 2, material 1, emission 3
@@ -670,7 +671,7 @@ export class SceneRenderer {
       const t = gl.createTexture()
       gl.bindTexture(gl.TEXTURE_2D, t)
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, img)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, img); img.close?.()
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
       if (mips) gl.generateMipmap(gl.TEXTURE_2D)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
@@ -681,10 +682,15 @@ export class SceneRenderer {
       if (aniso && mips) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)))
       return t
     }
+    // Uploading an <img> decodes it again on the main thread in Chromium (23 ms for the ground's light);
+    // a bitmap is decoded elsewhere. In WebKit it is the other way round (print-paper-renderer.js,
+    // loadPicture). A bitmap is turned over as it is made: the upload no longer does that.
     const image = async (file) => {
+      const url = resolve(scene.base + file)
+      if (!IMG_UPLOADS) { const answer = await fetch(url); if (!answer.ok) throw new Error(`${answer.status} ${url}`); return createImageBitmap(await answer.blob(), { imageOrientation: "flipY", premultiplyAlpha: "none" }) }
       const img = new Image()
       img.decoding = "async"
-      img.src = resolve(scene.base + file)
+      img.src = url
       await img.decode()
       return img
     }

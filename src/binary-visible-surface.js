@@ -1,5 +1,6 @@
 import { PUBLISHED_MOTION_CONFIG, sanitizeMotionConfig } from "./motion-default.js?v=20260905-perf1"
 import {
+  keptPixels,
   binaryBitsFromPixels,
   hash01,
   logicalGridForMedia,
@@ -100,28 +101,52 @@ function overlayVisible(canvas, respectVisibility) {
   )
 }
 
+const memoryCanvas = () => document.createElement("canvas").getContext("2d", { willReadFrequently: true, alpha: true })
+let sample = null
+let sheet = null
+
+function sized(ctx, cols, rows) {
+  if (ctx.canvas.width !== cols) ctx.canvas.width = cols
+  if (ctx.canvas.height !== rows) ctx.canvas.height = rows
+  return ctx
+}
+
+// What a canvas shows, laid over another one: from the picture it was painted with if
+// that is kept, in memory and to the same byte. The picture goes over a sheet of its
+// own, so that what shines through it is worked out as for the canvas itself.
+function layCanvasOver(ctx, canvas, cols, rows) {
+  const picture = keptPixels(canvas, cols, rows)
+  if (!picture) {
+    ctx.drawImage(canvas, 0, 0, cols, rows)
+    return
+  }
+  sheet ||= memoryCanvas()
+  sized(sheet, cols, rows).putImageData(picture, 0, 0)
+  ctx.drawImage(sheet.canvas, 0, 0)
+}
+
 export function sampleCompositeBinaryBits(baseCanvas, overlayCanvas, cols, rows, paper, ink, options = {}) {
   if (!canvasHasPixels(baseCanvas)) return null
-  const sample = document.createElement("canvas")
-  sample.width = cols
-  sample.height = rows
-  const ctx = sample.getContext("2d", { willReadFrequently: true, alpha: true })
-  if (!ctx) return null
+  const overlays = (Array.isArray(overlayCanvas) ? overlayCanvas : [overlayCanvas])
+    .filter((overlay) => overlayVisible(overlay, options.respectOverlayVisibility !== false))
+  // With nothing over it a plate is what it was painted with.
+  const plate = overlays.length ? null : keptPixels(baseCanvas, cols, rows)
+  if (plate) return binaryBitsFromPixels(plate.data, cols * rows, paper, ink)
 
+  sample ||= memoryCanvas()
+  if (!sample) return null
+  const ctx = sized(sample, cols, rows)
   ctx.imageSmoothingEnabled = false
   ctx.fillStyle = rgbaCss(paper)
   ctx.fillRect(0, 0, cols, rows)
 
   try {
-    ctx.drawImage(baseCanvas, 0, 0, cols, rows)
-    const overlays = Array.isArray(overlayCanvas) ? overlayCanvas : [overlayCanvas]
+    layCanvasOver(ctx, baseCanvas, cols, rows)
     for (const overlay of overlays) {
-      if (!overlayVisible(overlay, options.respectOverlayVisibility !== false)) continue
-      const style = getComputedStyle(overlay)
-      const opacity = Number.parseFloat(style.opacity)
+      const opacity = Number.parseFloat(getComputedStyle(overlay).opacity)
       ctx.save()
       ctx.globalAlpha = Number.isFinite(opacity) ? opacity : 1
-      ctx.drawImage(overlay, 0, 0, cols, rows)
+      layCanvasOver(ctx, overlay, cols, rows)
       ctx.restore()
     }
     return binaryBitsFromPixels(

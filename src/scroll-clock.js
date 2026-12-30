@@ -26,6 +26,8 @@ const clock = BESIDE_SCRIPT ? new ScrollTimeline({ source: root, axis: "block" }
 const REACH_PX = 100000
 // Nothing has moved for so long: the page lies still.
 const AT_REST_MS = 120
+// And so long after a pinch it has sprung back.
+const PINCH_ENDS_MS = 400
 
 const ways = new Set()
 let resting = 0
@@ -56,7 +58,9 @@ function lengthChanged() {
   resting = setTimeout(handOverAgain, AT_REST_MS)
 }
 
-if (BESIDE_SCRIPT) {
+// (The others go by the page's length as it is, and a way set anew in the middle of a pull
+// is seen where the script last had it.)
+if (BESIDE_SCRIPT && typeof GestureEvent !== "undefined") {
   new ResizeObserver(lengthChanged).observe(document.body)
   addEventListener("resize", lengthChanged, { passive: true })
   addEventListener("scroll", () => {
@@ -64,6 +68,28 @@ if (BESIDE_SCRIPT) {
     clearTimeout(resting)
     resting = setTimeout(() => { resting = 0; handOverAgain() }, AT_REST_MS)
   }, { passive: true })
+  // Enlarged with two fingers the page is another length for Safari, since less of it is
+  // seen at a time; pinched beyond its own size, as far as that gives, more. What had been
+  // handed over in between stood up to 15 px beside its place in the next pull. So all of
+  // it is handed over again when the page lies still, and once more before that pull.
+  let pinched = false
+  let settling = 0
+  const handAllOver = () => {
+    if (Math.abs(visualViewport.scale - 1) > 0.002) return
+    for (const way of ways) way.length = 0
+    handOverAgain()
+  }
+  visualViewport?.addEventListener("resize", () => {
+    pinched ||= Math.abs(visualViewport.scale - 1) > 0.002
+    if (!pinched) return
+    clearTimeout(settling)
+    settling = setTimeout(handAllOver, PINCH_ENDS_MS)
+  }, { passive: true })
+  addEventListener("touchstart", ({ touches }) => {
+    if (!pinched || touches.length > 1 || Math.abs(visualViewport.scale - 1) > 0.002) return
+    pinched = false
+    handAllOver()
+  }, { passive: true, capture: true })
 }
 
 function framesOf(stops) {

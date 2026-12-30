@@ -248,6 +248,7 @@ export class FoldRenderer {
     this.starting = Object.entries(PROGRAMS).map(([name, sources]) => [name, this.program(...sources)])
     this.none = gl.createVertexArray()
     this.idx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, sheetIndices()); this.count = COLUMNS * ROWS * 6
+    this.sent = [] // which make of each sheet lies in its buffer
     this.vbo = Array.from({ length: 6 }, () => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, SHEET_BYTES, gl.DYNAMIC_DRAW); return b })
     const st = stapleMesh(); this.stVbo = this.buffer(gl.ARRAY_BUFFER, st.v); this.stIdx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, st.idx); this.stCount = st.idx.length
     const plane = (T, z) => this.buffer(gl.ARRAY_BUFFER, new Float32Array([-T, -T, z, 0, 0, 1, 0, 0, T, -T, z, 0, 0, 1, 1, 0, -T, T, z, 0, 0, 1, 0, 1, T, T, z, 0, 0, 1, 1, 1]))
@@ -325,7 +326,8 @@ export class FoldRenderer {
   render(frame, { rush = 0, land = null, rim = null } = {}) {
     const gl = this.gl; if (gl.isContextLost()) return
     const { width: W, height: H } = this.canvas, { sheets, staples, live = 0 } = frame, shadows = live < 1, { vp } = frame.camera
-    sheets.forEach((s, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo[k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, s.v) })
+    // (A sheet that is still what it was is there already: print-fold-play.js, anew.)
+    sheets.forEach((s, k) => { if (s.made !== undefined && this.sent[k] === s.made) return; this.sent[k] = s.made; gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo[k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, s.v) })
     gl.disable(gl.CULL_FACE); this.light.lend(); if (shadows) this.light.see(frame, this, this.pages)
 
     gl.depthMask(true); gl.viewport(-this.from, 0, this.across, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
@@ -356,7 +358,7 @@ export class FoldRenderer {
       // seen from afar the wire is thinner than a pixel: it is drawn as wide as one, or it falls into dots
       const { px } = frame.camera, thin = Math.max(0, 0.64 / (px * this.ratio) - 0.0035), fat = clamp(1.4 / px - 0.0035, 0, 0.0042)
       // While they are in the pile the cover, on its way over, comes between them and the light; those
-      // that lie on a cover (print-fold-play.js, onCovers) have as much of it as that has.
+      // that lie on a cover (print-fold-play.js, onBack) have as much of it as that has.
       const lit = (s) => (s.rides ? 0.2 + 0.8 * smooth((Math.sin(s.lean) * L[0] + Math.cos(s.lean) * L[2]) / 0.3) : 1 - 0.8 * this.light.shut)
       for (const s of staples) { gl.uniform1f(u.uLit, shadows ? mix(lit(s), 1, live) : 1); gl.uniform3f(u.uAt, s.x, s.y, s.z); gl.uniform2f(u.uLean, Math.cos(s.lean), Math.sin(s.lean)); gl.uniform1f(u.uAir, s.air); gl.uniform1f(u.uFat, mix(-0.003, Math.max(fat * s.air, thin), s.seen ?? 1)); gl.drawElements(gl.TRIANGLES, this.stCount, gl.UNSIGNED_SHORT, 0) }
     }

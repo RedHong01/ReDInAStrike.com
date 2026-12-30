@@ -97,10 +97,21 @@ function mediaAspectRatio(media) {
   return width / height
 }
 
+// The card beside an open project has no box as long as that is open. It comes back
+// as wide as the other cards are, and its dots are made for that: made for the width
+// all cards are drawn for, they were printed anew as soon as it was there.
+function widthOfTheOthers(media) {
+  for (const other of media.closest?.(".catalog")?.querySelectorAll(".project-card:not(.is-project-preview) .project-media") || []) {
+    const { width } = other.getBoundingClientRect()
+    if (width) return width
+  }
+  return 0
+}
+
 function mediaCssWidth(media, fallbackWidth) {
   if (!media) return fallbackWidth
   const rect = media.getBoundingClientRect?.()
-  return Math.max(1, Number(rect?.width) || fallbackWidth)
+  return Math.max(1, Number(rect?.width) || widthOfTheOthers(media) || fallbackWidth)
 }
 
 export function constrainBinaryGridSize(cols, rows, config = {}) {
@@ -127,11 +138,12 @@ export function constrainBinaryGridSize(cols, rows, config = {}) {
   return { cols, rows }
 }
 
-export function resolveBinarySurfaceGrid(media, config = {}) {
+// `width`: for a card that is going to be so wide.
+export function resolveBinarySurfaceGrid(media, config = {}, width = 0) {
   const contract = resolveGridContract(config)
   const baseColumns = Math.max(1, Math.round(Number(config?.columns) || 240))
   const aspect = mediaAspectRatio(media)
-  const cssWidth = mediaCssWidth(media, contract.referenceWidth)
+  const cssWidth = width || mediaCssWidth(media, contract.referenceWidth)
   const bucketWidth = contract.adaptive
     ? Math.max(1, Math.round(cssWidth / contract.widthBucketPx) * contract.widthBucketPx)
     : cssWidth
@@ -174,8 +186,8 @@ export function resolveBinarySurfaceGrid(media, config = {}) {
   }
 }
 
-export function logicalGridForMedia(media, config) {
-  const { cols, rows } = resolveBinarySurfaceGrid(media, config)
+export function logicalGridForMedia(media, config, width = 0) {
+  const { cols, rows } = resolveBinarySurfaceGrid(media, config, width)
   return { cols, rows }
 }
 
@@ -245,15 +257,25 @@ function colorDistance(data, offset, rgba) {
 export function binaryBitsFromPixels(data, count, paper, ink) {
   if (!data || data.length < count * 4) return null
   const bits = new Uint8Array(count)
+  // Nearly every cell is just the one or the other.
+  const words = new Uint32Array(data.buffer, data.byteOffset, count)
+  const [paperWord, inkWord] = new Uint32Array(new Uint8ClampedArray([...paper, ...ink]).buffer)
   for (let index = 0; index < count; index += 1) {
-    const offset = index * 4
-    bits[index] = colorDistance(data, offset, ink) <= colorDistance(data, offset, paper) ? 1 : 0
+    const word = words[index]
+    if (word === paperWord) continue
+    if (word === inkWord) bits[index] = 1
+    else {
+      const offset = index * 4
+      bits[index] = colorDistance(data, offset, ink) <= colorDistance(data, offset, paper) ? 1 : 0
+    }
   }
   return bits
 }
 
 export function sampleBinaryCanvas(sourceCanvas, cols, rows, paper, ink) {
   if (!sourceCanvas || cols < 1 || rows < 1) return null
+  const picture = keptPixels(sourceCanvas, cols, rows)
+  if (picture) return binaryBitsFromPixels(picture.data, cols * rows, paper, ink)
   const sample = document.createElement("canvas")
   sample.width = cols
   sample.height = rows
@@ -289,9 +311,9 @@ export function writeBinaryPixel(data, offset, bit, paper, ink) {
 }
 
 export function drawBinaryBits(ctx, imageData, framePixels, bits, paper, ink) {
-  for (let index = 0; index < bits.length; index += 1) {
-    writeBinaryPixel(framePixels, index * 4, bits[index], paper, ink)
-  }
+  const words = new Uint32Array(framePixels.buffer, framePixels.byteOffset, bits.length)
+  const [inkWord, paperWord] = new Uint32Array(new Uint8ClampedArray([...ink.slice(0, 3), 255, ...paper.slice(0, 3), 255]).buffer)
+  for (let index = 0; index < bits.length; index += 1) words[index] = bits[index] ? inkWord : paperWord
   ctx.putImageData(imageData, 0, 0)
 }
 
@@ -348,6 +370,67 @@ export function buildBinaryOrder(cols, rows, seed = BINARY_MOTION_DEFAULTS.seed)
   }
 
   return order
+}
+
+// The picture a small canvas was last painted with, kept by the one who paints it.
+// Whoever wants to know what the canvas shows need not ask it: that waits for the
+// graphics process, and in Safari until it has done everything it was given.
+const keptPictures = new WeakMap()
+
+export function keepPixels(canvas, picture) {
+  keptPictures.set(canvas, picture)
+}
+
+export function keptPixels(canvas, cols, rows) {
+  const picture = keptPictures.get(canvas)
+  return picture?.width === cols && picture.height === rows && canvas.width === cols && canvas.height === rows ? picture : null
+}
+
+// Safari draws nothing of a picture that has come but is still being decoded, and does
+// not say so. Whoever looked at one just then found an empty sheet and kept it: a card
+// without dots, colours that were all paper, a card without its ground. So it is asked
+// whether the picture was there, and if not, it is looked at again once it is decoded.
+const MOST_LOOKS = 6
+const looks = new WeakMap()
+const looksAt = (img) => {
+  const look = looks.get(img)
+  return look?.src === img.currentSrc ? look : null
+}
+
+/**
+ * Whether `draw` has left the picture on `ctx`. `data` is what was read from there. Only
+ * if all of it is the ground the picture was drawn on, it is drawn once more on nothing.
+ * One that is still empty after a few looks is taken as it is.
+ */
+export function pictureIsThere(img, ctx, data, draw) {
+  const words = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2)
+  for (let index = 1; index < words.length; index += 1) if (words[index] !== words[0]) return true
+  if (looksAt(img)?.count >= MOST_LOOKS) return true
+  const { width, height } = ctx.canvas
+  ctx.clearRect(0, 0, width, height)
+  draw()
+  const drawn = ctx.getImageData(0, 0, width, height).data
+  for (let index = 3; index < drawn.length; index += 4) if (drawn[index]) return true
+  return false
+}
+
+/** Calls `again` as soon as a picture that was not there may be, a few times at most. */
+export function whenPictureIsThere(img, again) {
+  const look = looksAt(img) || { src: img.currentSrc, count: 0, waiting: null }
+  looks.set(img, look)
+  if (look.waiting) {
+    look.waiting.add(again)
+    return
+  }
+  if (look.count >= MOST_LOOKS) return
+  look.count += 1
+  const waiting = (look.waiting = new Set([again]))
+  const tell = () => window.setTimeout(() => {
+    look.waiting = null
+    for (const one of waiting) one()
+  }, look.count * 16)
+  if (img.decode) img.decode().then(tell, tell)
+  else tell()
 }
 
 window.__RED_BINARY_SURFACE__ = Object.freeze({

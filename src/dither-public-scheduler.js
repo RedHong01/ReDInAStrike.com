@@ -1,14 +1,17 @@
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
-import { renderCard } from "./dither-engine.js?v=20261222-tone1"
+import { canSample, prepareCard, renderCard } from "./dither-engine.js?v=20261222-tone1"
 import { boundaryRevealMotionConfig } from "./motion-default.js?v=20260905-perf1"
 import {
   binaryGridNeedsUpdate,
+  logicalGridForMedia,
   picturePlacement,
+  whenPictureIsThere,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import {
   cancelReveal,
   colourHoldsCard,
   paintViewportDitherRevealNow,
+  prepareBoundaryNoise,
   refreshViewportDitherReveals,
   resetViewportDitherRevealSequence,
   trackViewportDitherReveal,
@@ -39,12 +42,27 @@ const TOUCH_REVEAL_VIEWPORTS = 1.7
 const DESKTOP_REVEAL_VIEWPORTS = 1.35
 const PRIORITY_FRAME_BUDGET_MS = 5.25
 const IDLE_TIMEOUT_MS = 650
+// Where a browser does not say when it is idle (Safari): from card to card, and between
+// the steps of one.
+const IDLE_CARD_GAP_MS = 48
+const IDLE_STEP_GAP_MS = 12
+// Where it does: so much of the moment has to be left for the next step.
+const IDLE_STEP_ROOM_MS = 5
 const RESIZE_SETTLE_MS = 90
 const TOUCH_CATEGORY_PRELOAD_VIEWPORTS = 4.2
 const DESKTOP_CATEGORY_PRELOAD_VIEWPORTS = 2.6
 const TOUCH_SCROLL_REFRESH_MS = 64
 const DESKTOP_SCROLL_REFRESH_MS = 96
 const SCROLL_SETTLE_MS = 180
+// How soon it is asked again whether the bar has landed.
+const BAR_WAIT_MS = 80
+// Dots made beforehand (prepareStep): not before the page has been still so long, nor
+// in the first moments of a visit; in Safari one small step at a time with room
+// between them.
+const PREPARE_REST_MS = 360
+const PREPARE_FIRST_MS = 1600
+const PREPARE_GAP_MS = 60
+const PREPARE_SLICE_MS = 4
 
 const state = {
   destroyed: false,
@@ -58,6 +76,14 @@ const state = {
   scrollActiveUntil: 0,
   lastScrollRefreshAt: 0,
   idleHandle: 0,
+  idleWaitTimer: 0,
+  idleGap: IDLE_CARD_GAP_MS,
+  prepareTimer: 0,
+  prepareHandle: 0,
+  prepareFrom: 0,
+  prepareList: null,
+  preparing: "",
+  prepared: "",
   resizeTimer: 0,
   resizedInMotion: false,
   layoutSettleTimers: new Set(),
@@ -343,9 +369,17 @@ function activeColorOwnsCard(card) {
   )
 }
 
+// The card beside an open project has no box as long as that is open. One without a
+// box says it lies at the window's upper edge, and came first: its dots held up those
+// of the cards that can be seen. It is the next one after them, for it comes back as
+// soon as the project closes, and comes back as dots.
+const BESIDE_THE_WINDOW_PX = 1
+const hasNoBox = (card) => !card?.getClientRects?.().length
+
 function viewportDistance(card) {
   const rect = card?.getBoundingClientRect?.()
   if (!rect) return Number.POSITIVE_INFINITY
+  if (!rect.width && !rect.height) return BESIDE_THE_WINDOW_PX
   const height = viewportHeight()
   if (rect.bottom >= 0 && rect.top <= height) return 0
   if (rect.top > height) return rect.top - height
@@ -468,6 +502,16 @@ function clearPendingCard(card) {
   card.removeAttribute("data-dither-pending")
 }
 
+// Its picture has come, or can be looked at at last.
+function askAgain(card) {
+  if (state.destroyed) return
+  clearPendingCard(card)
+  const catalog = card?.closest?.(".catalog")
+  if (card?.isConnected && catalog) queueMutedCards(catalog, [card])
+  else requestRender()
+  requestRevealRefresh()
+}
+
 function bindImageLoad(img, card = null) {
   if (!img || img.complete || state.boundImages.has(img)) return
   state.boundImages.add(img)
@@ -477,12 +521,7 @@ function bindImageLoad(img, card = null) {
     // Whoever waits for it the next time (Safari loads the picture of a card
     // that was moved again) has to be heard too, or the card stays without dots.
     state.boundImages.delete(img)
-    if (state.destroyed) return
-    clearPendingCard(card)
-    const catalog = card?.closest?.(".catalog")
-    if (card?.isConnected && catalog) queueMutedCards(catalog, [card])
-    else requestRender()
-    requestRevealRefresh()
+    askAgain(card)
   }
   img.addEventListener("load", handleReady, { passive: true })
   img.addEventListener("error", handleReady, { passive: true })
@@ -514,6 +553,10 @@ function renderOne(card, catalog, generation, tier) {
   const img = card.querySelector(".project-media img")
   bindImageLoad(img, card)
   if (!img?.complete || img.naturalWidth <= 0) return false
+  if (!canSample(card, PUBLISHED_DITHER_CONFIG)) {
+    whenPictureIsThere(img, () => askAgain(card))
+    return false
+  }
 
   const media = card.querySelector(".project-media")
   const activeCanvas = media?.querySelector('.dither-preview-canvas[data-active="true"]')
@@ -564,10 +607,20 @@ function renderOne(card, catalog, generation, tier) {
     canvas.style.removeProperty("transition")
   })
 
-  if (viewportDistance(card) <= revealMargin()) {
+  const distance = viewportDistance(card)
+  if (hasNoBox(card)) window.__RED_BINARY_PIXEL_HANDOFF__?.prepare?.(canvas.width, canvas.height)
+  if (distance <= revealMargin()) {
     if (armReveal(card, catalog)) requestRevealRefresh()
   }
   return true
+}
+
+// A project's bar is on its way, or the page glides to a clicked card first
+// (main.js). What cannot be seen yet waits until it has landed: a card's dots take
+// longer than what a frame of the bar leaves over.
+function barIsUnderWay() {
+  const { projectPreviewTransition, projectPreviewScrollMotion, projectPreviewAnchor } = document.documentElement.dataset
+  return Boolean(projectPreviewTransition || projectPreviewScrollMotion || projectPreviewAnchor)
 }
 
 function processPriorityQueue() {
@@ -606,10 +659,15 @@ function processIdleQueue(deadline) {
     scheduleSettledDitherWork()
     return
   }
+  if (barIsUnderWay()) {
+    scheduleIdleQueue()
+    return
+  }
   const catalog = activeCatalog()
   if (!catalog) return
   const generation = state.generation
   let rendered = 0
+  state.idleGap = IDLE_CARD_GAP_MS
 
   while (state.idleQueue.length) {
     const card = state.idleQueue.shift()
@@ -622,6 +680,13 @@ function processIdleQueue(deadline) {
       break
     }
 
+    // Its picture on the grid, its dots, and then the plate, as far as the moment goes.
+    if (prepareCard(card, PUBLISHED_DITHER_CONFIG)) {
+      state.idleQueue.unshift(card)
+      state.idleGap = IDLE_STEP_GAP_MS
+      if (deadline && !deadline.didTimeout && deadline.timeRemaining() > IDLE_STEP_ROOM_MS) continue
+      break
+    }
     renderOne(card, catalog, generation, "idle")
     rendered += 1
     if (rendered >= 1) break
@@ -640,15 +705,143 @@ function scheduleIdleQueue() {
     !state.idleQueue.length ||
     scrollIsActive()
   ) return
+  if (barIsUnderWay()) {
+    state.idleWaitTimer ||= window.setTimeout(() => {
+      state.idleWaitTimer = 0
+      scheduleIdleQueue()
+    }, BAR_WAIT_MS)
+    return
+  }
 
   if ("requestIdleCallback" in window) {
     state.idleHandle = window.requestIdleCallback(processIdleQueue, { timeout: IDLE_TIMEOUT_MS })
   } else {
     state.idleHandle = window.setTimeout(
       () => processIdleQueue({ timeRemaining: () => 8, didTimeout: true }),
-      48,
+      state.idleGap,
     )
   }
+}
+
+// Whoever opens a project turns all other cards into dots, and nobody needs them
+// before. Worked out only then, they held up the first quarter of a second of the
+// bar's way, a frame for every card. So they are made beforehand, in moments in which
+// nothing else goes on, the nearest first: for the width the cards have now, and for
+// the one they have as soon as the header has folded, because the page glides to a
+// card that is clicked further down and folds it on the way.
+function widthOnceFolded(media) {
+  if (!window.matchMedia?.("(min-width: 981px) and (orientation: landscape)")?.matches) return 0
+  // The column stands beside the logo on both sides (performance.css), and two cards
+  // share it. The small logo is 48px (readHeaderMetrics, main.js).
+  const logo = Number.parseFloat(getComputedStyle(document.body).getPropertyValue("--perf-layout-logo-size"))
+  const more = (logo - 48) * 0.7776
+  return more > 1 ? media.getBoundingClientRect().width + more : 0
+}
+
+// What the last look found: as long as the cards are as wide and no other picture has
+// come, there is nothing new to be made.
+function preparedFor(catalog) {
+  const first = catalog.querySelector(".project-card:not(.is-project-preview) .project-media")
+  let there = 0
+  for (const img of catalog.querySelectorAll(".project-media > img")) there += img.complete && img.naturalWidth ? 1 : 0
+  return `${catalog.dataset.activeFilter || ""}|${catalog.childElementCount}|${there}|${window.innerWidth}|${first?.getBoundingClientRect().width.toFixed(1)}`
+}
+
+function listToPrepare(catalog) {
+  const height = viewportHeight()
+  const list = []
+  const grids = new Map()
+  for (const card of catalog.querySelectorAll(".project-card")) {
+    const media = card.querySelector(".project-media")
+    const img = media?.querySelector("img")
+    const distance = viewportDistance(card)
+    // An open project's own picture stands otherwise, and it is none of the dots.
+    if (!img?.complete || !img.naturalWidth || hasNoBox(card) || card.classList.contains("is-project-preview")) continue
+    for (const width of [0, widthOnceFolded(media)]) {
+      if (width === 0 && list.at(-1)?.card === card) continue
+      const { cols, rows } = logicalGridForMedia(media, PUBLISHED_DITHER_CONFIG, width)
+      grids.set(`${cols}x${rows}`, { cols, rows })
+      list.push({ card, img, width, distance: distance + (width ? height : 0) })
+    }
+  }
+  list.sort((a, b) => a.distance - b.distance)
+  // The noise first: every card with the same grid shares it.
+  return [...grids.values(), ...list]
+}
+
+const decodedForDots = new WeakSet()
+
+// One small step. Answers whether there was anything to do.
+function prepareOne(item) {
+  if (item.card) return item.card.isConnected && prepareCard(item.card, PUBLISHED_DITHER_CONFIG, item.width)
+  prepareBoundaryNoise(item.cols, item.rows)
+  window.__RED_BINARY_PIXEL_HANDOFF__?.prepare?.(item.cols, item.rows)
+  return true
+}
+
+function prepareStep() {
+  state.prepareHandle = 0
+  if (state.destroyed || !pageIsVisible() || !publishedIsGenerated()) return
+  const catalog = activeCatalog()
+  if (!catalog) return
+  if (
+    performance.now() < state.prepareFrom || barIsUnderWay() || resamplingIsDeferred() ||
+    catalog.dataset.filterPhase || state.priorityQueue.length || state.idleQueue.length
+  ) {
+    schedulePrepare()
+    return
+  }
+  if (!state.prepareList) {
+    const now = preparedFor(catalog)
+    if (now === state.prepared) return
+    state.prepareList = listToPrepare(catalog)
+    state.preparing = now
+  }
+  const list = state.prepareList
+  const started = performance.now()
+  let worked = false
+  // An idle moment may be fifty long, and somebody may begin to scroll in it.
+  while (list.length && !(worked && performance.now() - started > PREPARE_SLICE_MS)) {
+    const { card, img } = list[0]
+    if (img?.decode && !decodedForDots.has(img)) {
+      // Off the page's own thread; the next step finds it done.
+      decodedForDots.add(img)
+      img.decode().then(askToPrepare, askToPrepare)
+      return
+    }
+    const did = prepareOne(list[0])
+    worked ||= did
+    // A card has two steps, and is asked once more whether there is a third.
+    if (!did || !card) list.shift()
+  }
+  if (list.length) {
+    askToPrepare()
+    return
+  }
+  state.prepareList = null
+  state.prepared = state.preparing
+}
+
+function askToPrepare() {
+  if (state.prepareHandle) return
+  if ("requestIdleCallback" in window) state.prepareHandle = window.requestIdleCallback(prepareStep)
+  else state.prepareHandle = window.setTimeout(prepareStep, PREPARE_GAP_MS)
+}
+
+// The page has another width, another place, another picture: after a rest it is
+// looked over again. What is there already costs nothing.
+function schedulePrepare(rest = PREPARE_REST_MS) {
+  if (state.destroyed || !publishedIsGenerated()) return
+  state.prepareFrom = Math.max(state.prepareFrom, performance.now() + rest)
+  state.prepareList = null
+  if (state.prepareTimer || state.prepareHandle) return
+  const wait = () => {
+    state.prepareTimer = 0
+    const left = state.prepareFrom - performance.now()
+    if (left > 4) state.prepareTimer = window.setTimeout(wait, left)
+    else askToPrepare()
+  }
+  state.prepareTimer = window.setTimeout(wait, rest)
 }
 
 function promoteCard(card) {
@@ -841,10 +1034,12 @@ function handleVisibilityChange() {
   }
   requestRender()
   requestRevealRefresh()
+  schedulePrepare()
 }
 
 function handleViewportScroll() {
   if (state.destroyed || !pageIsVisible()) return
+  schedulePrepare()
   const catalog = activeCatalog()
   if (!catalog?.dataset?.activeFilter || !publishedIsGenerated()) return
   state.scrollActiveUntil = performance.now() + SCROLL_SETTLE_MS
@@ -1098,6 +1293,16 @@ function boot() {
 
   requestRender()
   scheduleInitialLayoutSettleChecks()
+  schedulePrepare(PREPARE_FIRST_MS)
+  window.addEventListener("resize", handleResizeForDots, { passive: true })
+  // A picture further down has come: it does not bubble, so it is caught.
+  document.addEventListener("load", handlePictureForDots, { capture: true, passive: true })
+}
+
+const handleResizeForDots = () => schedulePrepare()
+
+const handlePictureForDots = (event) => {
+  if (event.target instanceof HTMLImageElement && event.target.closest(".catalog .project-media")) schedulePrepare()
 }
 
 export function destroyPublicDitherRuntime() {
@@ -1115,6 +1320,15 @@ export function destroyPublicDitherRuntime() {
   clearScrollSettleTimer()
   clearTimeout(state.resizeTimer)
   state.resizeTimer = 0
+  clearTimeout(state.idleWaitTimer)
+  state.idleWaitTimer = 0
+  clearTimeout(state.prepareTimer)
+  state.prepareTimer = 0
+  if ("cancelIdleCallback" in window) window.cancelIdleCallback(state.prepareHandle)
+  else clearTimeout(state.prepareHandle)
+  state.prepareHandle = 0
+  window.removeEventListener("resize", handleResizeForDots)
+  document.removeEventListener("load", handlePictureForDots, { capture: true })
   for (const timer of state.layoutSettleTimers) window.clearTimeout(timer)
   state.layoutSettleTimers.clear()
   state.appObserver?.disconnect()

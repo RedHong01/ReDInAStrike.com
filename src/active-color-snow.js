@@ -6,11 +6,12 @@ import {
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
 import {
   logicalGridForMedia,
+  pictureIsThere,
   picturePlacement,
+  whenPictureIsThere,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import {
   activeBoundaryCanvas,
-  pixelsFromBinaryBits,
   sampleCurrentBinarySurface,
 } from "./binary-visible-surface.js?v=20261228-place1"
 import { dotsAtPlace, refreshViewportDitherReveals } from "./reveal-motion.js?v=20261228-place1"
@@ -31,9 +32,13 @@ const EXIT_DURATION_ATTRIBUTE = "data-color-snow-exit-duration-ms"
 const ENTER_DURATION_ATTRIBUTE = "data-color-snow-enter-duration-ms"
 const ENTER_DEFER_ATTRIBUTE = "data-color-snow-enter-defer-ms"
 const MAX_GRID_CELLS = 86000
-const MAX_PALETTE_CACHE = 72
+// 250 KB each on a wide window: all cards in colour and as dots, at two widths (the
+// cards are wider under the small header).
+const MAX_PALETTE_CACHE = 96
 const MAX_CATEGORY_MOTION_CACHE = 8
-const CATEGORY_ORDER_BUCKETS = 256
+const MAX_SIGNAL_FIELD_CACHE = 8
+// The order in which the cells change, in so many steps.
+const ORDER_STEPS = 256
 const VIEWPORT_MARGIN = 620
 const TARGET_FRAME_MS = 1000 / 60
 // A 60 Hz screen does not tick at exactly 16.67 ms: without this every other
@@ -77,7 +82,13 @@ const cardStates = new WeakMap()
 const activeStates = new Set()
 const paletteCache = new Map()
 const categoryMotionCache = new Map()
+const signalFieldCache = new Map()
 const prewarmQueued = new Set()
+// The cells of a picture whose colours are the next step (prewarmCard).
+let sampled = null
+// While a whole catalogue is set going: when that is, paper and ink, and what each
+// card measures (by its media).
+let together = null
 const prewarmImageBound = new WeakSet()
 const playImageBound = new WeakSet()
 // The latest playCard's load handler per image. One listener is bound per
@@ -118,6 +129,23 @@ let inkCacheKey = ""
 let inkCacheValue = [69, 69, 69, 255]
 const TAU = Math.PI * 2
 
+// The largest hash: a grain is the hash of its cell divided by it.
+const HASH_MOST = 4294967295
+// In the drawing loops a grain is a whole number of 30 bits. Two of them can be
+// taken from each other without running over, and the sign says which is smaller.
+const GRAIN_BITS = 30
+const GRAIN_STEPS = 2 ** GRAIN_BITS
+// A cell breathes by 0.26 + 0.17 + 0.055 at most, to either side of 0.5
+// (categoryBreathingWave); taken twice, and a little more.
+const BREATH_REACH = 0.971
+// Sines to look up. Each stands for all within half a step of it, so a breath put
+// together from three of them is never further than this from the true one.
+const SINE_STEPS = 4096
+const SINES = Float32Array.from({ length: SINE_STEPS }, (_, step) => Math.sin((step + 0.5) / SINE_STEPS * TAU))
+const SINE_SCALE = SINE_STEPS / TAU
+const SINE_LAST = SINE_STEPS - 1
+const BREATH_SLACK = 0.0004
+
 function configFromUrl() {
   const encoded = new URLSearchParams(location.search).get("activeColorConfig")
   return encoded ? decodeActiveColorConfig(encoded) : null
@@ -142,13 +170,12 @@ function hash32(value) {
   return x >>> 0
 }
 
+// A hash has two parts: which cell it is, and what it is for.
+const hashPlace = (seed, a, b) => (seed | 0) ^ Math.imul((a | 0) + 1, 73856093) ^ Math.imul((b | 0) + 1, 19349663)
+const hashChannel = (c) => Math.imul((c | 0) + 1, 83492791)
+
 function hash01(seed, a = 0, b = 0, c = 0) {
-  return hash32(
-    (seed | 0) ^
-    Math.imul((a | 0) + 1, 73856093) ^
-    Math.imul((b | 0) + 1, 19349663) ^
-    Math.imul((c | 0) + 1, 83492791),
-  ) / 4294967295
+  return hash32(hashPlace(seed, a, b) ^ hashChannel(c)) / HASH_MOST
 }
 
 function prefersReducedMotion() {
@@ -522,6 +549,7 @@ function parseColor(css, fallback = [248, 247, 245, 255]) {
 }
 
 function readPaperColor() {
+  if (together) return together.paper
   const value =
     getComputedStyle(document.documentElement).getPropertyValue("--paper").trim() ||
     "#f8f7f5"
@@ -532,6 +560,7 @@ function readPaperColor() {
 }
 
 function readInkColor() {
+  if (together) return together.ink
   const value =
     getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() ||
     "#454545"
@@ -658,23 +687,49 @@ function configuredSnowGridSize(media, config) {
 
 function logicalGridSize(media, config) {
   return (
+    together?.cards.get(media)?.size ||
     renderedDitherGridSize(media) ||
     publishedDitherGridSize(media) ||
     configuredSnowGridSize(media, config)
   )
 }
 
-function signalOrder(config, col, row) {
+// The same for every card with this many cells, whatever its picture: the order in
+// which the cells change, and the part of their hash that says which cell it is.
+function signalField(cols, rows, config) {
   const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
   const clusterMix = clamp(config.activeColorClusterMix)
-  const localRandom = hash01(config.activeColorSeed, col, row, 1)
-  const clusterRandom = hash01(
-    config.activeColorSeed,
-    Math.floor(col / clusterSize),
-    Math.floor(row / clusterSize),
-    9,
-  )
-  return localRandom * (1 - clusterMix) + clusterRandom * clusterMix
+  const key = [cols, rows, config.activeColorSeed, clusterSize, clusterMix].join("|")
+  const cached = signalFieldCache.get(key)
+  if (cached) {
+    signalFieldCache.delete(key)
+    signalFieldCache.set(key, cached)
+    return cached
+  }
+
+  const order = new Float32Array(cols * rows)
+  const place = new Int32Array(cols * rows)
+  const channel = hashChannel(1)
+  const clusters = new Float64Array(Math.ceil(cols / clusterSize))
+  for (let row = 0, cell = 0; row < rows; row += 1) {
+    if (row % clusterSize === 0) {
+      for (let cluster = 0; cluster < clusters.length; cluster += 1) {
+        clusters[cluster] = hash01(config.activeColorSeed, cluster, row / clusterSize, 9)
+      }
+    }
+    for (let col = 0; col < cols; col += 1, cell += 1) {
+      place[cell] = hashPlace(config.activeColorSeed, col, row)
+      const localRandom = hash32(place[cell] ^ channel) / HASH_MOST
+      order[cell] = localRandom * (1 - clusterMix) + clusters[Math.floor(col / clusterSize)] * clusterMix
+    }
+  }
+
+  const field = { order, place, waiting: null }
+  signalFieldCache.set(key, field)
+  while (signalFieldCache.size > MAX_SIGNAL_FIELD_CACHE) {
+    signalFieldCache.delete(signalFieldCache.keys().next().value)
+  }
+  return field
 }
 
 function categoryMotionKey(grid, config) {
@@ -696,88 +751,60 @@ function categoryMotionFields(grid, config) {
     return cached
   }
 
-  const count = grid.count
-  const columns = new Uint16Array(count)
-  const rows = new Uint16Array(count)
+  const { cols, rows, count } = grid
+  const { order, place } = signalField(cols, rows, config)
+  const step = new Uint8Array(count)
+  const lowest = new Float64Array(ORDER_STEPS).fill(2)
+  const highest = new Float64Array(ORDER_STEPS).fill(-1)
   const phase = new Float64Array(count)
   const rate = new Float64Array(count)
   const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
-  const clusterCols = Math.ceil(grid.cols / clusterSize)
-  const clusterRows = Math.ceil(grid.rows / clusterSize)
+  const clusterCols = Math.ceil(cols / clusterSize)
+  const clusterRows = Math.ceil(rows / clusterSize)
   const groupPhase = new Float64Array(clusterCols * clusterRows)
   const groupRate = new Float64Array(clusterCols * clusterRows)
-  const orderBucketCounts = new Uint32Array(CATEGORY_ORDER_BUCKETS)
   const baseRate = Math.max(0.08, Number(config.activeColorBreathRate) || 0.42)
+  const channel = hashChannel(3002)
 
   for (let clusterRow = 0; clusterRow < clusterRows; clusterRow += 1) {
     for (let clusterCol = 0; clusterCol < clusterCols; clusterCol += 1) {
       const groupIndex = clusterRow * clusterCols + clusterCol
-      groupPhase[groupIndex] = hash01(
-        config.activeColorSeed,
-        clusterCol,
-        clusterRow,
-        3001,
-      )
-      groupRate[groupIndex] = hash01(
-        config.activeColorSeed,
-        clusterCol,
-        clusterRow,
-        3003,
-      )
+      groupPhase[groupIndex] = hash01(config.activeColorSeed, clusterCol, clusterRow, 3001) * TAU
+      groupRate[groupIndex] = baseRate * (0.86 + hash01(config.activeColorSeed, clusterCol, clusterRow, 3003) * 0.28)
     }
   }
 
-  for (let row = 0; row < grid.rows; row += 1) {
-    const clusterRow = Math.floor(row / clusterSize)
-    for (let col = 0; col < grid.cols; col += 1) {
-      const index = row * grid.cols + col
-      const clusterCol = Math.floor(col / clusterSize)
-      const groupIndex = clusterRow * clusterCols + clusterCol
-      columns[index] = col
-      rows[index] = row
-      rate[index] = baseRate * (0.86 + groupRate[groupIndex] * 0.28)
-      phase[index] =
-        groupPhase[groupIndex] * TAU +
-        hash01(config.activeColorSeed, col, row, 3002) * 0.76 +
-        grid.order[index] * TAU * 0.19
-      const bucket = Math.min(
-        CATEGORY_ORDER_BUCKETS - 1,
-        Math.floor(grid.order[index] * CATEGORY_ORDER_BUCKETS),
-      )
-      orderBucketCounts[bucket] += 1
+  for (let row = 0, cell = 0; row < rows; row += 1) {
+    const clusterStart = Math.floor(row / clusterSize) * clusterCols
+    for (let col = 0; col < cols; col += 1, cell += 1) {
+      const groupIndex = clusterStart + Math.floor(col / clusterSize)
+      const own = order[cell]
+      rate[cell] = groupRate[groupIndex]
+      phase[cell] = groupPhase[groupIndex] + hash32(place[cell] ^ channel) / HASH_MOST * 0.76 + own * TAU * 0.19
+      const at = Math.min(ORDER_STEPS - 1, Math.floor(own * ORDER_STEPS))
+      step[cell] = at
+      if (own < lowest[at]) lowest[at] = own
+      if (own > highest[at]) highest[at] = own
     }
-  }
-
-  const orderBucketOffsets = new Uint32Array(CATEGORY_ORDER_BUCKETS + 1)
-  for (let bucket = 0; bucket < CATEGORY_ORDER_BUCKETS; bucket += 1) {
-    orderBucketOffsets[bucket + 1] =
-      orderBucketOffsets[bucket] + orderBucketCounts[bucket]
-  }
-  const orderBucketCursors = Uint32Array.from(orderBucketOffsets)
-  const orderBucketIndices = new Uint32Array(count)
-  for (let index = 0; index < count; index += 1) {
-    const bucket = Math.min(
-      CATEGORY_ORDER_BUCKETS - 1,
-      Math.floor(grid.order[index] * CATEGORY_ORDER_BUCKETS),
-    )
-    orderBucketIndices[orderBucketCursors[bucket]++] = index
   }
 
   const fields = {
-    columns,
-    rows,
+    order,
+    place,
+    step,
+    lowest,
+    highest,
     phase,
     rate,
     wave: new Float64Array(count),
     waveStamp: new Uint32Array(count),
     waveEpoch: 0,
     waveNow: Number.NaN,
-    flicker: new Float64Array(count),
-    flickerStamp: new Uint32Array(count),
-    flickerTick: -1,
-    flickerEpoch: 0,
-    orderBucketIndices,
-    orderBucketOffsets,
+    // The noise takes a step about 20 times a second, for all cards at once.
+    grain: new Int32Array(count),
+    grainTick: Number.NaN,
+    rest: null,
+    restTick: Number.NaN,
   }
   categoryMotionCache.set(key, fields)
   while (categoryMotionCache.size > MAX_CATEGORY_MOTION_CACHE) {
@@ -786,40 +813,46 @@ function categoryMotionFields(grid, config) {
   return fields
 }
 
-function binaryInkIndices(bits) {
-  if (!bits) return null
-  let count = 0
-  for (let index = 0; index < bits.length; index += 1) count += bits[index] ? 1 : 0
-  const indices = new Uint32Array(count)
-  let cursor = 0
-  for (let index = 0; index < bits.length; index += 1) {
-    if (bits[index]) indices[cursor++] = index
+// Every cell's grain at this step of the noise.
+function grainsAt(fields, frameTick) {
+  const { place, grain } = fields
+  if (fields.grainTick === frameTick) return grain
+  fields.grainTick = frameTick
+  const channel = hashChannel(1000 + frameTick)
+  for (let cell = 0; cell < grain.length; cell += 1) grain[cell] = hash32(place[cell] ^ channel)
+  return grain
+}
+
+// The few cells of a plate that are left behind the front, at half that pace:
+// -1 for those, 0 for the others.
+function restAt(fields, restTick) {
+  const { place } = fields
+  const rest = (fields.rest ||= new Int8Array(place.length))
+  if (fields.restTick === restTick) return rest
+  fields.restTick = restTick
+  const channel = hashChannel(7000 + restTick)
+  for (let cell = 0; cell < rest.length; cell += 1) {
+    rest[cell] = hash32(place[cell] ^ channel) / HASH_MOST < CATEGORY_SURFACE_REST_INK ? -1 : 0
   }
-  return indices
+  return rest
 }
 
 function buildPlaceholderGrid(media, config) {
   if (!media) return null
   const { cols, rows } = logicalGridSize(media, config)
-  const order = new Float32Array(cols * rows)
-
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      order[row * cols + col] = signalOrder(config, col, row)
-    }
-  }
-
   return {
     key: `placeholder|${cols}x${rows}|${config.activeColorSeed}`,
     cols,
     rows,
     count: cols * rows,
-    order,
+    order: signalField(cols, rows, config).order,
   }
 }
 
 function paletteDescriptor(img, media, config) {
   if (!img?.naturalWidth || !img?.naturalHeight || !media) return null
+  const known = together?.cards.get(media)?.descriptor
+  if (known) return known
   const { cols, rows } = logicalGridSize(media, config)
   const imgStyle = getComputedStyle(img)
   const mediaStyle = getComputedStyle(media)
@@ -847,7 +880,25 @@ function paletteDescriptor(img, media, config) {
     config.activeColorSeed,
   ].join("|")
 
-  return { key, cols, rows, imgStyle, background }
+  return { key, cols, rows, rect: getImageRect(img, cols, rows, imgStyle), background }
+}
+
+// A card that starts gets a canvas and marks, and whatever is asked of the page
+// after that costs a pass over its styles and its layout. So everything is asked
+// first, and then all cards are set going, at one moment.
+function startTogether(cards, config, starts) {
+  const asked = new Map()
+  for (const card of cards) {
+    const media = card.querySelector(".project-media")
+    if (media) asked.set(media, { size: logicalGridSize(media, config), descriptor: null })
+  }
+  together = { now: performance.now(), paper: readPaperColor(), ink: readInkColor(), cards: asked }
+  try {
+    for (const [media, known] of asked) known.descriptor = paletteDescriptor(media.querySelector("img"), media, config)
+    return starts.filter((start) => start?.()).length
+  } finally {
+    together = null
+  }
 }
 
 function ensureCanvas(card, cols, rows) {
@@ -865,87 +916,129 @@ function ensureCanvas(card, cols, rows) {
   return canvas
 }
 
-function quantize(value, levels) {
-  const steps = Math.max(2, Math.round(levels)) - 1
-  return Math.round((clamp(value, 0, 255) / 255) * steps) / steps * 255
-}
+// Every cell takes a colour of its surroundings, the one out of nine (its own and
+// those `radius` cells away) that comes nearest to the mean of all the cells
+// between them, and mixes it with its own, a little more saturated and in
+// `levels` steps.
+//
+// Most pictures have plain parts. Where the nine are one colour nothing has to be
+// compared, and a pair of colours that was mixed for the cell before is not mixed
+// again.
+function localPalette(source, cols, rows, config) {
+  const cells = wordsOf(source)
+  const palette = new Uint8ClampedArray(cols * rows * 4)
+  const words = wordsOf(palette)
+  const radius = Math.max(0, Math.round(config.activeColorNeighborRadius))
+  const mix = clamp(config.activeColorNeighborMix)
+  const saturation = config.activeColorSaturation
+  const steps = Math.max(2, Math.round(config.activeColorPaletteLevels)) - 1
+  const shades = new Uint8ClampedArray(steps + 1)
+  for (let step = 0; step <= steps; step += 1) shades[step] = step / steps * 255
+  const shade = (value) => shades[Math.round((value <= 0 ? 0 : value >= 255 ? 1 : value / 255) * steps)]
 
-function saturateColor(r, g, b, amount) {
-  const luma = r * 0.2126 + g * 0.7152 + b * 0.0722
-  return [
-    clamp(luma + (r - luma) * amount, 0, 255),
-    clamp(luma + (g - luma) * amount, 0, 255),
-    clamp(luma + (b - luma) * amount, 0, 255),
-  ]
-}
-
-function integralChannels(source, cols, rows) {
-  const stride = cols + 1
-  const size = (cols + 1) * (rows + 1)
-  const r = new Float64Array(size)
-  const g = new Float64Array(size)
-  const b = new Float64Array(size)
-
-  for (let y = 1; y <= rows; y += 1) {
-    let rowR = 0
-    let rowG = 0
-    let rowB = 0
-    for (let x = 1; x <= cols; x += 1) {
-      const sourceOffset = ((y - 1) * cols + (x - 1)) * 4
-      rowR += source[sourceOffset]
-      rowG += source[sourceOffset + 1]
-      rowB += source[sourceOffset + 2]
-      const index = y * stride + x
-      const above = (y - 1) * stride + x
-      r[index] = r[above] + rowR
-      g[index] = g[above] + rowG
-      b[index] = b[above] + rowB
+  // The mean is summed up on the way: columns that take in the next line and let
+  // go of the last one, and a window that slides along them. Red and blue go side
+  // by side in one number.
+  const redBlue = new Int32Array(cols)
+  const greens = new Int32Array(cols)
+  const addLine = (row, sign) => {
+    for (let col = 0, cell = row * cols; col < cols; col += 1, cell += 1) {
+      redBlue[col] += sign * (cells[cell] & 0xff00ff)
+      greens[col] += sign * ((cells[cell] >> 8) & 255)
     }
   }
+  for (let row = 0; row < Math.min(radius, rows); row += 1) addLine(row, 1)
 
-  return { r, g, b, stride }
-}
+  const around = new Int32Array(9)
+  let mixedOwn = 0
+  let mixedNearest = 0
+  let mixed = 0
+  for (let row = 0, cell = 0; row < rows; row += 1) {
+    if (row + radius < rows) addLine(row + radius, 1)
+    if (row > radius) addLine(row - radius - 1, -1)
+    const lines = Math.min(rows, row + radius + 1) - Math.max(0, row - radius)
+    const above = (Math.max(0, row - radius) - row) * cols
+    const below = (Math.min(rows - 1, row + radius) - row) * cols
+    let sumRedBlue = 0
+    let sumGreen = 0
+    for (let col = 0; col < Math.min(radius, cols); col += 1) {
+      sumRedBlue += redBlue[col]
+      sumGreen += greens[col]
+    }
 
-function rectSum(channel, stride, x0, y0, x1, y1) {
-  const a = y0 * stride + x0
-  const b = y0 * stride + x1
-  const c = y1 * stride + x0
-  const d = y1 * stride + x1
-  return channel[d] - channel[b] - channel[c] + channel[a]
-}
-
-function nearestCandidateOffset(source, cols, rows, col, row, radius, avgR, avgG, avgB) {
-  if (radius <= 0) return (row * cols + col) * 4
-
-  const xs = [col - radius, col, col + radius]
-  const ys = [row - radius, row, row + radius]
-  let nearestOffset = (row * cols + col) * 4
-  let nearestDistance = Number.POSITIVE_INFINITY
-
-  for (const yRaw of ys) {
-    const y = Math.max(0, Math.min(rows - 1, yRaw))
-    for (const xRaw of xs) {
-      const x = Math.max(0, Math.min(cols - 1, xRaw))
-      const offset = (y * cols + x) * 4
-      const dr = source[offset] - avgR
-      const dg = source[offset + 1] - avgG
-      const db = source[offset + 2] - avgB
-      const distance = dr * dr + dg * dg + db * db
-      if (distance < nearestDistance) {
-        nearestDistance = distance
-        nearestOffset = offset
+    for (let col = 0; col < cols; col += 1, cell += 1) {
+      if (col + radius < cols) {
+        sumRedBlue += redBlue[col + radius]
+        sumGreen += greens[col + radius]
       }
+      if (col > radius) {
+        sumRedBlue -= redBlue[col - radius - 1]
+        sumGreen -= greens[col - radius - 1]
+      }
+
+      const from = col < radius ? -col : -radius
+      const to = col + radius < cols ? radius : cols - 1 - col
+      const own = cells[cell]
+      const a = cells[cell + above + from]
+      const b = cells[cell + above]
+      const c = cells[cell + above + to]
+      const d = cells[cell + from]
+      const f = cells[cell + to]
+      const g = cells[cell + below + from]
+      const h = cells[cell + below]
+      const i = cells[cell + below + to]
+      let nearest = own
+      if (((a ^ own) | (b ^ own) | (c ^ own) | (d ^ own) | (f ^ own) | (g ^ own) | (h ^ own) | (i ^ own)) !== 0) {
+        const samples = lines * (to - from + 1)
+        const avgR = (sumRedBlue & 0xffff) / samples
+        const avgG = sumGreen / samples
+        const avgB = (sumRedBlue >> 16) / samples
+        around[0] = a
+        around[1] = b
+        around[2] = c
+        around[3] = d
+        around[4] = own
+        around[5] = f
+        around[6] = g
+        around[7] = h
+        around[8] = i
+        // Line by line; of two that are equally near, the first.
+        let least = Number.POSITIVE_INFINITY
+        for (let one = 0; one < 9; one += 1) {
+          const word = around[one]
+          const dr = (word & 255) - avgR
+          const dg = ((word >> 8) & 255) - avgG
+          const db = ((word >> 16) & 255) - avgB
+          const distance = dr * dr + dg * dg + db * db
+          if (distance < least) {
+            least = distance
+            nearest = word
+          }
+        }
+      }
+
+      if (own !== mixedOwn || nearest !== mixedNearest || mixed === 0) {
+        mixedOwn = own
+        mixedNearest = nearest
+        const red = (own & 255) * (1 - mix) + (nearest & 255) * mix
+        const green = ((own >> 8) & 255) * (1 - mix) + ((nearest >> 8) & 255) * mix
+        const blue = ((own >> 16) & 255) * (1 - mix) + ((nearest >> 16) & 255) * mix
+        const luma = red * 0.2126 + green * 0.7152 + blue * 0.0722
+        mixed = (255 << 24) |
+          (shade(luma + (blue - luma) * saturation) << 16) |
+          (shade(luma + (green - luma) * saturation) << 8) |
+          shade(luma + (red - luma) * saturation)
+      }
+      words[cell] = mixed
     }
   }
-  return nearestOffset
+  return palette
 }
 
-function buildLocalPalette(img, media, config, descriptor = paletteDescriptor(img, media, config)) {
-  if (!descriptor) return null
-  const cached = paletteCache.get(descriptor.key)
-  if (cached) return cached
-
-  const { cols, rows, imgStyle, background } = descriptor
+// The picture in the card's cells. Here the browser decodes it, if it has not yet.
+function sampleCells(img, descriptor) {
+  const { cols, rows, rect, background } = descriptor
+  if (!rect) return null
   const sample = document.createElement("canvas")
   sample.width = cols
   sample.height = rows
@@ -955,71 +1048,38 @@ function buildLocalPalette(img, media, config, descriptor = paletteDescriptor(im
   ctx.fillStyle = background
   ctx.fillRect(0, 0, cols, rows)
 
-  const rect = getImageRect(img, cols, rows, imgStyle)
-  if (!rect) return null
-
+  const draw = () => ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height)
   try {
-    ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height)
+    draw()
   } catch {
     return null
   }
+  const { data } = ctx.getImageData(0, 0, cols, rows)
+  return pictureIsThere(img, ctx, data, draw) ? data : null
+}
 
-  const source = new Uint8ClampedArray(ctx.getImageData(0, 0, cols, rows).data)
-  const palette = new Uint8ClampedArray(source.length)
-  const order = new Float32Array(cols * rows)
-  const radius = Math.max(0, Math.round(config.activeColorNeighborRadius))
-  const mix = clamp(config.activeColorNeighborMix)
-  const levels = config.activeColorPaletteLevels
-  const saturation = config.activeColorSaturation
-  const integral = integralChannels(source, cols, rows)
-
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      const index = row * cols + col
-      const offset = index * 4
-      const x0 = Math.max(0, col - radius)
-      const y0 = Math.max(0, row - radius)
-      const x1 = Math.min(cols, col + radius + 1)
-      const y1 = Math.min(rows, row + radius + 1)
-      const samples = Math.max(1, (x1 - x0) * (y1 - y0))
-      const avgR = rectSum(integral.r, integral.stride, x0, y0, x1, y1) / samples
-      const avgG = rectSum(integral.g, integral.stride, x0, y0, x1, y1) / samples
-      const avgB = rectSum(integral.b, integral.stride, x0, y0, x1, y1) / samples
-
-      const nearestOffset = nearestCandidateOffset(
-        source,
-        cols,
-        rows,
-        col,
-        row,
-        radius,
-        avgR,
-        avgG,
-        avgB,
-      )
-
-      const baseR = source[offset] * (1 - mix) + source[nearestOffset] * mix
-      const baseG = source[offset + 1] * (1 - mix) + source[nearestOffset + 1] * mix
-      const baseB = source[offset + 2] * (1 - mix) + source[nearestOffset + 2] * mix
-      const [satR, satG, satB] = saturateColor(baseR, baseG, baseB, saturation)
-      palette[offset] = quantize(satR, levels)
-      palette[offset + 1] = quantize(satG, levels)
-      palette[offset + 2] = quantize(satB, levels)
-      palette[offset + 3] = 255
-
-      order[index] = signalOrder(config, col, row)
-    }
+function buildLocalPalette(img, media, config, descriptor = paletteDescriptor(img, media, config)) {
+  if (!descriptor) return null
+  const { key, cols, rows } = descriptor
+  const cached = paletteCache.get(key)
+  if (cached) {
+    paletteCache.delete(key)
+    paletteCache.set(key, cached)
+    return cached
   }
 
+  const source = sampled?.key === key ? sampled.source : sampleCells(img, descriptor)
+  if (sampled?.key === key) sampled = null
+  if (!source) return null
   const grid = {
-    key: descriptor.key,
+    key,
     cols,
     rows,
     count: cols * rows,
-    palette,
-    order,
+    palette: localPalette(source, cols, rows, config),
+    order: signalField(cols, rows, config).order,
   }
-  paletteCache.set(descriptor.key, grid)
+  paletteCache.set(key, grid)
   while (paletteCache.size > MAX_PALETTE_CACHE) {
     const oldestKey = paletteCache.keys().next().value
     paletteCache.delete(oldestKey)
@@ -1027,19 +1087,27 @@ function buildLocalPalette(img, media, config, descriptor = paletteDescriptor(im
   return grid
 }
 
-// One 32-bit fill per frame instead of a per-pixel loop (RGBA bytes packed
-// little-endian, which is every platform the site runs on).
-function fillPixels(data, rgba) {
-  const packed = ((rgba[3] & 255) << 24) | ((rgba[2] & 255) << 16) | ((rgba[1] & 255) << 8) | (rgba[0] & 255)
-  new Uint32Array(data.buffer, data.byteOffset, data.length >> 2).fill(packed >>> 0)
+// For a card that leaves. Nothing of it is covered before its turn comes, 26 ms after
+// the card before it. Colours that are not there yet are made then, and not all of
+// them in the click.
+function leavingGrid(img, media, config, descriptor) {
+  const { key, cols, rows } = descriptor
+  return paletteCache.get(key) || {
+    key,
+    cols,
+    rows,
+    count: cols * rows,
+    order: signalField(cols, rows, config).order,
+    get palette() {
+      return buildLocalPalette(img, media, config, descriptor)?.palette || new Uint8ClampedArray(cols * rows * 4)
+    },
+  }
 }
 
-function writePixel(data, offset, rgba) {
-  data[offset] = rgba[0]
-  data[offset + 1] = rgba[1]
-  data[offset + 2] = rgba[2]
-  data[offset + 3] = rgba[3]
-}
+// A pixel as one signed number, in the order in which a canvas keeps its bytes
+// (little-endian, which is every platform the site runs on).
+const wordOf = (rgba) => ((rgba[3] & 255) << 24) | ((rgba[2] & 255) << 16) | ((rgba[1] & 255) << 8) | (rgba[0] & 255)
+const wordsOf = (pixels) => new Int32Array(pixels.buffer, pixels.byteOffset, pixels.length >> 2)
 
 function buildCategoryExitSurface(card, config, paper = readPaperColor(), ink = readInkColor()) {
   const media = card?.querySelector?.(".project-media")
@@ -1067,23 +1135,17 @@ function buildCategoryExitSurface(card, config, paper = readPaperColor(), ink = 
   })
   if (!currentSurface) return coveredSurface(card, media, config, paper, ink)
 
-  return {
-    cols: currentSurface.cols,
-    rows: currentSurface.rows,
-    sourceBits: currentSurface.bits,
-    sourceInkIndices: binaryInkIndices(currentSurface.bits),
-    sourcePixels: pixelsFromBinaryBits(
-      currentSurface.bits,
-      currentSurface.cols,
-      currentSurface.rows,
-      currentSurface.paper,
-      currentSurface.ink,
-    ),
-    paper: currentSurface.paper,
-    ink: currentSurface.ink,
-  }
+  const { bits } = currentSurface
+  const paperWord = wordOf(paper)
+  const inkWord = wordOf(ink)
+  const leaving = new Int32Array(bits.length)
+  for (let cell = 0; cell < bits.length; cell += 1) leaving[cell] = bits[cell] ? inkWord : paperWord
+  return { cols: currentSurface.cols, rows: currentSurface.rows, leaving, paper, ink }
 }
 
+// (`leaving`: what a cell shows, one word each. One without ink is empty already, and
+// is paper from the first frame on.)
+//
 // A picture with something over it: half way between dots and colours, the snow it
 // comes in with, the last of the dots that dissolve over it. It leaves with what
 // can be seen of both, cell by cell.
@@ -1093,7 +1155,7 @@ function coveredSurface(card, media, config, paper, ink) {
   const img = media.querySelector("img")
   const grid = covers.length && img?.complete && img.naturalWidth ? buildLocalPalette(img, media, config) : null
   if (!grid) return null
-  const { cols, rows, count, palette } = grid
+  const { cols, rows, palette } = grid
   const sheet = document.createElement("canvas")
   sheet.width = cols
   sheet.height = rows
@@ -1102,14 +1164,15 @@ function coveredSurface(card, media, config, paper, ink) {
   ctx.imageSmoothingEnabled = false
   ctx.putImageData(new ImageData(new Uint8ClampedArray(palette), cols, rows), 0, 0)
   for (const canvas of covers) ctx.drawImage(canvas, 0, 0, cols, rows)
-  const sourcePixels = ctx.getImageData(0, 0, cols, rows).data
-  const sourceBits = new Uint8Array(count)
-  for (let index = 0; index < count; index += 1) {
-    const offset = index * 4
-    const away = Math.abs(sourcePixels[offset] - paper[0]) + Math.abs(sourcePixels[offset + 1] - paper[1]) + Math.abs(sourcePixels[offset + 2] - paper[2])
-    sourceBits[index] = away > 24 ? 1 : 0
+  const leaving = wordsOf(ctx.getImageData(0, 0, cols, rows).data)
+  const paperWord = wordOf(paper)
+  for (let cell = 0; cell < leaving.length; cell += 1) {
+    const word = leaving[cell]
+    const away = Math.abs((word & 255) - paper[0]) + Math.abs(((word >> 8) & 255) - paper[1]) + Math.abs(((word >> 16) & 255) - paper[2])
+    // As good as empty.
+    if (away <= 24) leaving[cell] = paperWord
   }
-  return { cols, rows, sourceBits, sourceInkIndices: binaryInkIndices(sourceBits), sourcePixels, paper, ink }
+  return { cols, rows, leaving, paper, ink }
 }
 
 function clearRestoreReady(card) {
@@ -1125,8 +1188,7 @@ function requestBinaryRestoreSource() {
 }
 
 function drawPlaceholderState(state, frameTick, now) {
-  const { ctx, grid, config, paper, ink } = state
-  const data = state.framePixels
+  const { config } = state
   // A category entry follows a Fine Signal exit that rests on sparse
   // breathing snow (about 2-8% ink per card). Hold a matching sparse floor
   // through the ready deferral; only a genuinely slow image grows loading
@@ -1141,8 +1203,6 @@ function drawPlaceholderState(state, frameTick, now) {
         ),
       )
     : 1
-  const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
-  const clusterMix = clamp(config.activeColorClusterMix)
   const ditherThreshold = Number(PUBLISHED_DITHER_CONFIG?.threshold)
   const density = clamp(
     (1 - (Number.isFinite(ditherThreshold) ? ditherThreshold : 0.5)) * 0.78 +
@@ -1150,31 +1210,55 @@ function drawPlaceholderState(state, frameTick, now) {
     0.2,
     0.62,
   ) * presence
-  const timeSeconds = now / 1000
+  state.ctx.putImageData(waitingFrame(state, density, frameTick, now), 0, 0)
+}
 
-  for (let index = 0; index < grid.count; index += 1) {
-    const col = index % grid.cols
-    const row = Math.floor(index / grid.cols)
-    const clusterCol = Math.floor(col / clusterSize)
-    const clusterRow = Math.floor(row / clusterSize)
-    const local = hash01(config.activeColorSeed, col, row, 3000 + frameTick)
-    const cluster = hash01(
-      config.activeColorSeed,
-      clusterCol,
-      clusterRow,
-      4000 + Math.floor(frameTick * 0.72),
-    )
-    const wave = 0.5 + Math.sin(timeSeconds * 6.4 + grid.order[index] * Math.PI * 2) * 0.5
-    const signal = local * (1 - clusterMix) + cluster * clusterMix
-    const boundary = Math.abs(signal - density) < 0.055
-    const active = signal < density || (boundary && wave > 0.78)
-    const offset = index * 4
-    const color = active ? ink : paper
-
-    writePixel(data, offset, color)
+// Nothing in this frame comes from the card: all that wait show the same one. Its
+// noise is worked out once a step, the frame once for as many cards as have come
+// equally far.
+function waitingFrame(state, density, frameTick, now) {
+  const { grid, config } = state
+  const { cols, rows, count } = grid
+  const field = signalField(cols, rows, config)
+  const { order, place } = field
+  const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
+  const clusterMix = clamp(config.activeColorClusterMix)
+  const waiting = (field.waiting ||= { signal: new Float64Array(count), tick: Number.NaN, image: new ImageData(cols, rows), key: "" })
+  const { signal, image } = waiting
+  if (waiting.tick !== frameTick) {
+    waiting.tick = frameTick
+    const channel = hashChannel(3000 + frameTick)
+    const clusterChannel = 4000 + Math.floor(frameTick * 0.72)
+    const clusters = new Float64Array(Math.ceil(cols / clusterSize))
+    for (let row = 0, index = 0; row < rows; row += 1) {
+      if (row % clusterSize === 0) {
+        for (let cluster = 0; cluster < clusters.length; cluster += 1) {
+          clusters[cluster] = hash01(config.activeColorSeed, cluster, row / clusterSize, clusterChannel) * clusterMix
+        }
+      }
+      for (let col = 0; col < cols; col += 1, index += 1) {
+        signal[index] = hash32(place[index] ^ channel) / HASH_MOST * (1 - clusterMix) + clusters[Math.floor(col / clusterSize)]
+      }
+    }
   }
 
-  ctx.putImageData(state.imageData, 0, 0)
+  const ink = wordOf(state.ink)
+  const paper = wordOf(state.paper)
+  const key = [frameTick, now, density, ink, paper].join("|")
+  if (waiting.key === key) return image
+  waiting.key = key
+  const words = wordsOf(image.data)
+  const timeSeconds = now / 1000
+  for (let index = 0; index < count; index += 1) {
+    const over = signal[index] - density
+    // Just over the density a cell comes and goes.
+    const active = signal[index] < density || (
+      Math.abs(over) < 0.055 &&
+      0.5 + Math.sin(timeSeconds * 6.4 + order[index] * Math.PI * 2) * 0.5 > 0.78
+    )
+    words[index] = active ? ink : paper
+  }
+  return image
 }
 
 function cancelMotionRelease(card) {
@@ -1388,7 +1472,7 @@ function drawColour(state, now) {
   const seed = config.activeColorSeed
   const from = dots.words
   const fromPixels = dots.pixels
-  const to = (grid.paletteWords ||= new Uint32Array(palette.buffer, palette.byteOffset, count))
+  const to = (grid.paletteWords ||= wordsOf(palette))
   const data = state.framePixels
   const words = state.frameWords
   const frameTick = Math.floor(now / Math.max(16, 92 - config.activeColorFlicker * 68))
@@ -1484,149 +1568,271 @@ function categoryHoldPresence(state, raw, holdRatio) {
   return clamp(fadeIn * fadeOut)
 }
 
-function categoryFrontPresence(progress, order, config) {
-  if (progress <= 0.012 || progress >= 0.988) return 0
-  const softness = 0.07 + clamp(config.activeColorFlicker) * 0.105
-  return smooth01((softness - Math.abs(order - progress)) / softness)
+// How far the front reaches to either side of where it stands.
+const categorySoftness = (config) => 0.07 + clamp(config.activeColorFlicker) * 0.105
+
+// How far a cell has breathed in or out by `now`; 0.5 is the middle.
+function categoryBreathingWave(fields, cell, now) {
+  if (fields.waveNow !== now) {
+    fields.waveNow = now
+    fields.waveEpoch = (fields.waveEpoch + 1) >>> 0
+    if (!fields.waveEpoch) {
+      fields.waveStamp.fill(0)
+      fields.waveEpoch = 1
+    }
+  }
+  if (fields.waveStamp[cell] === fields.waveEpoch) return fields.wave[cell]
+
+  const turn = now / 1000 * TAU * fields.rate[cell]
+  const phase = fields.phase[cell]
+  const primary = Math.sin(turn + phase)
+  const drift = Math.sin(turn * 0.37 + phase * 0.61 + 1.13)
+  const secondary = Math.sin(turn * 1.61 + phase * 1.37 - 0.47)
+  const value = clamp(0.5 + primary * 0.26 + drift * 0.17 + secondary * 0.055)
+  fields.wave[cell] = value
+  fields.waveStamp[cell] = fields.waveEpoch
+  return value
 }
 
-function categoryBreathingWave(state, index, col, row, now) {
+// The same, looked up: never further than BREATH_SLACK from it, at a twentieth of the cost.
+function nearBreath(turn, phase) {
+  return 0.5 +
+    SINES[((turn + phase) * SINE_SCALE) & SINE_LAST] * 0.26 +
+    SINES[((turn * 0.37 + phase * 0.61 + 1.13) * SINE_SCALE) & SINE_LAST] * 0.17 +
+    SINES[((turn * 1.61 + phase * 1.37 - 0.47) * SINE_SCALE + SINE_STEPS) & SINE_LAST] * 0.055
+}
+
+// What holds for all cells of one step of the order in this frame.
+const stepColour = new Int32Array(ORDER_STEPS)
+const stepOpen = new Int32Array(ORDER_STEPS)
+const stepShown = new Int32Array(ORDER_STEPS)
+
+// And what its open cells are reckoned with. Out of a list like this one a number is
+// a fraction to the browser from the first time on, also when it happens to be 0 or
+// 1. Without it Safari compiled the loop for whole numbers, and in every fourth visit
+// it did not recover from the first fraction: four times the work in every frame.
+const PROGRESS = 0
+const HOLD = 1
+const AMOUNT = 2
+const CHANCE = 3
+const SOFTNESS = 4
+const FRONT = 5
+const NOW = 6
+const TURN = 7
+const DENSITY = 8
+const STILL = 9
+const reckoned = new Float64Array(10)
+
+function reckonWith(progress, hold, amount, chance, softness, hasFront, now, density) {
+  reckoned[PROGRESS] = progress
+  reckoned[HOLD] = hold
+  reckoned[AMOUNT] = amount
+  reckoned[CHANCE] = chance
+  reckoned[SOFTNESS] = softness
+  reckoned[FRONT] = hasFront ? 1 : 0
+  reckoned[NOW] = now
+  reckoned[TURN] = now / 1000 * TAU
+  reckoned[DENSITY] = density
+}
+
+// Pictures that dissolve into grains of their own colours, or come out of them.
+//
+// Every cell has its place in an order, and the front goes through that order.
+// Round about the front, and all over the card while it holds its breath, the
+// cells breathe: that moves them to and fro in the order and changes how likely
+// they are to be a colour and not paper.
+//
+// A frame has 63 000 cells on a wide window, for up to six cards. So first it is
+// asked for each of the 256 steps of the order what holds for all its cells,
+// however far they breathe: bare, or covered, with a colour below one grain and
+// paper from another one on. Most cells are written from that alone, line by line
+// and without a branch, which costs more than the arithmetic (snowCells). Those in
+// between are open, and are worked out one by one: from a breath that is looked up,
+// and only if that is not near enough to decide, from the true one. The picture is
+// the one that working out every cell would give, byte for byte
+// (scripts/audit-category-raster.mjs does that).
+function drawCategorySnow(state, progress, hold, amount, density, frameTick, now) {
   const { config, grid } = state
   const fields = state.categoryMotion
-  if (fields) {
-    if (fields.waveNow !== now) {
-      fields.waveNow = now
-      fields.waveEpoch = (fields.waveEpoch + 1) >>> 0
-      if (!fields.waveEpoch) {
-        fields.waveStamp.fill(0)
-        fields.waveEpoch = 1
-      }
-    }
-    if (fields.waveStamp[index] === fields.waveEpoch) return fields.wave[index]
+  const words = state.frameWords
+  const leaves = state.direction === "out"
+  const softness = categorySoftness(config)
+  const hasFront = progress > 0.012 && progress < 0.988
+  let chance = density * (1 - config.activeColorPaperRatio * 0.72)
+  if (leaves) chance *= 1 - progress * 0.34
 
-    const rate = fields.rate[index]
-    const phase = fields.phase[index]
-    const timeSeconds = now / 1000
-    const primary = Math.sin(timeSeconds * TAU * rate + phase)
-    const drift = Math.sin(timeSeconds * TAU * rate * 0.37 + phase * 0.61 + 1.13)
-    const secondary = Math.sin(timeSeconds * TAU * rate * 1.61 + phase * 1.37 - 0.47)
-    const value = clamp(0.5 + primary * 0.26 + drift * 0.17 + secondary * 0.055)
-    fields.wave[index] = value
-    fields.waveStamp[index] = fields.waveEpoch
-    return value
+  let shown = 0
+  for (let at = 0; at < ORDER_STEPS; at += 1) {
+    const low = fields.lowest[at]
+    const high = fields.highest[at]
+    const away = low > progress ? low - progress : high < progress ? progress - high : 0
+    const front = hasFront ? smooth01((softness - away) / softness) + 1e-9 : 0
+    const pulse = Math.max(hold, front)
+    const moves = pulse > 0.001
+    const reach = moves ? BREATH_REACH * amount * (hold * 0.036 + front * 0.065) + 1e-9 : 0
+    const bare = leaves ? low - reach > progress : high + reach < progress
+    const covered = leaves ? high + reach < progress : low - reach > progress
+    stepShown[at] = bare ? 0 : -1
+    shown |= stepShown[at]
+    if (!covered) {
+      stepColour[at] = 0
+      stepOpen[at] = bare ? 0 : GRAIN_STEPS
+      continue
+    }
+    const least = moves ? chance - amount * pulse * (BREATH_REACH * 0.18 - 0.07) : chance
+    const most = moves ? chance + amount * pulse * (BREATH_REACH * 0.18 + 0.07) : chance
+    stepColour[at] = Math.max(0, Math.floor(clamp(least) * GRAIN_STEPS) - 2)
+    stepOpen[at] = Math.floor(clamp(most) * GRAIN_STEPS) + 3
   }
 
-  const clusterSize = Math.max(1, Math.round(config.activeColorClusterSize))
-  const clusterCol = Math.floor(col / clusterSize)
-  const clusterRow = Math.floor(row / clusterSize)
-  const groupPhase = hash01(config.activeColorSeed, clusterCol, clusterRow, 3001)
-  const cellPhase = hash01(config.activeColorSeed, col, row, 3002)
-  const groupRate = hash01(config.activeColorSeed, clusterCol, clusterRow, 3003)
-  const rate = Math.max(0.08, Number(config.activeColorBreathRate) || 0.42) *
-    (0.86 + groupRate * 0.28)
-  const phase = groupPhase * TAU + cellPhase * 0.76 + grid.order[index] * TAU * 0.19
-  const timeSeconds = now / 1000
-  const primary = Math.sin(timeSeconds * TAU * rate + phase)
-  const drift = Math.sin(timeSeconds * TAU * rate * 0.37 + phase * 0.61 + 1.13)
-  const secondary = Math.sin(timeSeconds * TAU * rate * 1.61 + phase * 1.37 - 0.47)
-  return clamp(0.5 + primary * 0.26 + drift * 0.17 + secondary * 0.055)
+  // Before its turn has come a leaving card shows nothing, nor does one that has come in.
+  if (!shown) {
+    words.fill(0)
+    return false
+  }
+
+  reckonWith(progress, hold, amount, chance, softness, hasFront, now, density)
+  const colours = (grid.paletteWords ||= wordsOf(grid.palette))
+  // Coming in, the cells ahead of the front are covered; leaving, those behind it.
+  snowCells(fields, grainsAt(fields, frameTick), words, colours, wordOf(state.paper), leaves ? -1 : 0)
+  return true
 }
 
-function categoryFlicker(state, index, col, row, frameTick) {
-  const fields = state.categoryMotion
-  if (!fields) {
-    return hash01(state.config.activeColorSeed, col, row, 1000 + frameTick)
-  }
-  if (fields.flickerTick !== frameTick) {
-    fields.flickerTick = frameTick
-    fields.flickerEpoch = (fields.flickerEpoch + 1) >>> 0
-    if (!fields.flickerEpoch) {
-      fields.flickerStamp.fill(0)
-      fields.flickerEpoch = 1
+function snowCells(fields, grain, words, colours, paper, turned) {
+  const { step, order, phase, rate } = fields
+  const progress = reckoned[PROGRESS]
+  const hold = reckoned[HOLD]
+  const chance = reckoned[CHANCE]
+  const softness = reckoned[SOFTNESS]
+  const count = words.length
+  for (let cell = 0; cell < count; cell += 1) {
+    const at = step[cell]
+    const own = grain[cell] >>> (32 - GRAIN_BITS)
+    const isColour = (own - stepColour[at]) >> 31
+    const isOpen = ((own - stepOpen[at]) >> 31) & ~isColour
+    words[cell] = (paper ^ ((paper ^ colours[cell]) & isColour)) & stepShown[at]
+    if (isOpen === 0) continue
+
+    const place = order[cell]
+    const flicker = (grain[cell] >>> 0) / HASH_MOST
+    const front = smooth01((softness - Math.abs(place - progress)) / softness) * reckoned[FRONT]
+    const pulse = Math.max(hold, front)
+    // (A cell that hardly breathes does not breathe.)
+    const amount = pulse > 0.001 ? reckoned[AMOUNT] : reckoned[STILL]
+    const reach = hold * 0.036 + front * 0.065
+    const lean = pulse * amount * 0.07
+    const near = (nearBreath(reckoned[TURN] * rate[cell], phase[cell]) - 0.5) * 2 * amount
+    const slack = BREATH_SLACK * 2 * amount
+    // Each answer as -1 or 0. (`-false` would be -0, which is no whole number.)
+    let ahead = 0 - (clamp(place + (near - slack) * reach) > progress)
+    let coloured = 0 - (flicker < clamp(chance + (near - slack) * pulse * 0.18 + lean))
+    // Both ends of the slack agree on it, or it is asked again: ten cells of a card in a frame.
+    if (
+      ahead !== 0 - (clamp(place + (near + slack) * reach) > progress) ||
+      coloured !== 0 - (flicker < clamp(chance + (near + slack) * pulse * 0.18 + lean))
+    ) {
+      const shift = (categoryBreathingWave(fields, cell, reckoned[NOW]) - 0.5) * 2 * amount
+      ahead = 0 - (clamp(place + shift * reach) > progress)
+      coloured = 0 - (flicker < clamp(chance + shift * pulse * 0.18 + lean))
     }
+    words[cell] = (paper ^ ((paper ^ colours[cell]) & coloured)) & (ahead ^ turned)
   }
-  if (fields.flickerStamp[index] !== fields.flickerEpoch) {
-    fields.flicker[index] = hash01(
-      state.config.activeColorSeed,
-      col,
-      row,
-      1000 + frameTick,
-    )
-    fields.flickerStamp[index] = fields.flickerEpoch
-  }
-  return fields.flicker[index]
 }
 
+// A plate of dots that leaves. The same front in the same order: its ink stays as
+// it is until the front comes, and behind it a few cells of it are left.
 function drawCategoryExitSurface(state, progress, categoryHold, categoryAmount, frameTick, now) {
-  const { config, grid, sourceBits, sourceInkIndices, sourcePixels, paper, framePixels: data } = state
+  const { config, leaving, frameWords: words } = state
   const fields = state.categoryMotion
-  const softness = 0.07 + clamp(config.activeColorFlicker) * 0.105
+  const softness = categorySoftness(config)
   const density = clamp(config.activeColorNoiseDensity * (0.42 + Math.sin(Math.PI * progress) * 0.58))
-  const indices = sourceInkIndices || sourceBits
+  const chance = density * (1 - config.activeColorPaperRatio * 0.72)
+  const hasFront = categoryAmount > 0 && progress > 0.012 && progress < 0.988
 
-  for (let cursor = 0; cursor < indices.length; cursor += 1) {
-    const index = sourceInkIndices ? indices[cursor] : cursor
-    // A paper cell is already visually empty. Keeping it transparent lets the
-    // live card surface below remain the owner of that pixel.
-    if (!sourceBits[index]) continue
+  // For all cells of a step: is their ink still there, is the front through, or is it on them?
+  let whole = true
+  for (let at = 0; at < ORDER_STEPS; at += 1) {
+    const low = fields.lowest[at]
+    const high = fields.highest[at]
+    const away = low > progress ? low - progress : high < progress ? progress - high : 0
+    const front = hasFront ? smooth01((softness - away) / softness) + 1e-9 : 0
+    const reach = BREATH_REACH * categoryAmount * (categoryHold * 0.036 + front * 0.065) + 1e-9
+    const stays = low - reach > progress
+    const gone = high + reach < progress - softness - 1e-9
+    stepShown[at] = stays ? -1 : 0
+    stepColour[at] = gone ? -1 : 0
+    stepOpen[at] = stays || gone ? 0 : 1
+    if (!stays) whole = false
+  }
+  if (whole) {
+    words.set(leaving)
+    return
+  }
 
-    const col = fields ? fields.columns[index] : index % grid.cols
-    const row = fields ? fields.rows[index] : Math.floor(index / grid.cols)
-    const order = grid.order[index]
-    let effectiveOrder = order
-    let frontPulse = 0
-    let breath = 0.5
+  reckonWith(progress, categoryHold, categoryAmount, chance, softness, hasFront, now, density)
+  // Behind the front the card rests on sparse breathing residue of its
+  // own ink (about 3-4% of the card, like the colour exit's resting
+  // snow) instead of pure paper, so a binary card does not go blank
+  // while it waits for the rearrange.
+  plateCells(state, grainsAt(fields, frameTick), restAt(fields, Math.floor(frameTick * 0.5)), wordOf(state.paper))
+}
 
-    if (categoryAmount > 0.001) {
-      frontPulse = categoryFrontPresence(progress, order, config)
-      if (frontPulse > 0.001 || categoryHold > 0.001) {
-        breath = categoryBreathingWave(state, index, col, row, now)
-        const breathShift = (breath - 0.5) * 2 * categoryAmount
-        effectiveOrder = clamp(
-          order + breathShift * (categoryHold * 0.036 + frontPulse * 0.065),
-        )
-      }
+function plateCells(state, grain, rest, paperWord) {
+  const { leaving, frameWords: words, framePixels: data, categoryMotion: fields } = state
+  const { step, order, phase, rate } = fields
+  const [paperR, paperG, paperB] = state.paper
+  const [colourR, colourG, colourB] = state.grid.palette
+  const progress = reckoned[PROGRESS]
+  const hold = reckoned[HOLD]
+  const softness = reckoned[SOFTNESS]
+  const count = words.length
+  for (let cell = 0; cell < count; cell += 1) {
+    const at = step[cell]
+    const ink = leaving[cell]
+    words[cell] = paperWord ^ ((paperWord ^ ink) & (stepShown[at] | (stepColour[at] & rest[cell])))
+    // (A cell without ink is paper and stays it.)
+    if (stepOpen[at] === 0 || ink === paperWord) continue
+
+    const place = order[cell]
+    const front = smooth01((softness - Math.abs(place - progress)) / softness) * reckoned[FRONT]
+    const amount = front > 0.001 || hold > 0.001 ? reckoned[AMOUNT] : reckoned[STILL]
+    const reach = hold * 0.036 + front * 0.065
+    // For many it is enough to know the breath nearly: certainly still there, or certainly gone.
+    const near = nearBreath(reckoned[TURN] * rate[cell], phase[cell]) - 0.5
+    if (clamp(place + (near - BREATH_SLACK) * 2 * amount * reach) > progress) {
+      words[cell] = ink
+      continue
     }
-
-    if (effectiveOrder > progress) {
-      const offset = index * 4
-      data[offset] = sourcePixels[offset]
-      data[offset + 1] = sourcePixels[offset + 1]
-      data[offset + 2] = sourcePixels[offset + 2]
-      data[offset + 3] = 255
+    if (clamp(place + (near + BREATH_SLACK) * 2 * amount * reach) < progress - softness) {
+      if (rest[cell] !== 0) words[cell] = ink
       continue
     }
 
+    const breath = categoryBreathingWave(fields, cell, reckoned[NOW])
+    const effectiveOrder = clamp(place + (breath - 0.5) * 2 * amount * reach)
+    if (effectiveOrder > progress) {
+      words[cell] = ink
+      continue
+    }
     const edge = smooth01((softness - Math.abs(effectiveOrder - progress)) / softness)
     if (edge <= 0.001) {
-      // Behind the front the card rests on sparse breathing residue of its
-      // own ink (about 3-4% of the card, like the colour exit's resting
-      // snow) instead of pure paper, so a binary card does not go blank
-      // while it waits for the rearrange.
-      if (
-        hash01(config.activeColorSeed, col, row, 7000 + Math.floor(frameTick * 0.5)) <
-        CATEGORY_SURFACE_REST_INK
-      ) {
-        writePixel(data, index * 4, sourcePixels.subarray(index * 4, index * 4 + 4))
-      }
+      if (rest[cell] !== 0) words[cell] = ink
       continue
     }
 
     const pulse = (breath - 0.5) * 2
-    const flicker = categoryFlicker(state, index, col, row, frameTick)
     const colorChance = clamp(
-      density * (1 - config.activeColorPaperRatio * 0.72) +
-        edge * (0.16 + categoryHold * 0.08) +
-        pulse * categoryAmount * edge * 0.18,
+      reckoned[CHANCE] +
+        edge * (0.16 + hold * 0.08) +
+        pulse * amount * edge * 0.18,
     )
-    const usePalette = flicker < colorChance
-    const offset = index * 4
-    const motion = usePalette ? grid.palette : paper
-    const motionMix = clamp(edge * (0.32 + density * 0.42))
+    const usePalette = (grain[cell] >>> 0) / HASH_MOST < colorChance
+    const motionMix = clamp(edge * (0.32 + reckoned[DENSITY] * 0.42))
+    const offset = cell * 4
     // Composite the fading cell over the paper base (the frame is opaque).
-    data[offset] = paper[0] + (sourcePixels[offset] * (1 - motionMix) + motion[0] * motionMix - paper[0]) * edge
-    data[offset + 1] = paper[1] + (sourcePixels[offset + 1] * (1 - motionMix) + motion[1] * motionMix - paper[1]) * edge
-    data[offset + 2] = paper[2] + (sourcePixels[offset + 2] * (1 - motionMix) + motion[2] * motionMix - paper[2]) * edge
+    data[offset] = paperR + ((ink & 255) * (1 - motionMix) + (usePalette ? colourR : paperR) * motionMix - paperR) * edge
+    data[offset + 1] = paperG + (((ink >> 8) & 255) * (1 - motionMix) + (usePalette ? colourG : paperG) * motionMix - paperG) * edge
+    data[offset + 2] = paperB + (((ink >> 16) & 255) * (1 - motionMix) + (usePalette ? colourB : paperB) * motionMix - paperB) * edge
     data[offset + 3] = 255
   }
 }
@@ -1648,7 +1854,7 @@ function finishState(state) {
 }
 
 function drawState(state, now, pageMoves = false) {
-  const { card, canvas, ctx, grid, config, paper, ink, startTime, direction } = state
+  const { card, canvas, ctx, config, startTime, direction } = state
   if (!card.isConnected || !canvas.isConnected) {
     cancelCard(card)
     return
@@ -1666,6 +1872,13 @@ function drawState(state, now, pageMoves = false) {
     return
   }
 
+  // The noise takes a step this often.
+  const frameTick = Math.floor(now / Math.max(16, 92 - config.activeColorFlicker * 68))
+  if (state.mode === "placeholder") {
+    drawPlaceholderState(state, frameTick, now)
+    return
+  }
+
   const elapsed = now - startTime
   const duration =
     direction === "out"
@@ -1675,7 +1888,6 @@ function drawState(state, now, pageMoves = false) {
     (elapsed - config.activeColorDelayMs) / Math.max(1, duration),
   )
   const isCategorySnow = categorySnowState(state)
-  const categoryFields = state.categoryMotion
   const categoryProgress = isCategorySnow
     ? categorySnowProgress(state, raw, duration)
     : null
@@ -1685,25 +1897,15 @@ function drawState(state, now, pageMoves = false) {
   const categoryHold = categoryProgress
     ? categoryHoldPresence(state, raw, categoryProgress.holdRatio)
     : 0
-  const categoryAmount = isCategorySnow ? categoryBreathAmount(config) : 0
-  const frameTick = Math.floor(
-    now / Math.max(16, 92 - config.activeColorFlicker * 68),
-  )
-  const envelope = 0.42 + Math.sin(Math.PI * progress) * 0.58
-  const density = clamp(config.activeColorNoiseDensity * envelope)
-  const data = state.framePixels
-  data.fill(0)
+  const breath = isCategorySnow ? categoryBreathAmount(config) : 0
+  const categoryAmount = breath > 0.001 ? breath : 0
 
-  if (state.mode === "placeholder") {
-    drawPlaceholderState(state, frameTick, now)
-    return
-  }
-
-  if (state.mode === "category-surface" && state.sourceBits && state.sourcePixels) {
-    // The exit owns the whole card: start every frame from paper. Leaving
-    // dissolved cells transparent exposed the card's own binary surface
-    // underneath, so a muted card never visibly left before the rearrange.
-    fillPixels(data, state.paper)
+  let paints = true
+  if (state.mode === "category-surface") {
+    // The exit owns the whole card: every cell of the frame is painted, with
+    // paper where nothing is left. Leaving dissolved cells transparent exposed
+    // the card's own binary surface underneath, so a muted card never visibly
+    // left before the rearrange.
     drawCategoryExitSurface(
       state,
       progress,
@@ -1712,78 +1914,19 @@ function drawState(state, now, pageMoves = false) {
       frameTick,
       now,
     )
+  } else {
+    const envelope = 0.42 + Math.sin(Math.PI * progress) * 0.58
+    const density = clamp(config.activeColorNoiseDensity * envelope)
+    const shows = drawCategorySnow(state, progress, categoryHold, categoryAmount, density, frameTick, now)
+    // A new canvas is as empty as such a frame, and the first thing painted on it costs
+    // Safari 2 ms: at the beginning that would be all cards in the click.
+    paints = shows || !state.untouched
+  }
+
+  if (paints) {
     ctx.putImageData(state.imageData, 0, 0)
-    if (raw >= 1) finishState(state)
-    return
+    state.untouched = false
   }
-
-  let iterationIndices = null
-  let iterationStart = 0
-  let iterationEnd = grid.count
-  if (isCategorySnow && direction === "in" && categoryFields) {
-    const maximumBreathShift = categoryAmount * (categoryHold * 0.036 + 0.065)
-    const minimumPossibleOrder = clamp(progress - maximumBreathShift)
-    const minimumBucket = Math.min(
-      CATEGORY_ORDER_BUCKETS - 1,
-      Math.floor(minimumPossibleOrder * CATEGORY_ORDER_BUCKETS),
-    )
-    iterationIndices = categoryFields.orderBucketIndices
-    iterationStart = categoryFields.orderBucketOffsets[minimumBucket]
-  }
-
-  for (let cursor = iterationStart; cursor < iterationEnd; cursor += 1) {
-    const index = iterationIndices ? iterationIndices[cursor] : cursor
-    const col = categoryFields ? categoryFields.columns[index] : index % grid.cols
-    const row = categoryFields ? categoryFields.rows[index] : Math.floor(index / grid.cols)
-    const order = grid.order[index]
-    let effectiveOrder = order
-    let categoryPulse = 0
-    let breath = 0.5
-
-    if (isCategorySnow && categoryAmount > 0.001) {
-      const frontPulse = categoryFrontPresence(progress, order, config)
-      categoryPulse = Math.max(categoryHold, frontPulse)
-      if (categoryPulse > 0.001) {
-        breath = categoryBreathingWave(state, index, col, row, now)
-        const breathShift = (breath - 0.5) * 2 * categoryAmount
-        effectiveOrder = clamp(
-          order + breathShift * (categoryHold * 0.036 + frontPulse * 0.065),
-        )
-      }
-    }
-
-    const covered =
-      direction === "out"
-        ? effectiveOrder <= progress
-        : effectiveOrder > progress
-    if (!covered) continue
-
-    const offset = index * 4
-    const flicker = isCategorySnow
-      ? categoryFlicker(state, index, col, row, frameTick)
-      : hash01(config.activeColorSeed, col, row, 1000 + frameTick)
-    let colorChance = density * (1 - config.activeColorPaperRatio * 0.72)
-    if (direction === "out") colorChance *= 1 - progress * 0.34
-    if (categoryPulse > 0.001) {
-      const pulse = (breath - 0.5) * 2
-      colorChance = clamp(
-        colorChance +
-          pulse * categoryAmount * categoryPulse * 0.18 +
-          categoryPulse * categoryAmount * 0.07,
-      )
-    }
-
-    if (flicker < colorChance) {
-      data[offset] = grid.palette[offset]
-      data[offset + 1] = grid.palette[offset + 1]
-      data[offset + 2] = grid.palette[offset + 2]
-      data[offset + 3] = 255
-    } else {
-      writePixel(data, offset, paper)
-    }
-  }
-
-  ctx.putImageData(state.imageData, 0, 0)
   if (raw >= 1) finishState(state)
 }
 
@@ -1819,7 +1962,13 @@ function cardNearViewport(card) {
   )
 }
 
-function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig, options = {}) {
+function playCard(card, direction, index, inputConfig, options) {
+  return prepareCard(card, direction, index, inputConfig, options)?.() || false
+}
+
+// The first half of it: what the card shows is read, and what played on it ends.
+// Answers what sets it going, or nothing if it shall not play.
+function prepareCard(card, direction = "in", index = 0, inputConfig = runtimeConfig, options = {}) {
   const config = sanitizeActiveColorConfig(inputConfig)
 
   if (
@@ -1828,15 +1977,15 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     (!options.includeOffscreen && !options.viewportChecked && !cardNearViewport(card))
   ) {
     cancelCard(card)
-    return false
+    return null
   }
   if (options.mode === "restore" || options.mode === "restore-reverse") {
-    return startColour(card, options.mode, index, config, options)
+    return () => startColour(card, options.mode, index, config, options)
   }
 
   const media = card.querySelector(".project-media")
   const img = media?.querySelector("img")
-  if (!media || !img) return false
+  if (!media || !img) return null
 
   // Capture the live binary surface before cancelCard removes a previous
   // Fine Signal canvas. Category exit then dissolves this exact frame instead
@@ -1867,8 +2016,6 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     canvas.style.opacity = "1"
     canvas.style.visibility = "visible"
 
-    const framePixels = new Uint8ClampedArray(grid.count * 4)
-    const imageData = new ImageData(framePixels, grid.cols, grid.rows)
     const state = {
       card,
       canvas,
@@ -1880,9 +2027,7 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
       reason: options.reason || "loading",
       paper: readPaperColor(),
       ink: readInkColor(),
-      framePixels,
-      imageData,
-      startTime: performance.now(),
+      startTime: together?.now ?? performance.now(),
       lastDraw: 0,
       finished: false,
     }
@@ -1899,9 +2044,9 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
 
     const descriptor = paletteDescriptor(img, media, config)
     if (!descriptor) return false
-    const grid =
-      paletteCache.get(descriptor.key) ||
-      buildLocalPalette(img, media, config, descriptor)
+    const grid = direction === "out"
+      ? leavingGrid(img, media, config, descriptor)
+      : buildLocalPalette(img, media, config, descriptor)
     if (!grid) return false
 
     const paper = categoryExitSurface?.paper || readPaperColor()
@@ -1913,6 +2058,7 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
         ? categoryExitSurface
         : null
 
+    const untouched = !media.querySelector(`:scope > .${CANVAS_CLASS}`)
     const canvas = ensureCanvas(card, grid.cols, grid.rows)
     const ctx = canvas?.getContext("2d", { alpha: true })
     if (!canvas || !ctx) return false
@@ -1949,6 +2095,7 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
         config.activeColorDelayMs +
         Math.max(0, index) * config.activeColorStaggerMs,
     }
+    const categoryMotion = categoryMotionFields(grid, localConfig)
     const state = {
       card,
       canvas,
@@ -1960,19 +2107,16 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
       reason: options.reason || "transition",
       paper,
       ink,
-      sourcePixels: categorySurface?.sourcePixels || null,
-      sourceBits: categorySurface?.sourceBits || null,
-      sourceInkIndices: categorySurface?.sourceInkIndices || null,
+      categoryMotion,
+      leaving: categorySurface?.leaving || null,
       framePixels,
+      frameWords: wordsOf(framePixels),
       imageData,
-      startTime: performance.now(),
+      untouched,
+      startTime: together?.now ?? performance.now(),
       lastDraw: 0,
       finished: false,
     }
-    if (categorySnowState(state)) {
-      state.categoryMotion = categoryMotionFields(grid, localConfig)
-    }
-
     cardStates.set(card, state)
     activeStates.add(state)
     drawState(state, state.startTime)
@@ -1994,7 +2138,8 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
         state.readyFrame = 0
         state.readyTimer = 0
       }
-      run()
+      // Its picture may not be there yet, though it has come: it goes on waiting.
+      if (!run() && card.isConnected && state && cardStates.get(card) === state) whenPictureIsThere(img, begin)
     }
 
     const frame = requestAnimationFrame(() => {
@@ -2014,42 +2159,45 @@ function playCard(card, direction = "in", index = 0, inputConfig = runtimeConfig
     if (targetState) targetState.readyFrame = frame
   }
 
-  if (img.complete && img.naturalWidth) {
-    if (options.deferReady) {
-      const placeholderState = startPlaceholder()
-      if (placeholderState) {
-        scheduleDeferredRun(placeholderState)
-        return true
+  return () => {
+    if (img.complete && img.naturalWidth) {
+      if (options.deferReady) {
+        const placeholderState = startPlaceholder()
+        if (placeholderState) {
+          scheduleDeferredRun(placeholderState)
+          return true
+        }
       }
+      return run()
     }
-    return run()
-  }
 
-  const placeholderStarted = startPlaceholder()
-  playImageHandlers.set(img, () => {
-    if (!card.isConnected) return
-    schedulePrewarm(card.closest(".catalog"))
-    const placeholderState = cardStates.get(card)
-    if (options.deferReady && placeholderState) {
-      scheduleDeferredRun(placeholderState)
-    } else {
-      run()
+    const placeholderStarted = startPlaceholder()
+    playImageHandlers.set(img, () => {
+      if (!card.isConnected) return
+      prewarmQueued.add(card)
+      schedulePrewarm()
+      const placeholderState = cardStates.get(card)
+      if (options.deferReady && placeholderState) {
+        scheduleDeferredRun(placeholderState)
+      } else {
+        run()
+      }
+    })
+    if (!playImageBound.has(img)) {
+      playImageBound.add(img)
+      img.addEventListener(
+        "load",
+        () => {
+          playImageBound.delete(img)
+          const handler = playImageHandlers.get(img)
+          playImageHandlers.delete(img)
+          handler?.()
+        },
+        { once: true, passive: true },
+      )
     }
-  })
-  if (!playImageBound.has(img)) {
-    playImageBound.add(img)
-    img.addEventListener(
-      "load",
-      () => {
-        playImageBound.delete(img)
-        const handler = playImageHandlers.get(img)
-        playImageHandlers.delete(img)
-        handler?.()
-      },
-      { once: true, passive: true },
-    )
+    return Boolean(placeholderStarted)
   }
-  return Boolean(placeholderStarted)
 }
 
 function allCards(targetCatalog = catalog) {
@@ -2116,7 +2264,6 @@ function playCatalog(
     return
   }
 
-  let played = 0
   const playbackOptions = catalogPlaybackOptions(targetCatalog, direction, {
     ...options,
     includeOffscreen,
@@ -2124,12 +2271,8 @@ function playCatalog(
   })
   const cards = playableCards(targetCatalog, { includeMuted })
     .filter((card) => includeOffscreen || cardNearViewport(card))
-  cards.forEach((card, index) => {
-    if (playCard(card, direction, index, runtimeConfig, playbackOptions)) {
-      played += 1
-    }
-  })
-  return played
+  return startTogether(cards, runtimeConfig, cards.map((card, index) =>
+    prepareCard(card, direction, index, runtimeConfig, playbackOptions)))
 }
 
 function stopCatalogStates(targetCatalog = catalog, { keepMutedResidue = false } = {}) {
@@ -2180,13 +2323,16 @@ function holdResidueUntilDitherReveal(card, state) {
   card.removeAttribute(MOTION_ATTRIBUTE)
 }
 
-function prewarmCard(card, config = runtimeConfig) {
+// Answers "whole" if the colours have been made, "half" if they are the next step,
+// and nothing if there was nothing to do.
+function prewarmCard(card, config = runtimeConfig, { inSteps = false } = {}) {
   const media = card?.querySelector(".project-media")
   const img = media?.querySelector("img")
-  if (!media || !img) return
+  // (An open project's own picture stands otherwise, and is none of the dots.)
+  if (!media || !img || card.classList.contains("is-project-preview")) return ""
 
   if (!img.complete || !img.naturalWidth) {
-    if (prewarmImageBound.has(img)) return
+    if (prewarmImageBound.has(img)) return ""
     prewarmImageBound.add(img)
     img.addEventListener(
       "load",
@@ -2199,47 +2345,74 @@ function prewarmCard(card, config = runtimeConfig) {
       },
       { once: true, passive: true },
     )
-    return
+    return ""
   }
 
   const descriptor = paletteDescriptor(img, media, config)
-  if (!descriptor) return
-  const grid = paletteCache.get(descriptor.key) ||
-    buildLocalPalette(img, media, config, descriptor)
+  if (!descriptor || paletteCache.has(descriptor.key)) return ""
+  if (inSteps && sampled?.key !== descriptor.key) {
+    const source = sampleCells(img, descriptor)
+    if (source) sampled = { key: descriptor.key, source }
+    else whenPictureIsThere(img, () => {
+      if (!card.isConnected) return
+      prewarmQueued.add(card)
+      schedulePrewarm()
+    })
+    return source ? "half" : ""
+  }
+  const grid = buildLocalPalette(img, media, config, descriptor)
   if (grid) categoryMotionFields(grid, config)
+  // Paper and ink too: to read them for the first time takes a canvas each.
+  readPaperColor()
+  readInkColor()
+  return "whole"
 }
 
-function runPrewarm(deadline) {
+// While a category is on its way, or a project opens or closes, every frame counts,
+// and the colours of a card that rests are wanted at the earliest when the pointer
+// comes to it. Until it is over only those are made that a card is waiting for.
+function nextToPrewarm() {
+  for (const card of prewarmQueued) if (cardStates.get(card)?.mode === "placeholder") return card
+  return pageChanges() ? null : prewarmQueued.values().next().value || null
+}
+
+// One picture takes two steps, and each has a slice of time to itself: its cells,
+// for which the browser may have to decode it, and then their colours.
+function runPrewarm() {
   prewarmHandle = 0
   if (!pageIsVisible()) return
   if (performance.now() < hoverScrollSuppressUntil) {
     schedulePrewarm()
     return
   }
-  let processed = 0
 
-  for (const card of [...prewarmQueued]) {
-    prewarmQueued.delete(card)
-    if (!card.isConnected) continue
-    prewarmCard(card, runtimeConfig)
-    processed += 1
-
-    const lowTime =
-      deadline?.timeRemaining &&
-      deadline.timeRemaining() < 4 &&
-      !deadline.didTimeout
-    if (lowTime || processed >= 2) break
+  let done = ""
+  for (let card = nextToPrewarm(); card && !done; card = nextToPrewarm()) {
+    done = card.isConnected ? prewarmCard(card, runtimeConfig, { inSteps: true }) : ""
+    if (done !== "half") prewarmQueued.delete(card)
   }
+  schedulePrewarm()
+}
 
-  if (prewarmQueued.size) schedulePrewarm()
+// Those in the window first, then what lies next to it.
+function cardsFromTheMiddle(targetCatalog) {
+  const middle = window.innerHeight / 2
+  return allCards(targetCatalog)
+    .map((card) => {
+      const { top, bottom } = card.getBoundingClientRect()
+      return { card, away: Math.max(0, top - middle, middle - bottom) }
+    })
+    .sort((a, b) => a.away - b.away)
+    .map(({ card }) => card)
 }
 
 // An omitted catalog resumes the remaining queue; it must not enqueue it again.
 function schedulePrewarm(targetCatalog = null) {
   if (targetCatalog) {
-    allCards(targetCatalog).forEach((card) => prewarmQueued.add(card))
+    prewarmQueued.clear()
+    for (const card of cardsFromTheMiddle(targetCatalog)) prewarmQueued.add(card)
   }
-  if (!prewarmQueued.size || prewarmHandle || !pageIsVisible()) return
+  if (prewarmHandle || !pageIsVisible() || !nextToPrewarm()) return
   const scrollWait = hoverScrollSuppressUntil - performance.now()
   if (scrollWait > 0) {
     if (!prewarmResumeTimer) {
@@ -2254,10 +2427,7 @@ function schedulePrewarm(targetCatalog = null) {
   if ("requestIdleCallback" in window) {
     prewarmHandle = window.requestIdleCallback(runPrewarm, { timeout: 700 })
   } else {
-    prewarmHandle = window.setTimeout(
-      () => runPrewarm({ timeRemaining: () => 8, didTimeout: true }),
-      32,
-    )
+    prewarmHandle = window.setTimeout(runPrewarm, 16)
   }
 }
 
@@ -2321,6 +2491,7 @@ function handleFocusChange() {
 function clearPaletteCache() {
   paletteCache.clear()
   categoryMotionCache.clear()
+  signalFieldCache.clear()
   prewarmQueued.clear()
 }
 
@@ -2343,15 +2514,31 @@ function cardMediaMutation(mutation) {
   )
 }
 
+// On a first visit most pictures of a category have not been loaded. They are asked
+// for while the old one leaves, and not when their cards already stand there.
+function askForPictures(targetCatalog) {
+  const { activeFilter } = targetCatalog.dataset
+  for (const card of activeFilter ? allCards(targetCatalog) : []) {
+    if (card.dataset.section !== activeFilter) continue
+    const img = card.querySelector(".project-media img")
+    if (img && !img.complete) img.loading = "eager"
+  }
+}
+
 function handleCatalogPhase(targetCatalog) {
   if (!targetCatalog || !runtimeConfig.activeColorEnabled) return
   const phase = targetCatalog.dataset.filterPhase || ""
   if (phase === lastPhase) return
   lastPhase = phase
-  // A new category lies still: the pointer may have been on a card all along.
-  if (!phase) settleColoursLater()
+  // A new category lies still: the pointer may have been on a card all along, and
+  // what was put off for the motion can be made.
+  if (!phase) {
+    settleColoursLater()
+    schedulePrewarm()
+  }
 
   if (phase === "exiting") {
+    askForPictures(targetCatalog)
     playCatalog(targetCatalog, "out", {
       force: true,
       includeMuted: true,
@@ -2373,6 +2560,8 @@ function handleCatalogPhase(targetCatalog) {
       includeOffscreen: false,
       reason: "category-enter",
     })
+    // First those that wait.
+    schedulePrewarm()
     return
   }
 
@@ -2405,6 +2594,12 @@ function bindCatalog(nextCatalog) {
 
   catalogObserver = new MutationObserver((mutations) => {
     if (mutations.some(cardMediaMutation)) schedulePrewarm(catalog)
+    // Dots that have been made anew may have another number of cells, and a card's
+    // colours go by it.
+    for (const { attributeName, target } of mutations) {
+      if (attributeName === "data-dither-ready" && cardOf(target)) prewarmQueued.add(cardOf(target))
+    }
+    schedulePrewarm()
     if (mutations.some(asksForTheRule)) settleColoursLater()
     handleCatalogPhase(catalog)
   })
@@ -2506,6 +2701,11 @@ window.addEventListener(
   },
   { passive: true },
 )
+// Under the small header the cards are wider and have more cells. Their colours are
+// made anew once it stands, and not when somebody chooses a category there.
+window.addEventListener("red:header-motion", (event) => {
+  if (!event.detail?.moving) schedulePrewarm(catalog)
+})
 if (window.__RED_SCROLL_FRAME__?.subscribe) {
   window.__RED_SCROLL_FRAME__.subscribe((snapshot) => {
     if (snapshot.windowScroll) handleScroll()
@@ -2531,7 +2731,11 @@ document.addEventListener("focusin", handleFocusChange)
 document.addEventListener("focusout", handleFocusChange)
 document.addEventListener("visibilitychange", handleVisibilityChange)
 // A project has opened or closed, or the page has glided to one.
-new MutationObserver(() => { if (!pageChanges()) settleColoursLater() }).observe(document.documentElement, {
+new MutationObserver(() => {
+  if (pageChanges()) return
+  settleColoursLater()
+  schedulePrewarm()
+}).observe(document.documentElement, {
   attributes: true,
   attributeFilter: ["data-project-preview-transition", "data-project-preview-scroll-motion"],
 })

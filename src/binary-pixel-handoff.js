@@ -116,9 +116,13 @@ function ensureStyles() {
 
 function nearViewport(card, margin = 260) {
   const rect = card?.getBoundingClientRect?.()
-  if (!rect) return false
+  // The card beside an open project has no box as long as that is open, and one
+  // without a box says it lies at the window's upper edge. As the project closes it
+  // comes back from beyond the window's side, longer than its dots take to go.
+  if (!rect || (!rect.width && !rect.height)) return false
   const height = Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0)
-  return rect.bottom >= -margin && rect.top <= height + margin
+  const width = Math.max(window.innerWidth || 0, document.documentElement.clientWidth || 0)
+  return rect.bottom >= -margin && rect.top <= height + margin && rect.right > 0 && rect.left < width
 }
 
 function gridSize(media, finalCanvas) {
@@ -498,4 +502,6 @@ window.__RED_BINARY_PIXEL_HANDOFF__ = {
     clearPending(card)
     cancelState(card)
   },
+  /** The noise of a grid, before the first card needs it. */
+  prepare: noiseFields,
 }

@@ -12,6 +12,7 @@
   font-style: normal;
   font-weight: 400;
   font-display: swap;
+  unicode-range: U+180-1FFF, U+2070-20AB, U+20AD-2121, U+2123-218F, U+2194-2196, U+2198-2211, U+2213-10FFFF;
 }
 
 @font-face {
@@ -20,6 +21,28 @@
   font-style: italic;
   font-weight: 400;
   font-display: swap;
+  unicode-range: U+180-1FFF, U+2070-20AB, U+20AD-2121, U+2123-218F, U+2194-2196, U+2198-2211, U+2213-10FFFF;
+}
+
+/* What a visitor needs first is cut from the full files (scripts/cut-fonts.py) and declared after them: a browser asks the
+   face that was declared last first, and fetches the full file only for a character the cut does not have. The full files
+   leave out at least the space: document.fonts.check() and load() ask for one (opening.js), and would fetch them too. */
+@font-face {
+  font-family: "Red EB Garamond";
+  src: url("../fonts/EBGaramond-Regular-Latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0-17F, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
+}
+
+@font-face {
+  font-family: "Red EB Garamond";
+  src: url("../fonts/EBGaramond-Italic-Latin.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0-17F, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
 }
 
 @font-face {
@@ -54,6 +77,48 @@
   font-style: normal;
   font-weight: 600;
   font-display: block;
+}
+
+/* The front page's own Chinese, all of it in About: cut from the same two files, 31 KB instead of 450. The whole files come
+   a little later (site-files.mjs), so that an article never waits for them. "Rest" are those files once more, for a
+   character that is new in About and not yet in the cut. An article is set in the one family, as ever. */
+@font-face {
+  font-family: "Red Noto Serif SC Front";
+  src: url("../fonts/NotoSerifSC-Regular-Front.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Red Noto Serif SC Front";
+  src: url("../fonts/NotoSerifSC-SemiBold-Front.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Red Noto Serif SC Rest";
+  src: url("../fonts/NotoSerifSC-Regular-Subset.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  unicode-range: U+2E80-10FFFF;
+}
+
+@font-face {
+  font-family: "Red Noto Serif SC Rest";
+  src: url("../fonts/NotoSerifSC-SemiBold-Subset.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  unicode-range: U+2E80-10FFFF;
+}
+
+.about-section {
+  --zh-serif: "Red Noto Serif SC Front", "Red Noto Serif SC Rest", var(--zh-serif-after);
+  --name-serif: "Red Noto Serif TC", "Red Noto Serif SC Front", "Red Noto Serif SC Rest", var(--name-serif-after);
 }
 
 @font-face {
@@ -124,14 +189,6 @@
   --header-rule-alpha: 0.82;
   --header-pad: clamp(18px, 1.75vw, 25px);
   --logo-width: calc(var(--logo-size) * 0.7776);
-  --content-edge-pad: calc(var(--header-pad) * 2 + var(--logo-width));
-  /* Content bounds must follow the containing block's usable inline size.
-     `100vw` includes a classic vertical scrollbar, while the layout box
-     (and the header/catalog containing block) does not.  Using the
-     containing-block percentage keeps the left and right inset symmetric in
-     browsers with either overlay or classic scrollbars.  Full-bleed surfaces
-     still use viewport units explicitly where they are meant to do so. */
-  --content-width: max(0px, calc(100% - var(--content-edge-pad) * 2));
   --content-width-tablet: min(760px, calc(100% - 48px));
   --content-width-phone: calc(100% - 36px);
   --vertical-nav-gap: clamp(3px, calc(var(--logo-size) / 38), 4px);
@@ -195,17 +252,6 @@
   --project-rule-card-gap: calc(var(--project-caption-step) * 1.5);
   --project-first-card-gap: calc(var(--project-caption-step) * 1.5);
   --project-card-column-gap: clamp(25px, 3.2vw, 48px);
-  /* The slot a card takes in the two-column catalogue, from the rule above it
-     to the rule below: its 16:9 picture and six caption steps (the gaps at
-     both rules, the gap over the caption and the caption's two lines). An
-     open bar takes exactly this slot, so nothing above or below it moves when
-     it opens or closes, and its picture stands where the card's stood (Red,
-     2026-12-20: one height, open or not). */
-  --project-slot-media: calc((100vw - var(--page-gutter, 0px) - var(--content-edge-pad) * 2 - var(--project-card-column-gap)) * 9 / 32);
-  --project-slot-height: calc(var(--project-slot-media) + var(--project-caption-step) * 6);
-  /* The open bar's picture is whole, not cropped to 16:9: a hair of room over
-     and under its box keeps one that is nearly 16:9 at the full column. */
-  --project-slot-picture-slack: calc(var(--project-slot-media) * 0.01);
   --project-preview-duration: 280ms;
   --project-preview-media-inset: clamp(18px, 2.5vw, 36px);
   /* Keep the edge wipe visible as a physical colour bar moving across the
@@ -223,19 +269,49 @@
   --responsive-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --catalog-muted-hover-ms: 356ms;
   --serif: "Red EB Garamond", "Red Minion Pro", "Minion Pro", "Garamond Premier Pro", YuMincho, "Times New Roman", serif;
-  --zh-serif: "Red Noto Serif SC", "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", YuMincho, "Yu Mincho", "Noto Serif CJK SC", "Noto Serif CJK TC", "Noto Serif TC", "STSong", "STFangsong", "FangSong", SimSun, "PMingLiU", serif;
+  --zh-serif: "Red Noto Serif SC", var(--zh-serif-after);
+  --zh-serif-after: "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", YuMincho, "Yu Mincho", "Noto Serif CJK SC", "Noto Serif CJK TC", "Noto Serif TC", "STSong", "STFangsong", "FangSong", SimSun, "PMingLiU", serif;
   --body-latin-font: var(--serif);
   --mono: "Red Courier Prime", "Courier Prime", "Courier New", monospace;
   --type-subtitle-font: var(--mono);
-  --name-serif: "Red Noto Serif TC", "Red Noto Serif SC", "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Noto Serif TC", YuMincho, "Yu Mincho", "STSong", "STFangsong", serif;
+  --name-serif: "Red Noto Serif TC", "Red Noto Serif SC", var(--name-serif-after);
+  --name-serif-after: "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Noto Serif TC", YuMincho, "Yu Mincho", "STSong", "STFangsong", serif;
   --display-italic: "Red EB Garamond", "EB Garamond", "Garamond Premier Pro Display", "Garamond Premier Pro", "Times New Roman", serif;
+}
+
+/* What stands beside the logo depends on its width, and that changes with every
+   step of the header's fold. The step is written on the body
+   (performance-prelude.js), so all of this is worked out there, and once more on
+   the root for whoever asks there. */
+:root,
+body {
+  --content-edge-pad: calc(var(--header-pad) * 2 + var(--logo-width));
+  /* Content bounds must follow the containing block's usable inline size.
+     `100vw` includes a classic vertical scrollbar, while the layout box
+     (and the header/catalog containing block) does not.  Using the
+     containing-block percentage keeps the left and right inset symmetric in
+     browsers with either overlay or classic scrollbars.  Full-bleed surfaces
+     still use viewport units explicitly where they are meant to do so. */
+  --content-width: max(0px, calc(100% - var(--content-edge-pad) * 2));
+  /* The slot a card takes in the two-column catalogue, from the rule above it
+     to the rule below: its 16:9 picture and six caption steps (the gaps at
+     both rules, the gap over the caption and the caption's two lines). An
+     open bar takes exactly this slot, so nothing above or below it moves when
+     it opens or closes, and its picture stands where the card's stood (Red,
+     2026-12-20: one height, open or not). */
+  --project-slot-media: calc((100vw - var(--page-gutter, 0px) - var(--content-edge-pad) * 2 - var(--project-card-column-gap)) * 9 / 32);
+  --project-slot-height: calc(var(--project-slot-media) + var(--project-caption-step) * 6);
+  /* The open bar's picture is whole, not cropped to 16:9: a hair of room over
+     and under its box keeps one that is nearly 16:9 at the full column. */
+  --project-slot-picture-slack: calc(var(--project-slot-media) * 0.01);
 }
 
 /* Whole pixels, for rows and bars alike. A bar that ended on half a pixel lost
    its lower rule: the rule was rounded to the row after the one the bar is cut
    at. */
 @supports (height: round(up, 1.5px, 1px)) {
-  :root {
+  :root,
+  body {
     --project-slot-height: round(up, calc(var(--project-slot-media) + var(--project-caption-step) * 6), 1px);
   }
 }
@@ -607,6 +683,15 @@ html[data-header-fold="touch"] .header-inner .nav-list {
 }
 
 html[data-header-fold="touch"] .header-inner :is(.brand, .nav-item) {
+  pointer-events: auto;
+}
+
+/* Part-way between column and row, at rest (header-touch-fold.js). */
+html[data-header-fold="touch"] .header-inner .nav-list[data-nav-between] .nav-item {
+  pointer-events: none;
+}
+
+html[data-header-fold="touch"] .header-inner .nav-list[data-nav-between] .nav-title {
   pointer-events: auto;
 }
 
@@ -1075,7 +1160,11 @@ body[data-layout-transition="true"] .about-section {
   --catalog-rule-transition-ms: 560ms;
 }
 
-.catalog[data-rule-scroll] {
+/* Said to the lines themselves. Set on the catalogue it was handed down to
+   everything in it, and every scroll began and ended with new styles for some
+   270 elements. */
+.catalog[data-rule-scroll] .project-row::after,
+.catalog[data-rule-scroll] .project-card::before {
   --catalog-rule-transition-ms: 0ms;
 }
 
@@ -1788,13 +1877,13 @@ body[data-layout-transition="true"] .about-section {
 
 @media
   (max-width: 639.98px),
-  (min-width: 981px) and (orientation: portrait),
+  (min-width: 980.02px) and (orientation: portrait),
   (min-width: 640px) and (max-width: 980px) and (hover: hover),
   (min-width: 640px) and (max-width: 980px) and (pointer: fine),
   (min-width: 640px) and (max-width: 980px) and (pointer: none),
   (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
-  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
-  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000) {
   .catalog[data-project-preview-filter="true"] .project-card.is-filter-muted[data-binary-handoff^="in"] .project-media:not(.has-media-background) {
     background: transparent;
   }
@@ -1935,8 +2024,8 @@ body[data-layout-transition="true"] .about-section {
   visibility: hidden;
 }
 
-.catalog[data-active-filter] .project-card.is-filter-muted.is-muted-restore-intent[data-active-color-restore-ready="true"] .card-spine,
-.catalog[data-active-filter][data-project-preview-filter="true"] .project-card.is-filter-muted[data-binary-handoff^="in"] .card-spine {
+.catalog[data-active-filter] .project-card.is-filter-muted.is-muted-restore-intent[data-cover-shown][data-active-color-restore-ready="true"] .card-spine,
+.catalog[data-active-filter][data-project-preview-filter="true"] .project-card.is-filter-muted[data-cover-shown][data-binary-handoff^="in"] .card-spine {
   visibility: visible;
 }
 
@@ -2381,6 +2470,13 @@ html[data-project-bar-ground="ruled"] .catalog .project-row > .project-card.is-p
   bottom: var(--device-pixel, 0.5px) !important;
 }
 
+/* On an enlarged page the scroll's clock tells another place (enlarged-view.js), and some
+   browsers have none: there the bar showed its own rule before it was small, right above
+   the one under it. */
+html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground="ruled"]:not([data-project-bar-small]) .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after {
+  visibility: hidden;
+}
+
 /* What passes behind the header is a bar's plain ground then, not a page. */
 html[data-project-bar-folded] .site-header::before {
   background: var(--paper);
@@ -2399,8 +2495,25 @@ html[data-side-strip] {
 /* The page has to be wide enough for it, and a finger could push it to the side
    then. Said of the root alone Safari does not mind it; whatever has a rule of
    its own keeps that. Enlarged, the page may be moved to the side as ever. */
-:where(html[data-side-strip]:not([data-side-strip-closer]) :is(body, body *)) {
+:where(html[data-side-strip]:not([data-side-strip-free]) :is(body, body *)) {
   touch-action: pan-y pinch-zoom;
+}
+
+/* OFF SCREEN's stage is pinned as well (project-article.css). It is cut off as a bar is,
+   on what lies under it, but not at its foot: its paper hangs out there. */
+html[data-side-strip] .pf-stage {
+  clip-path: inset(0 var(--side-short) -100lvh 0);
+}
+
+/* What is pulled to the side by itself: the pages in a row under a booklet. */
+:where(html[data-side-strip] .page-map-film, html[data-side-strip] .page-map-film *) {
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+/* Safari went on by the old rule for each part until that was painted again. So once the
+   rule has changed every part has an outline for a moment, and one that cannot be seen. */
+:where(html[data-side-strip-again] body *) {
+  outline: var(--rule-weight) solid rgba(var(--rich-black-rgb), 0.004);
 }
 
 .side-strip {
@@ -2432,6 +2545,14 @@ html[data-side-strip] .site-header::before {
   background: var(--paper);
 }
 
+/* They are held by the scroll's clock, and that tells another place on an enlarged page
+   (enlarged-view.js). */
+html[data-enlarged] :is(.side-strip--head, .side-strip--bar),
+/* A picture that lies over the page has the whole window. */
+body:has(> .project-lightbox.is-open) .side-strip {
+  visibility: hidden;
+}
+
 .side-strip--bar {
   z-index: 18;
   clip-path: inset(0 0 var(--device-pixel, 0.5px));
@@ -2448,6 +2569,11 @@ html[data-side-strip] .site-header::before {
 .side-strip--bar > i[data-rule="upper"] {
   top: 0;
   bottom: auto;
+}
+
+.side-strip--bar[data-header-seam] > i[data-rule="upper"],
+.side-strip--bar[data-about-seam] > i[data-rule="lower"] {
+  visibility: hidden;
 }
 
 /* A pinned bar keeps a little from the edge, or Safari takes the column back.
@@ -3649,13 +3775,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 @media
   (max-width: 639.98px),
-  (min-width: 981px) and (orientation: portrait),
+  (min-width: 980.02px) and (orientation: portrait),
   (min-width: 640px) and (max-width: 980px) and (hover: hover),
   (min-width: 640px) and (max-width: 980px) and (pointer: fine),
   (min-width: 640px) and (max-width: 980px) and (pointer: none),
   (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
-  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
-  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000) {
   .project-row {
     grid-template-columns: 1fr;
   }
@@ -4209,13 +4335,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 @media
   (max-width: 639.98px),
-  (min-width: 981px) and (orientation: portrait),
+  (min-width: 980.02px) and (orientation: portrait),
   (min-width: 640px) and (max-width: 980px) and (hover: hover),
   (min-width: 640px) and (max-width: 980px) and (pointer: fine),
   (min-width: 640px) and (max-width: 980px) and (pointer: none),
   (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
-  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
-  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000) {
   /* The compact layout stacks both cards in normal flow.  The desktop
      anchor rule hides the non-active grid sibling to keep it from painting
      over a full-bleed surface; retaining that visibility state here would
@@ -4542,13 +4668,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 @media
   (max-width: 639.98px),
-  (min-width: 981px) and (orientation: portrait),
+  (min-width: 980.02px) and (orientation: portrait),
   (min-width: 640px) and (max-width: 980px) and (hover: hover),
   (min-width: 640px) and (max-width: 980px) and (pointer: fine),
   (min-width: 640px) and (max-width: 980px) and (pointer: none),
   (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
-  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
-  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000) {
   .catalog .project-row.has-project-preview[data-project-detail-open="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -4574,13 +4700,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    its own ::after; the next card's ::before would paint it a second time. */
 @media
   (max-width: 639.98px),
-  (min-width: 981px) and (orientation: portrait),
+  (min-width: 980.02px) and (orientation: portrait),
   (min-width: 640px) and (max-width: 980px) and (hover: hover),
   (min-width: 640px) and (max-width: 980px) and (pointer: fine),
   (min-width: 640px) and (max-width: 980px) and (pointer: none),
   (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
-  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
-  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000) {
   .catalog .project-card.is-project-preview[data-project-preview-active="true"]:not([data-project-detail-open="true"])
     + .project-card:not(.is-project-preview)::before {
     display: none;
@@ -4844,13 +4970,13 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
    remains the seam above the drawer. */
 @media
   (max-width: 639.98px),
-  (min-width: 981px) and (orientation: portrait),
+  (min-width: 980.02px) and (orientation: portrait),
   (min-width: 640px) and (max-width: 980px) and (hover: hover),
   (min-width: 640px) and (max-width: 980px) and (pointer: fine),
   (min-width: 640px) and (max-width: 980px) and (pointer: none),
   (min-width: 640px) and (max-width: 980px) and (max-height: 519.98px),
-  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000),
-  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000) {
+  (min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000),
+  (min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000) {
   .catalog .project-row.has-project-preview[data-project-detail-open="true"]::after {
     bottom: var(--project-detail-sticky-tail, 0px);
   }
@@ -4898,7 +5024,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
   .project-card.is-project-preview:not(.project-preview-exit-ghost):not(.project-preview-expand-ghost):not([data-project-detail-open="true"]) .project-preview-copy {
     grid-template-rows: auto 1fr;
-    padding-top: min(clamp(38px, 4.65vw, 72px), calc(15vw - 117px));
+    padding-top: max(var(--project-rule-card-gap), min(clamp(38px, 4.65vw, 72px), calc(15vw - 117px)));
     padding-bottom: calc(var(--project-caption-step) * 3 + 8px);
   }
 
@@ -5492,6 +5618,15 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   .drawer-section-preview-popover { transition-duration: 1ms; transition-delay: 0s; }
 }
 
+/* Two fingers that rest on a card's picture before they enlarge the page select it in
+   Safari, and it lay there in the colour of selected text. */
+@media (hover: none) and (pointer: coarse) {
+  .project-card .project-media {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
 /* ---- An unfolded phone --------------------------------------------------
    Two columns, as on a tablet lying down, whichever way it is held (Red, 30
    December 2026: 「在展开的情况下，应该是显示两列的类似于iPad的断点」). Its screen
@@ -5503,20 +5638,41 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
    Every place that asks whether there are one or two columns asks the same two
    lists of windows, here and in the other style sheets, and so does
-   stacked-project-bar.js (audit:columns).
+   stacked-project-bar.js (audit:touch).
 
    What is its own here: the columns stand under the logo and the menu, on the
    header's margins, and do not get wider as the logo gets smaller. */
 @media
   (hover: none) and (pointer: coarse) and (min-height: 520px) and (min-width: 640px) and (max-width: 743.98px) and (min-aspect-ratio: 7/10),
   (hover: none) and (pointer: coarse) and (min-height: 520px) and (min-width: 744px) and (max-width: 980px) and (min-aspect-ratio: 17/20) {
-  html:root {
+  html:root,
+  html:root body {
     --content-edge-pad: var(--header-pad);
   }
 
-  .catalog,
-  .about-section {
+  /* The longest caption takes three lines in the narrowest of these columns, and a row
+     is as high as the bar that opens in it. */
+  @media (max-width: 706px) {
+    html:root {
+      --project-slot-height: round(up, calc(var(--project-slot-media) + var(--project-caption-step) * 6 + 17px), 1px);
+    }
+  }
+
+  .catalog {
     width: var(--content-width);
+  }
+
+  /* (Below that About stands on the header's margins already.) */
+  @media (min-width: 701px) {
+    .about-section {
+      width: var(--content-width);
+    }
+  }
+
+  /* A caption gives way and breaks, its date does not. */
+  .project-date {
+    flex: none;
+    max-width: none;
   }
 
   /* What is said beside the picture of an open bar begins where the second

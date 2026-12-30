@@ -55,7 +55,7 @@
   const rootStyle = document.documentElement.style
   const pendingHeaderProperties = new Map()
   const headerStyleCache = new Map()
-  const rootProxyCache = new Map()
+  const pagePropertyCache = new Map()
   const geometryCache = new WeakMap()
   const footerPointerWrappers = new WeakMap()
   let header = null
@@ -100,6 +100,7 @@
     const queue = renderQueue
     renderQueue = new Map()
     const started = renderNow()
+    frameStartedAt = started
     for (const [id, task] of queue) {
       if (!task?.active || typeof task.callback !== "function") {
         renderTasks.delete(id)
@@ -118,6 +119,7 @@
     if (cost > 12) publishRenderQuality(renderStats.quality - 0.08)
     else if (cost < 7) publishRenderQuality(renderStats.quality + 0.025)
     if (renderQueue.size && !renderFrame) renderFrame = nativeRequestAnimationFrame(flushRenderFrame)
+    askAfterFrame()
   }
 
   function requestRenderFrame(callback) {
@@ -144,6 +146,77 @@
     // Release its closure now; the snapshot still sees task.active === false.
     renderTasks.delete(id)
     return true
+  }
+
+  // Idle time, for a browser that does not know it: Safari has no
+  // requestIdleCallback. Whoever asks for it (dots of cards out of sight,
+  // palettes, the draft of an article) had a bare timer there, and what was
+  // meant for a quiet moment ran in the middle of the motion it kept clear of,
+  // up to 20 ms in every second or third frame of a new category. The kernel
+  // knows when there is room. While something moves it is after a frame has been
+  // drawn, if enough of its time is left; while nothing does, at any time, with
+  // a pause after each piece. A `timeout` holds as it does elsewhere.
+  const IDLE_FRAME_MS = 1000 / 60
+  const IDLE_ROOM_MS = 12 // one card's dots or palette take about as long
+  const IDLE_REST_MS = 50 // the longest stretch the standard promises
+  const IDLE_STILL_MS = 60 // so long after the last frame nothing is moving
+  const IDLE_PAUSE_MS = 12
+  const idleTasks = new Map()
+  let idleId = 0
+  let idleTimer = 0
+  let frameStartedAt = -Infinity
+  let afterFrameAsked = false
+  let afterFrame = null
+
+  function askAfterFrame() {
+    if (!idleTasks.size || afterFrameAsked) return
+    afterFrameAsked = true
+    // A message comes when the frame has been laid out and painted.
+    if (!afterFrame) {
+      afterFrame = new MessageChannel()
+      afterFrame.port1.onmessage = () => {
+        afterFrameAsked = false
+        workIdle(true)
+      }
+    }
+    afterFrame.port2.postMessage(0)
+  }
+
+  function lookForIdle(delay = IDLE_PAUSE_MS) {
+    if (idleTimer || !idleTasks.size) return
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0
+      workIdle(false)
+    }, delay)
+  }
+
+  function workIdle(frameDrawn) {
+    const [first] = idleTasks
+    if (!first) return
+    const now = renderNow()
+    const still = !renderFrame && now - frameStartedAt > IDLE_STILL_MS
+    const room = still ? IDLE_REST_MS : frameDrawn ? IDLE_FRAME_MS - (now - frameStartedAt) : 0
+    const enough = room >= IDLE_ROOM_MS
+    // Not the first in the row only: one that has waited too long goes before it.
+    const next = enough ? first : [...idleTasks].find(([, task]) => now >= task.due)
+    if (next) {
+      const [id, { callback }] = next
+      idleTasks.delete(id)
+      const until = now + Math.max(0, room)
+      const deadline = { didTimeout: !enough, timeRemaining: () => Math.max(0, until - renderNow()) }
+      try { callback(deadline) } catch (error) { window.setTimeout(() => { throw error }, 0) }
+    }
+    lookForIdle()
+  }
+
+  if (!("requestIdleCallback" in window)) {
+    window.requestIdleCallback = (callback, { timeout = 0 } = {}) => {
+      const id = ++idleId
+      idleTasks.set(id, { callback, due: timeout > 0 ? renderNow() + timeout : Infinity })
+      lookForIdle()
+      return id
+    }
+    window.cancelIdleCallback = (id) => { idleTasks.delete(id) }
   }
 
   // A hidden tab keeps what it was asked for and goes on with it when it is
@@ -235,20 +308,25 @@
     pendingHeaderProperties.clear()
   }
 
-  function setRootProxy(name, value, priority = "") {
+  // What the fold changes for the page is written on the body. A property that
+  // changes on the root is handed on to every element there is, past those that
+  // say something else: Chromium keeps one set of the root's properties for the
+  // whole document. Below the root it stops where it is set anew
+  // (performance.css), at the closed cards, the article and About's cards.
+  function setPageProperty(name, value, priority = "") {
     const next = String(value)
-    if (rootProxyCache.get(name) === next) return
-    rootProxyCache.set(name, next)
+    if (pagePropertyCache.get(name) === next) return
+    pagePropertyCache.set(name, next)
     if (name === "--perf-layout-header-height") {
       const numeric = Number.parseFloat(next)
       if (Number.isFinite(numeric)) currentLayoutHeaderHeight = numeric
     }
-    writeNative(rootStyle, name, next, priority)
+    writeNative(document.body?.style || rootStyle, name, next, priority)
   }
 
   function setLayoutLogo(value, priority) {
-    if (rootProxyCache.get("--perf-layout-logo-size") === value) return
-    setRootProxy("--perf-layout-logo-size", value, priority)
+    if (pagePropertyCache.get("--perf-layout-logo-size") === value) return
+    setPageProperty("--perf-layout-logo-size", value, priority)
     // Every row has moved: nothing that was measured before still holds.
     window.dispatchEvent(new Event("red:layout-geometry-invalidated"))
   }
@@ -273,12 +351,18 @@
     if (name === "--header-height") {
       const visualValue = quantizedPx(value, HEADER_HEIGHT_VISUAL_STEP_PX)
       setHeaderProperty("--header-height", visualValue, priority)
-      setRootProxy("--perf-layout-header-height", visualValue, priority)
+      setPageProperty("--perf-layout-header-height", visualValue, priority)
       return
     }
 
     if (HEADER_ONLY_PROPERTIES.has(name)) {
       setHeaderProperty(name, value, priority)
+      return
+    }
+
+    // Where an open project's bar pins: it goes with the header's edge.
+    if (name === "--project-preview-sticky-top") {
+      setPageProperty(name, value, priority)
       return
     }
 
@@ -445,8 +529,12 @@
     }, GEOMETRY_RESIZE_SETTLE_MS)
   }
 
+  // A drawing that is redrawn (print-fold.js: the plan under OFF SCREEN's paper, in
+  // every frame of its scroll) holds no row, no card and nothing that is observed.
+  const isDrawing = (mutation) => mutation.target instanceof SVGElement
+
   function mutationTouchesProjectStructure(mutation) {
-    if (mutation.type !== "childList") return false
+    if (mutation.type !== "childList" || isDrawing(mutation)) return false
     const nodes = [...mutation.addedNodes, ...mutation.removedNodes]
     return nodes.some((node) => {
       if (!(node instanceof Element)) return false
@@ -458,7 +546,7 @@
   }
 
   function mutationNeedsObserverSweep(mutation) {
-    if (mutation.type !== "childList") return false
+    if (mutation.type !== "childList" || isDrawing(mutation)) return false
     const isRuntimeCanvas = (node) => {
       if (!(node instanceof Element)) return false
       for (const name of RUNTIME_CANVAS_CLASSES) {
@@ -515,11 +603,11 @@
 
   try {
     const rootComputed = getComputedStyle(document.documentElement)
-    setRootProxy(
+    setPageProperty(
       "--perf-layout-logo-size",
       quantizedPx(rootComputed.getPropertyValue("--logo-size") || "150px", LAYOUT_LOGO_BUCKET_PX),
     )
-    setRootProxy(
+    setPageProperty(
       "--perf-layout-header-height",
       quantizedPx(rootComputed.getPropertyValue("--header-height") || "200px", LAYOUT_HEADER_BUCKET_PX),
     )

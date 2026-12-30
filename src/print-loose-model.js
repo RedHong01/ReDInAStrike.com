@@ -128,9 +128,9 @@ function onTable(way, room) {
   if (manner === "laid") { const far = Math.max(...[...places.values()].map((place) => place.far)); for (const place of places.values()) place.far = far }
   return (way.table = { key, places, reach: room.tall / 2 / px, center: (box[0] + box[1]) / 2, rise: (box[2] + box[3]) / 2 })
 }
-// Where a sheet is, from its place in the pile: jog, 0 to 1, how far out of square that is; u, how far they
-// have come apart; v, how far it has left. (Paper that slides is slowed down evenly, so on its way back it comes to rest as the
-// square of the time says.)
+// Where a sheet is, from its place in the pile: jog, 0 to 1, how far out of square that is; u, how
+// far they have come apart; v, how far it has left. (Paper that slides is slowed down evenly, so on
+// its way back it comes to rest as the square of the time says.)
 function placeAt(way, thing, place, jog, u, v, most) {
   const gone = v * v, [ra, rb] = RAND[thing.leaf % RAND.length], askew = (come) => { const k = jog * (1 - come); return [JOG * ra * k, 0.8 * JOG * rb * k, 0.02 * (ra - rb) * k] }
   if (place.pivot) {
@@ -304,7 +304,8 @@ function rolling({ roll, z0, pull, settle, flat, air, z, free, aspect }) {
 //                   book's page one sees the heads: they come round with the others, and stay there.)
 //   fan             folded: the sheets behind that page as they lie (print-mockup.js, fanNow)
 //   manner, pace    how the sheets lie on the table (MANNERS), and how many times as long it takes
-// before, after: the sheets on either side of the page that is read, the nearest first. length: how long it takes at the ordinary pace, seconds: how long it really takes.
+// before, after: the sheets on either side of the page that is read, the nearest first. length: how
+// long it takes at the ordinary pace; seconds: how long it really takes.
 export function planLoose({ layout, spread, page, there = () => true, fan = null, manner = MANNERS[0], pace = 1 }) {
   if (!MANNERS.includes(manner)) manner = MANNERS[0]
   const { leafCount, aspect } = layout, side = page % 2 ? -1 : 1, read = Math.floor(page / 2), rolled = Boolean(fan?.length), cx = side / 2
@@ -371,7 +372,8 @@ export function looseAt(way, x, room) {
     const key = [dx, dy, from].map((v) => v.toFixed(5)).join("/"); if (!slopes.has(key)) slopes.set(key, slopeOf([dx, dy], from, high))
     return slopes.get(key)
   }
-  // (Once off, a sheet goes on as long as anything moves: one still stands further back then, and sees further.)
+  // (Once off, a sheet goes on as long as anything moves: one still stands further back then, and sees
+  // further.)
   const pose = new Map(way.lowest.map((thing) => { const place = places.get(thing), v = Math.max(0, now - thing.from) / K.flight; return [thing, { v, slope: slopeFor(thing, place), ...placeAt(way, thing, place, jog, u, v, most.get(thing)) }] }))
   // Two that lie on each other have their edges at the same place: the lower one's keeps inside, until
   // they part. (upper: null is the page that is read.)

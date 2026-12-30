@@ -569,7 +569,13 @@ function together(k, v, slope) {
   return out
 }
 
+// (halves is there once, and so is what was measured of it.)
+const known = Array(6).fill(null)
 function measured(s, k, L, slope, low) {
+  const was = known[k]; if (was && s.made !== undefined && was.made === s.made && was.low === low && was.L === L) return was.how
+  known[k] = { made: s.made, low, L, how: measure(s, k, L, slope, low) }; return known[k].how
+}
+function measure(s, k, L, slope, low) {
   const shut = (s.closed ?? 0) >= 1, v = shut ? together(k, s.v, slope) : s.v, last = shut ? FOLD : COLUMNS, X = (i) => v[i] - slope[0] * v[i + 2], Y = (i) => v[i + 1] - slope[1] * v[i + 2]
   // grain: the way its fold runs; along and across: that, as the light sees it, and square to it
   let grain = [0, 0, 0]; for (let c = 0; c <= last; c++) for (let j = 0; j < 3; j++) grain[j] += v[point(c, ROWS) + j] - v[point(c, 0) + j]
@@ -597,7 +603,13 @@ function measured(s, k, L, slope, low) {
   const spot = (c, r) => { const a = point(c, Math.min(Math.floor(r), ROWS - 1)), b = a + WIDE * 8, f = r - Math.min(Math.floor(r), ROWS - 1), z = v[a + 2] + (v[b + 2] - v[a + 2]) * f; return [v[a] + (v[b] - v[a]) * f - slope[0] * z, v[a + 1] + (v[b + 1] - v[a + 1]) * f - slope[1] * z, z] }
   const pieces = (cross ? [[0, last, 0, cross], [0, last, cross, ROWS]] : turn === last ? [[0, last, 0, ROWS]] : [[0, turn, 0, ROWS], [turn, last, 0, ROWS]]).map(([a, b, from, to]) => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, top = -1e9, over = 0
-    for (let r = 0; r <= ROWS; r++) for (let c = a; c <= b; c++) { const [x, y, z] = spot(c, from + (to - from) * r / ROWS); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z > top) top = z }
+    for (let r = 0; r <= ROWS; r++) {
+      const row = from + (to - from) * r / ROWS, under = Math.min(Math.floor(row), ROWS - 1), f = row - under
+      for (let i = point(a, under), j = i + WIDE * 8, end = point(b, under); i <= end; i += 8, j += 8) { // (spot, written out)
+        const z = v[i + 2] + (v[j + 2] - v[i + 2]) * f, x = v[i] + (v[j] - v[i]) * f - slope[0] * z, y = v[i + 1] + (v[j + 1] - v[i + 1]) * f - slope[1] * z
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z > top) top = z
+      }
+    }
     // the rim has to hold the softest edge this piece can throw (softer yet when it is turned edge on, see CASTV)
     const way = (r) => { const p = spot(a, r), q = spot(b, r); return [q[0] - p[0], q[1] - p[1]] }
     const slant = (r) => { const [dx, dy] = way(r); return (1 - smooth((Math.abs(dx * ax + dy * ay) - 0.05) / 0.25)) * Math.abs(dx * tx + dy * ty) }
@@ -606,7 +618,8 @@ function measured(s, k, L, slope, low) {
     const end = (r) => { const [dx, dy] = way(r), l = Math.hypot(dx, dy) || 1, sign = -dy * tx + dx * ty < 0 ? -1 : 1, t = smooth((Math.abs(dx * ax + dy * ay) - 0.05) / 0.25), nx = tx + (-dy / l * sign - tx) * t, ny = ty + (dx / l * sign - ty) * t, n = Math.hypot(nx, ny) || 1; return [nx / n, ny / n] }
     // Heights are kept as what is left over a plane through the piece: small numbers, held exactly.
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; let n = 0, sx = 0, sy = 0, sz = 0, xx = 1e-3, xy = 0, yy = 1e-3, xz = 0, yz = 0
-    for (let r = 0; r <= ROWS; r += 6) for (let c = a; c <= b; c++) { const [px, py, z] = spot(c, from + (to - from) * r / ROWS), x = px - cx, y = py - cy; n++; sx += x; sy += y; sz += z; xx += x * x; xy += x * y; yy += y * y; xz += x * z; yz += y * z; over += c === a ? -x * ax - y * ay : c === b ? x * ax + y * ay : 0 }
+    for (let r = 0; r <= ROWS; r += 6) for (let c = a, row = from + (to - from) * r / ROWS, under = Math.min(Math.floor(row), ROWS - 1), f = row - under; c <= b; c++) {
+      const i = point(c, under), j = i + WIDE * 8, z = v[i + 2] + (v[j + 2] - v[i + 2]) * f, x = v[i] + (v[j] - v[i]) * f - slope[0] * z - cx, y = v[i + 1] + (v[j + 1] - v[i + 1]) * f - slope[1] * z - cy; n++; sx += x; sy += y; sz += z; xx += x * x; xy += x * y; yy += y * y; xz += x * z; yz += y * z; over += c === a ? -x * ax - y * ay : c === b ? x * ax + y * ay : 0 }
     xx -= sx * sx / n; yy -= sy * sy / n; xy -= sx * sy / n; xz -= sx * sz / n; yz -= sy * sz / n; const det = xx * yy - xy * xy || 1, px = (xz * yy - yz * xy) / det, py = (yz * xx - xz * xy) / det
     return { from: [a, b], rows: [from, to, 0, 0], box: [x0, y0, x1, y1], ends: [...end(from), ...end(to)], tile: [cx - wx / 2, cy - wy / 2, 1 / wx, 1 / wy], plane: [px, py, (sz - px * sx - py * sy) / n - px * cx - py * cy, over < 0 ? -rim : rim] }
   })
@@ -751,6 +764,7 @@ export class FoldLight {
     const data = this.data = new Float32Array(SIZE * 4), at = this.at = {}; let o = 0
     for (const [name, n] of Object.entries(BLOCK)) { at[name] = data.subarray(o, o + n * 4); o += n * 4 }
     this.bits = new Int32Array(data.buffer, o * 4, 4); at.uSun.set([...this.slope, pass[0], (pass[1] + pass[2]) / 2])
+    this.laid = [] // which make of each sheet lies in the picture of the nets
     this.block = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, this.block); gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW)
     const texture = (kind, how, make) => { const t = gl.createTexture(); gl.bindTexture(kind, t); make(); gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, how); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, how === gl.NEAREST ? how : gl.LINEAR); gl.texParameteri(kind, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(kind, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t }
     const target = (textures, depth) => {
@@ -835,7 +849,7 @@ export class FoldLight {
     if (whole) return
 
     gl.activeTexture(gl.TEXTURE6); const lay = (k, v) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, k * TALL, WIDE * 2, TALL, gl.RGBA, gl.FLOAT, v)
-    sheets.forEach((s, k) => { lay(k, s.v); if (kin[k].shut) lay(k + 6, kin[k].v) })
+    sheets.forEach((s, k) => { if (s.made !== undefined && this.laid[k] === s.made) return; this.laid[k] = s.made; lay(k, s.v); if (kin[k].shut) lay(k + 6, kin[k].v) })
     gl.useProgram(programs.cast.p); gl.bindFramebuffer(gl.FRAMEBUFFER, this.casts); gl.viewport(0, 0, TILE * 4, TILE * 3); gl.enable(gl.DEPTH_TEST); gl.depthMask(true)
     gl.clearBufferfv(gl.COLOR, 0, [8, 8, -8, -8]); gl.clearBufferfv(gl.COLOR, 1, [-100, 0, 0, 1]); gl.clearBufferfv(gl.COLOR, 2, [-100, -100, -100, -100]); gl.clearBufferfv(gl.DEPTH, 0, [1])
     gl.bindVertexArray(this.tileNet.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.tileNet.count, gl.UNSIGNED_SHORT, 0, 12)

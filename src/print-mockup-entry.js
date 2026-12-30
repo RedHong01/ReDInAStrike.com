@@ -267,9 +267,9 @@ export function destroyPrintMockups(root) {
 // booklet has closed: its own handlers leave a card with data-booklet-live
 // alone, and letGo() sends it on its way afterwards.
 const REST_MS = 90, STILL_MS = 140, QUICK = 0.7 // px a millisecond
-const mouse = matchMedia("(hover: hover) and (pointer: fine)"), stillness = matchMedia("(prefers-reduced-motion: reduce)")
+const stillness = matchMedia("(prefers-reduced-motion: reduce)")
 let books = null, booksPromise = null, copiedRow = null
-const on = { card: null, since: 0, timer: 0, clicked: null, still: false, x: -1, y: -1, at: -1e4, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
+const on = { card: null, since: 0, timer: 0, clicked: null, still: false, fromX: -1, fromY: -1, x: -1, y: -1, at: -1e4, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
 const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
 // A cover lies on its shadow from the moment it is there (styles.css, .card-shadow):
 // on a slow line there would be the shadow of nothing. It is there once it is decoded.
@@ -335,7 +335,9 @@ function follow(event) {
   // While it is quick it is on its way: it rests from when it slows down.
   if (way > QUICK * (event.timeStamp - on.at)) on.since = performance.now()
   Object.assign(on, { x: event.clientX, y: event.clientY, at: event.timeStamp })
-  if (!way || !on.still || projectMoves()) return
+  if (!way || !on.still) return
+  // While the project moves, only a way: more than the 4 px a hand trembles in the click that gave the order.
+  if (projectMoves() && Math.hypot(on.x - on.fromX, on.y - on.fromY) <= 4) return
   on.still = false
   if (on.card) { on.since = performance.now(); consider() }
 }
@@ -359,7 +361,12 @@ document.addEventListener("pointerleave", (event) => {
   if (on.card && [on.card, document, document.documentElement].includes(event.target)) leaveCard()
 }, capture)
 // Nor does a hand that scrolls lie still: it has fetched what comes to lie under it.
-addEventListener("wheel", () => { if (!projectMoves()) on.still = false }, capture)
+addEventListener("wheel", () => {
+  if (!on.still || projectMoves()) return
+  on.still = false
+  // The cover under it may be the same as before, and nothing else would ask for it again.
+  if (on.card) { on.since = performance.now(); consider() }
+}, capture)
 // A click opens the project. The booklet turns no further page: it stays as it
 // lies, and is pushed out with its row (main.js, setProjectPreview). It does not
 // open again until the pointer has been away.
@@ -388,7 +395,7 @@ addEventListener("scroll", () => {
 // changed, whatever has come to lie under a hand waits until that hand has moved.
 new MutationObserver(() => {
   const moves = projectMoves(), changes = listMoves()
-  if (changes && !on.changes) on.still = true
+  if (changes && !on.changes) Object.assign(on, { still: true, fromX: on.x, fromY: on.y })
   on.changes = changes
   for (const card of books?.liveCards() || []) {
     if (cardIsGone(card)) books.dropCard(card)
@@ -407,7 +414,8 @@ const whenIdle = (run) => ("requestIdleCallback" in window ? requestIdleCallback
 // its programs, and the first pages of the booklets in sight, so that a card
 // answers when it is asked. Looked for twice a second at most.
 function warmCardBooks() {
-  if (on.warm || on.asked || !mouse.matches || stillness.matches || navigator.connection?.saveData) return
+  // (Whatever the machine says of itself: this is called by a mouse that moves, and a tablet may have one.)
+  if (on.warm || on.asked || stillness.matches || navigator.connection?.saveData) return
   on.asked = true
   whenIdle(() => {
     setTimeout(() => { on.asked = false }, 500)

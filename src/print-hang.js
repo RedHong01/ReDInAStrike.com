@@ -105,7 +105,7 @@ export function mountHangMockup(host, config, options = {}) {
     host.innerHTML = `<p class="ph-fallback">The interactive model could not load. The flat artwork follows below.</p>`
   }
   try {
-    renderer = new HangRenderer(canvas, { resolveUrl, invalidate: () => invalidate(), onError: fail })
+    renderer = new HangRenderer(canvas, { resolveUrl, invalidate: () => invalidate(), onError: fail, onCompiled: () => { reframe(); render() } })
     scene = config.kind === "banners"
       ? bannerScene({ art: config.art, renderer })
       : badgeScene({ hardware: config.hardware, art: config.art, renderer })

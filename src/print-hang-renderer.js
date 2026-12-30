@@ -13,7 +13,7 @@
 //   are (see print-hang-shaders.js), never by a depth comparison, so they cannot
 //   crawl as a badge swings.
 import { surfaceVertex, surfaceFragment, wallVertex, wallFragment, maskVertex, maskFragment } from "./print-hang-shaders.js"
-import { makePaperFibre } from "./print-paper-renderer.js"
+import { fibreTile, loadPicture, makePaperFibre, primeFibre } from "./print-paper-renderer.js"
 import { lightRays, KEY_RAYS } from "./print-paper-model.js"
 import { prepareShaders } from "./print-gl-prepare.js"
 
@@ -21,42 +21,33 @@ const MASK_SIZE = 1024
 const SAMPLES = 4
 const SURFACE_UNIFORMS = ["ViewProjection", "Model", "NormalMatrix", "Material", "Base", "Rough", "Metal", "Sheen", "Art", "Fibre", "ArtOn", "FlipU", "FibreScale", "Grain", "ArtLod", "InkBlack", "Size", "Eye", "Light", "Key", "Ambient", "Exposure", "Holes", "HoleRadius", "RingShade", "Contact", "ContactShade", "Seams", "Stitch", "Hex"]
 
-function compile(gl, type, source) {
-  const shader = gl.createShader(type)
-  gl.shaderSource(shader, source)
-  gl.compileShader(shader)
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const reason = gl.getShaderInfoLog(shader)
-    gl.deleteShader(shader)
-    throw new Error(reason || "Hang shader could not compile")
-  }
-  return shader
-}
-
-function program(gl, vertexSource, fragmentSource, uniforms) {
-  const handle = gl.createProgram()
-  const vertex = compile(gl, gl.VERTEX_SHADER, vertexSource), fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentSource)
-  gl.attachShader(handle, vertex); gl.attachShader(handle, fragment)
+// Asking how a shader does waits for the compiler, in the middle of the scroll that
+// brings the scene in. So all of them are only started, and finished once the driver
+// says that they are done (compiled, below), as in print-paper-renderer.js.
+function startProgram(gl, vertexSource, fragmentSource, uniforms) {
+  const shader = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s); return s }
+  const handle = gl.createProgram(), shaders = [shader(gl.VERTEX_SHADER, vertexSource), shader(gl.FRAGMENT_SHADER, fragmentSource)]
+  shaders.forEach((s) => gl.attachShader(handle, s))
   gl.bindAttribLocation(handle, 0, "aPosition"); gl.bindAttribLocation(handle, 1, "aNormal"); gl.bindAttribLocation(handle, 2, "aUV")
   gl.linkProgram(handle)
-  gl.deleteShader(vertex); gl.deleteShader(fragment)
-  if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
-    const reason = gl.getProgramInfoLog(handle)
-    gl.deleteProgram(handle)
-    throw new Error(reason || "Hang shader could not link")
-  }
+  return { handle, shaders, uniforms }
+}
+function finishProgram(gl, { handle, shaders, uniforms }) {
+  if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) throw new Error(shaders.map((s) => gl.getShaderInfoLog(s)).find(Boolean) || gl.getProgramInfoLog(handle) || "Hang shader could not link")
+  shaders.forEach((s) => gl.deleteShader(s))
   return { handle, u: Object.fromEntries(uniforms.map((name) => [name, gl.getUniformLocation(handle, `u${name}`)])) }
 }
 
+// Before a scene is there: its programs, and the fibre of its card, made away from the main thread.
 let prepared
-export const prepareHang = () => (prepared ||= prepareShaders(
+export const prepareHang = () => (prepared ||= Promise.all([prepareShaders(
   [[surfaceVertex, surfaceFragment], [wallVertex, wallFragment], [maskVertex, maskFragment]],
   ["aPosition", "aNormal", "aUV"],
-))
+), primeFibre("pulp")]))
 
 export class HangRenderer {
-  constructor(canvas, { invalidate = () => {}, onError = () => {}, resolveUrl = (url) => url } = {}) {
-    Object.assign(this, { canvas, invalidate, onError, resolveUrl })
+  constructor(canvas, { invalidate = () => {}, onError = () => {}, onCompiled = () => {}, resolveUrl = (url) => url } = {}) {
+    Object.assign(this, { canvas, invalidate, onError, onCompiled, resolveUrl })
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, powerPreference: "default", preserveDrawingBuffer: false })
     if (!gl) throw new Error("WebGL2 is unavailable")
     this.gl = gl
@@ -71,16 +62,19 @@ export class HangRenderer {
     this.samples = Math.min(SAMPLES, this.maxSamples)
     this.anisotropy = gl.getExtension("EXT_texture_filter_anisotropic")
     this.anisotropyLevel = this.anisotropy ? Math.min(16, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1
-    this.surface = program(gl, surfaceVertex, surfaceFragment, SURFACE_UNIFORMS)
-    this.wall = program(gl, wallVertex, wallFragment, ["ViewProjection", "Wall", "Mask", "MaskMin", "MaskSize", "MaskCells", "MaskSoft", "KeyShare"])
-    this.mask = program(gl, maskVertex, maskFragment, ["Model", "Rays", "MaskMin", "MaskSize", "MaskCells", "MaskZ", "Wall", "Depth"])
+    this.compiler = gl.getExtension("KHR_parallel_shader_compile")
+    this.starting = {
+      surface: startProgram(gl, surfaceVertex, surfaceFragment, SURFACE_UNIFORMS),
+      wall: startProgram(gl, wallVertex, wallFragment, ["ViewProjection", "Wall", "Mask", "MaskMin", "MaskSize", "MaskCells", "MaskSoft", "KeyShare"]),
+      mask: startProgram(gl, maskVertex, maskFragment, ["Model", "Rays", "MaskMin", "MaskSize", "MaskCells", "MaskZ", "Wall", "Depth"]),
+    }
     this.onLost = (event) => { event.preventDefault(); this.lost = true; this.onError(new Error("WebGL context lost")) }
     canvas.addEventListener("webglcontextlost", this.onLost)
     this.blank = this.makeTexture(false)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]))
     // The pulp fibre tile of the book's paper, 4.2 tiles across 216 mm.
     this.fibre = this.makeTexture(true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, makePaperFibre(256))
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, fibreTile("pulp") || makePaperFibre(256))
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
     gl.generateMipmap(gl.TEXTURE_2D)
     this.fibreScale = 215.9 / 4.2
@@ -88,6 +82,23 @@ export class HangRenderer {
     this.wallQuad = this.mesh({ vertices: new Float32Array([-1e5, -1e5, 0, 0, 0, 1, 0, 0, 1e5, -1e5, 0, 0, 0, 1, 1, 0, 1e5, 1e5, 0, 0, 0, 1, 1, 1, -1e5, 1e5, 0, 0, 0, 1, 0, 1]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) })
     gl.enable(gl.DEPTH_TEST)
     gl.depthFunc(gl.LEQUAL)
+    // The first picture is drawn as soon as the programs are there, also while the stage is not in sight yet.
+    const look = () => {
+      if (this.destroyed || this.lost) return
+      try { if (!this.compiled()) { this.waiting = setTimeout(look, 24); return } } catch (error) { this.lost = true; this.onError(error); return }
+      this.onCompiled()
+    }
+    this.waiting = setTimeout(look, 0)
+  }
+
+  // Whether the programs can be used without waiting for the compiler.
+  compiled() {
+    if (!this.starting) return true
+    const gl = this.gl, all = Object.entries(this.starting)
+    if (this.compiler && !gl.isContextLost() && !all.every(([, { handle }]) => gl.getProgramParameter(handle, this.compiler.COMPLETION_STATUS_KHR))) return false
+    this.starting = null
+    for (const [name, started] of all) this[name] = finishProgram(gl, started)
+    return true
   }
 
   makeTexture(mipmapped) {
@@ -191,15 +202,10 @@ export class HangRenderer {
     if (entry) return entry
     entry = { src, state: "loading", texture: null, width: 0, height: 0, bytes: 0 }
     this.textures.set(src, entry)
-    const image = new Image()
-    const url = this.resolveUrl(src)
-    if (!/^(data|blob):/.test(url)) image.crossOrigin = "anonymous"
-    image.decoding = "async"
-    image.src = url
-    image.decode().then(() => {
-      if (this.destroyed || this.textures.get(src) !== entry) return
+    loadPicture(this.resolveUrl(src)).ready.then((image) => {
+      if (this.destroyed || this.textures.get(src) !== entry) { image.close?.(); return }
       const gl = this.gl
-      let source = image, w = image.naturalWidth, h = image.naturalHeight
+      let source = image, w = image.naturalWidth || image.width, h = image.naturalHeight || image.height
       const scale = Math.min(1, this.maxTextureSize / Math.max(w, h))
       if (scale < 1) {
         const canvas = document.createElement("canvas")
@@ -213,6 +219,7 @@ export class HangRenderer {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
       gl.generateMipmap(gl.TEXTURE_2D)
+      image.close?.()
       entry.width = w; entry.height = h; entry.bytes = Math.ceil(w * h * 4 * 4 / 3); entry.state = "ready"
       this.invalidate()
     }, () => {
@@ -222,11 +229,13 @@ export class HangRenderer {
     })
     return entry
   }
-  get texturesReady() { return [...this.textures.values()].every((t) => t.state !== "loading") }
+  // Everything a whole picture of the scene needs is there.
+  get texturesReady() { return !this.starting && [...this.textures.values()].every((t) => t.state !== "loading") }
 
   /* ---------------- frames ---------------- */
   render(frame) {
     if (this.destroyed || this.lost || !this.target) return
+    if (this.starting) return // (and hidden so long: print-hang.js, ready; onCompiled draws it)
     const gl = this.gl, started = performance.now()
     let drawCalls = 0, triangles = 0
     const { camera, light, wall } = frame
@@ -378,6 +387,7 @@ export class HangRenderer {
   destroy() {
     if (this.destroyed) return
     this.destroyed = true
+    clearTimeout(this.waiting)
     const gl = this.gl
     this.canvas.removeEventListener("webglcontextlost", this.onLost)
     this.releaseTarget()
@@ -387,7 +397,7 @@ export class HangRenderer {
     this.textures.clear()
     gl.deleteTexture(this.blank); gl.deleteTexture(this.fibre); gl.deleteTexture(this.maskTexture)
     gl.deleteFramebuffer(this.maskFramebuffer); gl.deleteRenderbuffer(this.maskDepth)
-    gl.deleteProgram(this.surface.handle); gl.deleteProgram(this.wall.handle); gl.deleteProgram(this.mask.handle)
+    for (const program of [this.surface, this.wall, this.mask, ...Object.values(this.starting || {})]) if (program) gl.deleteProgram(program.handle)
     // Hand the context back now rather than at garbage collection.
     gl.getExtension("WEBGL_lose_context")?.loseContext()
   }

@@ -117,6 +117,20 @@ tab; **Run workflow** there publishes `main` once more.
 **Settings -> Pages -> Source** has to stay on **GitHub Actions**. Leave **Custom
 domain** empty unless you later buy and configure a domain.
 
+GitHub Pages lets every file go stale after ten minutes, which cannot be set, and
+gives all of them a new tag with every push: without help almost every visit loads
+the whole site again. So the public site brings a small script along that keeps its
+files on the reader's machine (`scripts/service-worker.js`, put there as `sw.js` by
+`scripts/site-files.mjs`; the local site does not have it). The page itself is
+always asked for first, so a push is seen at the next visit; it names a list of all
+files with a mark made from what is in them, and only files whose mark is new are
+fetched. `npm run audit:visits` plays visits and pushes through in Chromium and
+WebKit. To do without it, take the list and the starter out of `scripts/build.mjs`:
+a page that names no list is left to the network.
+
+The front page loads small cuts of the fonts (`scripts/cut-fonts.py`): run it again
+after new Chinese in About, or after `scripts/subset-chinese-font.py`.
+
 Until then a build was made by hand and committed in `docs/`. That folder is gone;
 the last of it is in the history (`git show 18b3ade:docs/index.html`).
 

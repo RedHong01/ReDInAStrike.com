@@ -22,7 +22,9 @@
 // In a browser without such a clock the page draws the whole header by itself (`late`),
 // lower edge and all. It comes a moment after the finger then, but as one piece: with
 // only its edge moved by the browser, the logo stood cut off at the top until the script
-// had caught up.
+// had caught up. So it does on a page that has been enlarged with two fingers: Safari's
+// clock goes by the part of the window that is seen then, and the header is pinned in the
+// window (enlarged-view.js).
 import { hasScrollClock, scrollWay } from "./scroll-clock.js"
 
 const FINGER = "(hover: none) and (pointer: coarse)"
@@ -50,6 +52,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   let lines = []
   let distance = 0
   let finger = matchMedia(FINGER).matches
+  let closer = false
   let on = false
   let small = false
   let progress = 0
@@ -112,13 +115,18 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     send(brand(), [0, 1].map((at) => ({ transform: `scale(${(logo(at) / lies.logo).toFixed(5)})` })))
 
     const words = nav.way(small, PIECES, (at) => ({ height: height(at), logo: logo(at) })) || []
-    const kept = new Set([inner(), brand(), ...words.map(({ item }) => item)])
+    const kept = new Set([inner(), brand(), ...words.flatMap(({ item, detail, line }) => (line ? [item, detail] : [item]))])
     for (const element of [...ways.keys()]) if (!kept.has(element)) drop(element)
     lines = []
     for (const { item, detail, origin, frames, line } of words) {
       item.style.transformOrigin = origin
       send(item, frames.map(({ x, y, scale }) => ({ transform: `translate(${px(x)}, ${px(y)}) scale(${scale.toFixed(5)})` })))
       if (line) lines.push([detail, line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`, scale: scale.toFixed(5) })), line.map(({ cut }) => ({ clipPath: cut }))])
+    }
+    // One that is on its way has the new one at once.
+    for (const [detail, moves, cuts] of lines) if (ways.has(detail)) {
+      send(detail, moves)
+      send(detail, cuts, "cut")
     }
     mark()
   }
@@ -132,10 +140,14 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     draw()
   }
 
-  // The layout for the end the header has come to, or is nearer to being large at.
+  // The layout for the end the header has come to, or is nearer to being large at. On the
+  // way the boxes of the column's words, each as wide as the column, lie over the words
+  // beside them: there only the words themselves answer a tap (styles.css).
   function rest() {
     resting = 0
-    if (on && small !== progress >= 1) lay(progress >= 1)
+    if (!on) return
+    if (small !== progress >= 1) lay(progress >= 1)
+    list()?.toggleAttribute("data-nav-between", progress > 0 && progress < 1)
   }
 
   function leave() {
@@ -147,6 +159,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     lines = []
     for (const item of list()?.querySelectorAll(".nav-item") || []) item.style.removeProperty("transform-origin")
     if (list()) list().isFolding = false
+    list()?.removeAttribute("data-nav-between")
     delete root.dataset.headerFold
   }
 
@@ -157,6 +170,11 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   }
   addEventListener("touchstart", () => took(true), { passive: true, capture: true })
   addEventListener("wheel", () => took(false), { passive: true, capture: true })
+  if (window.__RED_ENLARGED__) visualViewport.addEventListener("resize", () => {
+    if (closer === window.__RED_ENLARGED__.now) return
+    closer = !closer
+    if (finger) resync()
+  }, { passive: true })
   // Taken out of the browser's memory of pages, older Safaris leave the clock standing.
   addEventListener("pageshow", ({ persisted }) => {
     if (!persisted || !on) return
@@ -171,7 +189,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
      */
     sync(next, byScroll) {
       progress = next
-      if (!(hasScrollClock && finger && byScroll && inner() && list())) {
+      if (!(hasScrollClock && finger && !closer && byScroll && inner() && list())) {
         if (on) leave()
         return
       }
@@ -182,6 +200,8 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
         lay(progress >= 1)
       } else if (small && progress < 1 && ENLARGES_PAINTINGS) lay(false)
       else if (distance !== readMetrics().distance || !ways.has(inner())) lay(progress >= 1)
+      // A word chosen or a line typed just before the pull.
+      else if (nav.stale()) draw()
       else mark()
       clearTimeout(resting)
       resting = setTimeout(rest, AT_REST_MS)
@@ -191,7 +211,8 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
       if (!on || frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        if (on) draw()
+        // (The header may have other heights by now, too: a phone that has been turned.)
+        if (on) lay(small)
       })
     },
     /** Run `task` with the words where their layout has them. */
@@ -212,6 +233,6 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     /** It is a finger that moves the page. */
     get finger() { return finger },
     /** A finger moves it, and the browser cannot take the inside along with it. */
-    get late() { return finger && !hasScrollClock },
+    get late() { return finger && (closer || !hasScrollClock) },
   }
 }

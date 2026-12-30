@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, cp, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { productionAssets } from "./production-assets.mjs"
+import { listLink, siteFiles, starter } from "./site-files.mjs"
 
 const root = resolve(".")
 // Published from here by .github/workflows/publish.yml, on every push to main.
@@ -53,10 +54,11 @@ function faviconLinks(base) {
   ].join("\n    ")
 }
 
-function renderTemplate(base) {
+function renderTemplate(base, list) {
   return template
     .replace(/    <!-- LOCAL_FAVICON_START -->[\s\S]*?<!-- LOCAL_FAVICON_END -->\n/, "")
-    .replace("<!-- BUILD_FAVICONS -->", faviconLinks(base))
+    .replace("<!-- BUILD_FAVICONS -->", `${faviconLinks(base)}\n    ${listLink(list)}`)
+    .replace("</body>", `  ${starter}\n  </body>`)
     .replaceAll("%BASE%", base)
 }
 
@@ -72,15 +74,17 @@ async function writeSite(outRoot, { clean = false } = {}) {
   await cp(join(root, "public"), outRoot, { recursive: true })
   await cp(join(root, "src"), join(outRoot, "src"), { recursive: true, filter: (from) => from !== join(root, "src", "trials") })
   await production.write(outRoot)
+  const { name: list, count } = await siteFiles(root, outRoot)
 
   for (const route of routes) {
-    const html = renderTemplate(baseFor(route))
+    const html = renderTemplate(baseFor(route), list)
     const outDir = route ? join(outRoot, route) : outRoot
     await mkdir(outDir, { recursive: true })
     await writeFile(join(outDir, "index.html"), html)
   }
 
-  await writeFile(join(outRoot, "404.html"), renderTemplate("./"))
+  await writeFile(join(outRoot, "404.html"), renderTemplate("./", list))
+  console.log(`${count} files in ${list}`)
 }
 
 await writeSite(dist, { clean: true })

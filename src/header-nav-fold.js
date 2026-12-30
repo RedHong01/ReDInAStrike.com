@@ -462,5 +462,11 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
     if (nav) release(nav)
   }
 
-  return { paint, remeasure, way, release: letGo }
+  /** Whether the menu is another one by now than the last way was made for. */
+  const stale = () => {
+    const nav = list()
+    return Boolean(nav) && plan?.key !== key(nav)
+  }
+
+  return { paint, remeasure, way, stale, release: letGo }
 }

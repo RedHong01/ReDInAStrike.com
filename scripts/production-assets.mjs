@@ -40,6 +40,14 @@ export async function productionAssets(root, template) {
     if (!entry) throw new Error(`Missing production entry: ${match[2]}`)
     replacements.set(match[0], `<script${match[1]}src="%BASE%src/${basename(entry[0])}"${match[3]}></script>`)
   }
+  // The chunks the entries share are named in the page. Otherwise a browser learns of them when it has read the entries:
+  // one more way to the server and back before anything is there.
+  const outputs = moduleBuild.metafile.outputs, chunks = new Set()
+  const follow = (path) => {
+    for (const { path: to, kind } of outputs[path].imports) if (kind === "import-statement" && outputs[to] && !chunks.has(to)) { chunks.add(to); follow(to) }
+  }
+  for (const [path, output] of Object.entries(outputs)) if (modules.some((match) => match[2] === output.entryPoint)) follow(path)
+  const early = [...chunks].map((path) => `<link rel="modulepreload" href="%BASE%src/${basename(path)}" />`)
 
   for (const match of classic) {
     // The capture loader resolves its sibling bundle from currentScript.src.
@@ -70,7 +78,7 @@ export async function productionAssets(root, template) {
   const cssHash = createHash("sha256").update(cssContents).digest("hex").slice(0, 12)
   const cssName = `site-${cssHash}.css`
   files.push({ name: cssName, contents: cssContents })
-  styles.forEach((match, index) => replacements.set(match[0], index ? "" : `<link rel="stylesheet" href="%BASE%src/${cssName}" />`))
+  styles.forEach((match, index) => replacements.set(match[0], index ? "" : [`<link rel="stylesheet" href="%BASE%src/${cssName}" />`, ...early].join("\n    ")))
   for (const [original, replacement] of replacements) template = template.replace(original, replacement)
   template = template.replace(/^[\t ]+$/gm, "")
 

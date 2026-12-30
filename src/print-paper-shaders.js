@@ -62,14 +62,17 @@ in vec3 aNormal;
 in vec2 aUV;
 uniform mat4 uViewProjection;
 // How far the foot of a pile's side stands out (stackEdges): the open sheets of a booklet stapled through the fold.
-uniform float uStair;
+// And how much higher the pile is with the leaf that still lies on it, or lies there again.
+uniform float uStair, uHigher;
 out vec3 vWorld;
 out vec3 vNormal;
 out vec2 vUV;
 void main() {
-  vWorld = aPosition; vWorld.x += uStair * aNormal.x * (1.0 - aUV.y);
+  float up = min(aUV.y, 1.0);
+  vWorld = aPosition; vWorld.x += uStair * aNormal.x * (1.0 - up); vWorld.z += uHigher * up;
   vNormal = aNormal;
-  vUV = aUV;
+  // (What begins under the page's edge goes on there as it is beside it: the steps, so many to a page width.)
+  vUV = vec2(aUV.x, uStair > 0.0 ? up + (aUV.y - up) / uStair : up);
   gl_Position = uViewProjection * vec4(vWorld, 1.0);
 }`
 
@@ -577,7 +580,7 @@ in vec3 vWorld;
 in vec3 vNormal;
 in vec2 vUV;
 out vec4 outColor;
-uniform vec3 uTint;
+uniform vec3 uTint, uEye;
 uniform float uLeaves, uCount, uLow, uKey, uAmbient, uExposure, uStair, uPly;
 ${lying}
 ${shadowMask}
@@ -586,6 +589,8 @@ ${color}
 float shaded(float x, float part) { return floor(x) * part + max(fract(x) - 1.0 + part, 0.0); }
 void main() {
   bool fore = abs(vNormal.x) > 0.5;
+  // (What begins under the page's edge, stackEdges: a wall that one does not see has nothing to show there.)
+  if (vUV.x > 1.5 && !(fore && uStair > 0.0) && dot(vNormal, uEye - vWorld) <= 0.0) discard;
   vec2 kept = leafShadow(vWorld);
   float open = 1.0 - kept.y * (vWorld.x < 0.0 ? uRoom.x : uRoom.y); vec3 keyed = 1.0 - kept.x * (1.0 - uThrough);
   // A booklet's open sheets reach out one under the other (uStair in all, each uPly thick): paper that looks up
@@ -634,6 +639,8 @@ uniform float uAspect, uSoftBox, uKeyShare, uLoose;
 // How high a booklet ends on the left and on the right, where its lowest open sheet does; and
 // how much the booklet lies on the table itself (1), not on its own sheets folded back behind it (0).
 uniform vec3 uEnds;
+// By how much its pages, left and right, reach less far than they are wide: an arch covers a little less.
+uniform vec2 uShort;
 // A folded book (bookLayout's fold) is held up by the sheets rolled back behind
 // its page, further at the head than at the foot. uGround: the height of the
 // table under the middle of the page, and how much that changes per page width
@@ -660,9 +667,13 @@ const float PILE = 0.42, PILE_SOFT = 0.03, CONTACT = 0.9;
 // A booklet stapled through the fold is thin, and takes next to nothing of the room's light from the table: white
 // paper would be lost on a light ground. So that shade is reckoned as if the booklet were this much higher.
 const float STANDS = 0.035;
+// How far its pages go as they stand in the light. On the side of the lamp there is no shadow beside the paper, so
+// there it ends where the paper does; on the other it stands out by a hair, as from a page that lies flat: by that
+// line a white edge is seen on a light table.
+vec2 pages;
 // How high it is over the table there: beyond its top page the open sheets go down in steps to the last one.
 float lies(float x) {
-  bool l = x < 0.0; float s = abs(x) - 1.0, far = l ? uSaddle.y : uSaddle.z;
+  bool l = x < 0.0; float s = abs(x) - (l ? pages.x : pages.y), far = l ? uSaddle.y : uSaddle.z;
   return uSaddle.w + (s <= 0.0 ? saddle(x) : mix(l ? uPiles.x : uPiles.z, l ? uEnds.x : uEnds.y, clamp(s / max(far, 1e-5), 0.0, 1.0)));
 }
 float box(vec2 p, vec4 r, float blur) {
@@ -676,11 +687,11 @@ float box(vec2 p, vec4 r, float blur) {
 // (Of a booklet that lies on the table it goes on under the paper's own edge, which fades within a pixel: rim.
 // And it has gone so far off it: on a card, where the rule over it is.)
 uniform float uReach;
-float rim = 0.0;
+float rim = 0.0, ending = 0.0;
 float side(float off, float one, float other, float high) {
   if (off <= -rim) return 0.0;
   off = max(off, 0.0);
-  return (rim > 0.0 ? 1.0 - smoothstep(0.25 * uReach, uReach, off) : 1.0) * 0.25 * (1.0 - off / length(vec2(off, high))) * (one / length(vec2(one, off)) + other / length(vec2(other, off)));
+  return (1.0 - ending * smoothstep(0.25 * uReach, uReach, off)) * 0.25 * (1.0 - off / length(vec2(off, high))) * (one / length(vec2(one, off)) + other / length(vec2(other, off)));
 }
 // spine: how open its side at the spine is, left (x) or right (y) of it.
 float beside(vec2 p, vec4 r, float high, vec2 spine) {
@@ -712,35 +723,45 @@ void main() {
   float h = uAspect * 0.5, dip = 1.0 - min(abs(p.x) / GUTTER, 1.0);
   // Under the pages nobody looks. (A page alone has a soft edge where the spine was, too.)
   if (uLooseSheets == 0 && abs(p.x) < 0.96 && (uSides.x + uSides.y > 1.5 || abs(p.x) > 0.03) && abs(p.y) < h - 0.04 && (p.x < 0.0 ? uSides.x : uSides.y) > 0.999) { outColor = vec4(0.0); return; }
-  vec4 left = vec4(-1.0 - uSaddle.y, 0.0, -h, h), right = vec4(0.0, 1.0 + uSaddle.z, -h, h);
+  // Its two sides as they keep the room's light from the table, and as they keep the lamp's.
+  vec2 reach = 1.0 - uShort;
+  pages = slope.x > 0.0 ? vec2(reach.x, 1.0) : vec2(1.0, reach.y);
+  vec4 left = vec4(-reach.x - uSaddle.y, 0.0, -h, h), right = vec4(0.0, reach.y + uSaddle.z, -h, h);
+  vec4 keyLeft = vec4(-pages.x - uSaddle.y, left.yzw), keyRight = vec4(0.0, pages.y + uSaddle.z, right.zw);
   // The book. Its pages dip into the binding, and their shadow with them.
-  float high = TABLE + uBlock.x + uBlock.y * (1.0 - dip * dip * dip), blur = max(uSoftBox * high / uLight.z, PILE_SOFT), dense = PILE, fold = 1.0, shade = 0.6;
+  float high = TABLE + uBlock.x + uBlock.y * (1.0 - dip * dip * dip), blur = max(uSoftBox * high / uLight.z, PILE_SOFT), plain = PILE, dense = PILE, shade = 0.6, even = high;
+  vec2 fold = vec2(1.0);
   if (uSaddle.x > 0.0) {
     // A booklet stapled through the fold lies on the table, thin as it is. Its shadow is as high as the pages
     // where the light comes past them: wide under their arch, a hair's breadth at the corners, as clear as the
     // lamp's size leaves it (never harder than a pixel), and dark, as nothing gets in under it.
-    high = lies(p.x); high = lies(p.x - slope.x * high);
-    float pixel = fwidth(p.y); rim = 2.0 * pixel * uEnds.z;
+    // (Below its foot the light has come in over the foot, so high up: where its two piles meet, the shadow of the
+    // higher one ends along the light and not in an upright cut. What they keep of the room goes over evenly.)
+    high = lies(p.x); high = lies(p.x - slope.x * (p.y < -h ? min((p.y + h) / min(slope.y, -1e-3), high) : high));
+    even = mix(lies(min(p.x, -1e-4)), lies(max(p.x, 1e-4)), smoothstep(-0.05, 0.05, p.x));
+    float pixel = fwidth(p.y); rim = 2.0 * pixel * uEnds.z; ending = uEnds.z;
     blur = max(uSoftBox * high / uLight.z, mix(PILE_SOFT, 0.7 * pixel, uEnds.z));
     // At its own edges (which fade within their last pixel): a shadow narrower than a pixel is as much fainter,
-    // and on the side of the lamp there is none.
-    vec2 wide = min(abs(slope) * high / pixel, 1.0);
-    vec4 at = smoothstep(-2.3, -1.3, vec4(left.x - p.x, p.y - h, p.x - right.y, -h - p.y) / pixel);
-    dense = mix(PILE, CONTACT * (1.0 - at.x) * (1.0 - at.y) * mix(1.0, wide.x, at.z) * mix(1.0, wide.y, at.w), uEnds.z);
-    fold = 1.0 - (1.0 - uSides.x) * smoothstep(-2.3, -1.3, -p.x / pixel) * uEnds.z; // (closed, the edge there is its fold)
+    // and on the side of the lamp, left or right (Paper & light), there is none.
+    vec2 wide = min(abs(slope) * high / pixel, 1.0), ends = slope.x > 0.0 ? vec2(0.0, wide.x) : vec2(wide.x, 0.0);
+    vec4 at = smoothstep(-2.3, -1.3, vec4(keyLeft.x - p.x, p.y - h, p.x - keyRight.y, -h - p.y) / pixel);
+    plain = mix(PILE, CONTACT, uEnds.z);
+    dense = mix(PILE, CONTACT * mix(1.0, ends.x, at.x) * (1.0 - at.y) * mix(1.0, ends.y, at.z) * mix(1.0, wide.y, at.w), uEnds.z);
+    fold = mix(vec2(1.0), ends, smoothstep(-2.3, -1.3, vec2(-p.x, p.x) / pixel) * (1.0 - uSides.xy) * uEnds.z); // (closed, the edge there is its fold)
     shade = mix(0.6, 0.8, uEnds.z);
   }
   vec2 q = p - slope * high;
-  float tall = high + (uSaddle.x > 0.0 ? STANDS * uEnds.z : 0.0);
-  float key = uSides.x * box(q, left, blur), room = uSides.x * beside(p, left, tall, vec2(1.0, 1.0 - uSides.y));
-  vec2 lain = uSides.y * vec2(box(q, right, blur) * fold, beside(p, right, tall, vec2(1.0 - uSides.x, 1.0)));
+  float tall = even + (uSaddle.x > 0.0 ? STANDS * uEnds.z : 0.0);
+  float key = uSides.x * box(q, keyLeft, blur) * fold.y, room = uSides.x * beside(p, left, tall, vec2(1.0, 1.0 - uSides.y));
+  vec2 lain = uSides.y * vec2(box(q, keyRight, blur) * fold.x, beside(p, right, tall, vec2(1.0 - uSides.x, 1.0)));
   if (uSheets == 0) {
     key += lain.x; room += lain.y;
   } else {
     // The place on the table that is seen here: it lies lower than the page.
     vec2 t = uEye.xy + (p - uEye.xy) * (uEye.z - uGround.x - uGround.y * uEye.y) / (uEye.z + uGround.y * (p.y - uEye.y));
     float up = clamp(t.y, -h, h), roll = uRoll.x + uRoll.y * up;
-    vec2 most = uSides.y * standing(t, vec4(1.0, 0.0, 0.0, 1.0), vec2(high, 0.0), -0.6 * roll);
+    // (Its open sheets stand out under it.)
+    vec2 most = uSides.y * standing(t - vec2(uSaddle.z, 0.0), vec4(1.0, 0.0, 0.0, 1.0), vec2(high, 0.0), -0.6 * roll - uSaddle.z);
     most = mix(most, lain, uEnds.z); // (as its sheets begin to go round behind it a booklet still lies on the table)
     key += most.x; room += most.y;
     for (int i = 0; i < uSheets; i++) {
@@ -754,8 +775,8 @@ void main() {
   }
   key *= dense; room *= shade;
   // The leaf in the air. Still in its pile, or back in it (uLoose), it throws the
-  // pile's soft shadow.
-  float leaf = keptKey(p, 3.0 * (1.0 - uLoose)).y * mix(dense, 1.0, uLoose);
+  // pile's soft shadow. (Its own: what is taken from the pile's at the pile's edges cut it off there in a straight line.)
+  float leaf = keptKey(p, 3.0 * (1.0 - uLoose)).y * mix(plain, 1.0, uLoose);
   vec3 lost = max(vec3(key), leaf * (1.0 - uThrough)) * uKeyShare;
   lost += max(room, keptRoom(p) * (p.x < 0.0 ? uRoom.x : uRoom.y)) * (1.0 - uKeyShare);
   if (uLooseSheets > 0) {
@@ -805,17 +826,18 @@ void main() {
   int n = table ? gl_InstanceID - ${KEY_RAYS + ROOM_RAYS} : gl_InstanceID;
   vec2 ray = uRays[n], q;
   float i = float(n);
-  vLift = aPosition.z - bed(aPosition.x);
+  // (At the spine it is in the binding. Which of the two piles it would be on there is a matter of rounding.)
+  bool foot = aUV.x < 1e-4;
+  vLift = foot ? 0.0 : aPosition.z - bed(aPosition.x);
   if (table) {
     // At the spine the leaf stands in the pile, and the pile on the table: no
     // light gets in under it. (uHinge: how far it has lifted there.)
-    bool foot = aUV.x < 1e-4;
     q = aPosition.xy + ray * (foot ? 0.0 : max(aPosition.z + (uSaddle.x > 0.0 ? uSaddle.w : TABLE), 0.0));
     if (foot) vLift = max(vLift, uHinge);
   } else {
     // Where the ray comes down on paper that is itself lower along the spine.
     q = aPosition.xy + ray * max(vLift, 0.0);
-    q = aPosition.xy + ray * max(aPosition.z - bed(q.x), 0.0);
+    q = aPosition.xy + ray * (foot ? 0.0 : max(aPosition.z - bed(q.x), 0.0));
   }
   vLeast = vec2(mix(${CAST_START.toFixed(4)}, ${CAST_FULL.toFixed(4)}, fract(i * 1.4142136 + 0.5)), fract(i * 2.2360680 + 0.5));
   vShare = SHARES * (table ? vec4(0.0, 0.0, 0.0, 1.0) : n < ${KEY_RAYS} ? vec4(1.0, 0.0, 1.0, 0.0) : vec4(0.0, 1.0, 0.0, 0.0));

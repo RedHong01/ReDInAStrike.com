@@ -1,5 +1,5 @@
-// The open project's bar where a row holds two cards side by side (> 980px,
-// landscape), and how that bar folds into the mini bar.
+// The open project's bar where a row holds two cards side by side (which windows
+// those are: "An unfolded phone" in styles.css), and how it folds into the mini bar.
 //
 // One layout, moved, never re-laid-out, like the stacked bar
 // (stacked-project-bar.js): the bar stays laid out as it rests, and folding only

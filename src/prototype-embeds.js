@@ -3,7 +3,7 @@
 // Use the finished title artwork; keep the same entry when restarting.
 export const projectPrototypes = {
   "/service-game-ui": { file: "x2UXQnAzOO3RTxN8K6UFI7", page: "29:2", start: "1832:1605" },
-  "/service-game-ui-2": { file: "x2UXQnAzOO3RTxN8K6UFI7", page: "841:964", start: "1443:2754" },
+  "/service-game-ui-2": { file: "x2UXQnAzOO3RTxN8K6UFI7", page: "2551:1242", start: "2562:1243" },
   "/assethub": { file: "HEpE6DzXmVK9AkYB8LDVuP", page: "57:142", start: "704:1008" },
   // Held back: the file is not shared, so a visitor would get Figma's log-in
   // page here. Once anyone with the link can view it, delete `closed`.

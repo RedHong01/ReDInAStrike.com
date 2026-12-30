@@ -83,10 +83,19 @@ function ensureStyles() {
       overflow: visible !important;
       visibility: hidden !important;
       opacity: 1 !important;
-      clip-path: none !important;
       transform: none !important;
       transition: none !important;
       will-change: auto !important;
+    }
+
+    /* On a touch screen the fold cuts the line with an animation (header-touch-fold.js),
+       and an animation gives way to !important. */
+    html:not([data-header-fold="touch"]) .nav-detail[data-typewriter-nav="true"] {
+      clip-path: none !important;
+    }
+
+    html[data-header-fold="touch"] .nav-list .nav-item .nav-detail[data-typewriter-nav="true"] {
+      clip-path: none;
     }
 
     .nav-detail[data-typewriter-nav="true"].is-typewriter-visible {
@@ -906,6 +915,8 @@ function scheduleScan() {
 
 function runtimeCanvasMutationOnly(mutation) {
   if (mutation.type !== "childList") return false
+  // Nor is there anything to type in a drawing that is redrawn (print-fold.js, the plan).
+  if (mutation.target instanceof SVGElement) return true
   const nodes = [...mutation.addedNodes, ...mutation.removedNodes]
   if (!nodes.length) return false
   return nodes.every((node) =>

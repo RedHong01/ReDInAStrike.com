@@ -19,10 +19,11 @@ import { projectPages } from "./project-pages.js"
 import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
 import { createScrollFold } from "./scroll-fold.js"
+import { whenPictureIsThere } from "./binary-surface-core.js?v=20260905-perf1"
 import { createHeaderNavFold } from "./header-nav-fold.js"
 import { createHeaderTouchFold } from "./header-touch-fold.js"
 import { layProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
-import { pastPinnedBar, syncSideStrip } from "./side-strip.js"
+import { carrySideBar, pastPinnedBar, shareSideBar, syncSideStrip } from "./side-strip.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
 import {
@@ -408,12 +409,12 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
-// Which of the menu's two layouts (column, row) lies under its words while
-// they are on their way between the two (header-nav-fold.js): the nearer one,
-// with a dead band.
 // Where the catalogue's rows stand clear of the logo (styles.css), and so get
 // wider as it shrinks.
 const CATALOGUE_BESIDE_LOGO = window.matchMedia("(min-width: 981px) and (orientation: landscape)")
+// Which of the menu's two layouts (column, row) lies under its words while
+// they are on their way between the two (header-nav-fold.js): the nearer one,
+// with a dead band.
 const HEADER_COMPACT_ENTER = 0.74
 const HEADER_COMPACT_EXIT = 0.66
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
@@ -775,7 +776,6 @@ const siteState = {
   projectPreviewScrollToken: 0,
   projectPreviewScrollCard: null,
   projectScrollWheel: 0,
-  projectPreviewScrollPreviousBehavior: null,
   scrollDirection: 1,
   projectDetailDrawer: null,
   // A pinned first-click preview folding into the drawer lead's mini bar
@@ -2011,9 +2011,14 @@ async function waitForRouteFirstPaint(id, target) {
   return isCurrentHomeReturnTransition(id)
 }
 
+// On a page enlarged with two fingers Safari tells the scroll and the place of everything
+// from the part of the window that is seen (enlarged-view.js). What is pinned is pinned in
+// the window: so much of it lies above that part, and so far the window has scrolled.
+const windowAboveView = () => window.__RED_ENLARGED__?.past || 0
+const windowScrollTop = () => (window.scrollY || window.pageYOffset || 0) - windowAboveView()
+
 function currentRouteCompactProgress() {
-  const scrollY = window.scrollY || window.pageYOffset || 0
-  return clamp(scrollY / readHeaderMetrics().distance, 0, 1)
+  return clamp(windowScrollTop() / readHeaderMetrics().distance, 0, 1)
 }
 
 function sectionScrollTop(hash) {
@@ -2066,7 +2071,7 @@ function syncScrollDrivenVisuals({
   siteState.pendingScrollDelta = 0
 
   if (syncHeader && !isHomeReturnTransitionActive()) {
-    const progress = clamp(currentY / readHeaderMetrics().distance, 0, 1)
+    const progress = clamp(windowScrollTop() / readHeaderMetrics().distance, 0, 1)
     if (publishMoving) {
       if (siteState.followFrame) cancelAnimationFrame(siteState.followFrame)
       siteState.followFrame = 0
@@ -2147,8 +2152,7 @@ function cancelHomeReturnTransition(options = {}) {
   unlockHomeReturnScroll()
   siteState.lastFrameTime = 0
   if (options.syncHeaderToScroll !== false) {
-    const scrollY = window.scrollY || window.pageYOffset || 0
-    setHeaderTarget(clamp(scrollY / readHeaderMetrics().distance, 0, 1), true)
+    setHeaderTarget(clamp(windowScrollTop() / readHeaderMetrics().distance, 0, 1), true)
   }
 }
 
@@ -3083,6 +3087,13 @@ function resolvedCardThemeBackground(card) {
   )
 }
 
+const PROJECT_BAR_WAIT_MS = 120
+
+function projectBarIsUnderWay() {
+  const { projectPreviewTransition, projectPreviewScrollMotion, projectPreviewAnchor } = document.documentElement.dataset
+  return Boolean(projectPreviewTransition || projectPreviewScrollMotion || projectPreviewAnchor)
+}
+
 function bindDominantMediaBackground(card) {
   if (!card) return
   if (card.dataset.mediaBgMode === "fixed") {
@@ -3097,9 +3108,19 @@ function bindDominantMediaBackground(card) {
   if (!img || siteState.mediaBackgroundImageBound.has(img)) return
 
   siteState.mediaBackgroundImageBound.add(img)
+  // Opening a project asks for the pictures of the cards further down. They come
+  // while its bar is on its way, and looking for a picture's colour takes Safari
+  // longer than a frame: where nobody sees the card it waits until the bar is there.
   const applyWhenReady = () => {
-    if (card.isConnected) applyDominantMediaBackground(card)
+    if (!card.isConnected) return
+    const box = card.getClientRects()[0]
+    if (projectBarIsUnderWay() && !(box?.bottom > 0 && box.top < window.innerHeight)) {
+      window.setTimeout(applyWhenReady, PROJECT_BAR_WAIT_MS)
+      return
+    }
+    if (!applyDominantMediaBackground(card) && img.complete && img.naturalWidth) whenPictureIsThere(img, applyWhenReady)
   }
+  if (img.complete && img.naturalWidth) whenPictureIsThere(img, applyWhenReady)
   img.addEventListener("load", applyWhenReady, { once: true, passive: true })
   img.addEventListener("error", applyWhenReady, { once: true, passive: true })
 }
@@ -3448,6 +3469,7 @@ function render() {
   siteState.projectPreviewTransitionIntent = null
   siteState.projectPreviewLead?.column?.disconnect()
   siteState.projectPreviewLead = null
+  takeProjectBarGround()
   dropCardBooklets()
   app.innerHTML = homeMarkup()
   paintHalftonePlates(app)
@@ -3927,7 +3949,7 @@ function cancelLayoutEffectsUpdate(options = {}) {
  * so this only bites if the header is left compact at a scroll position that
  * cannot hide the reserved space.
  */
-function syncHeaderFlowGap(height = siteState.headerVisualBottom, scrollTop = window.scrollY || window.pageYOffset || 0) {
+function syncHeaderFlowGap(height = siteState.headerVisualBottom, scrollTop = windowScrollTop()) {
   const metrics = readHeaderMetrics()
   const visualHeight = height > 0 ? height : metrics.fullHeight
   const flowGap = clamp(metrics.fullHeight - visualHeight, 0, Math.max(0, scrollTop))
@@ -3945,7 +3967,7 @@ function syncHeaderFlowGap(height = siteState.headerVisualBottom, scrollTop = wi
 // put it (a drawer's compact lock, the home-return cover, a direct jump)
 // draws the edge from --header-height, with the flow-gap backfill, as before.
 // Where both agree they draw the same edge and the same flow footprint.
-function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scrollY || window.pageYOffset || 0) {
+function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = windowScrollTop()) {
   const fromScroll =
     coverProgress === 0 &&
     !headerTouchFold.late &&
@@ -4066,7 +4088,7 @@ function applyHeaderProgress(progress, options = {}) {
   const ruleAlpha = 0.82
   // Read before anything is written: after the writes the same question costs
   // a layout of the whole page, in every frame of the fold.
-  const scrollTop = window.scrollY || window.pageYOffset || 0
+  const scrollTop = windowScrollTop()
 
   // Once the browser draws the inside (header-touch-fold.js) nothing that is
   // seen of the header waits for these while a finger moves it, and each frame
@@ -4094,9 +4116,10 @@ function applyHeaderProgress(progress, options = {}) {
   siteState.detailHeaderLiveBottomDirty = false
   if (touch) syncHeaderEdgeMode(progress, coverProgress, scrollTop)
   if (!headerTouchFold.on) {
-    // Handed back by the browser, the inside is put where the edge is; so it is
-    // where a finger moves the page and only the script can move the header.
-    if (options.follow && !touch && !headerTouchFold.late) headerFold.to(progress)
+    // Under a finger, and handed back by the browser, the inside is put where the
+    // edge is. A follower still on its way went on writing when the browser had taken
+    // over in the same frame, and the menu's words came to rest in wrong places.
+    if (options.follow && !headerTouchFold.finger) headerFold.to(progress)
     else headerFold.jump(progress)
     if (!touch) syncHeaderEdgeMode(progress, coverProgress, scrollTop)
   }
@@ -4128,7 +4151,7 @@ function requestProjectDetailHeaderUpdate() {
   if (siteState.detailHeaderLiveBottomDirty || liveHeaderBottom <= 0) {
     const headerRect = siteState.dom.header?.getBoundingClientRect?.()
     liveHeaderBottom = headerRect && Number.isFinite(headerRect.bottom)
-      ? Math.max(0, headerRect.bottom)
+      ? Math.max(0, headerRect.bottom + windowAboveView())
       : liveHeaderBottom
     siteState.detailHeaderLiveBottom = liveHeaderBottom
     siteState.detailHeaderLiveBottomDirty = false
@@ -4183,7 +4206,7 @@ function requestProjectDetailHeaderUpdate() {
   // land on the seam rather than pulling the article up twice as fast.
   const headerTravel = Math.max(1, openHeight - compactHeight)
   // Less than a pixel is the page resting on a whole one, not a fold.
-  const folded = scrollY - stickyStart - (drawerState.unfolded || 0)
+  const folded = scrollY - windowAboveView() - stickyStart - (drawerState.unfolded || 0)
   const progress = folded < 0.99 ? 0 : clamp(folded / headerTravel, 0, 1)
   // A sticky element is constrained by the bottom edge of its containing row.
   // The drawer's in-flow tail plus the following compact sibling restore the
@@ -4240,7 +4263,9 @@ function requestProjectDetailHeaderUpdate() {
   // tracks the animated height. The bar's inside is a different matter: it
   // follows the edge a beat behind (project-bar-fold.js).
   if (drawerRect) groundProjectBar(card, { progress, openHeight, top: drawerRect.top + scrollY - openHeight, end: drawerRect.bottom + scrollY })
-  writeProjectBarEdge(card, progress, openHeight, compactHeight)
+  // (Under a finger the rule below belongs to the article, and a bar that is part of a
+  // pixel too long lies over it.)
+  writeProjectBarEdge(card, barHasGround() ? clamp(folded / headerTravel, 0, 1) : progress, openHeight, compactHeight)
   foldProjectBar(card, { progress, openHeight, compactHeight })
   if (!closing) {
     const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
@@ -4251,8 +4276,10 @@ function requestProjectDetailHeaderUpdate() {
 // A finger's scroll is seen before the bar has been given its height for it: its
 // slot in the page, `top` px down, keeps its colour (project-bar-ground.js). At
 // `end` the page carries the bar off.
+// Also with a mouse where it goes on beside the page (side-strip.js).
+const barHasGround = () => headerTouchFold.finger || pastPinnedBar() > 0
 function groundProjectBar(card, { progress, top, openHeight, end }) {
-  if (!headerTouchFold.finger) {
+  if (!barHasGround()) {
     takeProjectBarGround()
     return
   }
@@ -4271,13 +4298,14 @@ function groundProjectBar(card, { progress, top, openHeight, end }) {
 
 // There the lower rule is the first row of what is under the bar, not the last of
 // the bar, and so it is where a bar on its way in or out has it.
-const ruleUnderBar = () => (headerTouchFold.finger && isStackedProjectBar() ? 1 : 0)
+const ruleUnderBar = () => (barHasGround() && isStackedProjectBar() ? 1 : 0)
 
 function groundProjectPreview(card, progress, openHeight, travel) {
   const catalog = card.closest(".catalog")
   const scrollTop = window.scrollY || window.pageYOffset || 0
   const top = projectPreviewLeadFlowTop(card)
   if (!catalog || !Number.isFinite(top)) return
+  if (siteState.projectPreviewLead?.card === card) siteState.projectPreviewLead.groundTop = top + scrollTop
   // It is pinned until what follows the catalogue has come up to it; the
   // catalogue itself ends one fold lower (syncProjectPreviewRunway).
   groundProjectBar(card, { progress, openHeight, top: top + scrollTop, end: catalog.getClientRects()[0].bottom - travel + scrollTop })
@@ -4314,7 +4342,7 @@ function syncProjectDetailHeaderPush(state, drawerRect, headerBottom) {
   const push = clamp(overlap, 0, Math.max(0, layoutBottom))
   // Fully exited once the incoming rule reaches the header seam, whether the
   // lead was pushed there or had already left: it is behind the site header.
-  const exited = incomingRuleTop <= headerBottom
+  const exited = incomingRuleTop + windowAboveView() <= headerBottom
   setElementStyleProperty(card, "--project-detail-header-push", `${push > 0.01 ? push.toFixed(2) : 0}px`)
   card.toggleAttribute("data-project-detail-header-pushed", handedOver)
   card.toggleAttribute("data-project-detail-header-exited", exited)
@@ -4336,7 +4364,7 @@ function syncProjectDetailRule(state, drawerRect, headerBottom, seam) {
   // pixels apart, and the change must not be seen on a page at rest.
   // Under a finger the card keeps its own line. A fixed one that blends with the
   // page makes Safari cut the page off above its bar.
-  const visible = !headerTouchFold.finger && state.element.dataset.drawerState === "settled" && !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
+  const visible = !barHasGround() && state.element.dataset.drawerState === "settled" && !seam?.pushed && Number.isFinite(edge) && edge >= headerBottom && edge < innerHeight &&
     drawerRect?.top <= edge - 1 && drawerRect.bottom > edge &&
     drawerRect.height > PROJECT_DETAIL_SEAM_RULE_PX
   rule.hidden = !visible
@@ -4610,6 +4638,10 @@ function watchProjectPreviewColumn(state) {
   state.column = new ResizeObserver(() => {
     // In this very frame: only its place on the screen is written.
     state.card.__projectBarMotion?.follow()
+    // And its ground (groundProjectBar), if what stands above has another height since: with
+    // reduced motion the row before gets its room back a frame after the bar has landed.
+    if (siteState.projectPreviewLead === state && Math.abs(projectPreviewLeadFlowTop(state.card) +
+        (window.scrollY || window.pageYOffset || 0) - state.groundTop) > 0.5) updateProjectPreviewLead()
     if (siteState.projectPreviewLead !== state || !state.rest || state.columnFrame ||
         state.rest.column === projectBarColumn(state.card)) return
     state.columnFrame = requestAnimationFrame(() => {
@@ -4664,6 +4696,7 @@ function syncProjectPreviewSeams(boundaryContext) {
   const aboutShared = boundaryContext.expandedMeetsAbout
   setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE, headerShared)
   setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE, aboutShared)
+  shareSideBar(headerShared, aboutShared)
   syncArticleAboutSeam()
 }
 
@@ -5743,7 +5776,7 @@ function planCatalogEnterSnowTiming(catalog, commitCostMs = 0) {
   delete catalog.dataset.colorSnowExitDurationMs
 }
 
-function catalogFineSignalSnowDuration(catalog, direction) {
+function catalogFineSignalSnowDuration(catalog, direction, cardCount = catalogColorSnowMotionCards(catalog, direction).length) {
   const fallbackConfig = {
     activeColorExitDurationMs: 350,
     activeColorDelayMs: 10,
@@ -5753,8 +5786,7 @@ function catalogFineSignalSnowDuration(catalog, direction) {
   const config = catalogActiveColorConfig()
   if (!catalog || !config?.activeColorEnabled || prefersReducedMotion()) return 0
 
-  const cards = catalogColorSnowMotionCards(catalog, direction)
-  if (!cards.length) return 0
+  if (!cardCount) return 0
 
   const override = readCatalogSnowDuration(
     catalog,
@@ -5771,12 +5803,12 @@ function catalogFineSignalSnowDuration(catalog, direction) {
   )
   const startDelay = Number(config.activeColorDelayMs) || 0
   const stagger = Number(config.activeColorStaggerMs) || 0
-  const finalDelay = Math.max(0, cards.length - 1) * Math.max(0, stagger)
+  const finalDelay = Math.max(0, cardCount - 1) * Math.max(0, stagger)
   const total = Math.max(0, baseDuration || 0) + startDelay + finalDelay
   const fallbackTotal =
     Math.max(0, fallbackConfig.activeColorExitDurationMs) +
     fallbackConfig.activeColorDelayMs +
-    Math.max(0, cards.length - 1) * fallbackConfig.activeColorStaggerMs +
+    Math.max(0, cardCount - 1) * fallbackConfig.activeColorStaggerMs +
     catalogFilterDuration(fallbackConfig.activeColorBreathHoldMs)
   return catalogFilterDuration(Math.max(total, fallbackTotal))
 }
@@ -5791,9 +5823,8 @@ function catalogColorSnowMotionCards(catalog, direction) {
   return candidates.filter((card) => isNearViewport(card, CATALOG_COLOR_SNOW_VIEWPORT_MARGIN))
 }
 
-function catalogColorSnowMotionDelay(catalog, direction, step, maxDelay) {
-  const cards = catalogColorSnowMotionCards(catalog, direction)
-  return cards.length ? Math.min(Math.max(0, cards.length - 1) * step, maxDelay) : 0
+function catalogColorSnowMotionDelay(cardCount, step, maxDelay) {
+  return cardCount ? Math.min(Math.max(0, cardCount - 1) * step, maxDelay) : 0
 }
 
 function setCatalogCardTimingVars(catalog, property, step = CATALOG_FILTER_STAGGER_MS, maxDelay = 196) {
@@ -6738,8 +6769,7 @@ function commitCatalogFilterTransition(cycle) {
     224,
   )
   const motionEnterDelay = catalogColorSnowMotionDelay(
-    catalog,
-    "in",
+    catalogColorSnowMotionCards(catalog, "in").length,
     CATALOG_FILTER_STAGGER_MS,
     224,
   )
@@ -6858,6 +6888,10 @@ function startCatalogFilterTransition() {
   siteState.catalogFilterPhase = "exiting"
   invalidateCatalogContentBottom()
   const height = Math.ceil(catalog.getBoundingClientRect().height)
+  // How many cards will play, asked while the page is as it was. What follows marks
+  // the catalogue and every card without moving them, and to ask again after each of
+  // the two costs a pass over the styles of the whole page.
+  const cardCount = catalogColorSnowMotionCards(catalog, "out").length
   catalog.style.setProperty("--catalog-filter-min-height", `${Math.max(0, height)}px`)
   updateCatalogFilterDataset(catalog, siteState.catalogFilterTarget)
   planCatalogExitSnowTiming(catalog)
@@ -6868,15 +6902,14 @@ function startCatalogFilterTransition() {
     176,
   )
   const motionExitDelay = catalogColorSnowMotionDelay(
-    catalog,
-    "out",
+    cardCount,
     Math.max(18, CATALOG_FILTER_STAGGER_MS - 6),
     176,
   )
   catalog.dataset.filterPhase = "exiting"
 
   const activeColorConfig = catalogActiveColorConfig()
-  const snowExitDuration = catalogFineSignalSnowDuration(catalog, "out")
+  const snowExitDuration = catalogFineSignalSnowDuration(catalog, "out", cardCount)
   const cssExitDuration = catalogFilterDuration(CATALOG_FILTER_EXIT_MS) + motionExitDelay + 40
   const snowSwapDuration = Math.max(
     0,
@@ -7225,8 +7258,7 @@ function setHeaderTarget(nextProgress, immediate = false) {
 // reader against the scroll for ~600ms after input stopped.
 function updateHeaderFromScroll() {
   if (isHomeReturnTransitionActive()) return
-  const scrollY = Math.max(0, window.scrollY || window.pageYOffset || 0)
-  trackHeaderProgress(clamp(scrollY / readHeaderMetrics().distance, 0, 1))
+  trackHeaderProgress(clamp(windowScrollTop() / readHeaderMetrics().distance, 0, 1))
 }
 
 function trackHeaderProgress(progress) {
@@ -7258,7 +7290,11 @@ function scheduleHeaderTrackSettle(delay) {
       return
     }
     siteState.headerTrackSettleTimer = 0
-    if (headerTouchFold.on) applyHeaderProgress(siteState.visualProgress)
+    if (headerTouchFold.on) {
+      // Where the scroll has come to, whatever of it was too small a step to be followed.
+      siteState.targetProgress = siteState.visualProgress = currentRouteCompactProgress()
+      applyHeaderProgress(siteState.visualProgress)
+    }
     publishHeaderMotionState(false)
   }, delay)
 }
@@ -7292,7 +7328,7 @@ function flushScrollEffects() {
   siteState.pendingScrollDelta = 0
   siteState.scrollFrame = 0
 
-  const scrollTop = window.scrollY || window.pageYOffset || 0
+  const scrollTop = windowScrollTop()
   const pass = siteState.detailHeaderPass
   if (!isSectionScrollMotionActive()) updateHeaderFromScroll()
   if (!isHeaderMotionActive()) syncHeaderFlowGap(undefined, scrollTop)
@@ -7435,7 +7471,7 @@ function setupHeader() {
     // height at this width: the share it had at the old width would leave it
     // too high or too low, and take the edge from the browser.
     if (document.documentElement.dataset.headerEdge === "scroll") {
-      siteState.targetProgress = clamp(Math.max(0, window.scrollY || window.pageYOffset || 0) / readHeaderMetrics().distance, 0, 1)
+      siteState.targetProgress = clamp(windowScrollTop() / readHeaderMetrics().distance, 0, 1)
       siteState.visualProgress = siteState.targetProgress
     }
     // Here already: the frame that shows the new layout shows the same place.
@@ -7848,6 +7884,22 @@ const PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES = [
   "flex-direction", "flex-wrap", "justify-content", "justify-items", "white-space", "contain", "container-type", "aspect-ratio",
 ]
 
+// What `names` come to on the live part, written on its copy, and nothing on it
+// plays by itself. An element's styles in one piece: set one after the other, two
+// thousand of them were a third of what Safari does in a click.
+function writeSnapshotStyle(copy, style, names) {
+  const none = []
+  let text = ""
+  for (const name of names) {
+    const value = style.getPropertyValue(name)
+    if (value) text += `${name}:${value} !important;`
+    else none.push(name)
+  }
+  const own = copy.style.cssText
+  copy.style.cssText = `${own}${own && !own.trimEnd().endsWith(";") ? ";" : ""}${text}animation:none !important;transition:none !important;`
+  none.forEach((name) => copy.style.removeProperty(name))
+}
+
 // The snapshot's widths are the bar's to the thousandth of a pixel and no
 // closer: a date that just fitted beside the subtitle fell to a line of its own
 // in the copy, and a name set as wide as its box broke off its last letter. The
@@ -7958,10 +8010,7 @@ function createProjectPreviewExitGhost(card) {
   if (stacked) properties.push(...PROJECT_PREVIEW_STACKED_SNAPSHOT_PROPERTIES)
   originals.forEach((original, index) => {
     const clone = clones[index]
-    const style = getComputedStyle(original)
-    properties.forEach((name) => clone.style.setProperty(name, style.getPropertyValue(name), "important"))
-    clone.style.setProperty("animation", "none", "important")
-    clone.style.setProperty("transition", "none", "important")
+    writeSnapshotStyle(clone, getComputedStyle(original), properties)
     if (original instanceof HTMLCanvasElement) {
       try { clone.getContext("2d")?.drawImage(original, 0, 0) } catch {}
     }
@@ -8404,18 +8453,23 @@ function createProjectBarSeams(bar, side, seams, { places, stays = false, live =
   const list = (name) => seams[name] && line(`list-${name}`, seams[name].color, seams[name].opacity)
   const elements = { barUpper: line("bar-upper", color), barLower: line("bar-lower", color), listUpper: list("upper"), listLower: list("lower") }
   document.body.append(layer)
-  // On whole rows of pixels, all of them the same way.
-  const set = (element, left, right, y) => {
-    if (!element) return
-    const row = Math.round(y * window.devicePixelRatio) / window.devicePixelRatio
-    element.style.left = `${(left + window.scrollX).toFixed(2)}px`
-    element.style.top = `${(row + window.scrollY).toFixed(2)}px`
-    element.style.width = `${Math.max(0, right - left).toFixed(2)}px`
-  }
   return {
     // `share`: the part of the way the bar's edge still has to go; `box`: the
     // bar as it is painted, on screen, were it full bleed.
     paint(share, box) {
+      // Everything is read before the first line is moved: where the page stands and
+      // where the list has its rules cost a layout each after that, four in a frame.
+      const now = places()
+      const weights = live && now ? ["upper", "lower"].map((name) => seams[name] && projectBarRuleWeight(getComputedStyle(seams[name].rule[0], seams[name].rule[1]).transform)) : []
+      const { scrollX, scrollY, devicePixelRatio } = window
+      // On whole rows of pixels, all of them the same way.
+      const set = (element, left, right, y) => {
+        if (!element) return
+        const row = Math.round(y * devicePixelRatio) / devicePixelRatio
+        element.style.left = `${(left + scrollX).toFixed(2)}px`
+        element.style.top = `${(row + scrollY).toFixed(2)}px`
+        element.style.width = `${Math.max(0, right - left).toFixed(2)}px`
+      }
       const width = box.right - box.left
       const edge = side === "right" ? box.right - width * (1 - share) : box.left + width * (1 - share)
       const ends = side === "right" ? [edge, box.right] : [box.left, edge]
@@ -8427,13 +8481,12 @@ function createProjectBarSeams(bar, side, seams, { places, stays = false, live =
       }
       set(elements.barUpper, ...ends, own.upper)
       set(elements.barLower, ...ends, own.lower)
-      const now = places()
       if (!now) return
       const ride = (side === "right" ? -1 : 1) * width * (1 - share)
-      for (const name of ["upper", "lower"]) {
+      for (const [index, name] of ["upper", "lower"].entries()) {
         const seam = seams[name]
         if (!seam) continue
-        const weight = live ? projectBarRuleWeight(getComputedStyle(seam.rule[0], seam.rule[1]).transform) : seam.weight
+        const weight = live ? weights[index] : seam.weight
         const left = now.left + now.width * (1 - weight) / 2
         const right = left + now.width * weight
         // Measured on two things, a hair apart: one height for both. A mini
@@ -8472,10 +8525,7 @@ function createProjectPreviewSourceLayer(card) {
   originals.forEach((original, index) => {
     const clone = clones[index]
     if (!clone) return
-    const style = getComputedStyle(original)
-    for (const name of PROJECT_PREVIEW_SOURCE_PROPERTIES) clone.style.setProperty(name, style.getPropertyValue(name), "important")
-    clone.style.setProperty("animation", "none", "important")
-    clone.style.setProperty("transition", "none", "important")
+    writeSnapshotStyle(clone, getComputedStyle(original), PROJECT_PREVIEW_SOURCE_PROPERTIES)
     if (original instanceof HTMLCanvasElement) {
       try { clone.getContext("2d")?.drawImage(original, 0, 0) } catch {}
     }
@@ -8819,7 +8869,7 @@ function runProjectPreviewExitGhost(
       left: box.left,
       right: box.right + pastPinnedBar(),
       top: box.top,
-      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone + ruleUnderBar() * (1 - gone),
+      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
     })
   }
   // While the site header unfolds, the column and the row in it change after
@@ -8841,6 +8891,9 @@ function runProjectPreviewExitGhost(
       else element.style.removeProperty(name)
     }
     seams.remove()
+    // (What of them lies beside the page stands by itself, side-strip.js.)
+    ground.clear()
+    slabGround?.clear()
     hidden.forEach((element) => element.removeAttribute("data-project-bar-seam"))
     exitMotion.footprint?.(0)
     releaseProjectPreviewExitSource(ghost)
@@ -8923,17 +8976,10 @@ function cancelProjectPreviewScrollMotion() {
   siteState.projectPreviewScrollCard = null
   siteState.projectPreviewScrollFinish = null
   if (wasCentering) siteState.projectPreviewTransitionIntent = null
-  restoreProjectPreviewScrollBehavior()
   delete document.documentElement.dataset.projectPreviewScrollMotion
   // The loop said "moving" in every frame; stopped halfway, it has to say it
   // is over, or everything that waits for that goes on waiting (and looping).
   if (wasCentering) publishHeaderMotionState()
-}
-
-function restoreProjectPreviewScrollBehavior() {
-  if (siteState.projectPreviewScrollPreviousBehavior === null) return
-  document.documentElement.style.scrollBehavior = siteState.projectPreviewScrollPreviousBehavior
-  siteState.projectPreviewScrollPreviousBehavior = null
 }
 
 // Viewport top of the place a closed card keeps for its bar: the rule above it,
@@ -9003,11 +9049,6 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
   const suppressDuration = 620 + projectPreviewSurfaceDurationMs() + 400
   cancelSectionScroll({ suppressMagnet: suppressDuration })
   window.__RED_SCROLL_MAGNET__?.cancel?.({ suppress: suppressDuration })
-  // scrollTo(auto) otherwise inherits html's smooth scrolling and starts a
-  // second native animation for every RAF. Complete the actual scroll here,
-  // before preview reflow, instead of merely scheduling its destination.
-  siteState.projectPreviewScrollPreviousBehavior = document.documentElement.style.scrollBehavior
-  document.documentElement.style.scrollBehavior = "auto"
   const token = siteState.projectPreviewScrollToken
   siteState.projectPreviewScrollCard = card
   const startY = window.scrollY || window.pageYOffset || 0
@@ -9021,15 +9062,15 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
   const finish = ({ stay = false } = {}) => {
     if (token !== siteState.projectPreviewScrollToken) return
     const finalTarget = stay ? Number.NaN : projectPreviewCardCenterTargetY(card)
-    if (Number.isFinite(finalTarget)) {
-      window.scrollTo({ top: finalTarget, left: 0, behavior: "auto" })
-    }
+    // "instant", here and in every frame below: "auto" goes by html's smooth
+    // scrolling, and switching that off on the root element had Safari work out
+    // the style of the whole page anew, twice for every click.
+    if (Number.isFinite(finalTarget)) setPageScrollTop(finalTarget)
     if (siteState.projectPreviewScrollFrame) cancelAnimationFrame(siteState.projectPreviewScrollFrame)
     siteState.projectPreviewScrollFrame = 0
     siteState.projectPreviewScrollToken += 1
     siteState.projectPreviewScrollCard = null
     siteState.projectPreviewScrollFinish = null
-    restoreProjectPreviewScrollBehavior()
     delete document.documentElement.dataset.projectPreviewScrollMotion
     syncScrollDrivenVisuals({ publishMoving: false })
     // Also if it cannot open yet, because another bar is still leaving.
@@ -9052,11 +9093,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
     const raw = clamp((time - startedAt) / duration, 0, 1)
     const eased = smoothstep(raw)
     const liveTarget = projectPreviewCardCenterTargetY(card) ?? targetY
-    window.scrollTo({
-      top: clamp(startY + (liveTarget - startY) * eased, 0, pageMaxScrollY()),
-      left: 0,
-      behavior: "auto",
-    })
+    setPageScrollTop(clamp(startY + (liveTarget - startY) * eased, 0, pageMaxScrollY()))
     siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
     syncScrollDrivenVisuals({ publishMoving: true })
     if (raw >= 1) {
@@ -9166,6 +9203,8 @@ function handleProjectFontsLoaded() {
   if (siteState.projectPreviewLead) siteState.projectPreviewLead.rest = null
   // No window is this wide: the next update lays the bar out anew.
   if (Number.isFinite(card.__detailHeaderOpenHeight)) card.__detailHeaderRestWidth = 0
+  // A picture that came late has given the bar its colour only now, and so its ground.
+  takeProjectBarGround()
   requestProjectDetailHeaderUpdate()
 }
 
@@ -9432,6 +9471,8 @@ function followCardsWhileTheyMove(state) {
       seenAt = scrollY
       state.motion?.follow?.()
     }
+    // The bar's end beside the page (side-strip.js) goes where the bar does.
+    if (state.motion && pastPinnedBar()) requestProjectDetailHeaderUpdate()
     window.__RED_REVEAL_MOTION__?.refreshViewport?.()
     if (state.motion && siteState.projectDetailDrawer === state) requestAnimationFrame(frame)
     else window.__RED_SCROLL_FRAME__?.request?.()
@@ -9905,6 +9946,7 @@ function carryBarHome(card, from) {
   if (!(Math.abs(distance) > 1) || prefersReducedMotion() || rect.top > window.innerHeight) return
   const { easing } = projectDetailMotionTiming(card)
   card.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], { duration: 260, easing })
+  carrySideBar(distance, { duration: 260, easing })
 }
 
 function closeProjectDetailWithPreview() {

@@ -377,13 +377,25 @@ export const projectPages = {
       {
         title: pair("Show the fun first", "先让人看到好玩的"),
         text: pair(
-          "Five people tried the prototype. The tutorial taught them to walk and shoot, but didn’t show what makes this game different. Now you meet your pet, throw grenades and make gear before the first planet.",
-          "五个人试玩了原型。教程教了走路和开枪，却没让人看出这个游戏特别在哪。现在去第一颗星球之前，你就会见到宠物、扔手雷、做装备。",
+          "Five people tried the prototype. The tutorial taught them to walk and shoot, but didn’t show what makes this game different. Now the first fight does: shoot the horn off a beast and it’s yours.",
+          "五个人试玩了原型。教程教了走路和开枪，却没让人看出这个游戏特别在哪。现在第一场战斗就能看到：把怪物的角打下来，角就归你。",
         ),
         media: [{ kind: "pictures", items: [
-          hunter("tutorial-cat", "The pet, a robot cat", pair("Your pet", "你的宠物")),
-          hunter("tutorial-grenade", "A grenade in the tutorial", pair("Grenades", "手雷")),
-          hunter("crafting", "The crafting screen", pair("Crafting", "做装备")),
+          hunter("tutorial-horn", "Aiming at the horn of a red beast", pair("Shoot the horn", "打下这只角")),
+          hunter("tutorial-grenade", "The path of a grenade, drawn across the fight", pair("Grenades", "手雷")),
+          hunter("tutorial-cat", "The pet, a robot cat, and what it can do", pair("Your pet", "你的宠物")),
+        ] }],
+      },
+      {
+        title: pair("What you need is blue", "缺什么，什么就是青色"),
+        text: pair(
+          "Pick the gun you want. The parts it still needs are blue everywhere: on the map, on the beast, in the workshop. Break a part off and you keep it, even if you lose.",
+          "先选一把想造的枪。它还缺的材料到处都是青色：星图上、怪物身上、工坊里。打下哪个部位，哪个部位就归你，输了也算。",
+        ),
+        media: [{ kind: "pictures", items: [
+          hunter("star-map", "The star map, with a blue line from the pinned gun to one planet", pair("Find the planet", "找到星球")),
+          hunter("hunt-aim", "The horn and the core of the beast, marked in blue", pair("Shoot the part", "打下部位")),
+          hunter("gun-built", "The finished gun, with two blue horns and a blue eye", pair("Build the gun", "造出这把枪")),
         ] }],
       },
       {
@@ -402,14 +414,14 @@ export const projectPages = {
         title: pair("More screens", "其他画面"),
         media: [
           { kind: "pictures", items: [
-            hunter("star-map", "The star map", pair("Pick a bounty", "接悬赏")),
+            hunter("crafting", "The crafting screen", pair("Crafting", "做装备")),
             hunter("weapon-upgrade", "The weapon upgrade screen", pair("Upgrade a gun", "升级武器")),
             hunter("guild-hall", "The guild hall", pair("Meet your guild", "公会大厅")),
             hunter("pvp", "The player against player event", pair("Fight other players", "和玩家对战")),
             hunter("headless-hunts", "The Halloween event", pair("A Halloween event", "万圣节活动")),
             hunter("store", "The store", pair("The store", "商店")),
           ] },
-          { kind: "video", video: "assets/videos/space-bounty-hunters.mp4", poster: "assets/sbh/recording-poster.jpg", caption: pair("The whole prototype, 4 and a half minutes", "完整原型，4 分半") },
+          { kind: "video", video: "assets/videos/space-bounty-hunters.mp4", poster: "assets/sbh/recording-poster.jpg", caption: pair("The main path in two minutes", "主线走一遍，两分钟") },
         ],
       },
     ],

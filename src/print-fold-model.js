@@ -59,19 +59,20 @@ function columns(b, bound = 0, flat = 0, live = 0) {
 
 // Normals from the net itself, and the box round it.
 function finish(sheet) {
-  const { v, box } = sheet, w = COLUMNS + 1
-  box[0] = box[1] = box[2] = 1e9; box[3] = box[4] = box[5] = -1e9
-  for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLUMNS; c++) {
-    const i = (r * w + c) * 8
-    const l = (r * w + Math.max(0, c - 1)) * 8, q = (r * w + Math.min(COLUMNS, c + 1)) * 8
-    const d = (Math.max(0, r - 1) * w + c) * 8, u = (Math.min(ROWS, r + 1) * w + c) * 8
-    const ax = v[q] - v[l], ay = v[q + 1] - v[l + 1], az = v[q + 2] - v[l + 2]
-    const bx = v[u] - v[d], by = v[u + 1] - v[d + 1], bz = v[u + 2] - v[d + 2]
-    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx
-    const n = Math.hypot(nx, ny, nz) || 1
-    v[i + 3] = nx / n; v[i + 4] = ny / n; v[i + 5] = nz / n
-    for (let k = 0; k < 3; k++) { if (v[i + k] < box[k]) box[k] = v[i + k]; if (v[i + k] > box[3 + k]) box[3 + k] = v[i + k] }
+  const { v, box } = sheet, w = (COLUMNS + 1) * 8, right = COLUMNS * 8
+  let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9
+  for (let r = 0; r <= ROWS; r++) {
+    const row = r * w, below = r ? -w : 0, above = r < ROWS ? w : 0
+    for (let o = 0; o <= right; o += 8) {
+      const i = row + o, l = o ? i - 8 : i, q = o < right ? i + 8 : i, d = i + below, u = i + above, x = v[i], y = v[i + 1], z = v[i + 2]
+      const ax = v[q] - v[l], ay = v[q + 1] - v[l + 1], az = v[q + 2] - v[l + 2]
+      const bx = v[u] - v[d], by = v[u + 1] - v[d + 1], bz = v[u + 2] - v[d + 2]
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, n = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1
+      v[i + 3] = nx / n; v[i + 4] = ny / n; v[i + 5] = nz / n
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z
+    }
   }
+  box[0] = x0; box[1] = y0; box[2] = z0; box[3] = x1; box[4] = y1; box[5] = z1
   return sheet
 }
 
@@ -84,21 +85,24 @@ function finish(sheet) {
 // spine, it would look out from under the other by less than a pixel, a row of dots. turned: 0 to 1, how
 // far it is the upper half that lies underneath, for the leaf has gone over; else there is a black line
 // in the gutter, where the half that is seen begins too late.
+// even: true if neither the surface nor the gape changes up the page (a leaf that lies there, or hangs in
+// no curve): then every row is the first one, only further up, and is copied from it.
 const P = [0, 0, 0], N = [0, 0, 1], Q = [0, 0, 0], TUCK = 0.0026
 const G = new Float64Array(COLUMNS + 1), SHORT = new Float64Array(COLUMNS + 1)
-export function leafSheet(sheet, base, { r = R, bound = 0, live = 0, gape = null, lower = 1, tuck = 0, turned = 0 } = {}) {
+export function leafSheet(sheet, base, { r = R, bound = 0, live = 0, gape = null, lower = 1, tuck = 0, turned = 0, even = false } = {}) {
   sheet.closed = 1
   const bend = PI * r, h = bend / 2, end = 1 - h, w = COLUMNS + 1, v = sheet.v, L = NL + NB
   columns(bend, bound, 0, live); G.fill(0); SHORT.fill(0)
   let slope = 0
   for (let j = 0; j <= ROWS; j++) {
     const y = -1 + 2 * j / ROWS
+    if (even && j) { const o = j * w * 8; v.copyWithin(o, 0, w * 8); for (let i = o + 1; i < o + w * 8; i += 8) { v[i] = y; v[i + 6] = j / ROWS } continue }
     if (gape && (!j || gape.length > 1)) {
       slope = gape(2e-3, y) / 2e-3
       for (let c = L; c <= COLUMNS; c++) { G[c] = gape(S[c] - h, y); if (c > L) SHORT[c] = SHORT[c - 1] + (G[c] - G[c - 1]) ** 2 / (2 * (S[c] - S[c - 1])) }
     }
     base(end - 0.004, y, Q, null); base(end, y, P, N)
-    let tx = P[0] - Q[0], ty = P[1] - Q[1], tz = P[2] - Q[2]; const l = Math.hypot(tx, ty, tz) || 1; tx /= l; ty /= l; tz /= l
+    let tx = P[0] - Q[0], ty = P[1] - Q[1], tz = P[2] - Q[2]; const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l
     const ex = P[0], ey = P[1], ez = P[2], nx = N[0], ny = N[1], nz = N[2]
     // The bend: from the way the upper half comes in to the way the lower one goes back.
     const up = Math.atan(slope * (1 - lower)), down = Math.atan(slope * lower), round = PI - up - down, q = bend / round, dx = q * (Math.sin(down) - Math.sin(up)), dz = q * (Math.cos(down) + Math.cos(up)) - r
@@ -125,11 +129,15 @@ export function leafSheet(sheet, base, { r = R, bound = 0, live = 0, gape = null
 // A leaf hanging in the air: stiff, a little cupped. It is turned about its own
 // middle by three small angles. cup bends it across, dip along.
 // over: how much higher than that it is at x from the spine (piled).
+const FROM = new Float64Array(COLUMNS + 4), HIGH_AT = new Float64Array(COLUMNS + 4)
 export function flyingLeaf(sheet, { at, turn = [0, 0, 0], cup = 0, dip = 0, over = null, ...folded }) {
   const [cx, cy, cz] = turn.map(Math.cos), [sx, sy, sz] = turn.map(Math.sin)
+  // (leafSheet asks for the same places across in every row, in the same order.)
+  let row = NaN, n0 = 0; FROM.fill(NaN)
+  const climbs = (x, y) => { if (y !== row) { row = y; n0 = 0 } const i = n0++; if (FROM[i] !== x) { FROM[i] = x; HIGH_AT[i] = over(x) } return HIGH_AT[i] }
   const turned = (v, x, y, z) => { const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x2 = x * cy + z1 * sy; v[0] = x2 * cz - y1 * sz; v[1] = x2 * sz + y1 * cz; v[2] = -x * sy + z1 * cy }
   return leafSheet(sheet, (x, y, p, n) => {
-    turned(p, x - 0.5, y, cup * ((x - 0.5) ** 2 - 0.0833) + dip * (y * y - 0.333) * 0.5 + (over ? over(x) : 0)); p[0] += 0.5 + at[0]; p[1] += at[1]; p[2] += at[2]
+    turned(p, x - 0.5, y, cup * ((x - 0.5) ** 2 - 0.0833) + dip * (y * y - 0.333) * 0.5 + (over ? climbs(x, y) : 0)); p[0] += 0.5 + at[0]; p[1] += at[1]; p[2] += at[2]
     if (!n) return
     // square to it: from how it climbs across and up (how high it lies on the others is measured upright)
     const a = 2 * cup * (x - 0.5), b = dip * y, l = Math.sqrt(1 + a * a + b * b)
@@ -250,8 +258,10 @@ export function boundLeaf(sheet, k, turned, how = {}) {
       for (let i = 0; i < 3; i++) n[i] = mix(n[i], m[i] * rest.side, live) // turned, its front looks down
     }
     out[0] = p[0] * (1 - 0.0008 * under * (1 - live)); out[1] = p[1]; out[2] = p[2]
-    if (normal) { const l = Math.hypot(n[0], n[1], n[2]) || 1; normal[0] = n[0] / l; normal[1] = n[1] / l; normal[2] = n[2] / l }
-  }, { r, bound: press * (1 - lain), live, gape, lower, tuck: press, turned: smooth((turned - 0.4) / 0.2) }) // (as long as it lies there it is curved at the fold)
+    if (normal) { const l = Math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) || 1; normal[0] = n[0] / l; normal[1] = n[1] / l; normal[2] = n[2] / l }
+  }, { r, bound: press * (1 - lain), live, gape, lower, tuck: press, turned: smooth((turned - 0.4) / 0.2),
+    // Not on its way over, it does not curl and is held square: the same all the way up.
+    even: !curl && !(lain > 0) && Math.abs(pose.sphi) < 1e-12 }) // (as long as it lies there it is curved at the fold)
 }
 export const pileHeight = (k) => (6 - k) * LEAF - LEAF / 2
 // The place on a sheet at s (from cut edge to cut edge, -1 to 1) and y, and the way its printed side faces there.
@@ -367,9 +377,15 @@ export function airSheet(sheet, { fold = 0, pace = 1, at = [0, 0, 0], q = quat.i
   const bend = Math.max(PI * r, mix(1.15, PI * r, smooth(u / 0.86) ** 0.8)), h = bend / 2
   const sagR = clamp(speed * 0.05, 0, 0.5), sagL = -clamp(speed * 0.018, 0, 0.2), w = COLUMNS + 1
   columns(bend, 0, 1 - smooth(u / 0.12))
-  let mx = 0, mz = 0, all = 0
+  let mx = 0, mz = 0, all = 0; const lag = Math.sin(clamp(done) * PI)
   for (let j = 0; j <= ROWS; j++) {
-    const y = -1 + 2 * j / ROWS, t = clamp(turn + lead * y * Math.sin(clamp(done) * PI), 0, PI)
+    // (Lying flat, or folded shut, it is folded as far in every row: each is the first one again.)
+    if (j && lag === 0) {
+      const o = j * w; Xs.copyWithin(o, 0, w); Zs.copyWithin(o, 0, w)
+      for (let c = 1; c <= COLUMNS; c++) { const ds = S[c] - S[c - 1]; mx += (Xs[c] + Xs[c - 1]) / 2 * ds; mz += (Zs[c] + Zs[c - 1]) / 2 * ds; all += ds }
+      continue
+    }
+    const y = -1 + 2 * j / ROWS, t = clamp(turn + lead * y * lag, 0, PI)
     let x = 0, z = 0; Xs[j * w] = 0; Zs[j * w] = 0
     for (let c = 1; c <= COLUMNS; c++) {
       const a = S[c - 1], b = S[c], m = (a + b) / 2, ds = b - a, e = m <= -h ? 0 : m >= h ? 1 : (m + h) / bend
@@ -395,7 +411,7 @@ export function airSheet(sheet, { fold = 0, pace = 1, at = [0, 0, 0], q = quat.i
     let z = Zs[k] - mz + (wake ? wake(S[c], y) : 0) + twist * x * y
     const a = x * dx + y * dy, b = -x * dy + y * dx, g = clamp(a / step + half, 0, LUT - 1e-6), n = Math.floor(g), o = g - n
     const A = la[n] + (la[n + 1] - la[n]) * o, H = lz[n] + (lz[n + 1] - lz[n]) * o - zm, p = lp[n] + (lp[n + 1] - lp[n]) * o
-    const a2 = A - z * Math.sin(p); z = H + z * Math.cos(p)
+    const a2 = A - z * (p === 0 ? p : Math.sin(p)); z = H + z * (p === 0 ? 1 : Math.cos(p))
     const X = a2 * dx - b * dy, Y = a2 * dy + b * dx
     v[i] = m[0] * X + m[1] * Y + m[2] * z + at[0]; v[i + 1] = m[3] * X + m[4] * Y + m[5] * z + at[1]; v[i + 2] = m[6] * X + m[7] * Y + m[8] * z + at[2]
     v[i + 6] = S[c]; v[i + 7] = j / ROWS

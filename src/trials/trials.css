@@ -35,7 +35,8 @@ html[data-trial-grid][data-trial-span="8"] { --grid-edge: var(--grid-margin); }
 @media (min-width: 981px) and (orientation: landscape) {
   /* The cards keep their columns while the masthead folds: the logo no longer
      decides how wide they are. */
-  html[data-trial-grid] { --content-edge-pad: var(--grid-edge); }
+  html[data-trial-grid],
+  html[data-trial-grid] body { --content-edge-pad: var(--grid-edge); }
 
   /* The bar's words begin where the card beside it began: on the one line on
      which the second column of cards and the article's Chinese begin. */
@@ -66,7 +67,8 @@ html[data-trial-grid][data-trial-span="8"] { --grid-edge: var(--grid-margin); }
 
 /* ---- One column of cards, wider than a phone ----------------------------- */
 @media (min-width: 701px) and (max-width: 980px), (min-width: 981px) and (orientation: portrait) {
-  html[data-trial-grid] {
+  html[data-trial-grid],
+  html[data-trial-grid] body {
     --content-edge-pad: var(--grid-margin);
     --content-width-tablet: calc(100% - 2 * var(--grid-margin));
   }
@@ -74,7 +76,8 @@ html[data-trial-grid][data-trial-span="8"] { --grid-edge: var(--grid-margin); }
 
   /* A sheet needs ground round what is printed on it: the column stands in by a
      gutter, and the picture keeps its place and size as the sheet opens. */
-  html[data-trial-sheet] {
+  html[data-trial-sheet],
+  html[data-trial-sheet] body {
     --content-edge-pad: calc(var(--grid-margin) + var(--grid-gutter));
     --content-width-tablet: calc(100% - 2 * (var(--grid-margin) + var(--grid-gutter)));
   }

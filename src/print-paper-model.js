@@ -268,11 +268,14 @@ export function stackPose({ side, aspect, mech, rise, base, lies = null }) {
 // angle, carries its own weight and comes down on the pile again, the arch of a heavy strip:
 // z = c·x·(L − x)³ with c = 1 / 24ℓ³ (ℓ, the bending length) and L = ∛(24·angle)·ℓ; a page too stiff for that
 // in its width rests on its edge. top: how high the pile is there, all of it paper. As a polynomial
-// (of), so that the shaders reckon it as well; it ends at reach.
+// (of), so that the shaders reckon it as well; it ends at reach. wide: a page that goes up and down again
+// does not reach as far as one that lies flat (as leafPose draws it).
 export function saddleLies({ bendLength: l }, angle, top) {
   const c = 1 / (24 * l ** 3), L = Math.cbrt(24 * angle) * l
   const of = L < 1 ? [angle, -3 * c * L * L, 3 * c * L, -c] : [angle, -1.5 * (angle + c), angle / 2 + 2.5 * c, -c]
-  return { top, of, reach: Math.min(L, 1), l, angle }
+  const lies = { top, of, reach: Math.min(L, 1), l, angle, wide: 1 }
+  for (let i = 0; i < 16; i++) lies.wide -= (1 - 1 / Math.hypot(1, slopeOf(lies, (i + 0.5) / 16 * lies.reach))) * lies.reach / 16
+  return lies
 }
 // Between two such ways to lie.
 export const mixLies = (a, b, k) => saddleLies({ bendLength: mix(a.l, b.l, k) }, mix(a.angle, b.angle, k), mix(a.top, b.top, k))
@@ -1174,16 +1177,21 @@ export function fillPly(grid, base, pose, side) {
 
 // The three outward faces of a stack block: fore-edge, foot and head. Their
 // material coordinates hold (position along the edge, height in leaves).
-export function stackEdges(pose, top, leaves, columns = 40) {
+// lap: so far they begin under the top page (page widths), whose own edge
+// fades within its last pixel: else what lies behind shows there as a line.
+// (Two more along the edge: edgeFragment leaves it out where the face behind
+// it is not to be seen. And up it goes on above 1: surfaceVertex.)
+export function stackEdges(pose, top, leaves, { columns = 40, lap = 0 } = {}) {
   const verts = [], idx = []
   const p = [0, 0, 0], aspect = pose.aspect, side = pose.side
   // Winding is generated for a right-hand stack; the renderer flips the
   // front-face rule for the mirrored left-hand one.
-  const quadStrip = (points, normal) => {
+  const quadStrip = (points, normal, under = null) => {
     const start = verts.length / 8
     points.forEach(([x, y, z, along], i) => {
-      verts.push(x, y, z, ...normal, along, 1)
-      verts.push(x, y, 0, ...normal, along, 0)
+      const low = z - lap * 0.1 // (a hair under the page, so that never the two are at one height)
+      if (under) verts.push(under[i][0], under[i][1], under[i][2] - lap * 0.1, ...normal, along + 2, 1 + lap, x, y, low, ...normal, along + 2, 1)
+      else verts.push(x, y, low, ...normal, along, 1, x, y, 0, ...normal, along, 0)
       if (i > 0) { const a = start + (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
     })
   }
@@ -1191,10 +1199,12 @@ export function stackEdges(pose, top, leaves, columns = 40) {
     const points = []
     for (let c = 0; c <= columns; c++) { const s = c / columns; leafPoint(pose, s, edgeY, p); points.push([p[0], p[1], p[2], s]) }
     if (ny > 0) points.reverse()
+    if (lap) quadStrip(points, [0, ny, 0], points.map(([x, y, z]) => [x, y - ny * lap, z]))
     quadStrip(points, [0, ny, 0])
   }
   const fore = []
   for (let r = 0; r <= 4; r++) { const v = r / 4; leafPoint(pose, 1, (v - 0.5) * aspect, p); fore.push([p[0], p[1], p[2], v]) }
+  if (lap) quadStrip(fore, [side, 0, 0], fore.map(([, , , v]) => { leafPoint(pose, 1 - lap, (v - 0.5) * aspect, p); return [p[0], p[1], p[2]] }))
   quadStrip(fore, [side, 0, 0])
   return { vertices: new Float32Array(verts), indices: new Uint16Array(idx), leaves }
 }

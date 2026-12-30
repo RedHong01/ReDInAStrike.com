@@ -48,7 +48,10 @@ function bindCatalog(nextCatalog) {
   // canvas node so Shift+D can restore Native Dot without rebuilding the catalog.
   bypassNativeHalftones(catalog)
   if (!("MutationObserver" in window)) return
-  catalogObserver = new MutationObserver(() => bypassNativeHalftones(catalog))
+  catalogObserver = new MutationObserver((mutations) => {
+    // (A drawing that is redrawn, print-fold.js, brings no canvas with it.)
+    if (!mutations.every(({ target }) => target instanceof SVGElement)) bypassNativeHalftones(catalog)
+  })
   catalogObserver.observe(catalog, { childList: true, subtree: true })
 }
 

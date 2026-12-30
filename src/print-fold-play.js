@@ -74,6 +74,10 @@ export const FOOT = 56 // px at the foot of the stage for the row of steps
 const hang = (k) => 1.05 + (5 - k) * 0.48 // how high leaf k hangs over the plan
 const leafX = 0.5 - STRIP // the line the pages bend along lies at x = 0, the spine edge just left of it
 const nets = Array.from({ length: 6 }, newSheet)
+// A sheet that is asked to be what it is already stays as it is. from: all it is made from, or "" if it
+// moves in any case. made counts how often it has been made: what is drawn from it (print-fold-renderer.js)
+// and what the light measures of it (print-fold-light.js) is done again only when that has changed.
+const anew = (sheet, from = "") => { if (from && sheet.from === from) return false; sheet.from = from; sheet.made = (sheet.made || 0) + 1; return true }
 // Folded, film does not lie shut by itself: its crease springs open again, by OPEN (radians) as it is
 // let go in the air. Hanging there its halves bend, and come MOUTH further apart at the cut edges than at
 // the fold: 8 to 10 mm there, some more and some less. (With nothing on it the real one would stand
@@ -133,22 +137,26 @@ function cuts({ tip, ribs, calm }) {
   const open = (u) => (u <= 0 ? 0 : 0.009 * smooth(u / 0.4) + 0.024 * smooth(u / 3))
   // The two across are seen from further off, along the border of red and silver: they open at once.
   const part = (u) => (u <= 0 ? 0 : 0.028 * smooth(u / 0.3) + 0.012 * smooth(u / 2))
+  const pair = [0, 0]
   return (k) => {
     const { x, y } = home(k), mine = y > 0 ? 0 : 1
     return {
+      // Neither the blade nor one of the other two cuts has come to this sheet yet.
+      whole: tip >= y + 1 && !ribs[0] && !ribs[1] && !calm,
       loose: smooth(ribs[mine]),
       wake: live > 0.001 ? (s, yy) => {
         const X = x + s, Y = y + yy, near = (e) => 0.045 * Math.exp(-Math.abs(e) / 0.17), h = (i) => behind(out[i] - Math.abs(X))
         return live * (near(X) * behind(Y - tip) + (y > -1 ? near(Y - 1) * h(0) : 0) + (y < 1 ? near(Y + 1) * h(1) : 0))
       } : null,
       // loose, the six lie evenly apart
-      gap: (X, Y) => [Math.sign(x) * mix(open(Y - tip), APART, calm), y ? Math.sign(y) * mix(part(out[mine] - Math.abs(X)), APART, calm) : 0],
+      gap: (X, Y) => { pair[0] = Math.sign(x) * mix(open(Y - tip), APART, calm); pair[1] = y ? Math.sign(y) * mix(part(out[mine] - Math.abs(X)), APART, calm) : 0; return pair }, // (used up at once)
     }
   }
 }
 // air: 0 to 1, how much a sheet is in the air: there a light goes over it as a narrow band.
 function lying(sheet, k, cut) {
   const { x, y } = home(k), c = cut(k)
+  if (!anew(sheet, c.whole ? `whole ${k}` : "")) return
   sheet.air = 0; sheet.centre = [x * c.loose, y * c.loose, 0]
   airSheet(sheet, { at: [x, y, 0], wake: c.wake, shift: (v, i) => { const [a, b] = c.gap(v[i], v[i + 1]); v[i] += a; v[i + 1] += b } })
 }
@@ -163,7 +171,7 @@ const FOLD = [0.14, 0.68], BANK = 0.26
 // x ** e: how early a sheet swings out (e below 1), but not with a jerk.
 const early = (x, e) => ((x + 0.005) ** e - 0.005 ** e) / (1.005 ** e - 0.005 ** e)
 function flow(sheet, k, l, goal, { cut, wind, above, side }) {
-  sheet.centre = null; sheet.air = smooth(l / 0.12)
+  anew(sheet); sheet.centre = null; sheet.air = smooth(l / 0.12)
   const c = home(k), over = above * (1 - smooth((l - 0.7) / 0.3))
   const xy = smoother((l - 0.1) / 0.9), rise = smoother(l / 0.74), round = Math.sin(PI * early(xy, side[2] || 1)), n = 1 - xy
   const at = [mix(c.x, goal[0], xy) + side[0] * round, mix(c.y, goal[1], xy) + side[1] * round, mix(0, goal[2] + over, rise)]
@@ -199,7 +207,7 @@ const hanging = (k) => { const [x, y, z] = nod(k); return quat.mul(quat.axis(0, 
 // others (piled).
 function hangingLeaf(sheet, k, z, { since, c, own, gapes, lies, wind, x }) {
   const loose = 1 - smooth(c), hung = smooth(since), soft = hung * own
-  sheet.centre = null; sheet.air = loose
+  anew(sheet); sheet.centre = null; sheet.air = loose
   flyingLeaf(sheet, { at: [leafX - 0.5 + x, 0, z], turn: nod(k).map((v) => v * own), cup: -0.05 * soft - 0.05 * wind * hung * loose, dip: 0.03 * RAND[k][2] * soft, r: lies.r, over: (x) => lies.over(x) + R - lies.r, gape: (xi) => lies.gape(xi) + gapes * mix(straight(k, xi), hangs(k, xi), hung) })
 }
 // flow takes a sheet by the middle of its paper: where that is as it comes to hang there, seen from
@@ -277,6 +285,8 @@ const bulging = (turns, k) => { const way = turns.map((v) => PI * smoother(v)), 
 // staples: 0 to 1 for the four of them. A leaf is held where a staple has gone in; between two it stays loose.
 // back: the leaves come back. over, live, rest: print-fold-model.js, boundLeaf.
 function bookLeaf(sheet, k, { staples, turn, turns, under, sink, back, over, live, spine, rest, lain }) {
+  const bulge = bulging(turns, k)
+  if (!anew(sheet, ["bound", k, turn, ...STAPLES.map((_, j) => driven(j, staples)), bulge, under, sink, back, over, live, spine, rest.side, rest.rise, rest.base, lain].join())) return
   sheet.centre = null; sheet.air = 0
   // Its lower corner is what the hand has: it goes first, and the upper one lies down last.
   // (Near the pile it only ever stands further off it than the rest, on either side.)
@@ -285,7 +295,7 @@ function bookLeaf(sheet, k, { staples, turn, turns, under, sink, back, over, liv
   const held = (yy) => 1 - STAPLES.reduce((free, sy, j) => free * (1 - driven(j, staples) * Math.exp(-(((yy - sy) / 0.22) ** 2))), 1)
   boundLeaf(sheet, k, smoother(turn), {
     ...reached(k, turn, staples, back), sink, bound: held,
-    over, live, spine, rest, under: under * pressed(staples), curl, lain, bulge: bulging(turns, k),
+    over, live, spine, rest, under: under * pressed(staples), curl, lain, bulge,
   })
 }
 // Staples and their tracks come from out of sight, whatever the shape of the screen: how high over
@@ -448,7 +458,7 @@ export function at(p, view, { wind = 0, tags = notesAt(p), lines = "before", han
   const over = turned[5] > 0 ? rootAngle(5, smoother(turned[5]), reached(5, turned[5], staples, back)) : 0
   // As the live book has it lies a leaf that is lying, not one the play is just turning over.
   const atRest = (v) => smooth((Math.abs(2 * v - 1) - 0.7) / 0.3)
-  if (hand && t < K.tip[0]) heldPoster(nets, hand)
+  if (hand && t < K.tip[0]) { nets.forEach((net) => anew(net)); heldPoster(nets, hand) }
   else nets.forEach((net, k) => {
     if (l[k] <= 0) lying(net, k, cut)
     else if (l[k] < 1) flow(net, k, l[k], [leafX + x + HANGS[k][0], HANGS[k][1], hang(k) + HANGS[k][2]], { cut, wind, above: k < 2 ? 0.4 : 0.6, side: slim && k === 3 ? [-0.35, -3, 0.42] : AROUND[k] })

@@ -448,7 +448,8 @@
       return
     }
     window.addEventListener("pointermove", function first(event) {
-      if (event.pointerType !== "mouse") return
+      // (Or a pen that is held over the screen. One that writes is a finger.)
+      if (event.pointerType !== "mouse" && !(event.pointerType === "pen" && event.buttons === 0)) return
       if (touched && (performance.now() - touched.at < AFTER_TOUCH_MS || Math.hypot(event.clientX - touched.x, event.clientY - touched.y) < 4)) return
       window.removeEventListener("pointermove", first)
       ready(event)

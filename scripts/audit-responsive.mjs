@@ -94,6 +94,7 @@ async function previewSnapshot(card) {
     return {
       width: innerWidth, left: rect.left, right: rect.right,
       top: rect.top, bottom: rect.bottom, padding: getComputedStyle(element).paddingTop,
+      ruledGround: document.documentElement.dataset.projectBarGround === "ruled", devicePixel: `${1 / devicePixelRatio}px`,
       background: getComputedStyle(element).backgroundColor,
       single: matchMedia("(max-width: 980px), (orientation: portrait)").matches,
       rowPosition: getComputedStyle(row).position,
@@ -147,7 +148,9 @@ function checkPreview(snapshot, label) {
     assert.equal(rule.display, "block", `${label}: rule ${index} display`)
     assert(Math.abs(rule.width - snapshot.width) < 1, `${label}: rule ${index} width`)
     assert.equal(rule.height, 1, `${label}: rule ${index} thickness`)
-    assert.equal(index ? rule.bottom : rule.top, "0px", `${label}: rule ${index} edge`)
+    // On a touch screen the lower rule is the first row of what is under the bar, and the
+    // bar's own lies on it, one of the screen's pixels up (src/project-bar-ground.js).
+    assert.equal(index ? rule.bottom : rule.top, index && snapshot.ruledGround ? snapshot.devicePixel : "0px", `${label}: rule ${index} edge`)
     const white = contrast("rgb(255, 255, 255)", snapshot.background)
     // The dark rule is the site's rich black (`--rich-black`).
     const dark = contrast("rgb(0, 17, 34)", snapshot.background)

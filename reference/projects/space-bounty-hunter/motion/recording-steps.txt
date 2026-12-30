@@ -1,0 +1,14 @@
+# first half, starts at 101 (2562:1243)
+mark title; wait 2300; tap 1690 922 550;
+mark background; wait 1100; tap 930 500 450; wait 900; tap 1815 1030 500;
+mark species; wait 1000; tap 1500 122 450; wait 900; tap 1815 1030 500;
+mark look; wait 1700; tap 1815 1030 350; wait 2100; tap 1815 1030 300;
+mark prologue; wait 1300; tap 1815 1030 250; wait 1800; tap 1800 985 250; wait 1500; tap 1800 985 200; wait 2000; tap 1800 985 200; wait 1900; tap 1800 985 200;
+mark fight; wait 3500; tap 900 420 450; wait 1900; tap 960 470 300; wait 2700; tap 1000 560 300; wait 2700; tap 1020 520 300; wait 4000; tap 1180 420 400; wait 1700; tap 846 560 400; wait 1500; tap 846 560 200; wait 2200; tap 200 1030 550; wait 1800; tap 900 520 500; wait 2900; tap 960 440 350; wait 3300; tap 960 700 300;
+wait 900;
+
+# second half, starts at 301 (2562:9254), pointer at 960,700
+wait 400; mark map; tap 1592 520 550; wait 1700; tap 1594 918 450; wait 1900; tap 250 470 600; wait 1600; tap 1816 1030 600; wait 2700; tap 1594 918 400; wait 2500; tap 1300 420 400;
+mark hunt; wait 3200; tap 1300 420 200; wait 3800; tap 1500 742 350; wait 2700; tap 1816 1030 450; wait 1700; tap 960 896 500; wait 1500; tap 960 896 200;
+mark gear; wait 2200; tap 1500 950 450; wait 2900; tap 1500 950 200; wait 2400; tap 1670 906 400; wait 3700; tap 1400 950 400;
+mark guild; wait 900; tap 1660 42 500; wait 1400; tap 1700 238 450; wait 1500; tap 1584 172 400; wait 1000; tap 378 172 600; wait 1400; tap 520 760 450; wait 2300; key Escape; wait 800; key Escape; wait 900; tap 1700 510 500; wait 1700; tap 260 620 600; wait 1700; tap 776 194 450; wait 2200; mark end

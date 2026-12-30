@@ -64,9 +64,11 @@ export function layProjectBarGround(card, { top, height, compact, header, header
     document.body.append(ground)
     root.style.setProperty("--device-pixel", `${1 / (devicePixelRatio || 1)}px`)
     root.dataset.projectBarGround = plain ? "plain" : "ruled"
+    root.toggleAttribute("data-project-bar-unclocked", !hasScrollClock)
     watcher.observe(root, { subtree: true, attributes: true, attributeFilter: ["data-project-preview-transition", "data-project-preview-motion", "data-project-preview-ready", "data-project-bar-seams"] })
   }
   root.toggleAttribute("data-project-bar-folded", progress > 0)
+  root.toggleAttribute("data-project-bar-small", progress >= 1)
   const size = () => sizeSideBar(height + (compact - height) * progress)
   const next = [top, height, compact, header, end].map((value) => value.toFixed(3)).join()
   if (next === place) {
@@ -105,5 +107,7 @@ export function takeProjectBarGround() {
   place = ""
   ways = []
   root.removeAttribute("data-project-bar-ground")
+  root.removeAttribute("data-project-bar-unclocked")
   root.removeAttribute("data-project-bar-folded")
+  root.removeAttribute("data-project-bar-small")
 }

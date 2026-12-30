@@ -1,7 +1,9 @@
 import {
+  keepPixels,
   isBinaryDitherMode,
   resolveBinarySurfaceGrid,
   logicalGridForMedia,
+  pictureIsThere,
   picturePlacement,
 } from "./binary-surface-core.js?v=20260905-perf1"
 
@@ -259,10 +261,8 @@ function configSignature(config) {
   ].join("|")
 }
 
-function sampleImage(img, media, config) {
-  const style = getComputedStyle(img)
-  const { cols, rows } = logicalGridForMedia(media, config)
-  const key = [
+function sampleKey(img, style, cols, rows) {
+  return [
     img.currentSrc || img.src,
     img.naturalWidth,
     img.naturalHeight,
@@ -270,6 +270,12 @@ function sampleImage(img, media, config) {
     rows,
     picturePlacement(img, style),
   ].join("|")
+}
+
+function sampleImage(img, media, config, width = 0) {
+  const style = getComputedStyle(img)
+  const { cols, rows } = logicalGridForMedia(media, config, width)
+  const key = sampleKey(img, style, cols, rows)
   const cached = sampleCache.get(key)
   if (cached) return cached
 
@@ -289,9 +295,11 @@ function sampleImage(img, media, config) {
   const rect = getImageRect(img, cols, rows, style)
   if (!rect) return null
 
+  const draw = () => ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height)
   try {
-    ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height)
+    draw()
     const data = ctx.getImageData(0, 0, cols, rows).data
+    if (!pictureIsThere(img, ctx, data, draw)) return null
     const luminance = new Float32Array(cols * rows)
     for (let i = 0; i < cols * rows; i += 1) {
       const j = i * 4
@@ -343,13 +351,15 @@ function toneOf(sample, config) {
   if (cached) return cached
   const { cols, luminance, picture } = sample
   const steps = new Float32Array(TONE_STEPS)
-  let count = 0
+  const width = Math.max(0, picture.right - picture.left)
   for (let y = picture.top; y < picture.bottom; y += 1) {
-    for (let x = picture.left; x < picture.right; x += 1) {
-      steps[Math.min(TONE_STEPS - 1, Math.floor(clamp(1 - luminance[y * cols + x]) * TONE_STEPS))] += 1
-      count += 1
+    const end = y * cols + picture.left + width
+    for (let i = end - width; i < end; i += 1) {
+      const step = Math.floor((1 - luminance[i]) * TONE_STEPS)
+      steps[step <= 0 ? 0 : step >= TONE_STEPS ? TONE_STEPS - 1 : step] += 1
     }
   }
+  const count = width * Math.max(0, picture.bottom - picture.top)
   const published = { from: 0.5 - 0.5 / config.contrast, to: 0.5 + 0.5 / config.contrast, bend: 1 }
   const keep = (tone) => {
     sample.tones.set(key, tone)
@@ -400,51 +410,104 @@ function toneOf(sample, config) {
 }
 
 function inkOf(darkness, tone, config) {
-  return clamp(clamp((darkness - tone.from) / (tone.to - tone.from)) ** tone.bend * config.inkGain + config.inkBias)
+  return clamp(bent(clamp((darkness - tone.from) / (tone.to - tone.from)), tone.bend) * config.inkGain + config.inkBias)
+}
+
+// Paper and full ink are where they were, whatever the bend: most cells of a page.
+const bent = (share, bend) => bend === 1 || share <= 0 || share >= 1 ? share : share ** bend
+
+// Room for the sums below, kept from card to card. Eight arrays of the plate's size
+// for every card were most of what the first bar that opened left to be collected.
+const room = { count: 0, darkness: null, round: null, near: null, between: null, sums: null }
+
+function roomFor(count, cols) {
+  if (room.count < count) {
+    room.count = count
+    for (const name of ["darkness", "round", "near", "between"]) room[name] = new Float32Array(count)
+  }
+  if (!(room.sums?.length >= cols)) room.sums = new Float64Array(cols)
+  return room
+}
+
+// The box along the rows, and along the columns. In every line of cells what comes
+// in is added first, then what goes out is taken off, one cell after the other: the
+// sums are the same to the last bit however the memory is walked through. Along
+// the columns all of them go down together, row after row.
+function meanAlongRows(source, result, cols, picture, radius) {
+  const length = picture.right - picture.left
+  for (let y = picture.top; y < picture.bottom; y += 1) {
+    const start = y * cols + picture.left
+    let sum = 0
+    let seen = Math.min(radius, length)
+    for (let i = 0; i < seen; i += 1) sum += source[start + i]
+    for (let i = 0; i < length; i += 1) {
+      if (i + radius < length) { sum += source[start + i + radius]; seen += 1 }
+      if (i > radius) { sum -= source[start + i - radius - 1]; seen -= 1 }
+      result[start + i] = sum / seen
+    }
+  }
+}
+
+function meanAlongColumns(source, result, cols, picture, radius, sums) {
+  const width = picture.right - picture.left
+  const length = picture.bottom - picture.top
+  const corner = picture.top * cols + picture.left
+  let seen = Math.min(radius, length)
+  sums.fill(0, 0, width)
+  for (let i = 0; i < seen; i += 1) {
+    const from = corner + i * cols
+    for (let x = 0; x < width; x += 1) sums[x] += source[from + x]
+  }
+  for (let i = 0; i < length; i += 1) {
+    const to = corner + i * cols
+    const comes = i + radius < length
+    const goes = i > radius
+    const next = to + radius * cols
+    const last = to - (radius + 1) * cols
+    if (comes) seen += 1
+    if (goes) seen -= 1
+    for (let x = 0; x < width; x += 1) {
+      let sum = sums[x]
+      if (comes) sum += source[next + x]
+      if (goes) sum -= source[last + x]
+      sums[x] = sum
+      result[to + x] = sum / seen
+    }
+  }
 }
 
 // The mean of what lies round every cell, inside the picture: a box, twice.
-function surroundings(values, cols, picture, radius) {
-  const width = picture.right - picture.left
-  const height = picture.bottom - picture.top
-  const corner = picture.top * cols + picture.left
-  // Along every line of cells: `next` is the way to the next line, `step` the
-  // way to the next cell in it.
-  const pass = (source, lines, next, length, step) => {
-    const result = new Float32Array(source.length)
-    for (let line = 0; line < lines; line += 1) {
-      const start = corner + line * next
-      let sum = 0
-      let seen = 0
-      for (let i = 0; i < Math.min(radius, length); i += 1) { sum += source[start + i * step]; seen += 1 }
-      for (let i = 0; i < length; i += 1) {
-        if (i + radius < length) { sum += source[start + (i + radius) * step]; seen += 1 }
-        if (i > radius) { sum -= source[start + (i - radius - 1) * step]; seen -= 1 }
-        result[start + i * step] = sum / seen
-      }
-    }
-    return result
-  }
-  let result = values
-  for (let time = 0; time < 2; time += 1) {
-    result = pass(result, height, cols, width, 1)
-    result = pass(result, width, 1, height, cols)
-  }
-  return result
+function surroundings(values, result, cols, picture, radius) {
+  const { between, sums } = room
+  meanAlongRows(values, between, cols, picture, radius)
+  meanAlongColumns(between, result, cols, picture, radius, sums)
+  meanAlongRows(result, between, cols, picture, radius)
+  meanAlongColumns(between, result, cols, picture, radius, sums)
 }
 
 function buildInk(sample, config) {
   const { cols, luminance, picture } = sample
   const ink = new Float32Array(luminance.length)
   const tone = toneOf(sample, config)
-  const darkness = luminance.map((light) => 1 - light)
-  const round = surroundings(darkness, cols, picture, DETAIL_RADIUS)
-  const near = surroundings(darkness, cols, picture, NEIGHBOUR_RADIUS)
+  const { darkness, round, near } = roomFor(luminance.length, cols)
+  for (let i = 0; i < luminance.length; i += 1) darkness[i] = 1 - luminance[i]
+  surroundings(darkness, round, cols, picture, DETAIL_RADIUS)
+  surroundings(darkness, near, cols, picture, NEIGHBOUR_RADIUS)
+  // inkOf(), written out: it is asked for every cell of every card.
+  const { from, bend } = tone
+  const span = tone.to - tone.from
+  const { inkGain, inkBias } = config
   for (let y = picture.top; y < picture.bottom; y += 1) {
-    for (let x = picture.left; x < picture.right; x += 1) {
-      const i = y * cols + x
-      const own = clamp(Math.abs(darkness[i] - near[i]) / PLAIN_BELOW)
-      ink[i] = inkOf(clamp(darkness[i] + (darkness[i] - round[i]) * DETAIL_AMOUNT * own), tone, config)
+    const end = y * cols + picture.right
+    for (let i = y * cols + picture.left; i < end; i += 1) {
+      const dark = darkness[i]
+      const differs = Math.abs(dark - near[i]) / PLAIN_BELOW
+      const own = differs > 1 ? 1 : differs
+      const value = dark + (dark - round[i]) * DETAIL_AMOUNT * own
+      const step = ((value < 0 ? 0 : value > 1 ? 1 : value) - from) / span
+      const share = step < 0 ? 0 : step > 1 ? 1 : step
+      const amount = bent(share, bend) * inkGain + inkBias
+      ink[i] = amount < 0 ? 0 : amount > 1 ? 1 : amount
     }
   }
   if (sample.sheet) {
@@ -485,10 +548,32 @@ function shiftedThreshold(value, config) {
   return clamp(value + (config.threshold - 0.5))
 }
 
+// `ink` is used up: the errors are handed on in it.
 function buildDiffusionMap(sample, ink, config, type) {
   const { cols, rows } = sample
-  const work = Float32Array.from(ink)
+  const work = ink
   const output = new Uint8Array(cols * rows)
+  const { threshold } = config
+  if (type !== "atkinson") {
+    for (let y = 0; y < rows; y += 1) {
+      const below = y + 1 < rows
+      const start = y * cols
+      const last = start + cols - 1
+      for (let i = start; i <= last; i += 1) {
+        const held = work[i]
+        const value = held < 0 ? 0 : held > 1 ? 1 : held
+        const dot = value >= threshold ? 1 : 0
+        output[i] = dot
+        const error = value - dot
+        if (i < last) work[i + 1] += error * 7 / 16
+        if (!below) continue
+        if (i > start) work[i + cols - 1] += error * 3 / 16
+        work[i + cols] += error * 5 / 16
+        if (i < last) work[i + cols + 1] += error / 16
+      }
+    }
+    return output
+  }
   const add = (x, y, amount) => {
     if (x < 0 || y < 0 || x >= cols || y >= rows) return
     work[y * cols + x] += amount
@@ -497,26 +582,18 @@ function buildDiffusionMap(sample, ink, config, type) {
     for (let x = 0; x < cols; x += 1) {
       const i = y * cols + x
       const oldValue = clamp(work[i])
-      const newValue = oldValue >= config.threshold ? 1 : 0
+      const newValue = oldValue >= threshold ? 1 : 0
       output[i] = newValue
-      const error = oldValue - newValue
-      if (type === "atkinson") {
-        const e = error / 8
-        add(x + 1, y, e); add(x + 2, y, e); add(x - 1, y + 1, e)
-        add(x, y + 1, e); add(x + 1, y + 1, e); add(x, y + 2, e)
-      } else {
-        add(x + 1, y, error * 7 / 16)
-        add(x - 1, y + 1, error * 3 / 16)
-        add(x, y + 1, error * 5 / 16)
-        add(x + 1, y + 1, error / 16)
-      }
+      const e = (oldValue - newValue) / 8
+      add(x + 1, y, e); add(x + 2, y, e); add(x - 1, y + 1, e)
+      add(x, y + 1, e); add(x + 1, y + 1, e); add(x, y + 2, e)
     }
   }
   return output
 }
 
-function cachedDiffusionMap(sample, config, type) {
-  const key = [
+function diffusionKey(sample, config, type) {
+  return [
     sample.key,
     type,
     config.inkGain,
@@ -524,6 +601,10 @@ function cachedDiffusionMap(sample, config, type) {
     config.contrast,
     config.threshold,
   ].join("|")
+}
+
+function cachedDiffusionMap(sample, config, type) {
+  const key = diffusionKey(sample, config, type)
   const cached = binaryMapCache.get(key)
   if (cached) return cached
   return remember(
@@ -532,6 +613,33 @@ function cachedDiffusionMap(sample, config, type) {
     buildDiffusionMap(sample, buildInk(sample, config), config, type),
     BINARY_MAP_CACHE_LIMIT,
   )
+}
+
+/** Whether a card's picture can be looked at yet. What is found is there for renderCard(). */
+export function canSample(card, config) {
+  const media = card.querySelector(".project-media")
+  const img = media?.querySelector("img")
+  return Boolean(img && sampleImage(img, media, config))
+}
+
+/**
+ * A card's dots worked out before anybody asks for them: nothing is drawn, and
+ * nothing in the page changes. One step at a time, the picture on the grid first,
+ * the dots after it, so that whoever calls can stop between them. Answers whether
+ * there was anything to do. `width`: for a card that is going to be so wide.
+ */
+export function prepareCard(card, config, width = 0) {
+  const media = card?.querySelector?.(".project-media")
+  const img = media?.querySelector("img")
+  const type = config.mode === "floyd" || config.mode === "atkinson" ? config.mode : null
+  if (!type || !img?.complete || !img.naturalWidth) return false
+  const { cols, rows } = logicalGridForMedia(media, config, width)
+  const key = sampleKey(img, getComputedStyle(img), cols, rows)
+  const sample = sampleCache.get(key)
+  if (!sample) return Boolean(sampleImage(img, media, config, width))
+  if (binaryMapCache.has(diffusionKey(sample, config, type))) return false
+  cachedDiffusionMap(sample, config, type)
+  return true
 }
 
 function ensureCanvas(card) {
@@ -558,24 +666,27 @@ function pixelWord(ctx, css) {
 
 // One cell is one pixel of the canvas. A rectangle for each of its 20 000 or so
 // dots took Safari 5 to 10 ms a card; this is the same picture, byte for byte.
-function paintPlateAtOnce(ctx, sample, predicate) {
+function paintPlateAtOnce(ctx, sample, cells) {
   const colors = readColors()
   const paper = pixelWord(ctx, colors.paper)
   const ink = pixelWord(ctx, colors.ink)
   if (paper === null || ink === null) return false
   const image = ctx.createImageData(sample.cols, sample.rows)
   const words = new Uint32Array(image.data.buffer)
-  for (let i = 0; i < words.length; i += 1) {
-    words[i] = predicate(i, i % sample.cols, Math.floor(i / sample.cols)) ? ink : paper
-  }
+  for (let i = 0; i < words.length; i += 1) words[i] = cells[i] ? ink : paper
   ctx.putImageData(image, 0, 0)
+  keepPixels(ctx.canvas, image)
   return true
 }
 
 function paintBinaryCells(ctx, sample, ink, width, height, predicate) {
   const sx = width / sample.cols
   const sy = height / sample.rows
-  if (sx === 1 && sy === 1 && paintPlateAtOnce(ctx, sample, predicate)) return
+  if (sx === 1 && sy === 1) {
+    const cells = new Uint8Array(sample.cols * sample.rows)
+    for (let i = 0; i < cells.length; i += 1) cells[i] = predicate(i, i % sample.cols, Math.floor(i / sample.cols)) ? 1 : 0
+    if (paintPlateAtOnce(ctx, sample, cells)) return
+  }
   for (let i = 0; i < ink.length; i += 1) {
     const x = i % sample.cols
     const y = Math.floor(i / sample.cols)
@@ -617,6 +728,7 @@ function renderBlue(ctx, sample, ink, width, height, config) {
 
 function renderDiffusion(ctx, sample, width, height, config, type) {
   const map = cachedDiffusionMap(sample, config, type)
+  if (width === sample.cols && height === sample.rows && paintPlateAtOnce(ctx, sample, map)) return
   paintBinaryCells(ctx, sample, map, width, height, (i) => map[i] === 1)
 }
 
@@ -736,6 +848,7 @@ export function renderCard(card, config) {
   canvas.dataset.ditherRenderSignature = signature
 
   const ctx = canvas.getContext("2d")
+  keepPixels(canvas, null)
   if (!ctx) return
   const { paper, ink } = readColors()
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)

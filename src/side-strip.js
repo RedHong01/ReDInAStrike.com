@@ -35,13 +35,14 @@ let on = false
 let column = 0
 
 // Beside the page and no window's frame: only that column is so wide, on a phone held
-// upright. Unfolded, or lying on its side, the page has the screen to itself.
+// upright. Unfolded, or lying on its side, the page has the screen to itself. (A window
+// on an iPad may be as much narrower than its screen, but not as narrow as a phone.)
 function look() {
   const beside = screen.width - innerWidth
   if ((visualViewport?.scale || 1) !== 1) return on
   column = beside
   return hasScrollClock && typeof GestureEvent !== "undefined" &&
-    matchMedia("(hover: none) and (pointer: coarse)").matches && beside > 60 && beside < 120
+    matchMedia("(hover: none) and (pointer: coarse)").matches && innerWidth < 500 && beside > 60 && beside < 120
 }
 
 function part(name) {
@@ -78,13 +79,24 @@ function keepStraight() {
 }
 addEventListener("scrollend", keepStraight, { passive: true })
 
-// Looked at more closely, the page has to go where the finger takes it, to the side, too.
+// Enlarged with two fingers the page may be moved to the side as ever. That is said when
+// the pinch is over, and everything painted again after it, or Safari does not take it in
+// (styles.css).
+const inFrames = (count, task) => { count ? requestAnimationFrame(() => inFrames(count - 1, task)) : task() }
+function setFree(free) {
+  if (root.hasAttribute("data-side-strip-free") === free) return
+  root.toggleAttribute("data-side-strip-free", free)
+  inFrames(2, () => root.setAttribute("data-side-strip-again", ""))
+  inFrames(5, () => root.removeAttribute("data-side-strip-again"))
+}
 let settling = 0
 visualViewport?.addEventListener("resize", () => {
   if (!on) return
-  root.toggleAttribute("data-side-strip-closer", visualViewport.scale > 1.01)
   clearTimeout(settling)
-  settling = setTimeout(keepStraight, 240)
+  settling = setTimeout(() => {
+    setFree(on && visualViewport.scale > 1.002)
+    keepStraight()
+  }, 240)
 }, { passive: true })
 
 /** Whether there is such a column now. `metrics`: the site header's two heights. */
@@ -94,7 +106,7 @@ export function syncSideStrip({ fullHeight, compactHeight }) {
   if (on) root.style.setProperty("--side-column", `${column}px`)
   else root.style.removeProperty("--side-column")
   if (!on) {
-    root.removeAttribute("data-side-strip-closer")
+    setFree(false)
     for (const name of [...parts.keys()]) drop(name)
     return false
   }
@@ -108,6 +120,16 @@ export function syncSideStrip({ fullHeight, compactHeight }) {
 /** How far the column reaches past a pinned bar; 0 where there is none. */
 export const pastPinnedBar = () => (on ? column + SHORT : 0)
 
+// Where a bar stands right under the site header, or on About, the rule between them is
+// theirs, and the bar has none of its own.
+let shared = [false, false]
+export function shareSideBar(header, about) {
+  shared = [header, about]
+  const element = parts.get("bar")?.element
+  element?.toggleAttribute("data-header-seam", header)
+  element?.toggleAttribute("data-about-seam", about)
+}
+
 /**
  * The end of a pinned bar, `top` px down the page: held in the window between `from` and
  * `to` px of its scroll. `rules`: when it has its "upper" and its "lower" one, as the bar.
@@ -115,6 +137,7 @@ export const pastPinnedBar = () => (on ? column + SHORT : 0)
 export function laySideBar({ top, from, to, rules, ground, rule }) {
   if (!on) return
   const bar = part("bar")
+  shareSideBar(...shared)
   bar.element.style.top = `${top}px`
   bar.element.style.background = ground
   hold(bar, from, Math.max(from, to))
@@ -139,6 +162,11 @@ export function sizeSideBar(height) {
 
 export const takeSideBar = () => drop("bar")
 
+/** The bar goes home by `distance` px, and its end beside the page with it. */
+export function carrySideBar(distance, timing) {
+  parts.get("bar")?.element.animate([{ translate: `0px ${distance.toFixed(2)}px` }, { translate: "0px 0px" }], timing)
+}
+
 /**
  * The ground of a `bar` that is on its way in or out, as it goes on in the column
  * (project-bar-motion.js): `paint(share, lower, side)`. Null where there is none.
@@ -148,13 +176,16 @@ export function sideGround(bar) {
   const element = document.createElement("div")
   element.className = "side-strip side-strip--ground"
   element.setAttribute("aria-hidden", "true")
-  element.style.background = getComputedStyle(bar).backgroundColor
+  const { backgroundColor, position } = getComputedStyle(bar)
+  element.style.background = backgroundColor
   document.body.append(element)
+  // A small bar that leaves is held in the window while the page goes to another card.
+  const held = position === "fixed" ? scrollWay(element, heldBetween(0)) : null
   return {
     paint(share, lower, side) {
       const box = bar.getClientRects()[0]
       if (!box) return
-      element.style.top = `${box.top + scrollY}px`
+      element.style.top = `${box.top + (held ? 0 : scrollY)}px`
       element.style.height = `${Math.max(0, box.height - lower)}px`
       // From where the bar ends to the screen's edge.
       const width = column + SHORT
@@ -162,6 +193,9 @@ export function sideGround(bar) {
       const gone = side === "right" ? Math.max(0, whole * share - box.width) : Math.min(width, whole * share)
       element.style.clipPath = side === "right" ? `inset(0px 0px 0px ${gone.toFixed(2)}px)` : `inset(0px ${(element.offsetWidth - width + gone).toFixed(2)}px 0px 0px)`
     },
-    remove() { element.remove() },
+    remove() {
+      held?.drop()
+      element.remove()
+    },
   }
 }

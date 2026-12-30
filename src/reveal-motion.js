@@ -11,8 +11,10 @@
 // turns a card into dots or out of them (active-color-snow.js).
 import { PUBLISHED_MOTION_CONFIG, boundaryRevealMotionConfig, sanitizeMotionConfig } from "./motion-default.js?v=20260905-perf1"
 import {
+  keepPixels,
   constrainBinaryGridSize,
   logicalGridFromCanvas,
+  keptPixels,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import {
   BOUNDARY_DEPTH_MAX_PX,
@@ -189,6 +191,7 @@ function isRectNearViewport(rect) {
 }
 
 function resetBoundaryField(state) {
+  state.painted = null
   state.boundaryStrengths?.fill(0)
   state.boundaryRowKinds?.fill(BOUNDARY_ROW_CLEAR)
   state.boundaryUploadRanges && (state.boundaryUploadRanges.length = 0)
@@ -369,6 +372,8 @@ function retargetViewportState(state, finalCanvas, config) {
   state.framePixels = new Uint8ClampedArray(grid.count * 4)
   state.frameWords = new Uint32Array(state.framePixels.buffer)
   state.imageData = new ImageData(state.framePixels, grid.cols, grid.rows)
+  // As long as it is seen, the canvas shows just what lies here.
+  keepPixels(canvas, state.imageData)
   state.sourceSignature = finalCanvasSignature(finalCanvas)
   state.configKey = revealConfigKey(config)
   state.boundaryRowKinds = new Uint8Array(grid.rows)
@@ -379,6 +384,7 @@ function retargetViewportState(state, finalCanvas, config) {
   state.lastViewportDraw = 0
   state.boundaryStrengths = new Float32Array(grid.rows)
   state.edgeChange = null
+  state.painted = null
   return true
 }
 
@@ -432,6 +438,12 @@ function gridCacheKey(finalCanvas, config, cols, rows) {
   ].join("|")
 }
 
+// A field that is worked out when somebody asks for it.
+function later(target, name, make) {
+  let value = null
+  Object.defineProperty(target, name, { enumerable: true, configurable: true, get: () => (value ||= make()) })
+}
+
 function motionFields(cols, rows, config) {
   const key = [cols, rows, config.revealSeed, config.revealDirection,
     config.revealClusterSize, config.revealClusterCount, config.revealClusterSpread,
@@ -444,28 +456,79 @@ function motionFields(cols, rows, config) {
   }
   const count = cols * rows
   const pixelOrder = new Float32Array(count)
-  const clusterOrder = new Float32Array(count)
-  const scanOrder = new Float32Array(count)
   const flickerPhase = new Float32Array(count)
   const breathRate = new Float32Array(count)
+  // Three by three cells breathe together.
+  const groups = Math.ceil(cols / 3)
+  const groupPhase = new Float64Array(groups)
+  const groupRate = new Float64Array(groups)
 
+  for (let row = 0; row < rows; row += 1) {
+    if (row % 3 === 0) {
+      const groupRow = row / 3
+      for (let group = 0; group < groups; group += 1) {
+        groupPhase[group] = hash01(config.revealSeed, group, groupRow, 211)
+        groupRate[group] = hash01(config.revealSeed, groupRow, group, 313)
+      }
+    }
+    for (let col = 0; col < cols; col += 1) {
+      const index = row * cols + col
+      const random = hash01(config.revealSeed, col, row, 1)
+      const randomB = hash01(config.revealSeed, row, col, 73)
+      const group = (col / 3) | 0
+      pixelOrder[index] = random
+      flickerPhase[index] = groupPhase[group] * TAU + (random - 0.5) * 0.72
+      breathRate[index] = 0.22 + groupRate[group] * 0.24 + (randomB - 0.5) * 0.028
+    }
+  }
+
+  const fields = {
+    pixelOrder, flickerPhase, breathRate,
+    // How each cell breathes at the present step of the noise. Cards with the
+    // same grid breathe alike, so it is worked out once for all of them.
+    noise: { wave: new Float64Array(count), stamp: new Uint32Array(count), step: -1, epoch: 0 },
+  }
+  // Only a reveal played from the Dither Hub goes by these two. Worked out for
+  // everybody, they were four fifths of what the first dots of a visit waited for.
+  later(fields, "clusterOrder", () => clusterOrderOf(cols, rows, config))
+  later(fields, "scanOrder", () => scanOrderOf(cols, rows, config))
+  motionFieldCache.set(key, fields)
+  while (motionFieldCache.size > MAX_MOTION_FIELD_CACHE) {
+    motionFieldCache.delete(motionFieldCache.keys().next().value)
+  }
+  return fields
+}
+
+function clusterOrderOf(cols, rows, config) {
+  const order = new Float32Array(cols * rows)
   const centers = Array.from({ length: config.revealClusterCount }, (_, index) => ({
     x: hash01(config.revealSeed, index, 91, 7),
     y: hash01(config.revealSeed, index, 37, 11),
   }))
-
+  const clusterScale = 5.5 / Math.max(1, config.revealClusterSize)
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
-      const index = row * cols + col
       const nx = (col + 0.5) / cols
       const ny = (row + 0.5) / rows
-      const random = hash01(config.revealSeed, col, row, 1)
-      const randomB = hash01(config.revealSeed, row, col, 73)
-      const groupCol = Math.floor(col / 3)
-      const groupRow = Math.floor(row / 3)
-      const groupPhase = hash01(config.revealSeed, groupCol, groupRow, 211)
-      const groupRate = hash01(config.revealSeed, groupRow, groupCol, 313)
+      let nearest = 1
+      for (const center of centers) {
+        nearest = Math.min(nearest, Math.hypot(nx - center.x, ny - center.y) / Math.SQRT2)
+      }
+      order[row * cols + col] = clamp(
+        nearest * clusterScale * (1.25 - config.revealClusterSpread * 0.55) +
+          (hash01(config.revealSeed, col, row, 1) - 0.5) * config.revealClusterJitter * 0.38,
+      )
+    }
+  }
+  return order
+}
 
+function scanOrderOf(cols, rows, config) {
+  const order = new Float32Array(cols * rows)
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const nx = (col + 0.5) / cols
+      const ny = (row + 0.5) / rows
       let scanPosition = ny
       if (config.revealDirection === "bottom") scanPosition = 1 - ny
       else if (config.revealDirection === "left") scanPosition = nx
@@ -473,38 +536,33 @@ function motionFields(cols, rows, config) {
       else if (config.revealDirection === "center") {
         scanPosition = Math.max(Math.abs(nx - 0.5) * 2, Math.abs(ny - 0.5) * 2)
       }
-
-      let nearest = 1
-      for (const center of centers) {
-        nearest = Math.min(nearest, Math.hypot(nx - center.x, ny - center.y) / Math.SQRT2)
-      }
-
-      const clusterScale = 5.5 / Math.max(1, config.revealClusterSize)
-      pixelOrder[index] = random
-      clusterOrder[index] = clamp(
-        nearest * clusterScale * (1.25 - config.revealClusterSpread * 0.55) +
-          (random - 0.5) * config.revealClusterJitter * 0.38,
-      )
-      scanOrder[index] = clamp(
+      order[row * cols + col] = clamp(
         scanPosition * (1 - config.revealScanNoiseMix * 0.32) +
-          random * config.revealScanNoiseMix * 0.32,
+          hash01(config.revealSeed, col, row, 1) * config.revealScanNoiseMix * 0.32,
       )
-      flickerPhase[index] = groupPhase * TAU + (random - 0.5) * 0.72
-      breathRate[index] = 0.22 + groupRate * 0.24 + (randomB - 0.5) * 0.028
     }
   }
+  return order
+}
 
-  const fields = {
-    pixelOrder, clusterOrder, scanOrder, flickerPhase, breathRate,
-    // How each cell breathes at the present step of the noise. Cards with the
-    // same grid breathe alike, so it is worked out once for all of them.
-    noise: { wave: new Float64Array(count), stamp: new Uint32Array(count), step: -1, epoch: 0 },
-  }
-  motionFieldCache.set(key, fields)
-  while (motionFieldCache.size > MAX_MOTION_FIELD_CACHE) {
-    motionFieldCache.delete(motionFieldCache.keys().next().value)
-  }
-  return fields
+/** The noise of a grid, before the first card needs it (dither-public-scheduler.js). */
+export function prepareBoundaryNoise(cols, rows) {
+  const grid = constrainGridSize(cols, rows)
+  motionFields(grid.cols, grid.rows, boundaryRevealMotionConfig())
+}
+
+// What a plate shows, cell by cell: from the one who painted it, or read back.
+function plateData(finalCanvas, cols, rows) {
+  const picture = keptPixels(finalCanvas, cols, rows)
+  if (picture) return picture.data
+  const sample = document.createElement("canvas")
+  sample.width = cols
+  sample.height = rows
+  const sampleCtx = sample.getContext("2d", { willReadFrequently: true })
+  if (!sampleCtx) return null
+  sampleCtx.imageSmoothingEnabled = false
+  sampleCtx.drawImage(finalCanvas, 0, 0, cols, rows)
+  return sampleCtx.getImageData(0, 0, cols, rows).data
 }
 
 function buildGrid(finalCanvas, config) {
@@ -513,38 +571,33 @@ function buildGrid(finalCanvas, config) {
   let perCanvas = gridCache.get(finalCanvas)
   if (perCanvas?.has(cacheKey)) return perCanvas.get(cacheKey)
 
-  const sample = document.createElement("canvas")
-  sample.width = cols
-  sample.height = rows
-  const sampleCtx = sample.getContext("2d", { willReadFrequently: true })
-  if (!sampleCtx) return null
-  sampleCtx.imageSmoothingEnabled = false
-  sampleCtx.drawImage(finalCanvas, 0, 0, cols, rows)
-  const sampled = sampleCtx.getImageData(0, 0, cols, rows).data
-
+  const sampled = plateData(finalCanvas, cols, rows)
+  if (!sampled) return null
   const count = cols * rows
-  const { pixelOrder, clusterOrder, scanOrder, flickerPhase, breathRate, noise } = motionFields(cols, rows, config)
+  const darkAt = (index) => 1 - (
+    sampled[index * 4] * 0.2126 + sampled[index * 4 + 1] * 0.7152 + sampled[index * 4 + 2] * 0.0722
+  ) / 255
+  const fields = motionFields(cols, rows, config)
+  const { pixelOrder, flickerPhase, breathRate, noise } = fields
   const darkness = new Float32Array(count)
-  const thresholdOrder = new Float32Array(count)
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      const index = row * cols + col
-      const p = index * 4
-      const dark = 1 - (
-        sampled[p] * 0.2126 + sampled[p + 1] * 0.7152 + sampled[p + 2] * 0.0722
-      ) / 255
-      // Preserve the original double precision before storing Float32 values.
-      const random = hash01(config.revealSeed, col, row, 1)
-      darkness[index] = dark
-      thresholdOrder[index] = clamp((1 - dark + config.revealThresholdBias) * 0.68 + random * 0.32)
-    }
-  }
+  for (let index = 0; index < count; index += 1) darkness[index] = darkAt(index)
 
-  const grid = {
-    cols, rows, count,
-    darkness, pixelOrder, thresholdOrder, clusterOrder, scanOrder,
-    flickerPhase, breathRate, noise,
-  }
+  const grid = { cols, rows, count, darkness, pixelOrder, flickerPhase, breathRate, noise }
+  // As in motionFields(): for a reveal played from the Dither Hub.
+  later(grid, "thresholdOrder", () => {
+    const order = new Float32Array(count)
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        const index = row * cols + col
+        // Preserve the original double precision before storing Float32 values.
+        const random = hash01(config.revealSeed, col, row, 1)
+        order[index] = clamp((1 - darkAt(index) + config.revealThresholdBias) * 0.68 + random * 0.32)
+      }
+    }
+    return order
+  })
+  later(grid, "clusterOrder", () => fields.clusterOrder)
+  later(grid, "scanOrder", () => fields.scanOrder)
   if (!perCanvas) {
     perCanvas = new Map()
     gridCache.set(finalCanvas, perCanvas)
@@ -749,6 +802,33 @@ function ensureBoundaryBuffers(state) {
   state.boundaryStrengths = new Float32Array(rows)
   state.boundaryRowKinds = new Uint8Array(rows)
   state.boundaryUploadRanges = []
+  state.painted = null
+}
+
+// The noise takes a step 30 times a second, and a card that gives way or turns back
+// asks for its field in every frame. At the same step and in the same place the field
+// is the one that lies there already.
+function fieldLiesThere(state, step, config) {
+  const { painted, boundaryStrengths: strengths } = state
+  if (!painted || state.boundaryVisible !== true || painted.step !== step) return false
+  if (painted.flicker !== config.revealNoiseFlicker || painted.peak !== config.revealNoisePeak ||
+      painted.persistence !== config.revealNoisePersistence) return false
+  for (let row = 0; row < strengths.length; row += 1) if (painted.strengths[row] !== strengths[row]) return false
+  return true
+}
+
+function rememberField(state, step, config, hasTransition) {
+  const { boundaryStrengths: strengths } = state
+  const kept = state.painted?.strengths
+  state.painted = {
+    step,
+    flicker: config.revealNoiseFlicker,
+    peak: config.revealNoisePeak,
+    persistence: config.revealNoisePersistence,
+    hasTransition,
+    strengths: kept?.length === strengths.length ? kept : new Float32Array(strengths.length),
+  }
+  state.painted.strengths.set(strengths)
 }
 
 // What the card's place asks of every row.
@@ -792,6 +872,12 @@ function updateStrengths(state, now, rect, bounds) {
   return differs
 }
 
+function showField(canvas) {
+  canvas.style.transition = "none"
+  canvas.style.opacity = "1"
+  canvas.style.visibility = "visible"
+}
+
 function renderBoundaryField(state, now, bounds) {
   const { card, finalCanvas, canvas, grid, config, colors } = state
   if (!card.isConnected || !finalCanvas.isConnected || !canvas.isConnected) {
@@ -813,6 +899,11 @@ function renderBoundaryField(state, now, bounds) {
   const breathAmount = 0.07 + config.revealNoiseFlicker * 0.16
   const { darkness, pixelOrder, flickerPhase, breathRate, noise } = grid
   const step = Math.floor(now / NOISE_STEP_MS)
+  if (fieldLiesThere(state, step, config)) {
+    state.boundaryUploadRanges.length = 0
+    showField(canvas)
+    return changing || state.painted.hasTransition
+  }
   if (noise.step !== step) {
     noise.step = step
     noise.epoch = (noise.epoch + 1) >>> 0
@@ -901,14 +992,15 @@ function renderBoundaryField(state, now, bounds) {
     appendBoundaryUploadRow(uploadRanges, row)
   }
 
+  state.fieldVersion = (state.fieldVersion || 0) + 1
   if (!hasInfluence) {
+    state.painted = null
     hideViewportOverlay(state, { resetField: false })
     return changing
   }
+  rememberField(state, step, config, hasTransition)
 
-  canvas.style.transition = "none"
-  canvas.style.opacity = "1"
-  canvas.style.visibility = "visible"
+  showField(canvas)
   for (let index = 0; index < uploadRanges.length; index += 2) {
     const from = uploadRanges[index]
     const to = uploadRanges[index + 1]
@@ -1072,6 +1164,7 @@ export function paintViewportDitherRevealNow(card, finalCanvas = null, inputConf
 function createState(card, finalCanvas, config, grid, canvas, ctx, mode) {
   const framePixels = new Uint8ClampedArray(grid.count * 4)
   const imageData = new ImageData(framePixels, grid.cols, grid.rows)
+  keepPixels(canvas, imageData)
   return {
     mode, card, finalCanvas, canvas, ctx, grid, config,
     sourceSignature: finalCanvasSignature(finalCanvas),
@@ -1196,27 +1289,33 @@ function layFieldOver(dots, state) {
 export function dotsAtPlace(card, now = performance.now()) {
   const plate = activeFinalCanvas(card)
   if (!plate || plate.width < 2 || plate.height < 2) return null
-  const config = boundaryRevealMotionConfig()
   let state = animationStates.get(card)
   if (!viewportStateMatches(state, plate)) {
     // A page of a booklet is dots too, without a place in the catalogue.
-    state = card.classList.contains("is-filter-muted") && trackViewportDitherReveal(card, plate, config)
+    state = card.classList.contains("is-filter-muted") && trackViewportDitherReveal(card, plate, boundaryRevealMotionConfig())
       ? animationStates.get(card)
       : null
   }
-  const grid = state?.grid || buildGrid(plate, config)
+  const grid = state?.grid || buildGrid(plate, boundaryRevealMotionConfig())
   if (!grid) return null
   let dots = grid.dots
   if (!dots) {
     const words = new Uint32Array(grid.count)
     dots = grid.dots = { cols: grid.cols, rows: grid.rows, words, pixels: new Uint8ClampedArray(words.buffer) }
   }
-  dots.words.set(plateWords(grid, state?.colors || readColors()))
+  const whole = plateWords(grid, state?.colors || readColors())
   if (state) {
     state.hasBoundaryTransition = renderBoundaryField(state, now, viewportBoundsForCard(card, readViewportBoundaryContext(now)))
     state.lastViewportDraw = now
-    if (state.boundaryVisible) layFieldOver(dots, state)
   }
+  // As they were at the last call: the same plate under the same field.
+  const field = state?.boundaryVisible ? state.fieldVersion : 0
+  if (dots.whole === whole && dots.owner === state && dots.field === field) return dots
+  dots.whole = whole
+  dots.owner = state
+  dots.field = field
+  dots.words.set(whole)
+  if (field) layFieldOver(dots, state)
   return dots
 }
 

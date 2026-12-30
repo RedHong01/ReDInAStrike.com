@@ -85,7 +85,11 @@ export function primeFibre(id) {
   }))
   return fibreJobs.get(key)
 }
+// Whether they are made there, and not on the page's own thread.
+export const fibresElsewhere = () => Boolean(fibreWorker) && !fibreWorkerFailed
 const fibreReady = (id) => fibreCache.has(Object.hasOwn(FIBRES, id) ? id : "pulp")
+// The bytes of a tile, once primeFibre has made them (print-hang-renderer.js uses the pulp one too).
+export const fibreTile = (id) => fibreCache.get(Object.hasOwn(FIBRES, id) ? id : "pulp")
 
 // Uploading an <img> decodes it again on the main thread in Chromium (10 to
 // 50 ms a page); an ImageBitmap is decoded once, elsewhere, and goes up in 1.5.
@@ -93,7 +97,7 @@ const fibreReady = (id) => fibreCache.has(Object.hasOwn(FIBRES, id) ? id : "pulp
 // on the main thread), so Safari keeps the <img>. Same pixels either way.
 const APPLE = /^Apple/.test(globalThis.navigator?.vendor || "")
 const IMG_UPLOADS = APPLE || typeof createImageBitmap !== "function"
-function loadPicture(url, priority = "auto") {
+export function loadPicture(url, priority = "auto") {
   if (IMG_UPLOADS || /^(data|blob):/.test(url)) {
     const image = new Image()
     if (!/^(data|blob):/.test(url)) image.crossOrigin = "anonymous"
@@ -431,8 +435,8 @@ export class PaperRenderer {
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskCells", "MaskSoft", "Through", "Room", "LooseSheets", "LoosePlace", "LooseLies", "LooseSize", "LooseRest", "LooseSoft", "LooseMuch"]
     this.starting = {}
     this.starting.paper = startProgram(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Lies", "Piles", "Saddle", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle", "KeyShare", "Behind", "OverPage", "OverSheet", "OverGap", "Slant", "Outline", "Shown", "Seam", "FaceFiner", "ReverseFiner", "Finer", "FinerFit", "Plies", "Join", "Freed", "Shows"])
-    this.starting.edge = startProgram(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Stair", "Ply", "Count", "Low", "Lies", "Piles", "Saddle", "Key", "Ambient", "Exposure"])
-    this.starting.floor = startProgram(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "Block", "Lies", "Piles", "Saddle", "Ends", "Reach", "SoftBox", "KeyShare", "Loose", "Aspect", "Eye", "Ground", "Roll", "Sheets", "Sheet", "SheetHigh", "LooseGround", "LooseShare"])
+    this.starting.edge = startProgram(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Eye", "Leaves", "Stair", "Higher", "Ply", "Count", "Low", "Lies", "Piles", "Saddle", "Key", "Ambient", "Exposure"])
+    this.starting.floor = startProgram(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "Block", "Lies", "Piles", "Saddle", "Ends", "Short", "Reach", "SoftBox", "KeyShare", "Loose", "Aspect", "Eye", "Ground", "Roll", "Sheets", "Sheet", "SheetHigh", "LooseGround", "LooseShare"])
     this.starting.mask = startProgram(gl, maskVertex, maskFragment, ["Rays", "MaskMin", "MaskSize", "MaskCells", "Bed", "Hinge", "Lies", "Piles", "Saddle"])
     this.vao = gl.createVertexArray()
     gl.bindVertexArray(this.vao)
@@ -590,11 +594,11 @@ export class PaperRenderer {
   // how far its open sheets reach out under them, and how far under it the table is.
   lieUniforms(u, lie, table = 0, stairs = null, lamp = 0) {
     const gl = this.gl
-    if (!lie) { gl.uniform4f(u.Saddle, 0, 0, 0, 0); return }
+    if (!lie) { gl.uniform4f(u.Saddle, 0, 0, 0, 0); if (stairs !== null) gl.uniform2f(u.Short, 0, 0); return }
     const [a, b] = lie; gl.uniform4fv(u.Lies, [...a.of, ...b.of]); gl.uniform4f(u.Piles, a.top, a.reach, b.top, b.reach); gl.uniform4f(u.Saddle, 1, stairs?.[-1].out ?? 0, stairs?.[1].out ?? 0, table)
     // (lamp: how far its light throws a shadow sideways, for a height of one. So far the sheets reach out from under it.)
     const end = ({ top }, { out, ply }) => Math.max(Math.min(ply, top), top - out / Math.max(1e-3, Math.abs(lamp)))
-    if (stairs) gl.uniform3f(u.Ends, end(a, stairs[-1]), end(b, stairs[1]), 1 - table / TABLE)
+    if (stairs) { gl.uniform3f(u.Ends, end(a, stairs[-1]), end(b, stairs[1]), 1 - table / TABLE); gl.uniform2f(u.Short, 1 - a.wide, 1 - b.wide) }
   }
   deleteBuffer(buffer) { this.gl.deleteBuffer(buffer.vbo); this.gl.deleteBuffer(buffer.ibo) }
 
@@ -606,7 +610,7 @@ export class PaperRenderer {
     if (entry) { this.deleteBuffer(entry.top); this.deleteBuffer(entry.edges) }
     const pose = stackPose({ side: stack.side, aspect, mech, rise: stack.rise, base: stack.base, lies: stack.lies })
     const grid = fillLeaf(createGrid(...PAGE_GRID), pose)
-    const edges = stackEdges(pose, stack.top, stack.leaves)
+    const edges = stackEdges(pose, stack.top, stack.leaves, { lap: stack.lies ? 0.006 : 0 })
     entry = { key, top: this.createBuffer(grid, this.gl.STATIC_DRAW), edges: this.createBuffer(edges, this.gl.STATIC_DRAW) }
     this.stackBuffers.set(stack.side, entry)
     return entry
@@ -1208,10 +1212,12 @@ export class PaperRenderer {
     const { pile, share: open } = stillFan.at(-1)?.lies || {}, rolled = saddle && pile ? { ...pile, lies: mixLies(saddleLies({ bendLength: pile.lies.l }, 0, pile.top), pile.lies, open), stair: { ...pile.stair, out: pile.stair.out * (1 - smoothstep(0, 0.03, stillFan.at(-1).fold)) } } : null
     if (saddle) {
       const stackOn = (side) => still.find((s) => s.side === side) || (side < 0 ? rolled : null), leaf = landing && frame.leaf
-      // (First the sides where pages lie: where there are none yet the table is as far under the book as at its spine.)
+      // (First the sides where pages lie: where there are none yet the table is as far under the book as at its spine.
+      // Nor any on the other, as a closed booklet is turned over as one: as far as under that. With nothing there
+      // the cover stood without a shadow for a tenth of a second.)
       for (const side of [-1, 1].sort((a, b) => !stackOn(a) - !stackOn(b))) {
         const own = stackOn(side), from = leaf && side === leaf.side, share = leaf ? (from ? landing.from : landing.to) : 0
-        const theirs = leaf && (from ? leaf.lies0 : leaf.lies1), stair = leaf && (from ? leaf.stair0 : leaf.stair1), bare = own?.lies || saddleLies({ bendLength: theirs?.l ?? 1 }, 0, lie[-side]?.top ?? 0), steps = own?.stair || { out: 0, steps: 0, ply: 0, low: 0 }
+        const theirs = leaf && (from ? leaf.lies0 : leaf.lies1), stair = leaf && (from ? leaf.stair0 : leaf.stair1), bare = own?.lies || saddleLies({ bendLength: theirs?.l ?? 1 }, 0, lie[-side]?.top ?? (leaf ? Math.max(leaf.startTop, leaf.endTop) : 0)), steps = own?.stair || { out: 0, steps: 0, ply: 0, low: 0 }
         lie[side] = theirs ? mixLies(bare, theirs, share) : bare
         stairs[side] = stair ? { out: mix(steps.out, stair.out, share), steps: mix(steps.steps, stair.steps, share), ply: Math.max(steps.ply, stair.ply), low: mix(steps.low, stair.low, share) } : steps
       }
@@ -1296,6 +1302,7 @@ export class PaperRenderer {
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
 
     // Edges first, so the top page's anti-aliased rim blends over them.
+    const higher = ({ side, top }) => (!saddle || loose || !landing ? 0 : side === frame.leaf.side ? landing.from * (frame.leaf.startTop - top) : landing.to * (frame.leaf.endTop - top))
     const drawEdges = (stack, mesh) => {
       const e = this.edge
       if (!mesh.edges) return
@@ -1306,11 +1313,17 @@ export class PaperRenderer {
       // (In the air a pile has its own way to lie: print-loose-model.js, letGo.)
       const own = loose ? stack.stair : saddle ? stairs[stack.side] : null, stair = own?.out > 1e-6 ? own : { out: 0, steps: stack.leaves, ply: 0 }
       this.lieUniforms(e.u, loose ? stack.lies && [stack.lies, stack.lies] : saddle ? [lie[-1], lie[1]] : null); gl.uniform1f(e.u.Count, stack.leaves); gl.uniform1f(e.u.Low, own?.low ?? 0)
-      gl.uniform3fv(e.u.Tint, lighting.tint); gl.uniform1f(e.u.Leaves, stair.steps); gl.uniform1f(e.u.Stair, stair.out); gl.uniform1f(e.u.Ply, stair.ply)
+      gl.uniform3fv(e.u.Tint, lighting.tint); gl.uniform3fv(e.u.Eye, camera.eye); gl.uniform1f(e.u.Leaves, stair.steps); gl.uniform1f(e.u.Stair, stair.out); gl.uniform1f(e.u.Higher, higher(stack)); gl.uniform1f(e.u.Ply, stair.ply)
       gl.uniform1f(e.u.Key, lighting.key); gl.uniform1f(e.u.Ambient, lighting.ambient); gl.uniform1f(e.u.Exposure, settings.exposure)
       this.draw(mesh.edges)
     }
     if (!loose && rolled?.stair.out > 1e-6) drawEdges(rolled, this.stackMesh(rolled, aspect, frame.mech))
+    // (A pile that goes over as one leaf, as a card's booklet closes, still has its open sheets under it as it lifts:
+    // without them the table's shadow lay bare there from one frame to the next, a dark line down the whole edge.)
+    if (landing && saddle && !frame.rounding && !frame.shadowOnly) for (const on of [-1, 1]) if (stairs[on].out > 1e-6 && !still.some((s) => s.side === on) && !(on < 0 && rolled)) {
+      const pile = { side: on, leaves: stairs[on].steps, top: lie[on].top, base: lie[on].top, rise: 0, lies: lie[on] }
+      drawEdges(pile, this.stackMesh(pile, aspect, frame.mech))
+    }
     drawFan()
     const drawStack = (stack) => {
       const mesh = this.stackMesh(stack, aspect, frame.mech)

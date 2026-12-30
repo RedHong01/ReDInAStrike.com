@@ -16,8 +16,12 @@
 //            go on past the page's edge, row for row, and nothing there keeps Safari from
 //            showing it. (Whether it does is only seen on the phone or in its simulator.)
 //   mouse    no cursor and no caret of the site's own before there is a mouse.
+//   pinch    a page enlarged with two fingers stays where it is, and nothing on it is set
+//            out anew. In Chromium with a real pinch; in WebKit, which takes none here, as
+//            Safari tells a page of one: innerWidth and scrollY are those of the part that
+//            is seen (src/enlarged-view.js).
 //
-//   node scripts/audit-touch.mjs [origin] [--only=columns,width,header,pull,column,mouse]
+//   node scripts/audit-touch.mjs [origin] [--only=columns,width,header,pull,column,mouse,pinch]
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
@@ -52,6 +56,16 @@ async function open(engine, [width, height], options = {}) {
   return { context, page, errors, to: async (y, wait = 450) => { await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y); await sleep(wait) } }
 }
 
+// The first project's article, open and lying still, however long a busy machine takes.
+async function openArticle(page, x) {
+  const tap = async () => { const y = await page.evaluate(() => (document.querySelector(".project-card.is-project-preview") || document.querySelector(".project-card")).getBoundingClientRect().top + 90); await page.touchscreen.tap(x, y) }
+  await tap()
+  await page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 })
+  await sleep(900); await tap()
+  await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 })
+  await sleep(1200)
+}
+
 // ---------- columns ----------
 if (wanted("columns")) {
   const tidy = (list) => list.split(",").map((query) => query.replace(/\s+/g, " ").trim()).filter(Boolean).join(", ")
@@ -66,6 +80,25 @@ if (wanted("columns")) {
     }
   }
   assert(seen.stacked > 5 && seen.paired > 5, `found ${JSON.stringify(seen)}`)
+  // Whatever size a window has, it is told one of the two, and only one.
+  const holds = (list, [width, height], touch) => list.split(",").some((query) => query.split(" and ").every((part) => {
+    const [, name, value] = part.match(/\(([\w-]+): ([^)]+)\)/), number = value.includes("/") ? value.split("/").reduce((a, b) => a / b) : parseFloat(value)
+    switch (name) {
+      case "min-width": return width >= number
+      case "max-width": return width <= number
+      case "min-height": return height >= number
+      case "max-height": return height <= number
+      case "min-aspect-ratio": return width / height >= number
+      case "max-aspect-ratio": return width / height <= number
+      case "orientation": return (value === "portrait") === height >= width
+      case "hover": return (value === "none") === touch
+      case "pointer": return value === (touch ? "coarse" : "fine")
+      default: throw new Error(`not known: ${name}`)
+    }
+  }))
+  for (const touch of [true, false]) for (let width = 280; width <= 1500; width += 1) for (let height = 280; height <= 1500; height += 1) {
+    if (holds(stacked, [width, height], touch) === holds(paired, [width, height], touch)) assert.fail(`${width}x${height}${touch ? ", touch" : ""}: one column and two, or neither`)
+  }
   for (const [name, size, touch, two] of [
     ["phone", [390, 700], true, false], ["phone lying down", [844, 340], true, false], ["iPhone Duo, outer screen", [382, 580], true, false],
     ["iPhone Duo, unfolded", [951, 585], true, true], ["iPhone Duo, unfolded and upright", [669, 867], true, true], ["iPhone Duo, two windows", [385, 571], true, false],
@@ -103,22 +136,31 @@ const readHeader = (page) => page.evaluate(() => {
     logo: box(document.querySelector(".brand-logo").getBoundingClientRect()),
     words: [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); return box(range.getBoundingClientRect()) }),
     line: (() => { const line = document.querySelector(".nav-detail.is-typewriter-visible"); return line ? box(line.getBoundingClientRect()) : null })(),
+    // How much of it is cut off at its end, in per cent.
+    cut: (() => { const line = document.querySelector(".nav-detail.is-typewriter-visible"); return line ? Number(getComputedStyle(line).clipPath.match(/inset\(\S+ ([\d.]+)%/)?.[1] || 0) : 0 })(),
     rule: document.querySelector(".header-rule").getBoundingClientRect().bottom,
     fold: document.documentElement.dataset.headerFold || "",
   }
 })
 // Home, however long a busy machine takes: with a mouse the inside follows a beat behind.
+// It has been the same then for a dozen of the page's own frames.
 async function settled(page) {
-  let last = ""
-  for (let k = 0; k < 40; k += 1) {
-    const now = JSON.stringify(await readHeader(page))
-    if (now === last && await page.evaluate(() => document.documentElement.dataset.headerMotion !== "moving")) break
-    last = now; await sleep(160)
-  }
+  await page.evaluate(() => new Promise((done) => {
+    let last = "", same = 0
+    const look = () => {
+      const now = [".site-header", ".brand-logo", ".nav-item:first-child .nav-title", ".nav-item:last-child .nav-title"]
+        .map((part) => { const { left, top, width } = document.querySelector(part).getBoundingClientRect(); return [left, top, width].map((value) => value.toFixed(2)) }).join()
+      same = now === last && document.documentElement.dataset.headerMotion !== "moving" ? same + 1 : 0
+      last = now
+      if (same > 12) done()
+      else requestAnimationFrame(look)
+    }
+    requestAnimationFrame(() => requestAnimationFrame(look))
+  }))
   return readHeader(page)
 }
 if (wanted("header")) {
-  for (const [engine, size, chosen] of [["webkit", [382, 580]], ["chromium", [360, 640]], ["chromium", [412, 780], "graphic"], ["webkit", [820, 1106]], ["webkit", [951, 585]], ["firefox", [390, 700]]]) {
+  for (const [engine, size, chosen] of [["webkit", [382, 580]], ["chromium", [360, 640]], ["chromium", [412, 780], "graphic"], ["webkit", [390, 700], "game"], ["webkit", [820, 1106]], ["webkit", [951, 585]], ["firefox", [390, 700]]]) {
     const read = []
     for (const touch of [true, false]) {
       const { page, context, errors, to } = await open(engine, size, { touch })
@@ -136,9 +178,11 @@ if (wanted("header")) {
       const other = mouse.stops[index], off = Math.max(far(stop.logo, other.logo), Math.abs(stop.rule - other.rule), ...stop.words.map((word, k) => far(word, other.words[k])))
       most = Math.max(most, off)
       assert(off < (stop.at === 0 || stop.at >= 1 ? 0.75 : 1), `${engine} ${size.join("x")} at ${stop.at}: ${off.toFixed(2)} px from where a mouse has it`)
+      assert(Math.abs(stop.cut - other.cut) < 9, `${engine} ${size.join("x")} at ${stop.at}: ${stop.cut} % of the line is cut off, and ${other.cut} % with a mouse`)
       if (stop.line && other.line && (stop.at === 0 || stop.at >= 1)) assert(far(stop.line, other.line) < 1, `${engine} ${size.join("x")} at ${stop.at}: the detail line`)
     })
     assert.deepEqual(finger.errors, [], "no errors")
+    if (chosen === "game") assert(Math.max(...mouse.stops.map(({ cut }) => cut)) > 90, "a line that is in the way is taken back")
     pass(`header ${engine} ${size.join("x")}${chosen ? `, ${chosen} chosen` : ""}: as with a mouse, ${most.toFixed(2)} px off at most${finger.stops[0].fold ? "" : " (drawn by the script: no scroll clock here)"}`)
   }
 }
@@ -193,8 +237,7 @@ if (wanted("pull")) {
   }
   for (const [name, size, x] of [["phone", [412, 780], 206], ["unfolded phone", [951, 585], 240], ["tablet lying down", [1180, 746], 400]]) {
     const { page, context } = await open("chromium", size, { userAgent: PHONE })
-    const tap = async () => { const y = await page.evaluate(() => { const r = (document.querySelector(".project-card.is-project-preview") || document.querySelector(".project-card")).getBoundingClientRect(); return r.top + 90 }); await page.touchscreen.tap(x, y) }
-    await tap(); await sleep(2600); await tap(); await sleep(3800)
+    await openArticle(page, x)
     const colours = await page.evaluate(() => [".project-card.is-project-preview", ".project-detail-drawer"].map((name) => { const c = new OffscreenCanvas(1, 1).getContext("2d"); c.fillStyle = getComputedStyle(document.querySelector(name)).backgroundColor; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3) }))
     const seen = await measure(paper, await pulls(page, [[-420, 1600], [420, 1600], [-420, 2800], [420, 2800]]), size[0]), near = (a, b) => Math.max(...a.map((value, k) => Math.abs(value - b[k]))) < 26
     let most = 0, with_ = 0
@@ -243,6 +286,17 @@ if (wanted("column")) {
   for (const y of [60, 160, 260, 500]) { await to(y); check(await look(page), `bar at ${y}`) }
   await to(0); await page.touchscreen.tap(190, 260); await sleep(4200); check(await look(page), "article")
   for (const y of [180, 320, 800]) { await to(y, 700); check(await look(page), `article at ${y}`) }
+  // From this project to the next, and that one closed again.
+  const parts = () => page.evaluate(() => [...document.querySelectorAll(".side-strip, .project-bar-ground")].map(({ className }) => className.replace(/^side-strip /, "")).sort().join(", "))
+  const quiet = () => page.waitForFunction(() => !document.querySelector(".project-preview-exit-ghost, [data-project-preview-motion]") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 })
+  await to(0); await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-detail-drawer, .project-preview-exit-ghost") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(600)
+  assert.equal(await parts(), "side-strip--head, side-strip--room", "closed, nothing of the bar is left beside the page")
+  for (const card of [0, 1, 0]) {
+    const y = await page.evaluate((card) => { const c = document.querySelectorAll("[data-project-card]")[card]; c.scrollIntoView({ block: "center", behavior: "instant" }); return c.getBoundingClientRect().top + 60 }, card)
+    await sleep(500); await page.touchscreen.tap(190, y); await sleep(900); await quiet(); await sleep(1200)
+  }
+  assert.equal(await parts(), "project-bar-ground, side-strip--bar, side-strip--head, side-strip--room", "one bar open, and only its own parts are there")
   await page.setViewportSize({ width: 669, height: 867 }); await sleep(1200)
   const unfolded = await look(page)
   assert(!unfolded.on && !unfolded.head && unfolded.wide <= 670, "unfolded, nothing of it is left")
@@ -267,6 +321,58 @@ if (wanted("mouse")) {
   assert.equal(await own(), 2, "both, once a mouse has moved")
   await context.close()
   pass("mouse: the site's cursor and caret wait for a mouse")
+}
+
+// ---------- pinch ----------
+if (wanted("pinch")) {
+  const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8"), scripts = [...markup.slice(markup.indexOf("<body")).matchAll(/<script[^>]*src="[^"]*?([\w-]+\.js)/g)].map(([, name]) => name)
+  assert.equal(scripts[0], "enlarged-view.js", "it hears of a resize before every other script")
+  assert.match(markup, /name="viewport" content="[^"]*minimum-scale=1"/, "the page cannot be made smaller than the screen")
+  const count = () => { window.__resizes = 0; addEventListener("load", () => addEventListener("resize", () => { window.__resizes += 1 })) }
+  {
+    const { page, context, errors } = await open("chromium", [412, 780], { userAgent: PHONE, before: count }), cdp = await context.newCDPSession(page)
+    await openArticle(page, 206)
+    const look = () => page.evaluate(() => ({ words: document.querySelector(".project-detail-drawer p").getBoundingClientRect().top + scrollY, y: scrollY, bar: document.querySelector(".project-card.is-project-preview").getBoundingClientRect().height, scale: visualViewport.scale, resizes: window.__resizes }))
+    const before = await look()
+    await cdp.send("Input.synthesizePinchGesture", { x: 206, y: 580, scaleFactor: 2, relativeSpeed: 800, gestureSourceType: "touch" }); await sleep(1500)
+    const near = await look()
+    assert(near.scale > 1.8, `the pinch enlarges (${near.scale})`)
+    assert.equal(near.resizes, before.resizes, "no resize comes of it")
+    assert(Math.abs(near.y - before.y) < 1 && Math.abs(near.words - before.words) < 1 && Math.abs(near.bar - before.bar) < 1, `the page stays where it is: ${JSON.stringify([before, near])}`)
+    await cdp.send("Input.synthesizePinchGesture", { x: 103, y: 180, scaleFactor: 0.4, relativeSpeed: 800, gestureSourceType: "touch" }); await sleep(1500)
+    const back = await look()
+    assert.equal(back.scale, 1, "and is never smaller than the screen")
+    assert(Math.abs(back.words - before.words) < 1, "nothing on it has another place")
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  {
+    const { page, context, errors, to } = await open("webkit", [390, 664], { screen: { width: 390, height: 844 }, before: `(${count})();(${() => {
+      const own = Object.fromEntries(["innerWidth", "innerHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(window, name)])), size = (name) => own[name].get.call(window)
+      const now = window.__pinch = { scale: 1, top: 0 }, view = new EventTarget()
+      for (const name of Object.keys(own)) Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => Math.round(size(name) / now.scale) })
+      for (const [name, get] of Object.entries({ scale: () => now.scale, width: () => size("innerWidth") / now.scale, height: () => size("innerHeight") / now.scale, offsetTop: () => now.top, offsetLeft: () => 0, pageTop: () => scrollY, pageLeft: () => scrollX })) Object.defineProperty(view, name, { get })
+      Object.defineProperty(window, "visualViewport", { configurable: true, get: () => view })
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, get: () => 5 })
+    }})()` })
+    const pinch = async (scale, top) => { await page.evaluate(([scale, top]) => { Object.assign(window.__pinch, { scale, top }); visualViewport.dispatchEvent(new Event("resize")) }, [scale, top]); await sleep(700) }
+    const look = () => page.evaluate(() => ({ width: innerWidth, resizes: window.__resizes, fold: document.documentElement.dataset.headerFold || "", enlarged: document.documentElement.hasAttribute("data-enlarged"), logo: document.querySelector(".brand-logo").getBoundingClientRect().height, header: document.querySelector(".site-header").getBoundingClientRect().height, y: scrollY }))
+    const before = await look()
+    assert.equal(before.fold, "touch", "the browser draws the header")
+    await pinch(1.7, 0)
+    await page.setViewportSize({ width: 391, height: 664 }); await sleep(500)
+    const near = await look()
+    assert(near.enlarged && near.width === before.width && near.resizes === before.resizes, `the window is as wide as before, and nobody hears of a resize: ${JSON.stringify(near)}`)
+    assert.equal(near.fold, "", "the script draws the header meanwhile")
+    // The part that is seen has moved down in the window, and the window not at all.
+    await pinch(1.7, 60); await to(60, 700)
+    const down = await look()
+    assert(Math.abs(down.header - before.header) < 1 && Math.abs(down.logo - before.logo) < 1, `the header stays as it is: ${JSON.stringify([before, down])}`)
+    await page.setViewportSize({ width: 390, height: 664 }); await to(0); await pinch(1, 0)
+    const back = await look()
+    assert(back.fold === "touch" && !back.enlarged && Math.abs(back.logo - before.logo) < 1, `and the browser draws it again: ${JSON.stringify(back)}`)
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  pass("pinch: a page enlarged with two fingers stays where it is, and nothing on it is set out anew")
 }
 
 for (const browser of Object.values(browsers)) await browser.close()

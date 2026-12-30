@@ -1,6 +1,5 @@
 import {
   BINARY_MOTION_DEFAULTS,
-  binaryBitsEqual,
   buildBinaryOrder,
   drawBinaryBits,
   hash01,
@@ -9,7 +8,6 @@ import {
   readBinaryColors,
   sampleBinaryCanvas,
   smooth01,
-  writeBinaryPixel,
 } from "./binary-surface-core.js?v=20260905-perf1"
 
 const STYLE_ID = "red-dither-resize-snow-style"
@@ -27,8 +25,11 @@ const INITIAL_DURATION_MS = 560
 // the same sparse residue the category exit rests on (~3-4% of the card).
 const CATEGORY_ENTER_RESIDUE_INK = 0.08
 const RESIZE_SOFTNESS = BINARY_MOTION_DEFAULTS.softness
+// The order in which the cells turn, in so many steps.
+const ORDER_STEPS = 256
 
 const resizeStates = new WeakMap()
+const stepsOfOrders = new WeakMap()
 const activeStates = new Set()
 let animationFrame = 0
 
@@ -125,21 +126,50 @@ function ensureCanvas(card, cols, rows) {
   return canvas
 }
 
-function changedBinaryIndices(oldBits, newBits) {
-  let count = 0
-  for (let index = 0; index < oldBits.length; index += 1) {
-    if (oldBits[index] !== newBits[index]) count += 1
+// The cells of a grid step by step in the order in which they turn. (An order is made
+// once per grid, binary-surface-core.js.)
+function stepsOf(order) {
+  const cached = stepsOfOrders.get(order)
+  if (cached) return cached
+  const stepAt = (cell) => Math.min(ORDER_STEPS - 1, Math.floor(order[cell] * ORDER_STEPS))
+  const offsets = new Uint32Array(ORDER_STEPS + 1)
+  const lowest = new Float64Array(ORDER_STEPS).fill(2)
+  const highest = new Float64Array(ORDER_STEPS).fill(-1)
+  for (let cell = 0; cell < order.length; cell += 1) {
+    const step = stepAt(cell)
+    offsets[step + 1] += 1
+    lowest[step] = Math.min(lowest[step], order[cell])
+    highest[step] = Math.max(highest[step], order[cell])
   }
+  for (let step = 0; step < ORDER_STEPS; step += 1) offsets[step + 1] += offsets[step]
+  const cursors = offsets.slice()
+  const cells = new Uint32Array(order.length)
+  for (let cell = 0; cell < order.length; cell += 1) cells[cursors[stepAt(cell)]++] = cell
+  const steps = { cells, offsets, lowest, highest }
+  stepsOfOrders.set(order, steps)
+  return steps
+}
 
-  const indices = new Uint32Array(count)
-  let writeIndex = 0
-  for (let index = 0; index < oldBits.length; index += 1) {
-    if (oldBits[index] !== newBits[index]) {
-      indices[writeIndex] = index
-      writeIndex += 1
+// Those of them that turn on this card.
+function changedCells(oldBits, newBits, order) {
+  const { cells, offsets, lowest, highest } = stepsOf(order)
+  const changed = new Uint32Array(cells.length)
+  const from = new Uint32Array(ORDER_STEPS + 1)
+  let count = 0
+  for (let step = 0; step < ORDER_STEPS; step += 1) {
+    for (let at = offsets[step]; at < offsets[step + 1]; at += 1) {
+      const cell = cells[at]
+      if (oldBits[cell] !== newBits[cell]) changed[count++] = cell
     }
+    from[step + 1] = count
   }
-  return indices
+  return { cells: changed.subarray(0, count), from, lowest, highest }
+}
+
+// How far a cell with this place in the order has got: 0 before its turn, 1 after it.
+const turnAt = (progress, order) => {
+  const threshold = 0.035 + order * 0.93
+  return (progress - threshold + RESIZE_SOFTNESS) / (RESIZE_SOFTNESS * 2)
 }
 
 // The last frame is the plate that lies under it.
@@ -269,22 +299,7 @@ export function prepareDitherInitialSnow(card, config, options = {}) {
 }
 
 function drawState(state, now) {
-  const {
-    card,
-    canvas,
-    ctx,
-    cols,
-    oldBits,
-    newBits,
-    order,
-    paper,
-    ink,
-    framePixels,
-    imageData,
-    startTime,
-    seed,
-    changedIndices,
-  } = state
+  const { card, canvas, ctx, cols, oldBits, newBits, order, imageData, startTime, seed, changed } = state
 
   if (!card.isConnected || !canvas.isConnected) {
     cancelState(card)
@@ -297,29 +312,32 @@ function drawState(state, now) {
   const raw = clamp((now - startTime) / Math.max(1, state.durationMs || RESIZE_DURATION_MS))
   const progress = smooth01(raw)
   const frameTick = Math.floor(now / 46)
-  const data = framePixels
+  const { words, inkWord, paperWord } = state
+  const { cells, from, lowest, highest } = changed
 
-  for (let changeIndex = 0; changeIndex < changedIndices.length; changeIndex += 1) {
-    const index = changedIndices[changeIndex]
-    const oldBit = oldBits[index]
-    const newBit = newBits[index]
-
-    let bit = oldBit
-    const threshold = 0.035 + order[index] * 0.93
-    const local = smooth01(
-      (progress - threshold + RESIZE_SOFTNESS) / (RESIZE_SOFTNESS * 2),
-    )
-
-    if (local > 0.001 && local < 0.999) {
-      const col = index % cols
-      const row = Math.floor(index / cols)
-      const flicker = hash01(seed, col, row, 9000 + frameTick)
-      bit = flicker < local ? newBit : oldBit
-    } else if (local >= 0.999) {
-      bit = newBit
+  // The front goes through the order and never back. What it has not reached is as it
+  // was, what it has left behind has been painted for good: only the cells it stands on
+  // are asked, one by one.
+  for (let step = state.turned; step < ORDER_STEPS; step += 1) {
+    if (from[step] === from[step + 1]) {
+      if (step === state.turned) state.turned += 1
+      continue
     }
-
-    writeBinaryPixel(data, index * 4, bit, paper, ink)
+    if (turnAt(progress, lowest[step]) <= 0) break
+    if (turnAt(progress, highest[step]) >= 1) {
+      for (let at = from[step]; at < from[step + 1]; at += 1) words[cells[at]] = newBits[cells[at]] ? inkWord : paperWord
+      if (step === state.turned) state.turned += 1
+      continue
+    }
+    for (let at = from[step]; at < from[step + 1]; at += 1) {
+      const cell = cells[at]
+      const local = smooth01(turnAt(progress, order[cell]))
+      const turns = local >= 0.999 || (
+        local > 0.001 &&
+        hash01(seed, cell % cols, Math.floor(cell / cols), 9000 + frameTick) < local
+      )
+      words[cell] = (turns ? newBits : oldBits)[cell] ? inkWord : paperWord
+    }
   }
 
   ctx.putImageData(imageData, 0, 0)
@@ -376,36 +394,31 @@ export function playPreparedDitherResizeSnow(prepared) {
     drawBinaryBits(prepared.ctx, prepared.imageData, prepared.framePixels, prepared.oldBits, prepared.paper, prepared.ink)
   }
 
-  const createState = (changedIndices) => ({
+  const seed = BINARY_MOTION_DEFAULTS.seed + prepared.cols * 3 + prepared.rows * 5
+  const order = buildBinaryOrder(prepared.cols, prepared.rows, seed)
+  const colours = new Uint32Array(new Uint8ClampedArray([
+    ...prepared.ink.slice(0, 3), 255,
+    ...prepared.paper.slice(0, 3), 255,
+  ]).buffer)
+  const state = {
     ...prepared,
     newBits,
-    changedIndices,
-    order: buildBinaryOrder(
-      prepared.cols,
-      prepared.rows,
-      BINARY_MOTION_DEFAULTS.seed + prepared.cols * 3 + prepared.rows * 5,
-    ),
+    changed: changedCells(prepared.oldBits, newBits, order),
+    turned: 0,
+    order,
+    words: new Uint32Array(prepared.framePixels.buffer),
+    inkWord: colours[0],
+    paperWord: colours[1],
     startTime: performance.now(),
     lastDraw: 0,
-    seed: BINARY_MOTION_DEFAULTS.seed + prepared.cols * 3 + prepared.rows * 5,
-  })
+    seed,
+  }
 
-  if (binaryBitsEqual(prepared.oldBits, newBits)) {
-    const state = createState(new Uint32Array(0))
+  if (!state.changed.cells.length) {
     resizeStates.set(prepared.card, state)
     finishState(state)
     return true
   }
-
-  const changedIndices = changedBinaryIndices(prepared.oldBits, newBits)
-  if (!changedIndices.length) {
-    const state = createState(changedIndices)
-    resizeStates.set(prepared.card, state)
-    finishState(state)
-    return true
-  }
-
-  const state = createState(changedIndices)
 
   resizeStates.set(prepared.card, state)
   activeStates.add(state)

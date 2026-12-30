@@ -21,7 +21,7 @@
 //
 // Used through print-mockup-entry.js, which loads it when it is wanted.
 import { printPublications, paperStocks } from "./print-mockup-data.js"
-import { PaperRenderer, primeFibre } from "./print-paper-renderer.js"
+import { PaperRenderer, fibresElsewhere, primeFibre } from "./print-paper-renderer.js"
 import { bookLayout, bookCamera, leafPose, leafPoint, stackPose, foldTilt, turnCenter, glide, glideAt, stepLeaf, springStep, carried, GLIDE_SECONDS, studioLight, wrapperFaces, clamp } from "./print-paper-model.js"
 
 const PI = Math.PI
@@ -170,7 +170,7 @@ export function previewPages(id) {
 // The lens over a card: a page standing up, its edge one page width above the table (in
 // every preview, within 2 %), stays a tenth below the rule. `half`: the cover's half
 // height, `grow`: that and the room over it, in shares of it.
-const lensOver = (half, grow) => clamp(Math.atan(half * (grow - 1) / grow / 1.3) * 360 / PI, 3, FOV)
+const lensOver = (half, grow) => clamp(Math.atan(half * (grow - 1) / grow / 1.3) * 360 / PI, 1.2, FOV)
 // The lamp over a card: so high that the shadow of a page standing up ends in the room there is under the
 // sheet (in page widths).
 const lampOver = ({ settings }, room) => ({ ...settings, lightElevation: clamp(Math.atan(Math.cos(settings.light * 1.35) / (0.8 * room)) * 180 / PI, settings.lightElevation, 82) })
@@ -220,6 +220,9 @@ function takeStage(book) {
   }
   try { stage ||= createStage() } catch { unavailable = true; return null }
   clearTimeout(stage.idle)
+  // Another booklet begins on it as on a new one: nothing is drawn before all of it is there, one upload a frame and
+  // its paper from the worker. Taken as drawn already, it waited in one frame for the rice paper: 0.16 s (Safari 0.32).
+  if (stage.book !== book) stage.renderer.drawn = false
   stage.book = book
   return stage
 }
@@ -241,7 +244,8 @@ function seat(it) {
   const row = card.closest(".project-row")?.getClientRects()[0]
   const stacked = (other) => { const next = other?.matches?.(".project-card") && other.getClientRects()[0]; return next && Math.abs(next.left - own.left) < 2 ? next : null }
   const before = stacked(card.previousElementSibling), after = stacked(card.nextElementSibling)
-  const top = before ? own.top : row?.top ?? own.top - 24, bottom = after ? after.top : row?.bottom ?? own.bottom + 24
+  // (Under an open bar the row has no box of its own, and that bar ends where the card begins.)
+  const top = before || (!row && card.previousElementSibling?.matches(".project-card")) ? own.top : row?.top ?? own.top - 24, bottom = after ? after.top : row?.bottom ?? own.bottom + 24
   const above = clamp(box.top - top - 1, 0, box.height * 0.4), below = clamp(bottom - box.bottom - 1, 0, box.height * 0.5)
   const down = (v) => Math.floor(v * dpr + 1e-3) / dpr, up = (v) => Math.ceil(v * dpr - 1e-3) / dpr
   const x0 = down(box.left), y0 = up(box.top - above), x1 = up(box.right), y1 = down(box.bottom + below)
@@ -337,12 +341,6 @@ function takeBack(it, on = false) {
   // (On rice paper the hand slides to where it holds it now: step.)
   Object.assign(t, { mode: "close", target: on ? PI : 0, clock: low * CLOSE_SECONDS, since: TURN_ROUND * (1 - clamp(other)), slides: t.mech.drape ? -it.book.aspect * (it.leaving ? HOLD_UP : HOLD) : null })
 }
-// Sends the page in the air on or back.
-function sendTurn(it, on) {
-  if (!it.turn) return
-  it.turn.mode = "free"
-  it.turn.target = on ? PI : 0
-}
 
 // What comes next, once no page is in the air: home if the pointer has gone,
 // else the next page, when this one has been looked at and that one is loaded.
@@ -371,8 +369,9 @@ function step(it, dt) {
   // The first frame lies under the picture until the booklet is complete.
   if (!it.ready) return
   if (!changed(it)) {
-    // (Not when the whole catalogue waits: snow comes over it in a moment.)
-    if (it.home && it.quick) it.under = 1
+    // (Not when the whole catalogue waits: snow comes over it in a moment. A booklet that only hurries for the next
+    // one has nothing laid over it: there the four edges jumped.)
+    if (it.home && it.snow) it.under = 1
     if (it.home && it.under < 1) it.under = clamp(it.under + dt / UNDER_SECONDS)
     else if (it.home || it.alpha < 1) it.alpha = clamp(it.alpha + (it.home ? -1 : 1) * dt / SWAP_SECONDS)
     else it.under = clamp(it.under - dt / UNDER_SECONDS)
@@ -409,14 +408,17 @@ function step(it, dt) {
   const share = clamp(t.clock / CLOSE_SECONDS), home = t.mode === "close" && t.target === PI ? carried(share, t.grip[1] / (it.book.aspect / 2), t.mech) : null
   if (home) t.taut = home.taut
   if (home || t.curl || t.curlVel) { [t.curl, t.curlVel] = springStep(t.curl, t.curlVel, home ? home.curl * 0.45 : 0, 16 * pace, 1, dt); if (!home && Math.abs(t.curl) < 1e-4 && Math.abs(t.curlVel) < 1e-3) t.curl = t.curlVel = 0 }
-  // Rice paper lets through what it touches: there the last hundredth of a page
-  // is to be seen as well, and is gone through a little faster.
-  const sheer = it.leaving && t.mode === "free" && (t.leaf.up?.paper || t.leaf.down?.paper)?.seeThrough > 0, seen = sheer ? 0.1 : 1
-  if (sheer && Math.abs(t.theta - t.target) < 0.03) omega *= 1.9
+  // The last hundredth of a page is to be seen as well where the booklet lies closed after it (the line under it is a
+  // pixel or two), or where rice paper lets through what it touches: it is gone through a little faster, and only a
+  // hurry leaves it out (not on rice paper). Never faster than this: a spring that is quicker than its steps swings for ever.
+  const last = it.leaving && t.mode === "free", shuts = t.target ? t.to === 0 : it.spread === 0
+  const all = last && ((shuts && !it.quick) || (t.leaf.up?.paper || t.leaf.down?.paper)?.seeThrough > 0), seen = all ? 0.1 : 1, down = all && Math.abs(t.theta - t.target) < 0.03
+  if (down) omega = Math.max(omega, Math.min(omega * 1.9, 90))
   const { settled } = stepLeaf(t, { goal: angle, omega, held: t.mode !== "free" }, t.mech, it.book.aspect, dt)
+  if (down) { const k = Math.exp(-dt / 0.03); t.bend *= k; t.bendVel *= k }
   if (t.mode === "free" && Math.abs(t.theta - t.target) < 0.05) t.landed += dt
   // Going home the next move begins as soon as nothing of this one is to be seen.
-  const near = it.leaving && t.mode === "free" && Math.abs(t.theta - t.target) < 0.01 * seen && Math.abs(t.bend) < 0.02 * seen && Math.abs(t.thetaVel) < 0.25 * seen
+  const near = last && Math.abs(t.theta - t.target) < 0.01 * seen && Math.abs(t.bend) < 0.02 * seen && Math.abs(t.thetaVel) < 0.25 * seen
   if (t.mode === "free" && (settled || near) && Math.abs(t.curl) < 2e-3) {
     if (t.target === PI) it.spread = t.to
     it.looked = t.landed
@@ -471,7 +473,7 @@ function tick(time) {
     if (it.paint && !it.turn && !(it.place.left > 0)) { end(it); continue }
     const wait = it.ready ? decide(it) : null
     // The booklet still covers its picture, all of it.
-    if (it.home && it.beforeSwap) { if (it.beforeSwap()) it.dots = true; it.beforeSwap = null }
+    if (it.home && it.alpha === 1 && it.beforeSwap) { if (it.beforeSwap()) it.dots = true; it.beforeSwap = null }
     if (it.turn || it.place.left > 0 || !changed(it)) again = true
     else if (wait !== null) pause = Math.min(pause, wait)
   }
@@ -486,9 +488,10 @@ function tick(time) {
 document.addEventListener("visibilitychange", () => { last = 0; if (document.hidden) { cancelAnimationFrame(frame); frame = 0; clearTimeout(timer) } else wake() })
 // Less motion wanted, from now on.
 reduced.addEventListener("change", () => { if (reduced.matches) dropAllCards() })
-// A window that gets another size lays its cards out anew: the booklet is not
-// carried through that.
-addEventListener("resize", () => { for (const it of [...live.values()]) end(it) })
+// A window that gets another size lays its cards out anew, and the booklet goes on where its card is now, before the
+// frame is painted. (It was gone in one frame, and stayed shut under the hand: with every Cmd +, and with a bookmarks
+// bar that came or went. One that is on its way out in a copied row has no place to go to.)
+addEventListener("resize", () => { for (const it of [...live.values()]) if (!it.paint && seat(it)) { try { draw(it) } catch { giveUp(); return } } else end(it) })
 // But near the top of the page a card grows while the page is scrolled (the
 // column follows the header's logo). The picture says so, before the frame is
 // painted; its box would say so late (performance-prelude.js).
@@ -507,7 +510,9 @@ function end(it) {
   if (live.get(it.card) !== it) return
   live.delete(it.card)
   grown.unobserve(it.picture)
-  // (In a copied row it is done with its picture, which is the bar's by now.)
+  // (In a copied row it is done with its picture, which is the bar's by now. The shadow is as its own rules have it at
+  // once: as the window changed its size it came a quarter of a second after its cover.)
+  if (!it.paint && it.shadow) { it.shadow.style.removeProperty("opacity"); it.shadow.style.setProperty("transition", "none", "important"); void getComputedStyle(it.shadow).opacity }
   layUnder(it, 0, 1)
   delete it.card.dataset.bookletLive
   restStage(it.stage)
@@ -525,7 +530,7 @@ export function openCard(card) {
   if (now) {
     // Back before it was home: from here on it opens again.
     if (!now.leaving) return true
-    now.leaving = now.home = now.held = now.quick = now.dots = false
+    now.leaving = now.home = now.held = now.quick = now.snow = now.dots = false
     now.beforeSwap = null
     // What is as good as closed gets there first, as calmly as it was going.
     const t = now.turn, back = t && t.to < now.spread
@@ -559,18 +564,21 @@ export function closeCard(card, { quick = false, beforeSwap = null } = {}) {
   const it = live.get(card)
   if (!it) return Promise.resolve()
   it.quick ||= quick
+  it.snow ||= Boolean(beforeSwap)
   it.beforeSwap = beforeSwap || it.beforeSwap
   if (!it.ready || it.alpha === 0) { end(it); return Promise.resolve() }
   it.held = false
+  // Going already, it covers its picture once more, for the dots to come under it. (Also with the picture only just on
+  // its way back: in that same frame the booklet would begin to go, and the dots never come.)
+  if (beforeSwap) it.home = false
   if (!it.leaving) {
     it.leaving = true
-    // Not open yet: back to the picture. A page further in falls back, or lands if
-    // it is well over; then the book closes. One the whole book goes with, as onto the
-    // back cover, is brought back by the hand (takeBack). What was on its way home
-    // before the pointer came back goes there again.
+    // Not open yet: back to the picture. A page further in is brought back by the hand (takeBack), or, well over, goes
+    // on as it was going; then the book closes. Let go of there it was thrown, three times as fast as it had been
+    // carried. What was on its way home before the pointer came back goes there again.
     const t = it.turn, back = t && t.to < it.spread, over = t && it.spread > 0 && t.theta > PI * 0.56
     if (back) { if (!t.target) takeBack(it, true) }
-    else if (t) { if (over || (it.spread > 0 && t.scene.centerTo === t.scene.center)) sendTurn(it, over); else takeBack(it) }
+    else if (t && !over) takeBack(it)
   }
   // Also if it was leaving already: held on its way, its clock stands still.
   wake()
@@ -593,6 +601,9 @@ export function passCard(card, copy) {
   live.delete(card)
   grown.unobserve(it.picture)
   layUnder(it, 0, 1)
+  // (In the copy its picture is as it was when the row was copied: half gone from under the booklet it would be seen
+  // there as the book moves over.)
+  for (const node of copy.parentElement.querySelectorAll(":scope > .project-media > :is(img, .card-spine)")) node.style.setProperty("visibility", "hidden", "important")
   delete card.dataset.bookletLive
   it.stage.canvas.remove()
   it.done.splice(0).forEach((resolve) => resolve())
@@ -612,10 +623,10 @@ export function dropAllCards({ free = false } = {}) {
 
 /** Ahead of the first pointer: a stage with its programs built, the papers. */
 export function warmCards(ids) {
-  for (const id of ids) {
-    const book = cardBook(id)
-    if (book) for (const stock of [book.stock, ...book.pages.map((page) => page.paper).filter(Boolean)]) primeFibre(stock.fibre)
-  }
+  const papers = (list) => [...new Set(list.map(cardBook).filter(Boolean).flatMap((book) => [book.stock, ...book.pages.map((page) => page.paper).filter(Boolean)].map((stock) => stock.fibre)))]
+  // Those of the booklets in sight, and then of all the others, one of which may be scrolled to: but these only where
+  // the worker makes them. Without it each is 0.03 to 0.07 s of the page's own time.
+  Promise.all(papers(ids).map(primeFibre)).then(() => { if (fibresElsewhere()) papers(Object.keys(printPublications)).forEach(primeFibre) })
   // What the first turn of each shows, into the browser's cache.
   for (const id of ids) {
     const book = cardBook(id)

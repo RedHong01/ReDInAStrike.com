@@ -1,5 +1,5 @@
-// The open project's bar where cards stack in one column (<= 980px, or
-// portrait): the enlarged picture on top, the name, the subtitle and date and
+// The open project's bar where cards stack in one column (which windows those
+// are: "An unfolded phone" in styles.css): the enlarged picture on top, the name, the subtitle and date and
 // the summary under it (stacked-project-bar.css), and how that bar folds into
 // the mini bar (Red, 2026-12-19: it must pin and shrink here too, and the
 // picture must never just vanish).
@@ -34,19 +34,20 @@ import {
 
 const STACKED_QUERY = [
   "(max-width: 639.98px)",
-  "(min-width: 981px) and (orientation: portrait)",
+  "(min-width: 980.02px) and (orientation: portrait)",
   "(min-width: 640px) and (max-width: 980px) and (hover: hover)",
   "(min-width: 640px) and (max-width: 980px) and (pointer: fine)",
   "(min-width: 640px) and (max-width: 980px) and (pointer: none)",
   "(min-width: 640px) and (max-width: 980px) and (max-height: 519.98px)",
-  "(min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 6999/10000)",
-  "(min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 8499/10000)",
+  "(min-width: 640px) and (max-width: 743.98px) and (max-aspect-ratio: 69999/100000)",
+  "(min-width: 744px) and (max-width: 980px) and (max-aspect-ratio: 84999/100000)",
 ].join(", ")
-const stackedMedia = window.matchMedia?.(STACKED_QUERY) || null
 
 /** Cards stack in one column, so the open bar is a stack and pins by itself. */
 export function isStackedProjectBar() {
-  return Boolean(stackedMedia?.matches)
+  // Asked anew each time: Safari answers for a list that is kept with the window before a
+  // resize until its listeners have been told.
+  return Boolean(window.matchMedia?.(STACKED_QUERY).matches)
 }
 
 // The first turn comes after this share of the bar's height, within limits.

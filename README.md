@@ -35,9 +35,10 @@ HTML.
 
 ### On Windows
 
-Install Node 24 or later and run `npm run dev`, then open <http://127.0.0.1:5173/>.
-Nothing else has to be installed to look at the site. `serve-local.sh` and
-`make-mac-app.sh` are for the Mac only.
+Install Node 24 or later and run `node server.mjs`, then open <http://127.0.0.1:5173/>.
+Nothing else has to be installed to look at the site. Write `npm.cmd` instead of
+`npm` in PowerShell, which does not run npm's script by default. `serve-local.sh`
+and `make-mac-app.sh` are for the Mac only.
 
 ## Build
 

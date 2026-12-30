@@ -17,6 +17,7 @@ const motionOnly = process.argv.includes("--motion-only")
 const rulesOnly = process.argv.includes("--rules-only")
 const detailsOnly = process.argv.includes("--details-only")
 const resizeOnly = process.argv.includes("--resize-only")
+const lettersOnly = process.argv.includes("--letters-only")
 // Run part of the widths, e.g. --widths=430,940, so parts can run side by side.
 const onlyWidths = process.argv.find((arg) => arg.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number)
 const wanted = (width) => !onlyWidths || onlyWidths.includes(width)
@@ -378,6 +379,35 @@ async function auditDetails() {
   }
 }
 
+// About and Resume are revealed by a clip. Once they are, it may take nothing away:
+// type reaches out of its box (the last e of "Resume" was cut up to 700px, where the
+// box ends with the word; Red, 30 Dec 2026).
+async function auditAboutLetters() {
+  const revealed = ".about-copy, .contact-copy, .profile-portrait, .profile-card, .resume-word, .resume-detail"
+  await Promise.all([320, 430, 700, 701, 1280].filter(wanted).map(async (width) => {
+    const page = await open({ width, height: 932 })
+    await page.waitForTimeout(1300) // the opening
+    const show = (share) => page.evaluate((share) => scrollBy({ top: document.querySelector(".resume-word").getBoundingClientRect().top - innerHeight * share, behavior: "instant" }), share)
+    await show(0.95)
+    await page.waitForTimeout(300)
+    await show(0.55)
+    // Its texts are typed in when they are first reached.
+    await page.waitForFunction(() => document.querySelector('.resume-word[data-typewriter-body="done"]') && !document.querySelector('.about-section [data-typewriter-body="typing"]'))
+    await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; animation: none !important }" })
+    const painted = async () => PNG.sync.read(await page.screenshot())
+    const clipped = await painted()
+    await page.addStyleTag({ content: `:is(${revealed}) { clip-path: none !important }` })
+    const whole = await painted()
+    let lost = 0
+    for (let at = 0; at < whole.data.length; at += 4) {
+      if ([0, 1, 2].some((channel) => Math.abs(whole.data[at + channel] - clipped.data[at + channel]) > 10)) lost += 1
+    }
+    assert.equal(lost, 0, `${width}: a clip takes ${lost} pixels of About away`)
+    await page.close()
+    console.log(`PASS nothing of About is cut ${width}`)
+  }))
+}
+
 async function auditCatalogMotion(width, repeat) {
     const page = await open({ width, height: 932 })
     await page.locator('[data-nav-category="graphic"]').click()
@@ -434,11 +464,13 @@ try {
   if (rulesOnly) await auditAllCardRules()
   else if (detailsOnly) await auditDetails()
   else if (resizeOnly) await auditResize()
+  else if (lettersOnly) await auditAboutLetters()
   else {
     if (!motionOnly) {
       await auditLayoutSystems()
       if (!onlyWidths) await auditResize()
       await auditDetails()
+      await auditAboutLetters()
     }
     for (let repeat = 0; repeat < motionRepeats; repeat++) {
       for (const width of [430, 940, 1280].filter(wanted)) await auditCatalogMotion(width, repeat)

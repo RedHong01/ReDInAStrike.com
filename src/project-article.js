@@ -20,7 +20,8 @@ export function projectArticleMarkup(project, page, tools) {
   // together, and the last six Chinese characters (never cut inside a word in
   // Latin letters).
   const latin = /[\w ’'.-]/
-  const enWords = (text) => escapeHtml(text).replace(/ (\S+)$/, "&nbsp;$1")
+  // The name of a film stands in italics: *Under the Skin*.
+  const enWords = (text) => escapeHtml(text).replace(/ (\S+)$/, "&nbsp;$1").replace(/\*(.+?)\*/g, "<i>$1</i>")
   const zhWords = (text) => {
     let at = text.length - 6
     while (at > 0 && latin.test(text[at]) && latin.test(text[at - 1])) at--

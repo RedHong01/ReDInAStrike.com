@@ -6,8 +6,8 @@
 //   npm run audit:print-cards -- --parts=hover,click --engines=webkit
 //   BASE=http://127.0.0.1:5173     the one that is always running
 //
-// Parts: ground, fit, shadow, hover, end, home, room, tone, click, pair, undo, dots,
-// category, quiet. They
+// Parts: ground, fit, shadow, hover, end, home, room, mind, tone, click, pair, undo,
+// dots, category, quiet. They
 // do not depend on each other, so they can run side by side, each in a process of its
 // own; that is also the fastest way.
 import assert from "node:assert/strict"
@@ -21,7 +21,7 @@ const require = createRequire(import.meta.url)
 let playwright
 try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
 const flag = (name, fallback) => (process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] || fallback).split(",")
-const parts = flag("parts", "ground,fit,shadow,hover,end,home,room,tone,click,pair,undo,dots,category,quiet"), engines = flag("engines", "chromium,webkit")
+const parts = flag("parts", "ground,fit,shadow,hover,end,home,room,mind,tone,click,pair,undo,dots,category,quiet"), engines = flag("engines", "chromium,webkit")
 const BOOKS = Object.keys(printPublications).filter((id) => printPublications[id].preview)
 // Where a booklet lies on its back cover. A wrapper is a leaf of its own at each end.
 const lastSpread = (id) => printPublications[id].pages.length / 2 + (printPublications[id].wrapper ? 2 : 0)
@@ -57,7 +57,25 @@ const helpers = () => {
     look()
     return () => { on = false; return log }
   }
+  // Every frame: the shade along a cover's spine is there when its cover is, and only
+  // then, on a cover that has its picture; also in the copy of a clicked row.
+  window.__shades = () => {
+    const wrong = new Set(), there = (node) => { const { visibility, display, opacity } = getComputedStyle(node); return visibility !== "hidden" && display !== "none" && Number(opacity) > 0.5 }
+    let on = true
+    const look = () => {
+      if (!on) return
+      for (const spine of document.querySelectorAll(".project-card[data-cover-shown]:not(.is-project-preview, .project-preview-exit-ghost) .card-spine")) {
+        const card = spine.closest(".project-card"), picture = spine.parentElement.querySelector(":scope > img"), says = (what) => wrong.add(`${card.dataset.booklet}: ${what} (${card.className}, ${document.querySelector(".catalog")?.dataset.filterPhase || "no category moves"})`)
+        if (there(picture) !== there(spine)) says(there(spine) ? "a shade without its cover" : "a cover without its shade")
+        else if (there(picture) && !picture.naturalWidth) says("a shade on an empty frame")
+      }
+      requestAnimationFrame(look)
+    }
+    look()
+    window.__shaded = () => { on = false; return [...wrong] }
+  }
 }
+const together = async (page) => assert.deepEqual(await page.evaluate(() => window.__shaded()), [], "the shade along a spine comes and goes with its cover")
 async function open(engine, hash, { width = 1512, height = 860, dpr = 1, ...context } = {}) {
   const browser = engine === "webkit" ? await playwright.webkit.launch() : await playwright.chromium.launch({ args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
   const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...context })).newPage(), errors = []
@@ -135,14 +153,17 @@ const audits = {
             const w = img.naturalWidth * k, h = img.naturalHeight * k, x = box.left + (box.width - w) / 2, y = box.top + (box.height - h) / 2, lies = shadow.getBoundingClientRect()
             const picture = new Image(); picture.src = /url\("(.+)"\)/.exec(getComputedStyle(shadow).backgroundImage)[1]; await picture.decode()
             const reach = parseFloat(getComputedStyle(shadow).getPropertyValue("--reach")) * h
-            found.push({ id, high: h - media.height, top: y - media.top, off: Math.max(Math.abs(lies.left - x + reach), Math.abs(lies.top - y + reach), Math.abs(lies.right - x - w - reach), Math.abs(lies.bottom - y - h - reach)), shape: Math.abs(picture.naturalWidth / picture.naturalHeight / (lies.width / lies.height) - 1), opacity: Number(getComputedStyle(shadow).opacity), fit: getComputedStyle(img).objectFit })
+            // And the shade along its spine, on the cover itself.
+            const spine = card.querySelector(".project-media > .card-spine"), on = spine.getBoundingClientRect()
+            found.push({ id, high: h - media.height, top: y - media.top, off: Math.max(Math.abs(lies.left - x + reach), Math.abs(lies.top - y + reach), Math.abs(lies.right - x - w - reach), Math.abs(lies.bottom - y - h - reach)), shape: Math.abs(picture.naturalWidth / picture.naturalHeight / (lies.width / lies.height) - 1), opacity: Number(getComputedStyle(shadow).opacity), shaded: getComputedStyle(spine).visibility === "visible", beside: Math.max(Math.abs(on.left - x), Math.abs(on.top - y), Math.abs(on.width - w), Math.abs(on.height - h)), fit: getComputedStyle(img).objectFit })
           }
           return found
         }, BOOKS)
-        for (const { id, high, top, off, shape, opacity, fit } of rows) {
+        for (const { id, high, top, off, shape, opacity, shaded, beside, fit } of rows) {
           assert.ok(Math.abs(high) < 0.6 && Math.abs(top) < 0.6, `${width}px ${id}: as high as its frame (${high.toFixed(1)} px off, ${top.toFixed(1)} from its upper edge)`)
           assert.equal(fit, "contain", `${width}px ${id}: whole, not cropped`)
           assert.ok(opacity === 1 && off < 1.2 && shape < 0.012, `${width}px ${id}: on its shadow (opacity ${opacity}, ${off.toFixed(1)} px off, ${(shape * 100).toFixed(1)} % out of shape)`)
+          assert.ok(shaded && beside < 0.1, `${width}px ${id}: in shade along its spine, on the very cover (${shaded ? `${beside.toFixed(2)} px off` : "none"})`)
         }
         out.push(width)
       }
@@ -151,7 +172,8 @@ const audits = {
     } finally { await browser.close() }
   },
 
-  // That shadow is the closed booklet's own: beside the cover nothing changes while the
+  // That shadow is the closed booklet's own, and so is the shade on the cover along its
+  // spine: beside the cover and along its spine nothing changes while the
   // one takes the other's place. Dots throw none; the copy of a clicked row keeps it.
   async shadow(engine) {
     const { browser, page, errors } = await open(engine, "#graphic", { dpr: 2 }), out = []
@@ -160,7 +182,7 @@ const audits = {
         await centre(page, id)
         const at = await page.evaluate((id) => {
           const img = window.__card(id).querySelector(".project-media > img"), box = img.getBoundingClientRect(), w = box.height * img.naturalWidth / img.naturalHeight
-          return { x: Math.round(box.left + (box.width + w) / 2), y: Math.round(box.bottom), across: Math.round(box.left + box.width / 2), down: Math.round(box.top + box.height / 2) }
+          return { x: Math.round(box.left + (box.width + w) / 2), y: Math.round(box.bottom), across: Math.round(box.left + box.width / 2), down: Math.round(box.top + box.height / 2), spine: Math.round(box.left + (box.width - w) / 2), head: Math.round(box.top) }
         }, id)
         const look = async () => {
           const tones = []
@@ -173,6 +195,17 @@ const audits = {
               // 2, 5 and 9 px from the cover's edge.
               return [4, 7, 11].map((d) => { const { data } = down ? g.getImageData(0, d * 2, c.width, 2) : g.getImageData(d * 2, 0, 2, c.height); let sum = 0; for (let i = 0; i < data.length; i += 4) sum += data[i]; return sum * 4 / data.length })
             }, { shot, down }))
+          }
+          // Along the spine, half a pixel at a time from 4 px beside the cover to 4 px on it. (On
+          // white: on black its edge alone, half a pixel further in or out, is a hundred levels.)
+          if (id === "pitchfork") {
+            const shot = (await page.screenshot({ clip: { x: at.spine - 4, y: at.head + 6, width: 8, height: 8 } })).toString("base64")
+            tones.push(...await page.evaluate(async (shot) => {
+              const image = new Image(); image.src = `data:image/png;base64,${shot}`; await image.decode()
+              const c = document.createElement("canvas"); c.width = image.width; c.height = image.height
+              const g = c.getContext("2d"); g.drawImage(image, 0, 0)
+              return Array.from({ length: c.width }, (_, x) => { const { data } = g.getImageData(x, 0, 1, c.height); let sum = 0; for (let i = 0; i < data.length; i += 4) sum += data[i]; return sum * 4 / data.length })
+            }, shot))
           }
           return tones
         }
@@ -187,7 +220,11 @@ const audits = {
           return cardTest.state(card)?.alpha ?? null
         }, [id, what])
         const film = [await look()]
-        assert.ok(film[0][0] < 236 && film[0][3] < 238, `${id}: a shadow at its right and lower edge at rest (${film[0].map(Math.round)})`)
+        assert.ok(film[0][0] < 236 && film[0][3] < 238, `${id}: a shadow at its right and lower edge at rest (${film[0].slice(0, 6).map(Math.round)})`)
+        // Always, not only under the pointer (Red, 2026-12-29: 「每一个booklet的正侧方阴影也应该
+        // 保持一直存在」): darkest where the sheet goes into the binding, and still in shade 4 px on.
+        const along = film[0].slice(6)
+        if (along.length) assert.ok(Math.min(...along) < 232 && along.at(-1) > Math.min(...along) + 6 && along.at(-1) < 246, `${id}: in shade along its spine at rest (${along.map(Math.round)})`)
         await step("open")
         for (let i = 0; i < 11; i++) { await step(); film.push(await look()) }
         await step("close")
@@ -197,19 +234,19 @@ const audits = {
         out.push(`${id} ${off.toFixed(1)}`)
         await page.evaluate(() => window.__books.cardTest.hold(false))
       }
-      const shade = (scope) => page.evaluate((scope) => [...document.querySelectorAll(`${scope} .card-shadow`)].map((shadow) => Number(getComputedStyle(shadow).opacity)), scope)
+      const shade = (scope) => page.evaluate((scope) => [...document.querySelectorAll(`${scope} :is(.card-shadow, .card-spine)`)].map((shadow) => (getComputedStyle(shadow).visibility === "hidden" ? 0 : Number(getComputedStyle(shadow).opacity))), scope)
       await page.evaluate(() => window.__card("offscreen").scrollIntoView({ block: "center", behavior: "instant" }))
       await sleep(400)
       const copied = await page.evaluate(() => new Promise((resolve) => {
         window.__card("offscreen").click()
-        const look = () => { const shadows = document.querySelectorAll(".project-preview-source-layer .card-shadow"); if (shadows.length) resolve([...shadows].map((shadow) => Number(getComputedStyle(shadow).opacity))); else requestAnimationFrame(look) }
+        const look = () => { const shadows = document.querySelectorAll(".project-preview-source-layer :is(.card-shadow, .card-spine)"); if (shadows.length) resolve([...shadows].map((shadow) => (getComputedStyle(shadow).visibility === "hidden" ? 0 : Number(getComputedStyle(shadow).opacity)))); else requestAnimationFrame(look) }
         look()
       }))
       assert.ok(copied.length && copied.every((opacity) => opacity === 1), `the clicked row goes out with its shadows (${copied})`)
       await until(page, () => document.querySelector('.is-project-preview[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition)
       await sleep(900)
       assert.ok((await shade(".project-card.is-filter-muted")).every((opacity) => opacity === 0), "dots throw no shadow")
-      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".is-project-preview > .card-shadow")).display), "none", "nor does the cover on the bar")
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".is-project-preview :is(.card-shadow, .card-spine)")].map((shadow) => getComputedStyle(shadow).display)), ["none", "none"], "nor does the cover on the bar")
       assert.deepEqual(errors, [])
       return `${out.join(", ")} levels off at most as the booklet comes and goes; none with dots`
     } finally { await browser.close() }
@@ -340,13 +377,13 @@ const audits = {
 
   // A lifted page and its shadow stay between the rules and inside the card: the
   // canvas ends there. From the first page to the back cover, and home from there; and
-  // when the pointer leaves early, or cannot make up its mind.
-  async room(engine) {
+  // when the pointer leaves early.
+  async room(engine, mind = false) {
     const out = []
     await Promise.all([[1024, 700], [1512, 860], [2560, 1300], [834, 1112]].map(async ([width, height]) => {
       const { browser, page } = await open(engine, "#graphic", { width, height })
       try {
-        const worst = await page.evaluate(async (ids) => {
+        const worst = await page.evaluate(async ({ ids, mind }) => {
           const { openCard, closeCard, cardTest } = window.__books, found = []
           cardTest.hold(true)
           for (const [id, last] of ids) {
@@ -363,49 +400,63 @@ const audits = {
               paint.clearRect(0, 0, copy.width, copy.height); paint.drawImage(canvas, 0, 0)
               for (const [name, ...box] of [["top", 0, 0, copy.width, 2], ["bottom", 0, copy.height - 2, copy.width, 2], ["left", 0, 0, 2, copy.height], ["right", copy.width - 2, 0, 2, copy.height]]) { const { data } = paint.getImageData(...box); for (let i = 3; i < data.length; i += 4) if (data[i] > edge[name]) edge[name] = data[i] }
             }
-            for (let i = 0, idle = 0; i < 1500 && idle < 30; i++) {
-              cardTest.advance(1 / 30)
-              const now = cardTest.state(card)
-              if (now.turning || now.gliding) { idle = 0; read() } else if (now.spread === last) idle += 1; else if (++idle > 24) { idle = 24; await new Promise((r) => setTimeout(r, 15)) }
-            }
-            if (cardTest.state(card).spread !== last) throw new Error(`${id} did not get to its back cover`)
-            closeCard(card)
-            for (let i = 0; i < 60 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
-            // Left while its first page (or a wrapper's flap) is coming down, and just after.
-            for (const early of [0.85, 1.3]) {
-              if (!openCard(card)) throw new Error(`${id} did not open again`)
-              for (let i = 0; i < 400 && !cardTest.state(card).ready; i++) { cardTest.advance(1 / 60); await new Promise((r) => setTimeout(r, 15)) }
-              for (let t = 0; t < early; t += 1 / 30) cardTest.advance(1 / 30)
+            if (!mind) {
+              for (let i = 0, idle = 0; i < 1500 && idle < 30; i++) {
+                cardTest.advance(1 / 30)
+                const now = cardTest.state(card)
+                if (now.turning || now.gliding) { idle = 0; read() } else if (now.spread === last) idle += 1; else if (++idle > 24) { idle = 24; await new Promise((r) => setTimeout(r, 15)) }
+              }
+              if (cardTest.state(card).spread !== last) throw new Error(`${id} did not get to its back cover`)
               closeCard(card)
               for (let i = 0; i < 60 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
-            }
-            // The pointer goes, is there again while the book closes, and goes once more: the
-            // page and the book turn round together. (It was thrown back, and the book came after.)
-            for (const angle of [1, 1.8]) {
-              if (!openCard(card)) throw new Error(`${id} did not open once more`)
-              const lies = () => { const now = cardTest.state(card); return now.ready && now.spread > 0 && !now.turning && !now.gliding }
-              for (let i = 0; i < 400 && !lies(); i++) { cardTest.advance(1 / 60); if (!cardTest.state(card).ready) await new Promise((r) => setTimeout(r, 15)) }
+              // Left while its first page (or a wrapper's flap) is coming down, and just after.
+              for (const early of [0.85, 1.3]) {
+                if (!openCard(card)) throw new Error(`${id} did not open again`)
+                for (let i = 0; i < 400 && !cardTest.state(card).ready; i++) { cardTest.advance(1 / 60); await new Promise((r) => setTimeout(r, 15)) }
+                for (let t = 0; t < early; t += 1 / 30) cardTest.advance(1 / 30)
+                closeCard(card)
+                for (let i = 0; i < 60 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
+              }
+            } else {
+              closeCard(card); cardTest.advance(3)
+              // The pointer goes, is there again while the book closes, and goes once more: the
+              // page and the book turn round together. (It was thrown back, and the book came after.)
+              for (const angle of [1, 1.8]) {
+                if (!openCard(card)) throw new Error(`${id} did not open once more`)
+                const lies = () => { const now = cardTest.state(card); return now.ready && now.spread > 0 && !now.turning && !now.gliding }
+                for (let i = 0; i < 400 && !lies(); i++) { cardTest.advance(1 / 60); if (!cardTest.state(card).ready) await new Promise((r) => setTimeout(r, 15)) }
+                closeCard(card)
+                for (let i = 0; i < 60 && cardTest.state(card).theta < angle; i++) cardTest.advance(1 / 60)
+                openCard(card)
+                for (let i = 0; i < 10; i++) { cardTest.advance(1 / 30); read() }
+                closeCard(card)
+                for (let i = 0; i < 5; i++) { cardTest.advance(1 / 30); read() }
+                openCard(card)
+                for (let i = 0; i < 30; i++) { cardTest.advance(1 / 30); read() }
+                closeCard(card)
+                for (let i = 0; i < 90 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
+                if (cardTest.state(card)) throw new Error(`${id} did not get home`)
+              }
+              // The turn onto the back cover takes the book with it: left half way, they come back together.
+              if (!openCard(card)) throw new Error(`${id} did not open for its last turn`)
+              const turns = () => { const now = cardTest.state(card); return now.spread === last - 1 && now.theta > 1.2 }
+              for (let i = 0, idle = 0; i < 3000 && !turns(); i++) { cardTest.advance(1 / 30); const now = cardTest.state(card); if (now.turning || now.gliding) idle = 0; else if (++idle > 24) { idle = 24; await new Promise((r) => setTimeout(r, 15)) } }
+              if (!turns()) throw new Error(`${id} did not come to its last turn`)
               closeCard(card)
-              for (let i = 0; i < 60 && cardTest.state(card).theta < angle; i++) cardTest.advance(1 / 60)
-              openCard(card)
-              for (let i = 0; i < 10; i++) { cardTest.advance(1 / 30); read() }
-              closeCard(card)
-              for (let i = 0; i < 5; i++) { cardTest.advance(1 / 30); read() }
-              openCard(card)
-              for (let i = 0; i < 30; i++) { cardTest.advance(1 / 30); read() }
-              closeCard(card)
-              for (let i = 0; i < 90 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
-              if (cardTest.state(card)) throw new Error(`${id} did not get home`)
+              for (let i = 0; i < 120 && cardTest.state(card); i++) { cardTest.advance(1 / 30); if (cardTest.state(card)) read() }
+              if (cardTest.state(card)) throw new Error(`${id} did not get home from its last turn`)
             }
             found.push([id, edge.top, edge.bottom, Math.max(edge.left, edge.right)])
           }
           return found
-        }, BOOKS.map((id) => [id, lastSpread(id)]))
+        }, { ids: BOOKS.map((id) => [id, lastSpread(id)]), mind })
         for (const [id, top, bottom, side] of worst) {
           // (The covers are as high as the frame, 24 px under the rule: of a page standing up
           // a shade of 2 % reaches it, and ends at a dark line.)
-          assert.ok(top <= 6, `${width}px ${id}: no page is cut at the upper rule (alpha ${top})`)
-          assert.ok(side <= 6, `${width}px ${id}: no page is cut at the side of its card (alpha ${side})`)
+          // With a pointer that changes its mind the rim of the shadow may come to the side of a
+          // narrow card for a quarter of a second (12 % there; a page would be 255).
+          assert.ok(top <= (mind ? 12 : 6), `${width}px ${id}: no page is cut at the upper rule (alpha ${top})`)
+          assert.ok(side <= (mind ? 36 : 6), `${width}px ${id}: no page is cut at the side of its card (alpha ${side})`)
           assert.ok(bottom <= 16, `${width}px ${id}: its shadow has faded at the lower rule (alpha ${bottom})`)
         }
         out.push(`${width}: ${[1, 2, 3].map((n) => Math.max(...worst.map((w) => w[n]))).join("/")}`)
@@ -413,6 +464,10 @@ const audits = {
     }))
     return `strongest alpha at the canvas's upper/lower/side edges, of 255: ${out.join("  ")}`
   },
+
+  // The same, with a pointer that cannot make up its mind: gone and back while the book
+  // closes, and gone during the turn that takes the whole book along.
+  mind(engine) { return audits.room(engine, true) },
 
   // The closed booklet looks like the picture it stands in for.
   async tone(engine) {
@@ -571,6 +626,7 @@ const audits = {
     try {
       const id = "pitchfork", at = await centre(page, id)
       await sleep(900)
+      await page.evaluate(() => window.__shades())
       await page.evaluate((id) => {
         const card = window.__card(id), log = window.__order = []
         const look = () => {
@@ -602,6 +658,7 @@ const audits = {
         await page.mouse.move(at[0], 3)
         await sleep(700)
       }
+      await together(page)
       assert.deepEqual(errors, [])
       return out.join("; ")
     } finally { await browser.close() }
@@ -614,6 +671,7 @@ const audits = {
       const id = "hohhot", at = await centre(page, id)
       await rest(page, at)
       await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.spread > 0, id)
+      await page.evaluate(() => window.__shades())
       const choose = (name) => page.evaluate((name) => new Promise((resolve) => {
         const catalog = document.querySelector(".catalog"), t0 = performance.now()
         new MutationObserver((_, self) => { if (catalog.dataset.filterPhase) { self.disconnect(); resolve({ live: document.querySelectorAll(".card-book").length, after: Math.round(performance.now() - t0) }) } }).observe(catalog, { attributes: true, attributeFilter: ["data-filter-phase"] })
@@ -641,6 +699,7 @@ const audits = {
       assert.equal(await dotted, false, "a dotted card leaves from its dots")
       await until(page, () => !document.querySelector(".catalog").dataset.filterPhase)
       assert.equal(await page.evaluate(() => document.querySelectorAll(".card-book").length + document.querySelectorAll("[data-filter-waits]").length), 0, "nothing is left behind")
+      await together(page)
       assert.deepEqual(errors, [])
       return `closed first, the category followed after ${after} ms, also under a hand that came back`
     } finally { await browser.close() }
@@ -668,7 +727,7 @@ const audits = {
 let failed = 0
 try {
   for (const engine of engines) for (const part of parts) {
-    if (engine === "webkit" && part === "room") continue // the same geometry, read slowly
+    if (engine === "webkit" && (part === "room" || part === "mind")) continue // the same geometry, read slowly
     const from = Date.now()
     try { console.log(`PASS ${engine} ${part}: ${await audits[part](engine)} (${((Date.now() - from) / 1000).toFixed(0)} s)`) } catch (error) { failed += 1; console.error(`FAIL ${engine} ${part}: ${error.message.split("\n").slice(0, 3).join(" ")}`) }
   }

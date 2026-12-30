@@ -8,7 +8,8 @@
 //        and the plan does not look out through the cuts, whatever the size of the window
 // pages  the brochure is turned to its last page: every page lies open once, in order, and is lit in
 //        the plan, and only when it has closed on its back does the view leave the plan; and it comes
-//        back to its front cover page by page, each as slowly as it went, one close after the other
+//        back to its front cover page by page, each as slowly as it went, one close after the other;
+//        left open by the reader it goes with the scroll too: their pages lie, only the others turn
 // thick  a folded leaf is two halves of 0.1 mm film: how far they stand apart, in millimetres, hanging and
 //        on the way over, and that the one never comes through the other; the pile is a wedge, thin at the
 //        cut edges and high at the folds, and a staple moves nothing but the strip it goes through
@@ -30,7 +31,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { HANDS, LANDED, SCREENS, at } from "../src/print-fold-play.js"
+import { CLOSING, HANDS, LANDED, SCREENS, at } from "../src/print-fold-play.js"
 import { COLUMNS, ROWS, sheetIndices } from "../src/print-fold-model.js"
 import { STAPLES, STAPLE_LENGTH } from "../src/print-staples.js"
 import { landing, printFolds } from "../src/print-fold.js"
@@ -139,7 +140,7 @@ const parts = {
   async pages() {
     for (const [W, H, lead] of [[1440, 730, [1265, 700]], [390, 684, [354, 443]], [834, 1032, [760, 434]]]) {
       const view = { W, H, top: 0, stage: H - 56, land: landing({ width: lead[0], height: lead[1], above: 0 }, printFolds.offscreen) }, open = [], whole = at(8.6 / SCREENS, view).plan.slice(1, 4)
-      for (let t = 8.29; t < SCREENS; t += 0.01) {
+      for (let t = 8.29; t < SCREENS; t += 0.02) {
         const boxes = (t) => at(t / SCREENS, view).sheets.map(({ box }) => [...box]), then = boxes(t + 0.002), { sheets, ink, plan } = at(t / SCREENS, view)
         if (sheets.some(({ box }, k) => box.some((v, i) => Math.abs(v - then[k][i]) > 2e-4))) continue // something is on its way
         // the leaves on the left, the back of the last of them up; and the front of the next one, on the right
@@ -160,9 +161,28 @@ const parts = {
       })
       // Closed on its back it lies just on its cell, and the pages under the last leaf have hardly stirred.
       const lies = at(11.03 / SCREENS, view).sheets.map(({ box }) => box); assert(lies.every((b) => Math.abs(b[0] + 1) < 0.012 && Math.abs(b[3]) < 0.006), `${W}×${H}: closed on its back it lies from ${lies[5][0].toFixed(3)} to ${lies[5][3].toFixed(3)}, its cell from -1 to 0`)
+      // Left open on its n-th leaf, and the page goes up: those leaves lie on the left, the others are turned
+      // over to them by the scroll alone, on the ways they take without a reader (so the paper goes no
+      // higher and no quicker); where all of them are over it is the same picture, open or not.
+      const points = (t, n) => { const f = at(t / SCREENS, view, { open: n ? { n, a: 1 } : null }); return f.sheets.map(({ v }) => { const out = []; for (let i = 0; i < v.length; i += 136) out.push(f.camera.project([v[i], v[i + 1], v[i + 2]])); return out }) }
+      const apart = (a, b) => a.map((list, k) => Math.max(...list.map((q, i) => Math.hypot(q[0] - b[k][i][0], q[1] - b[k][i][1])))), high = (list) => Math.min(...list.flat().map((q) => q[1])), low = (list) => Math.max(...list.flat().map((q) => q[1]))
+      const way = (n) => { let before = null, quick = 0, top = 1e9, foot = 0, held = 0, side = 1e9; for (let t = CLOSING + 1e-4; t <= SCREENS; t += 0.02) { const now = points(t, n); if (before) { const d = apart(before, now); quick = Math.max(quick, ...d); held = Math.max(held, ...d.slice(0, n)) } before = now; top = Math.min(top, high(now)); foot = Math.max(foot, low(now)); side = Math.min(side, ...now.flat().map((q) => Math.min(q[0], W - q[0]))) } return { quick, top, foot, held, side } }
+      const alone = way(0)
+      for (const n of [1, 3, 5, 6]) {
+        const once = Math.max(...apart(points(CLOSING - 1e-6, n), points(CLOSING + 1e-6, n))), mine = way(n)
+        assert(once < 0.05, `${W}×${H}: left open on ${n} it jumps ${once.toFixed(1)} px where it is given up`)
+        assert(mine.quick < alone.quick * 1.15 && mine.top > alone.top - 6 && mine.foot < alone.foot + 6 && mine.side > 3, `${W}×${H}: left open on ${n}: ${JSON.stringify(mine)}, by itself ${JSON.stringify(alone)}`)
+        // In the gutter one sees the page on the left, the one on the right or one on its way, never what is under them.
+        for (let t = CLOSING + 0.06; t <= SCREENS && n < 6; t += 0.03) { const { sheets } = at(t / SCREENS, view, { open: { n, a: 1 } }), r = ROWS / 2; for (const x of [-0.034, -0.026, -0.018, -0.01, -0.002]) { let top = -1, who = -1; sheets.forEach(({ v }, k) => { for (let c = 0; c < COLUMNS; c++) { const i = (r * (COLUMNS + 1) + c) * 8, a = v[i], b = v[i + 8]; if (a !== b && (a - x) * (b - x) <= 0) { const z = v[i + 2] + (v[i + 10] - v[i + 2]) * (x - a) / (b - a); if (z > top) { top = z; who = k } } } }); const next = sheets.findIndex(({ v }) => { const i = (r * (COLUMNS + 1) + COLUMNS / 2) * 8; return v[i] > 0.9 }); assert(who < 0 || next < 0 || who <= next, `${W}×${H}: left open on ${n}, at ${t.toFixed(2)} screens leaf ${who + 1} looks out in the gutter, and ${next + 1} is the one that is open`) } }
+        // and the staples, which are in the cover they have turned over, lie under what is seen there
+        for (let t = CLOSING + 0.02; t <= SCREENS && n < 6; t += 0.05) { const { sheets, staples } = at(t / SCREENS, view, { open: { n, a: 1 } }); for (const s of staples) if (!s.rides) for (const x of [s.x - 0.0035, s.x, s.x + 0.0035]) { let top = -1; const r = Math.round((s.y + 1) / 2 * ROWS); for (const { v } of sheets) for (let c = 0; c < COLUMNS; c++) { const i = (r * (COLUMNS + 1) + c) * 8, a = v[i], b = v[i + 8]; if (a !== b && (a - x) * (b - x) <= 0) top = Math.max(top, v[i + 2] + (v[i + 10] - v[i + 2]) * (x - a) / (b - a)) } assert(s.z < top, `${W}×${H}: left open on ${n}, at ${t.toFixed(2)} screens a staple looks through the page over it (${s.z.toFixed(4)} over ${top.toFixed(4)})`) } }
+        assert(mine.held < 0.25 * alone.quick, `${W}×${H}: left open on ${n}, their own pages stir: ${mine.held.toFixed(1)} px in a step`)
+      }
+      // As the cover comes down the staples are there and stay there: its strip goes in under them.
+      let wire = 0; for (let t = 12.5; t <= 12.7; t += 0.002) { const { staples } = at(t / SCREENS, view), z = Math.min(...staples.map((s) => s.z)); assert(staples.length === 4 && z > wire - 1e-6, `${W}×${H}: at ${t.toFixed(3)} screens a staple goes under the cover (${z.toFixed(4)}, it was ${wire.toFixed(4)})`); wire = z }
       for (const { up, lit, t, whole } of turned) { assert.equal(lit, up === "5|6" ? "" : up, `${W}×${H}: what is lit in the plan at ${t.toFixed(2)} screens`); assert(whole || up === "0", `${W}×${H}: the plan is not all there at ${t.toFixed(2)} screens, with ${up} open`) }
     }
-    console.log("PASS pages: the brochure is turned to its last page, every page lit in the whole plan, before the view goes on, and comes back page by page, one close after the other, none quicker than it went; wide, on a phone and upright")
+    console.log("PASS pages: the brochure is turned to its last page, every page lit in the whole plan, before the view goes on, and comes back page by page, one close after the other, none quicker than it went; left open, only the pages that are left turn, with the scroll; wide, on a phone and upright")
   },
 
   /* ---------- as thick as it is ---------- */
@@ -203,10 +223,11 @@ const parts = {
       }
       return { x0, y0, nx, ny, lo, hi }
     }
-    for (const [W, H, lead] of [[1440, 730, [1265, 700]], [834, 1032, [760, 434]]]) for (const wind of [0, 1, -1]) {
+    // (n: left open by the reader on its n-th leaf, while the page goes up)
+    for (const [W, H, lead] of [[1440, 730, [1265, 700]], [834, 1032, [760, 434]]]) for (const [wind, n] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, 3], [0, 5]]) {
       const view = { W, H, top: 0, stage: H - 56, land: landing({ width: lead[0], height: lead[1], above: 0 }, printFolds.offscreen) }, order = new Map()
-      for (let t = 2.7; t <= 12.7; t += t > 6.3 && t < 7.1 ? 1 / 120 : 1 / 40) {
-        const { sheets } = at(t / SCREENS, view, { wind }), maps = []
+      for (let t = n ? CLOSING + 0.01 : 2.7; t <= (n ? SCREENS : 12.7); t += t > 6.3 && t < 7.1 ? 1 / 120 : 1 / 40) {
+        const { sheets } = at(t / SCREENS, view, { wind, open: n ? { n, a: 1 } : null }), maps = []
         for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
           const A = sheets[i].box, B = sheets[j].box, pair = i * 6 + j
           if (A[0] > B[3] || B[0] > A[3] || A[1] > B[4] || B[1] > A[4]) { order.delete(pair); continue }
@@ -222,7 +243,7 @@ const parts = {
           // other. Then it is looked at whether any edge of the one goes through the other.
           if (t > 8.2 && (through || (over && under))) { const where = crossing(sheets[i], sheets[j]) || crossing(sheets[j], sheets[i]); assert(!where, `sheets ${i + 1} and ${j + 1} pass through each other at ${t.toFixed(2)} screens, at ${where}`); continue }
           const side = Math.sign(over - under), was = order.get(pair); if (side) order.set(pair, side)
-          assert(!through && !(over && under) && !(side && was && side !== was && t < 8.2), `${W > H ? "wide" : "upright"}, wind ${wind}: sheets ${i + 1} and ${j + 1} pass through each other at ${t.toFixed(2)} screens (p ${(t / SCREENS).toFixed(4)}; ${over} over, ${under} under, ${through} through, ${deep.toFixed(4)} deep)`)
+          assert(!through && !(over && under) && !(side && was && side !== was && t < 8.2), `${W > H ? "wide" : "upright"}, wind ${wind}, open on ${n}: sheets ${i + 1} and ${j + 1} pass through each other at ${t.toFixed(2)} screens (p ${(t / SCREENS).toFixed(4)}; ${over} over, ${under} under, ${through} through, ${deep.toFixed(4)} deep)`)
         }
       }
     }
@@ -241,7 +262,7 @@ const parts = {
       const { sheets, staples } = at(t / SCREENS, view, { wind: 0 }), up = Math.max(...sheets.map(({ box }) => box[5]))
       assert(staples.length <= 4, `${staples.length} staples at ${t.toFixed(2)} screens`); if ((t > 11 && t < 11.84) || t > 12.7) assert(staples.length === 4 && staples.every(({ z }) => up - z < 0.02), `the four staples lie on the closed brochure at ${t.toFixed(2)} screens`)
     }
-    console.log("PASS paper: no sheet passes through another, wide and upright, still and scrolled hard both ways; no staple through a page")
+    console.log("PASS paper: no sheet passes through another, wide and upright, still and scrolled hard both ways, also with the book left open; no staple through a page")
   },
 
   /* ---------- ten windows ---------- */
@@ -298,20 +319,23 @@ const parts = {
       return page.evaluate(async (pair) => { const [a, b] = await Promise.all(pair.map(async (data) => { const i = new Image(); i.src = `data:image/png;base64,${data}`; await i.decode(); const c = Object.assign(document.createElement("canvas"), { width: i.width, height: i.height }), pen = c.getContext("2d"); pen.drawImage(i, 0, 0); return pen.getImageData(0, 0, c.width, c.height).data })); let sum = 0, far = 0, tone = 0; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); sum += d; tone += a[i] - b[i]; if (d > 24) far++ } const n = a.length / 4
         // how steep the steepest edges are, against the live book's: type as crisp as there
         const steep = (d) => { const list = []; for (let i = 0; i < d.length - 4; i += 4) list.push(Math.abs(d[i + 1] - d[i + 5])); return list.sort((x, y) => x - y)[Math.floor(list.length * 0.9975)] }
-        return { mean: sum / n, far: far / n, tone: Math.abs(tone / n), crisp: steep(b) / steep(a) } }, [book, mine])
+        // the gutter by itself, 30 px wide: a line or a staple there is few points, but it is seen
+        const [w, h] = [1520, 1380], x0 = w / 2 - 30; let odd = 0; for (let y = 60; y < h - 100; y++) for (let x = x0; x < x0 + 60; x++) { const i = (y * w + x) * 4; if (Math.min(...[-1, 0, 1].map((d) => Math.abs(a[i + d * 4 + 1] - b[i + 1]))) > 56) odd++ }
+        return { mean: sum / n, far: far / n, tone: Math.abs(tone / n), crisp: steep(b) / steep(a), gutter: odd / (60 * (h - 160)) } }, [book, mine])
     }
     // (Where the page comes to rest the two may lie half a pixel apart: the one rides with it, the other stands.)
     const apart = await compare(); assert(apart.mean < 2.4 && apart.far < 0.02 && apart.tone < 0.4 && apart.crisp > 0.85 && apart.crisp < 1.15, `the last picture is the live book's: ${JSON.stringify(apart)}`)
     // left open on its second leaf: the same again, and the reader keeps it
     const spread = () => page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.getState().spread), opened = (n) => page.waitForFunction((n) => { const s = document.querySelector("[data-print-mockup]").printMockup.getState(); return s.spread === n && !s.turning && !s.gliding }, n, { timeout: 12000 })
     for (const n of [1, 2]) { await page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next()); await opened(n) } await wait(500)
-    const wide = await compare(); assert(wide.mean < 7.5 && wide.far < 0.1 && wide.tone < 0.4 && wide.crisp > 0.85 && wide.crisp < 1.15, `and open: ${JSON.stringify(wide)}`); assert.equal(await spread(), 2, "lent back, it stays open")
+    const wide = await compare(); assert(wide.mean < 7.5 && wide.far < 0.1 && wide.tone < 0.4 && wide.crisp > 0.85 && wide.crisp < 1.15, `and open: ${JSON.stringify(wide)}`); assert(wide.gutter < 0.0015, `nothing in its gutter that is not there: ${JSON.stringify(wide)}`); assert.equal(await spread(), 2, "lent back, it stays open")
     // turned to its last page, and closed on its back: the same picture too
     for (const n of [3, 4, 5, 6]) { await page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next()); await opened(n) } await wait(500)
     const under = await compare(); assert(under.mean < 3 && under.far < 0.03 && under.tone < 0.6 && under.crisp > 0.85 && under.crisp < 1.15, `and on its back: ${JSON.stringify(under)}`); assert.equal(await spread(), 6, "lent back, it stays on its back")
     // Scrolled up a little and down again they have it back as they left it, and the words under it say so
     // all the while (30 px are so few that the page is at the end again at once). Turned round again and
-    // again no page hangs in the air. Further up it is the play's own, and closed for the next time.
+    // again no page hangs in the air. Once the scroll has turned all the pages over to theirs it is the
+    // play's own, and closed for the next time.
     const kept = async (n, up) => {
       await go(1, up); await until((s) => s.over === "false" && s.p === s.goal, "taken back"); await wait(500); const { open } = await state()
       assert(open.n === n && open.a === 1, `${-up} px up it is as they left it: ${JSON.stringify(open)}`); assert.equal(await spread(), n, "and so say the words under it"); assert.equal(await drawn(), 0, "at rest nothing is drawn")
@@ -321,12 +345,12 @@ const parts = {
     await kept(6, -30); await kept(6, -300)
     await go(1, -60); for (const by of [20, -30, 25, -40, 30]) { await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), by); await wait(70) } await wait(600); { const { open } = await state(); assert(open.a === 0 || open.a === 1, `turned round again and again it lies: ${JSON.stringify(open)}`) }
     await go(0.9); await until((s) => s.p === s.goal && s.open.a === 0, "further up it is the play's own"); assert.equal(await spread(), 0, "and closed for the next time")
-    await go(1); await until((s) => s.over === "true", "and there again", 9000); assert.equal(await spread(), 0); await next(1, 2); await kept(2, -60)
+    await go(1); await until((s) => s.over === "true", "and there again", 9000); assert.equal(await spread(), 0); await next(1, 2); await kept(2, -60); await kept(2, -420)
     // Scrolling up, the picture is taken back before the page would carry the live book past its place.
-    // Where the play turns its pages itself the two leaves go over, and the live book is closed.
+    // Up to where all its pages are over it is theirs, and then the live book is closed.
     await go(1, 200); await wait(400)
     const late = await page.evaluate(async () => { const h = document.querySelector("[data-print-fold]"); let late = 0; for (let n = 0; n < 18; n++) { scrollBy({ top: -18, behavior: "instant" }); if (h.printFold.test.state().goal < 1 && h.dataset.over === "true") late++; await new Promise(requestAnimationFrame) } return late })
-    assert.equal(late, 0, "in time"); await go(0.96); await until((s) => s.over === "false" && s.open.a === 0, "it closes"); assert.equal(await spread(), 0, "and is closed for the next time")
+    assert.equal(late, 0, "in time"); await go(0.96); await until((s) => s.over === "false" && s.p === s.goal, "taken back"); assert.deepEqual([(await state()).open.n, await spread()], [2, 2], "still theirs"); await go(0.91); await until((s) => s.open.a === 0, "all its pages over"); assert.equal(await spread(), 0, "and closed for the next time")
     // Its buttons are up before it is there: asked for a page, the piece goes to its end first.
     // (Pressed from here: Playwright's own click would scroll the button into view before, far past
     // the end, and coming back up from there counts as a change of mind.)
@@ -335,7 +359,7 @@ const parts = {
     await page.locator('[data-print-mockup] [data-version="paper"]').click(); await wait(900); await go(0.9); await until((s) => s.over === "false" && Math.abs(s.p - 0.9) < 1e-3, "taken back from paper"); await go(1); await until((s) => s.over === "true", "and there again", 9000)
     assert.deepEqual(await page.evaluate(() => { const s = document.querySelector("[data-print-mockup]").printMockup.getState(); return [s.variant, s.spread, s.whole] }), ["film", 0, true], "on film, closed, with all its pages")
     await go(0.5); await until((s) => Math.abs(s.p - 0.5) < 1e-3 && s.p === s.goal, "and back it goes"); assert.equal((await state()).over, "false")
-    await close(); console.log(`PASS land: nothing drawn at rest; the last picture against the live book ${apart.mean.toFixed(2)} levels, its type ${(apart.crisp * 100).toFixed(0)} % as crisp, left open ${wide.mean.toFixed(2)}, on its back ${under.mean.toFixed(2)}; it takes over, gives back in time, closes when left open, and answers its buttons`)
+    await close(); console.log(`PASS land: nothing drawn at rest; the last picture against the live book ${apart.mean.toFixed(2)} levels, its type ${(apart.crisp * 100).toFixed(0)} % as crisp, left open ${wide.mean.toFixed(2)}, on its back ${under.mean.toFixed(2)}; it takes over, gives back in time, keeps a book left open as long as it has pages to turn, and answers its buttons`)
   },
 
   /* ---------- the poster in a hand ---------- */
@@ -350,6 +374,15 @@ const parts = {
       assert.equal((await state()).over, "true", "pulled at, the closing brochure goes to its place and turns the page"); assert.equal(await page.evaluate(() => String(getSelection())), "", "and no words are marked")
       await page.mouse.click(x + 60, y); await opened(page, 2); await go(1, 26); await wait(400); await page.mouse.wheel(0, -10); await wait(700)
       assert.match(await focus(page), /pm-hit/, "lent back for a small scroll, the live book keeps the keys"); await page.keyboard.press("ArrowRight"); await opened(page, 3)
+      // Left open and a little further up it still answers as there: the page on the left goes back, the one on the right goes over.
+      for (const [dx, pull, n] of [[-220, 0, 2], [-220, 120, 1], [60, 0, 2], [60, -120, 3]]) {
+        await go(1, -60); await until((s) => s.over === "false" && s.p === s.goal && s.open.stays, "taken back open"); await page.mouse.move(x + dx, y); await page.mouse.down(); if (pull) await page.mouse.move(x + dx + pull, y + 3, { steps: 6 }); await page.mouse.up(); await opened(page, n); assert.equal((await state()).over, "true", `a ${pull ? "pull" : "press"} ${dx < 0 ? "left" : "right"} of the binding turns to ${n}`)
+      }
+      // It has the keys then, and has them again after it was out of sight.
+      for (const n of [4, 3]) { assert.match(await focus(page), /pm-hit/, "it has the keys"); await page.keyboard.press(n > 3 ? "ArrowRight" : "ArrowLeft"); await opened(page, n); await go(1, -90); await until((s) => s.over === "false" && s.p === s.goal, "out of sight"); await go(1, 2); await until((s) => s.over === "true", "and there again", 9000) }
+      // The page goes up while a leaf is in the air: it counts as over, and is there when they come back.
+      await go(1, 2); await wait(300); await page.locator('[data-print-mockup] [data-step="1"]').evaluate((button) => button.click()); await wait(160); await go(1, -60); { const { open } = await until((s) => s.over === "false" && s.p === s.goal, "taken back in the middle of a turn"); assert(open.n === 4 && open.a === 1, `a page in the air counts as over: ${JSON.stringify(open)}`) }
+      await go(1, 2); await until((s) => s.over === "true", "and there again", 9000); assert.equal((await book(page)).spread, 4, "with that page over"); await page.mouse.click(x - 220, y); await opened(page, 3)
       // Enlarged: the pull to the head of the page, with its run-out, ends at the end of the stretch.
       await go(1, 10); await wait(400); await page.evaluate(([x, y]) => document.querySelector("[data-print-mockup]").printMockup.test.zoomAt(2, x, y), [x, y]); await wait(500); await page.mouse.move(x, y)
       // (with the times a trackpad would give them, however busy this machine is)
@@ -364,6 +397,13 @@ const parts = {
       const { page, go, live, until, state, close } = await open(390, 844, { hasTouch: true, isMobile: true }); await live()
       await go(1, -40); await until((s) => s.p === s.goal && s.p > 0.98, "just before the end"); await page.touchscreen.tap(230, 400); await opened(page, 1); assert.equal((await state()).over, "true", "a tap on the closing brochure")
       await page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next()); await opened(page, 2)
+      // Turned on, it is folded back on itself. A finger that slips changes nothing; further up it lies open on
+      // the same page, no larger than two pages fit, and they have it back on that page.
+      await go(1, -20); await wait(600); assert.deepEqual([(await state()).over, (await book(page)).spread], ["true", 2], "a finger slips: it goes along with the page")
+      await go(1, -110); const up = await until((s) => s.over === "false" && s.p === s.goal, "taken back"); assert(up.open.n === 2 && up.open.a === 1 && up.view.land.fold, `it lies open on their page: ${JSON.stringify(up.open)}`)
+      const [left, right] = await page.evaluate(() => { const T = document.querySelector("[data-print-fold]").printFold.test, s = T.state(), f = T.frame(s.p, { open: s.open }); let l = 1e9, r = -1e9; for (const { v } of f.sheets) for (let i = 0; i < v.length; i += 8) { const [x] = f.camera.project([v[i], v[i + 1], v[i + 2]]); l = Math.min(l, x); r = Math.max(r, x) } return [l, s.view.W - r] })
+      assert(left > 14 && right > 14, `both pages fit: ${left.toFixed(0)} and ${right.toFixed(0)} px beside them`); assert.equal((await book(page)).spread, 2, "and the words say so")
+      await go(1, 4); await until((s) => s.over === "true", "and there again", 9000); assert.equal((await book(page)).spread, 2, "on their page")
       for (const [width, height, px] of [[844, 390, -60], [390, 844, 0]]) { await page.setViewportSize({ width, height }); await wait(1100); if (px) await page.evaluate((px) => scrollBy({ top: px, behavior: "instant" }), px); await wait(400) }
       await go(1, 4); await until((s) => s.over === "true", "turned and turned back, the live book is there", 9000); const { spread } = await book(page); await page.locator('[data-print-mockup] [data-step="1"]').click(); await opened(page, spread + 1); await close()
     }
@@ -389,7 +429,7 @@ const parts = {
       assert(await hint(), "as the project opens, the hint is in sight")
       // As long as it says "drag to turn", it can be dragged; and the other way round.
       for (const [share, there] of [[0.9, true], [2.8, false]]) { await go(HANDS * share / SCREENS); await until((s) => s.p === s.goal, "it comes to rest"); await page.mouse.move(860, 420); await page.mouse.down(); await page.mouse.move(700, 430, { steps: 6 }); await wait(120); assert.deepEqual([await hint(), (await state()).hand.mode === "held"], [there, there], `at ${share} of the way: the hint, and the hand`); await page.mouse.up(); await until((s) => s.hand.mode === null, "it lies still") }
-      await go(0); await until((s) => s.p === 0 && !s.hand.back, "at the start")
+      await go(0); await until((s) => s.p < 2e-4 && s.p === s.goal && !s.hand.back, "at the start")
       const box = await page.locator(".pf-hit").boundingBox(), to = (x, y) => [box.x + box.width * (0.5 + x / 4), box.y + box.height * (0.5 - y / 6)]
       const drag = async (from, over, steps = 14) => { await page.mouse.move(...to(...from)); await page.mouse.down(); await page.mouse.move(...to(...over), { steps }); await wait(200) }
       await page.mouse.move(...to(1.95, 0.4)); await until((s) => s.hand.mode === "hover" && s.hand.theta > 0.02, "an edge lifts under the mouse")
@@ -409,7 +449,7 @@ const parts = {
       await go(0.06); await until((s) => s.p === s.goal && s.p > 0.05 && !s.hand.back && s.hand.mode === null, "the scroll turns it face up"); await close()
     }
     const finger = async () => {
-      const { page, go, live, until, state, close } = await open(390, 844, { hasTouch: true, isMobile: true }); await live(); await go(0); await until((s) => s.p === 0, "at the start")
+      const { page, go, live, until, state, close } = await open(390, 844, { hasTouch: true, isMobile: true }); await live(); await go(0); await until((s) => s.p < 2e-4 && s.p === s.goal, "at the start")
       const box = await page.locator(".pf-hit").boundingBox(), cdp = await page.context().newCDPSession(page), y0 = await page.evaluate(() => scrollY)
       const swipe = async (from, over, n = 12) => { const at = (k) => ({ x: from[0] + (over[0] - from[0]) * k / n, y: from[1] + (over[1] - from[1]) * k / n }); await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0)] }); for (let k = 1; k <= n; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(k)] }); await wait(16) } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) }
       const mid = box.y + box.height / 2
@@ -438,7 +478,11 @@ const parts = {
       const { page, go, live, until, state, close } = await open(1440, 900); await live(); await go(0.6); await until((s) => s.p === s.goal && s.p > 0.55, "at rest"); const { p } = await state()
       for (let height = 876; height >= 420; height -= 24) { await page.setViewportSize({ width: 1440, height }); await wait(30) } // its edge is dragged
       await wait(900); const top = await page.evaluate(() => document.querySelector(".pm-stage, .print-lead-stage").getBoundingClientRect().top); assert(top > 100 && top < 260, `in a low window the book lies under the bar (${top})`); assert.equal((await state()).over, "true")
-      await page.setViewportSize({ width: 1440, height: 900 }); await wait(900); await until((s) => s.over === "false" && Math.abs(s.p - p) < 2e-3, "high again, it is the same moment"); await close()
+      await page.setViewportSize({ width: 1440, height: 900 }); await wait(900); await until((s) => s.over === "false" && Math.abs(s.p - p) < 2e-3, "high again, it is the same moment")
+      // Left open near the end, the live book alone meanwhile and turned on: the play has it as they have it.
+      const turned = (n) => page.waitForFunction((n) => { const s = document.querySelector("[data-print-mockup]").printMockup?.getState(); return s?.spread === n && !s.turning && !s.gliding }, n, { timeout: 15000 }), next = () => page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next())
+      await go(1, 2); await until((s) => s.over === "true", "at the end", 9000); await next(); await turned(1); await go(1, -120); await until((s) => s.over === "false" && s.p === s.goal && s.open.n === 1, "taken back open")
+      await page.setViewportSize({ width: 1440, height: 430 }); await until((s) => s.over === "true", "too low: the live book alone"); await wait(400); await next(); await turned(2); await page.setViewportSize({ width: 1440, height: 900 }); await until((s) => s.over === "false" && s.p > 0.97, "high again"); const { open: left } = await state(); assert(left.n === 2 && left.a === 1, `it lies as they have turned it: ${JSON.stringify(left)}`); await turned(2); await close()
     }
     // The reader has the live book open on a spread, and the window becomes narrow and wide again.
     const kept = async () => {

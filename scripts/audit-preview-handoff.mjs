@@ -797,6 +797,164 @@ async function checkPace(width, height, from, to) {
   console.log(`PASS ${label}: ${ways.came.toFixed(0)} ms in, ${ways.went.toFixed(0)} ms back; an article ${out} and ${back} ms`)
 }
 
+// Something else is chosen, or the page scrolled, while a bar is on its way out (0.8 s, as long as it came in): the
+// last choice counts, the bar goes all the way, and the page is the reader's. Frames, timers and clock are moved by
+// hand, a sixtieth of a second a step, so that "after 300 ms" is that on any machine.
+const CHOICES = [
+  { name: "About while a bar leaves", steps: "esc@0 about@300", limit: 2600, end: { open: null, filter: "" }, about: true },
+  { name: "a category after About", steps: "about@0 menu:game@600", limit: 2400, end: { open: null, filter: "game" }, about: false },
+  { name: "a card after About", steps: "about@0 card:1@500", limit: 2400, end: { open: "1" }, about: false },
+  { name: "a scroll during a switch", steps: "card:3@0 scroll:300@400", limit: 2000, end: { open: "3" }, keeps: 420 },
+  { name: "a third card during a switch", open: 2, steps: "card:5@0 card:3@250", limit: 2000, end: { open: "3" }, turns: 270 },
+  { name: "Escape for a card that waits", steps: "esc@0 card:3@200 esc@500", limit: 1800, end: { open: null, filter: "" }, never: 520 },
+  { name: "Escape after a scroll", steps: "card:3@0 scroll:60@200 esc@500", limit: 1800, end: { open: null, filter: "" }, never: 520 },
+  { name: "a card while a category waits", steps: "esc@0 menu:game@200 card:1@350", limit: 2400, end: { open: null, filter: "game" }, never: 370 },
+  { name: "a card right after closing", steps: "esc@0 card:3@200", limit: 1900, end: { open: "3" }, moves: 420 },
+]
+async function openByHand(width, height, label) {
+  const page = await browser.newPage({ viewport: { width, height } })
+  page.on("pageerror", (error) => errors.push(`${label}: ${error.message}`))
+  await page.addInitScript(() => {
+    const own = { frame: requestAnimationFrame.bind(window), drop: cancelAnimationFrame.bind(window), after: setTimeout.bind(window), never: clearTimeout.bind(window), now: performance.now.bind(performance) }
+    const timers = new Map()
+    let frames = new Map(), hand = false, at = 0, id = 5e8
+    window.requestAnimationFrame = (run) => { if (!hand) return own.frame(run); frames.set(id += 1, run); return id }
+    window.cancelAnimationFrame = (which) => { if (!frames.delete(which)) own.drop(which) }
+    window.setTimeout = (run, ms = 0, ...rest) => { if (!hand) return own.after(run, ms, ...rest); timers.set(id += 1, [at + Math.max(0, Number(ms) || 0), () => run(...rest)]); return id }
+    window.clearTimeout = (which) => { if (!timers.delete(which)) own.never(which) }
+    performance.now = () => hand ? at : own.now()
+    window.__hand = {
+      take() { at = own.now(); hand = true },
+      now: () => at,
+      async step() {
+        await new Promise((done) => own.frame(done))
+        const until = at + 1000 / 60
+        for (;;) {
+          const next = [...timers].filter(([, [due]]) => due <= until).sort((a, b) => a[1][0] - b[1][0] || a[0] - b[0])[0]
+          if (!next) break
+          timers.delete(next[0])
+          at = Math.max(at, next[1][0])
+          next[1][1]()
+        }
+        at = until
+        const now = frames
+        frames = new Map()
+        now.forEach((run) => run(at))
+      },
+    }
+  })
+  await page.goto(new URL("/", origin).href, { waitUntil: "load" })
+  await page.evaluate(() => document.fonts.ready)
+  return page
+}
+async function checkChoice(width, height, { name, open: first = 0, steps, limit, end, about, keeps, turns, never, moves }) {
+  const label = `${name}, ${width}x${height}`
+  const page = await openByHand(width, height, label)
+  const film = await page.evaluate(async ({ first, steps, limit }) => {
+    const { __hand: hand } = window
+    const card = (index) => document.querySelector(`[data-project-card][data-index="${index}"]`)
+    const live = () => document.querySelector(".project-card.is-project-preview:not(.project-preview-exit-ghost)")
+    // How much of its width a leaving bar still shows.
+    const shown = (bar) => {
+      const wide = bar.getBoundingClientRect().width
+      const sides = (/inset\(([^)]*)\)/.exec(getComputedStyle(bar).clipPath)?.[1] || "0px").split(/\s+/)
+      const px = (value) => Number.parseFloat(value) * (value.endsWith("%") ? wide / 100 : 1) || 0
+      return 1 - (px(sides[1] ?? sides[0]) + px(sides[3] ?? sides[1] ?? sides[0])) / wide
+    }
+    hand.take()
+    for (let i = 0; i < 40; i += 1) await hand.step()
+    card(first).click()
+    for (let i = 0; i < 300 && card(first).getAttribute("data-project-preview-ready") !== "true"; i += 1) await hand.step()
+    for (let i = 0; i < 30; i += 1) await hand.step()
+    const todo = steps.split(" ").map((step) => { const [what, ms] = step.split("@"); return [...what.split(":"), Number(ms)] })
+    const from = hand.now(), frames = []
+    while (hand.now() - from <= limit) {
+      while (todo.length && hand.now() - from >= todo[0].at(-1)) {
+        const [what, value] = todo.shift()
+        if (what === "esc") document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+        else if (what === "about") document.querySelector('.nav-item[data-nav-category="resume"]').click()
+        else if (what === "menu") document.querySelector(`.nav-item[data-nav-category="${value}"]`).click()
+        else if (what === "card") card(value).click()
+        else {
+          document.body.dispatchEvent(new WheelEvent("wheel", { deltaY: Number(value), bubbles: true, cancelable: true }))
+          window.scrollTo({ top: scrollY + Number(value), behavior: "instant" })
+        }
+      }
+      await hand.step()
+      const ghost = document.querySelector(".project-preview-exit-ghost")
+      frames.push({ ms: hand.now() - from, y: scrollY, leaving: ghost ? shown(ghost) : null, open: live()?.dataset.index ?? null, filter: document.querySelector(".catalog").dataset.activeFilter || "", about: document.querySelector("#resume")?.getBoundingClientRect().top < innerHeight })
+    }
+    return frames
+  }, { first, steps, limit })
+  await page.close()
+  const last = film.at(-1)
+  // The bar that leaves is seen off the page, not taken away on it.
+  film.forEach((frame, i) => { if (i && film[i - 1].leaving !== null && frame.leaving === null) assert(film[i - 1].leaving < 0.06, `${label}: the bar is gone at ${frame.ms.toFixed(0)} ms, with ${(film[i - 1].leaving * 100).toFixed(0)} % of it still there`) })
+  assert.equal(last.open, end.open, `${label}: what is open in the end`)
+  if (end.filter !== undefined) assert.equal(last.filter, end.filter, `${label}: what the list shows in the end`)
+  if (about !== undefined) assert.equal(Boolean(last.about), about, `${label}: the page ${about ? "goes to" : "keeps away from"} About`)
+  const after = (ms) => film.filter((frame) => frame.ms >= ms)
+  if (keeps) { const ys = after(keeps).map((frame) => frame.y); assert(Math.max(...ys) - Math.min(...ys) <= 1, `${label}: the page stays where the reader scrolled it (${Math.min(...ys)} to ${Math.max(...ys)})`) }
+  // (Where cards stack, the chosen one still comes up a little as the bar above it goes.)
+  if (turns) { const ys = after(turns).map((frame) => frame.y), ends = [ys[0], ys.at(-1)]; assert(Math.max(...ys) <= Math.max(...ends) + 16 && Math.min(...ys) >= Math.min(...ends) - 16, `${label}: the page turns to it at once (from ${ends.join(" to ")}, by way of ${Math.min(...ys)} and ${Math.max(...ys)})`) }
+  if (never) assert(after(never).every((frame) => frame.open === null), `${label}: nothing opens any more`)
+  if (moves) {
+    const gone = film.findIndex((frame, i) => i && film[i - 1].leaving !== null && frame.leaving === null)
+    assert(film.find((frame) => frame.ms >= moves).y > film[0].y + 4, `${label}: the page sets off with the click, not when the bar has gone`)
+    assert(film[gone + 2].open === end.open, `${label}: it opens as soon as the bar has gone`)
+  }
+}
+
+// The menu by taps, as on a phone (no hover, no focus): a category tapped again after About is lit again, and one
+// tapped on the way to About stops the page there. And a link into a project: who scrolls on the way keeps the page.
+async function checkAboutAndLinks(width, height) {
+  const label = `About and links, ${width}x${height}`
+  const page = await openByHand(width, height, label)
+  const found = await page.evaluate(async () => {
+    const { __hand: hand } = window
+    const wait = async (ms) => { for (let i = 0; i < ms * 0.06; i += 1) await hand.step() }
+    const tap = (category) => document.querySelector(`.nav-item[data-nav-category="${category}"]`).click()
+    const lit = () => [...document.querySelectorAll(".nav-item.is-nav-locked")].map((item) => item.dataset.navCategory).join()
+    hand.take()
+    await wait(600)
+    tap("game"); await wait(2600)
+    tap("resume"); await wait(2600)
+    const away = scrollY
+    tap("game"); await wait(400)
+    const again = lit()
+    await wait(2200)
+    window.scrollTo({ top: 0, behavior: "instant" }); await wait(600)
+    tap("resume"); await wait(700)
+    const from = scrollY
+    tap("graphic"); await wait(2600)
+    return { away, again, from, rest: scrollY }
+  })
+  await page.close()
+  assert(found.away > 1500, `${label}: About is reached (${found.away})`)
+  assert.equal(found.again, "game", `${label}: the category tapped again after About is lit`)
+  assert(found.from > 100 && Math.abs(found.rest - found.from) <= 60, `${label}: a category stops the page on its way to About (${found.from} to ${found.rest})`)
+  const other = await openByHand(width, height, label)
+  const link = await other.evaluate(async () => {
+    const { __hand: hand } = window
+    const wait = async (ms) => { for (let i = 0; i < ms * 0.06; i += 1) await hand.step() }
+    hand.take()
+    await wait(600)
+    const link = document.createElement("a")
+    link.href = "/myfridge/"
+    document.body.append(link)
+    link.click(); await wait(200)
+    document.body.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true, cancelable: true }))
+    window.scrollTo({ top: scrollY + 400, behavior: "instant" })
+    const own = scrollY
+    // Where its bar opens. (Its article then brings that bar up under the header.)
+    let opens = null
+    for (let i = 0; i < 120 && opens === null; i += 1) { await hand.step(); if (document.querySelector(".project-card.is-project-preview")) opens = scrollY }
+    return { own, opens }
+  })
+  await other.close()
+  assert(link.opens !== null && Math.abs(link.opens - link.own) <= 1, `${label}: a project reached by a link opens where the reader has scrolled to (${link.own}, it opens at ${link.opens})`)
+}
+
 // One column: the open pushes out only the clicked card's band and leaves the
 // sibling standing, so the close pulls back only that card. Pulling the whole
 // row threw the sibling off the far edge for a frame and slid it back in.
@@ -1735,6 +1893,13 @@ const groups = {
   },
   async pace() {
     await Promise.all([[1280, 900, 0, 3], [834, 1194, 1, 3], [390, 844, 0, 2]].map((one) => checkPace(...one)))
+  },
+  async choices() {
+    const sizes = [[1440, 900], [390, 844]]
+    const all = [...sizes.map((size) => () => checkAboutAndLinks(...size)), ...sizes.flatMap((size) => CHOICES.map((one) => () => checkChoice(...size, one)))]
+    // Four pages at a time.
+    await Promise.all(Array.from({ length: 4 }, async () => { while (all.length) await all.shift()() }))
+    console.log(`PASS the last choice counts while a bar leaves: ${CHOICES.map(({ name }) => name).join(", ")}; the menu and links after About`)
   },
   async stack() {
     // A set title, a picture that is the logo, a title logo, a portrait tablet.

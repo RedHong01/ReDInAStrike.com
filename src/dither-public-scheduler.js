@@ -59,6 +59,7 @@ const state = {
   lastScrollRefreshAt: 0,
   idleHandle: 0,
   resizeTimer: 0,
+  resizedInMotion: false,
   layoutSettleTimers: new Set(),
   generation: 0,
   priorityQueue: [],
@@ -276,9 +277,11 @@ function scheduleSettledDitherWork() {
       scheduleSettledDitherWork()
       return
     }
+    const everyCard = state.resizedInMotion
+    state.resizedInMotion = false
     const catalog = activeCatalog()
     if (!catalog?.dataset?.activeFilter || !publishedIsGenerated()) return
-    queueMutedCards(catalog, visibleMutedCardsForWork(catalog))
+    queueMutedCards(catalog, everyCard ? [...catalog.querySelectorAll(".project-card.is-filter-muted")] : visibleMutedCardsForWork(catalog))
     requestRevealRefresh()
   }, wait)
 }
@@ -496,6 +499,10 @@ function primeImageForDither(img, distance, catalog) {
 }
 
 function renderOne(card, catalog, generation, tier) {
+  // Its turn has come, whatever comes of it. Left as pending, a card that is none of
+  // the dots just now (its project has been opened meanwhile) was never asked for
+  // again, and came home without them.
+  clearPendingCard(card)
   if (
     state.destroyed ||
     generation !== state.generation ||
@@ -506,10 +513,7 @@ function renderOne(card, catalog, generation, tier) {
 
   const img = card.querySelector(".project-media img")
   bindImageLoad(img, card)
-  if (!img?.complete || img.naturalWidth <= 0) {
-    clearPendingCard(card)
-    return false
-  }
+  if (!img?.complete || img.naturalWidth <= 0) return false
 
   const media = card.querySelector(".project-media")
   const activeCanvas = media?.querySelector('.dither-preview-canvas[data-active="true"]')
@@ -553,9 +557,7 @@ function renderOne(card, catalog, generation, tier) {
   canvas.dataset.active = "true"
   canvas.dataset.publishedMode = publishedMode()
   media?.setAttribute("data-dither-ready", "true")
-  card.removeAttribute("data-dither-pending")
   card.removeAttribute(CATEGORY_ENTER_DITHER_ATTRIBUTE)
-  state.pendingCards.delete(card)
   playPreparedDitherResizeSnow(preparedSnow)
   requestAnimationFrame(() => {
     if (!canvas.isConnected || canvas.dataset.active !== "true") return
@@ -730,7 +732,7 @@ function queueMutedCards(catalog, cards, { restart = false } = {}) {
       const canvas = card.querySelector(".dither-preview-canvas")
       if (canvas) canvas.dataset.active = "false"
       card.querySelector(".project-media")?.removeAttribute("data-dither-ready")
-      card.removeAttribute("data-dither-pending")
+      clearPendingCard(card)
       card.removeAttribute(CATEGORY_ENTER_DITHER_ATTRIBUTE)
       cancelDitherResizeSnow(card)
       releaseReveal(card)
@@ -914,20 +916,18 @@ function requestSettledResizeRender(entries = null) {
   }
 
   clearTimeout(state.resizeTimer)
-  state.resizeTimer = window.setTimeout(renderResizedDither, RESIZE_SETTLE_MS)
-}
-
-// While the header glides to its height at the new width no dots are made. Asked for
-// then, only the cards near the window would get theirs once it stands, and the
-// others would change under the eyes of whoever comes to them.
-function renderResizedDither() {
-  if (resamplingIsDeferred()) {
-    state.resizeTimer = window.setTimeout(renderResizedDither, RESIZE_SETTLE_MS)
-    return
-  }
-  state.resizeTimer = 0
-  state.perf.logicalResizeRenders += 1
-  requestRender()
+  state.resizeTimer = window.setTimeout(() => {
+    state.resizeTimer = 0
+    state.perf.logicalResizeRenders += 1
+    requestRender()
+    // While the header glides to its height for the new width, a card keeps the dots
+    // it has. They are all asked for again once it stands, not only those near the
+    // window: nobody shall come to a card whose dots still change.
+    if (resamplingIsDeferred()) {
+      state.resizedInMotion = true
+      scheduleSettledDitherWork()
+    }
+  }, RESIZE_SETTLE_MS)
 }
 
 function requestLayoutSettleRender() {

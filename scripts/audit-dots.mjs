@@ -8,6 +8,8 @@
 //      the window's lower edge depends on where they are, now. A card that turns
 //      back to dots comes back as its place asks, and nothing follows.
 //   3. One motion at a time, and none of them jumps.
+//   4. The dots of a picture are those of the picture as it stands in its card now,
+//      also when the window has taken another width.
 //
 //   npm run audit:dots                      both engines, phone to desktop
 //   npm run audit:dots -- --engines=webkit --sizes=1512x850 --only=scroll,return
@@ -97,6 +99,7 @@ function instruments() {
 async function eyes() {
   const core = await import("/src/binary-surface-core.js?v=20260905-perf1")
   const motion = await import("/src/motion-default.js?v=20260905-perf1")
+  const { PUBLISHED_DITHER_CONFIG } = await import("/src/dither-default.js?v=20260905-perf1")
   const { paper, ink } = core.readBinaryColors()
   const config = motion.boundaryRevealMotionConfig()
   const softness = 0.052 + config.revealNoisePersistence * 0.052
@@ -144,6 +147,19 @@ async function eyes() {
     if (plates.get(plate)?.key !== key) plates.set(plate, { key, bits: core.sampleBinaryCanvas(plate, plate.width, plate.height, paper, ink) })
     return plates.get(plate).bits
   }
+  // Where the browser puts a picture, in cells: fitted and placed in its box at full
+  // size, then scaled round the middle of the box.
+  const standsAt = (picture, box, cols, rows, fit = getComputedStyle(picture).objectFit) => {
+    const style = getComputedStyle(picture)
+    const fits = [box.width / picture.naturalWidth, box.height / picture.naturalHeight]
+    const size = fit === "contain" ? Math.min(...fits) : Math.max(...fits)
+    const scale = Number(style.getPropertyValue("--image-scale")) || 1
+    const [left, top] = style.objectPosition.split(" ").map((share) => parseFloat(share) / 100)
+    const along = (room, length, share, cells) => [(room / 2 + ((room - length) * share - room / 2) * scale) * (cells / room), length * scale * (cells / room)]
+    const [x, w] = along(box.width, picture.naturalWidth * size, left, cols)
+    const [y, h] = along(box.height, picture.naturalHeight * size, top, rows)
+    return [x, y, w, h]
+  }
   const last = new WeakMap()
   let tick = 0
   const span = 3 * (paper[0] - ink[0])
@@ -167,12 +183,9 @@ async function eyes() {
     // (Safari loads the picture of a card again now and then: that is another matter.)
     const loading = !shows && seen(picture) > 0
     if (shows) {
-      // object-fit: cover, as the cards have it.
-      const scale = Math.max(box.width / picture.naturalWidth, box.height / picture.naturalHeight)
-      const [w, h] = [box.width / scale, box.height / scale]
       pen.globalAlpha = shows
       pen.imageSmoothingEnabled = true
-      pen.drawImage(picture, (picture.naturalWidth - w) / 2, (picture.naturalHeight - h) / 2, w, h, 0, 0, cols, rows)
+      pen.drawImage(picture, ...standsAt(picture, box, cols, rows))
     }
     pen.imageSmoothingEnabled = false
     const layers = [...media.querySelectorAll(":scope > canvas:not(.project-halftone)")]
@@ -286,6 +299,60 @@ async function eyes() {
     return vivid.get(picture)
   }
   const main = () => document.querySelector(".catalog")
+  // The card whose picture is least of all shaped like its card, of those that stand
+  // otherwise in a narrow window than in a wide one. (None, until it has loaded.)
+  window.__odd = () => {
+    const bent = (card) => {
+      const picture = card.querySelector(".project-media > img")
+      const box = card.querySelector(".project-media").getBoundingClientRect()
+      return Math.abs(Math.log(picture.naturalWidth / picture.naturalHeight / (box.width / box.height)))
+    }
+    return [...main().querySelectorAll(".project-card.is-filter-muted:not([data-booklet])")]
+      .filter((card) => {
+        const picture = card.querySelector(".project-media > img")
+        return picture?.naturalWidth && getComputedStyle(picture).getPropertyValue("--image-fit").trim() === "cover" && bent(card) > 0.1
+      })
+      .sort((a, b) => bent(b) - bent(a))[0]
+  }
+  const cellsOf = (card) => core.logicalGridForMedia(card.querySelector(".project-media"), PUBLISHED_DITHER_CONFIG)
+  window.__cells = () => { const { cols, rows } = cellsOf(window.__odd()); return `${cols}x${rows}` }
+  // It has as many dots as its size asks for, and no others are on the way.
+  window.__fresh = (card) => card.querySelector('.dither-preview-canvas[data-active="true"]')?.width === cellsOf(card).cols && !card.hasAttribute("data-dither-pending")
+  // How far the dots of a card are from its picture, block by block: the picture as it
+  // stands in the card, and as it would with the other fit.
+  window.__unlike = (card) => {
+    const picture = card.querySelector(".project-media > img")
+    const plate = card.querySelector('.dither-preview-canvas[data-active="true"]')
+    const box = card.querySelector(".project-media").getBoundingClientRect()
+    const [cols, rows, block] = [plate.width, plate.height, 8]
+    const bits = plateOf(plate)
+    const off = (fit) => {
+      sheet.width = cols
+      sheet.height = rows
+      pen.globalAlpha = 1
+      pen.imageSmoothingEnabled = true
+      pen.fillStyle = `rgb(${paper.slice(0, 3)})`
+      pen.fillRect(0, 0, cols, rows)
+      pen.drawImage(picture, ...standsAt(picture, box, cols, rows, fit))
+      const data = pen.getImageData(0, 0, cols, rows).data
+      let sum = 0
+      let blocks = 0
+      for (let top = 0; top + block <= rows; top += block) for (let left = 0; left + block <= cols; left += block) {
+        let dots = 0
+        let dark = 0
+        for (let row = top; row < top + block; row += 1) for (let col = left; col < left + block; col += 1) {
+          const at = (row * cols + col) * 4
+          dots += bits[row * cols + col] ? 1 : 0
+          dark += 1 - (data[at] * 0.2126 + data[at + 1] * 0.7152 + data[at + 2] * 0.0722) / 255
+        }
+        sum += Math.abs(dots - dark) / (block * block)
+        blocks += 1
+      }
+      return sum / blocks
+    }
+    const fit = getComputedStyle(picture).objectFit
+    return { fit, own: off(fit), other: off(fit === "contain" ? "cover" : "contain") }
+  }
   window.__cards = (selector = ".is-filter-muted") => [...main().querySelectorAll(`.project-card${selector}:not(.project-preview-exit-ghost)`)].filter((card) => {
     const box = card.getClientRects()[0]
     return box && box.bottom > 0 && box.top < innerHeight && card.closest(".catalog") === main()
@@ -324,6 +391,9 @@ const sabotages = {
   "a lit card gets dots over it when its project closes": ["binary-pixel-handoff.js", "if (!isMuted && window.__RED_ACTIVE_COLOR_SNOW__?.keepColour?.(card)) {", "if (false) {", ["close"]],
   "a card is lit while its dots are still coming": ["active-color-snow.js", "!card.matches(COMING_SELECTOR) &&", "", ["hand"]],
   "borrowed faces are lit": ["active-color-snow.js", "card.closest(\".catalog\") === catalog &&", "", ["faces"]],
+  "the pointer brings up the dots of another width": ["reveal-motion.js", "    finalCanvasSignature(finalCanvas),\n    `${cols}x${rows}`,", "    `${cols}x${rows}`,", ["widths"]],
+  "a card that was no card of dots at its turn gets none any more": ["dither-public-scheduler.js", "  if (!card) return\n  state.pendingCards.delete(card)\n", "  if (!card) return\n", ["turn"]],
+  "the dots stay those of another width": ["dither-public-scheduler.js", "if (canvas.dataset.ditherPlacement !== picturePlacement(img)) return false", "", ["widths"]],
 }
 
 async function openPage(browser, width, height, sabotage) {
@@ -864,6 +934,102 @@ const checks = {
     // (A picture that is half covered leaves in cells: fine lines lose something by that.)
     noJumps((await film(page, 14)).slice(0, 3), fail, "a category was chosen just after a project was closed", 0.14)
     await letGo(page)
+  },
+  // The window takes another width. Up to 700px a picture is shown whole and above that
+  // it fills its card, and there are widths on both sides with as many cells: then only
+  // how the picture stands tells that its dots are old.
+  async widths({ page, width, height, fail }) {
+    const to = async (width) => {
+      await page.setViewportSize({ width, height })
+      await page.waitForTimeout(90)
+    }
+    // Two widths with as many cells, one of each list.
+    const pair = async (from, into) => {
+      const cells = new Map()
+      for (const width of from) { await to(width); cells.set(await page.evaluate(() => window.__cells()), width) }
+      for (const width of into) {
+        await to(width)
+        const same = cells.get(await page.evaluate(() => window.__cells()))
+        if (same) return [same, width]
+      }
+      return null
+    }
+    const ready = async () => {
+      await load(page, "/")
+      await chooseCategory(page)
+      await page.waitForFunction(() => window.__odd() && window.__fresh(window.__odd()))
+    }
+    await ready()
+    // Beside the breakpoint, where no other number of cells lies between the two, and
+    // from far away (a very wide window has more cells than any narrow one).
+    const [above, below] = [[722, 716, 710, 706, 702], [680, 686, 690, 694, 698]]
+    const near = await (width > 980 ? pair(below, above) : pair(above, below))
+    if (!near) throw new Error("no two widths beside 700px have as many cells")
+    const far = await pair(width > 700 ? [380, 440, 480, 520, 560, 600, 640] : [1600, 1500, 1400, 1300, 1200, 1100, 981], [width])
+    for (const [before, now] of [near, far].filter(Boolean)) {
+      const label = `the window ${now}px wide, and ${before}px before`
+      await to(before)
+      await ready()
+      const middle = () => page.evaluate(async () => {
+        const card = (window.__target = window.__odd())
+        const box = () => card.querySelector(".project-media").getBoundingClientRect()
+        scrollBy(0, box().top + box().height / 2 - innerHeight * 0.55)
+        await new Promise((done) => window.__real.set(done, 450))
+        return { name: window.__name(card), x: box().left + box().width / 2, y: box().top + box().height / 2 }
+      })
+      await middle()
+      await to(now)
+      // The header glides to its height, then the dots are made and printed over the old ones.
+      await page.waitForTimeout(1400)
+      const card = await middle()
+      const { fit, own, other } = await page.evaluate(() => window.__unlike(window.__target))
+      if (own > other * 0.8) fail(`${card.name}: its picture stands as "${fit}" and its dots do not (${own.toFixed(3)} off it, ${other.toFixed(3)} off the other), ${label}`)
+      const mine = async (count) => (await film(page, count)).map((cards) => cards.filter((one) => one.name === card.name))
+      await hold(page)
+      await page.mouse.move(card.x - 5, card.y)
+      await page.mouse.move(card.x, card.y)
+      const lit = await mine(42)
+      noJumps(lit, fail, `the pointer came on it, ${label}`)
+      if (!isLit(lit.at(-1)[0])) fail(`${card.name}: the pointer rests on it and it stays dots, ${label}`)
+      await page.mouse.move(card.x, 3)
+      const back = await mine(42)
+      noJumps(back, fail, `the pointer left it, ${label}`)
+      if (!back.at(-1)[0] || back.at(-1)[0].picture || back.at(-1)[0].turning) fail(`${card.name}: it does not turn back to dots, ${label}`)
+      await letGo(page)
+    }
+    await to(width)
+  },
+  // Cards get new dots one after the other. One that is no card of dots any more when
+  // its turn comes (its project is opened just then) gets them when it comes home.
+  async turn({ page, width, height, fail }) {
+    await load(page, "/")
+    await chooseCategory(page)
+    await page.evaluate(() => {
+      window.__target = document.querySelector(".catalog").querySelectorAll(".project-card.is-filter-muted:not([data-booklet])")[2]
+      window.__target.scrollIntoView({ block: "center" })
+    })
+    await page.waitForTimeout(500) // the header folds, and the column widens with it
+    await page.waitForFunction(() => window.__fresh(window.__target))
+    const name = await page.evaluate(() => {
+      const card = window.__target
+      const watch = new MutationObserver(() => {
+        if (!card.hasAttribute("data-dither-pending")) return
+        watch.disconnect()
+        card.classList.remove("is-filter-muted")
+        card.dataset.asked = "true"
+      })
+      watch.observe(card, { attributes: true, attributeFilter: ["data-dither-pending"] })
+      return window.__name(card)
+    })
+    // A width with more cells, in the same layout.
+    await page.setViewportSize({ width: Math.round(width * 1.25), height })
+    const asked = await page.waitForFunction(() => window.__target.dataset.asked, null, { timeout: 8000 }).catch(() => null)
+    if (!asked) throw new Error(`${name}: no new dots were asked for, there was nothing to check`)
+    await page.waitForTimeout(700)
+    await page.evaluate(() => window.__target.classList.add("is-filter-muted"))
+    const home = await page.waitForFunction(() => window.__target.querySelector('.dither-preview-canvas[data-active="true"]') && !window.__target.hasAttribute("data-binary-handoff"), null, { timeout: 8000 }).catch(() => null)
+    if (!home) fail(`${name}: no card of dots when its turn came, it comes home and gets none`)
+    await page.setViewportSize({ width, height })
   },
   // The faces that To Be Chosen borrows are dots, whoever points at them.
   async faces({ page, fail }) {

@@ -58,10 +58,10 @@ const STEPS = [K.tip[0], START[5], START[0] + 0.8, 6.98, K.turn[0][0]]
 export const LANDED = (K.land[1] - 0.05) / SCREENS
 // Until here nothing has moved yet: the poster answers a hand, and says so.
 export const HANDS = K.near[0]
+// From here on nothing hangs in the air any more: no wind moves it.
+export const STAPLED = K.staple[0]
 // From here on its pages come back, and it is alone in the picture: it answers as the site's own book does.
 export const CLOSING = K.shut[0]
-// And here they are all back.
-export const RESTS = K.shut[0] + K.shut[1] + 5 * K.shut[2]
 // How far the dashes of the staples' tracks go in one screen of the play: about a third of
 // the scroll itself (Red, 29 Dec: with the scroll and only with it, never falling by themselves).
 export const RUN = 2.4
@@ -276,7 +276,7 @@ const reached = (k, turn, staples, back) => ({ press: pressed(staples), back, le
 const bulging = (turns, k) => { const way = turns.map((v) => PI * smoother(v)), beside = [k - 1, k + 1].filter((j) => j in way).map((j) => Math.abs(way[j] - way[k])); return Math.min(BULGE * Math.sin(way[k]), 0.08 * Math.min(...beside)) }
 // staples: 0 to 1 for the four of them. A leaf is held where a staple has gone in; between two it stays loose.
 // back: the leaves come back. over, live, rest: print-fold-model.js, boundLeaf.
-function bookLeaf(sheet, k, { staples, turn, turns, under, sink, back, over, live, rest, lain }) {
+function bookLeaf(sheet, k, { staples, turn, turns, under, sink, back, over, live, spine, rest, lain }) {
   sheet.centre = null; sheet.air = 0
   // Its lower corner is what the hand has: it goes first, and the upper one lies down last.
   // (Near the pile it only ever stands further off it than the rest, on either side.)
@@ -285,7 +285,7 @@ function bookLeaf(sheet, k, { staples, turn, turns, under, sink, back, over, liv
   const held = (yy) => 1 - STAPLES.reduce((free, sy, j) => free * (1 - driven(j, staples) * Math.exp(-(((yy - sy) / 0.22) ** 2))), 1)
   boundLeaf(sheet, k, smoother(turn), {
     ...reached(k, turn, staples, back), sink, bound: held,
-    over, live, rest, under: under * pressed(staples), curl, lain, bulge: bulging(turns, k),
+    over, live, spine, rest, under: under * pressed(staples), curl, lain, bulge: bulging(turns, k),
   })
 }
 // Staples and their tracks come from out of sight, whatever the shape of the screen: how high over
@@ -304,22 +304,24 @@ function falling(j, progress, high) {
   return { q, h, z: rest + h }
 }
 // The height of the lowest page that has gone over the binding, over the staple at y: it lies lower
-// there than the wire did, so the wire goes right under it, or it would look through. (The leaves' fronts
-// look down then; their first two columns are the strip itself.)
-function overhead(nets, y) {
+// there than the wire did, so the wire goes right under it, or it would look through. (Such a page leads to
+// the left there. One that comes down on the right brings its own strip in under the wire. The first two
+// columns are the strip itself.) laid: open as the live book has it, all its pages begin at the spine, and
+// those on the right lie over the wire as well.
+function overhead(nets, y, laid) {
   const w = COLUMNS + 1; let low = 1e9
   for (const { v } of nets) for (let r = Math.max(0, Math.ceil((y - STAPLE_LENGTH + 1) / 2 * ROWS)); r <= Math.min(ROWS, (y + STAPLE_LENGTH + 1) / 2 * ROWS); r++) for (let c = 2; c < 8; c++) {
-    const i = (r * w + c) * 8, a = v[i], b = v[i + 8]
+    const i = (r * w + c) * 8, a = v[i], b = v[i + 8]; if (a === b || (b > a && !laid)) continue
     for (const X of [-0.0035, 0, 0.0035]) { const f = (STAPLE_X - STRIP + X - a) / (b - a); if (f >= 0 && f <= 1) low = Math.min(low, mix(v[i + 2], v[i + 10], f)) }
   }
   return low
 }
 // under: the pages that may lie over them. live, lies: as they lie in the closed mockup ({ x, z, lean }).
 // cover: the leaf they are driven into, while it lies still: it gives way under them, and they lie on it.
-function stapleSet(progress, under, high, live, lies, cover) {
+function stapleSet(progress, under, high, live, lies, cover, laid) {
   const out = []
   STAPLES.forEach((y, j) => {
-    const { q, h, z: comes } = falling(j, progress, high), z = cover && q > 0 ? heightAt(cover, STAPLE_X - 1, y) + STAPLE_LIES + 0.027 * (1 - driven(j, progress)) + h : under ? Math.min(comes, overhead(under, y) - 0.0045) : comes
+    const { q, h, z: comes } = falling(j, progress, high), z = cover && q > 0 ? heightAt(cover, STAPLE_X - 1, y) + STAPLE_LIES + 0.027 * (1 - driven(j, progress)) + h : under ? Math.min(comes, overhead(under, y, laid) - 0.0045) : comes
     // against the light ground it is dark steel, on the red film bright (air); it turns on its way down
     if (q > 0) out.push({ x: mix(STAPLE_X - STRIP, lies.x, live), y, z: mix(z, lies.z, live), lean: lies.lean * live, air: smooth(h / 1.3) })
   })
@@ -417,7 +419,8 @@ export const FAR = 36
 
 // view: { W, H, top, stage } (print-fold-model.js, camera) and land: the mockup's place,
 // { px: pixels a page is wide there, axis: the height on the canvas its lens looks at, dist,
-// rise, rest: how each closed leaf lies there, left: and turned, staple: how the staples do }.
+// rise, rest: how each closed leaf lies there, left: and turned, staple: how the staples do, open: rest
+// and left of an open one, where the live book is folded back on itself }.
 // wind: -1 to 1. tags: how many page numbers are out and gone. lines: "before" (the staples'
 // tracks come down when the stack closes) or "always" (they are there from the first leaf
 // on). hand: how the poster lies in a hand (print-fold-hand.js, pose), or null. open: { n, a },
@@ -428,16 +431,19 @@ export function at(p, view, { wind = 0, tags = notesAt(p), lines = "before", han
   const c = clamp((t - K.close[0]) / (K.close[1] - K.close[0])), zs = pack(c), staples = clamp((t - K.staple[0]) / (K.staple[1] - K.staple[0]))
   const l = START.map((s) => clamp((t - s) / K.long)), x = STRIP * (1 - smooth(c)) // hanging, the leaves stand exactly over cell 7
   // The pages go over one by one, to the last; then they come back, one close after the other, the
-  // last one first. So do those the reader has left open (a: 1 all of them still are, 0 none is).
+  // last one first. Those the reader has left open stay where they are (a: 1 all of them still do, 0 none).
   const back = t > K.shut[0], left = back && open?.a > 0 ? open : null
+  // (Folded back on itself, on a phone, the live book is one page; open it is this one's own.)
+  const two = left && left.n < 6 && left.a > 0.5 && land.open, lie = two || land
   const turned = nets.map((_, k) => {
     const [a, b] = K.turn[k], is = back ? 1 - clamp((t - K.shut[0] - K.shut[2] * (5 - k)) / K.shut[1]) : clamp((t - a) / b)
     return left && k < left.n ? Math.max(is, 1 - clamp((1 - left.a) * (1 + (left.n - 1) * FOLLOWS) - (left.n - 1 - k) * FOLLOWS)) : is
   })
   // how far each leaf's mouth is still open, and so how it lies on the ones under it
   const gapes = zs.map((_, k) => mouth(zs, k)), lies = piled(gapes.map((v) => 1 - v))
-  // Closed, and as long as it is left open, it lies as the live book does (further up it is the play's own).
-  const sink = smooth(turned[0] / 0.4), flat = left ? smooth((left.a - 0.55) / 0.45) * smooth((t - K.shut[0]) / 0.6) : 0, shut = back ? smooth((0.3 - turned[0]) / 0.3) : 0
+  // Closed, and as long as it is left open, it lies as the live book does; the further up, the more it is
+  // the play's own, and where all its pages are over (K.shut) nothing else.
+  const own = 1 - smooth((t - K.shut[0]) / 0.6), sink = smooth(turned[0] / 0.4), flat = left ? smooth((left.a - 0.55) / 0.45) * (1 - own) : 0, shut = back ? smooth((0.3 - turned[0]) / 0.3) : 0
   // The last leaf takes the binding with it, there and back.
   const over = turned[5] > 0 ? rootAngle(5, smoother(turned[5]), reached(5, turned[5], staples, back)) : 0
   // As the live book has it lies a leaf that is lying, not one the play is just turning over.
@@ -447,7 +453,7 @@ export function at(p, view, { wind = 0, tags = notesAt(p), lines = "before", han
     if (l[k] <= 0) lying(net, k, cut)
     else if (l[k] < 1) flow(net, k, l[k], [leafX + x + HANGS[k][0], HANGS[k][1], hang(k) + HANGS[k][2]], { cut, wind, above: k < 2 ? 0.4 : 0.6, side: slim && k === 3 ? [-0.35, -3, 0.42] : AROUND[k] })
     else if (staples <= 0) hangingLeaf(net, k, zs[k], { since: (t - START[k] - K.long) / 0.3, c, own: ownShape(zs, k), gapes: gapes[k], lies: lies[k], wind, x })
-    else bookLeaf(net, k, { staples, turn: turned[k], under: turned.reduce((n, v, j) => n + (j < k ? (1 - v) * (1 - turned[k]) : j > k ? v * turned[k] : 0), 0), sink, back, over, live: Math.max(flat * atRest(turned[k]), shut), rest: turned[k] > 0.5 ? land.left[k] : land.rest[k], turns: turned, lain: 1 - span(t, K.staple[1] + 0.05, K.turn[0][0]) })
+    else bookLeaf(net, k, { staples, turn: turned[k], under: turned.reduce((n, v, j) => n + (j < k ? (1 - v) * (1 - turned[k]) : j > k ? v * turned[k] : 0), 0), sink, back, over, live: Math.max(flat * atRest(turned[k]), shut), spine: flat, rest: turned[k] > 0.5 ? lie.left[k] : lie.rest[k], turns: turned, lain: 1 - span(t, K.staple[1] + 0.05, K.turn[0][0]) })
   })
 
   // For the staples the plan rolls in to the row the brochure lies on, on an upright screen to
@@ -480,10 +486,10 @@ export function at(p, view, { wind = 0, tags = notesAt(p), lines = "before", han
   // All there is of it stays in the middle: it lies on the left, on both sides as soon as the first page
   // is back, and on the right once the last one has left. (Left open by the reader it lies as the live
   // book does, its binding in the middle.)
-  const middle = mix(RIGHT * (1 - smoother(turned[5])) + LEFT * smoother(turned[0]), -STRIP, left && left.n < 6 ? smooth(left.a) : 0)
+  const middle = mix(RIGHT * (1 - smoother(turned[5])) + LEFT * smoother(turned[0]), -STRIP, left && left.n < 6 ? smooth(left.a) * (1 - own) : 0)
   const lens = { target, height: stage / px, tilt, yaw }, cam = camera(back ? {
     ...lens, target: [middle, mix(target[1], land.rise, down), mix(target[2], 0, down)],
-    height: stage / Math.exp(mix(Math.log(px), Math.log(land.px), span(t, ...K.grow))), axis: mix(top + stage / 2, land.axis, down), dist: 1 / mix(1 / camera(lens, view).dist, 1 / land.dist, down),
+    height: stage / Math.exp(mix(Math.log(px), Math.log(land.px), span(t, ...K.grow) * (land.open && left && left.n < 6 ? 1 - smooth(left.a) : 1))), axis: mix(top + stage / 2, land.axis, down), dist: 1 / mix(1 / camera(lens, view).dist, 1 / land.dist, down),
   } : t < K.tip[0] ? { ...lens, dist: 1 / mix(1 / FAR, 1 / camera(lens, view).dist, smooth((t - HANDS) / 0.5)) } : lens, view)
 
   const cover = span(t, 7.95, 8.28), turning = K.turn[0][0], ending = K.turn[5][0]
@@ -513,10 +519,10 @@ export function at(p, view, { wind = 0, tags = notesAt(p), lines = "before", han
     whole: t < K.tip[0], held: t < K.tip[0] ? hand : null, live: back ? smooth((t - K.shut[0] - 0.5) / (K.land[1] - K.shut[0] - 0.56)) * (left ? Math.max(flat, 1 - smooth(left.a / 0.35)) : 1) : 0,
     // what throws the shadow there: a pile on the right, one on the left too (or there alone, closed on
     // its back), the higher one's profile; spine: where that is
-    pile: { left: flat > 0 ? 1 : 0, right: flat > 0 && left.n === 6 ? 0 : 1, spine: cutEdge(over), ...(flat > 0 && land.left[left.n - 1].base > (land.rest[left.n]?.base ?? 0) ? land.left[left.n - 1] : land.rest[flat > 0 ? left.n : 0]) },
+    pile: { left: flat > 0 ? 1 : 0, right: flat > 0 && left.n === 6 ? 0 : 1, spine: cutEdge(over), ...(flat > 0 && lie.left[left.n - 1].base > (lie.rest[left.n]?.base ?? 0) ? lie.left[left.n - 1] : lie.rest[flat > 0 ? left.n : 0]) }, land: lie,
     floor: under && clear <= 0 ? [[-toLeft, -reach, 0], [toRight, -reach, 0]] : [],
     // (While the binding goes round those on the front are under the pages, and are not drawn.)
-    staples: over > PI / 2 ? onBack(nets[5]) : over > 0.05 ? [] : stapleSet(staples, turned[0] ? nets : null, from, shut, land.staple, turned[0] ? null : nets[0]),
+    staples: over > PI / 2 ? onBack(nets[5]) : over > 0.05 ? [] : stapleSet(staples, turned[0] ? nets : null, from, shut, land.staple, turned[0] ? null : nets[0], flat > 0),
     tracks: come > 0 && staples < 1 ? tracks({ high: from, come: clamp(come), staples, x, run: t * RUN, wide: mix(slim ? 3 : 1.6, 1, near) }) : [],
     // how much of the plan there is, for the audit
     plan: [seen, reach, toRight, toLeft, Math.min(...bare)],

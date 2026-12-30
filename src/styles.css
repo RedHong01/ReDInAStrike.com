@@ -1845,7 +1845,7 @@ body[data-layout-transition="true"] .about-section {
 }
 
 /* As a project opens the others show their covers until the dots are laid over them. */
-.catalog[data-project-preview-filter="true"] .project-card.is-filter-muted[data-cover-shown][data-binary-handoff="in-pending"] > .card-shadow {
+.catalog[data-project-preview-filter="true"] .project-card.is-filter-muted[data-cover-shown][data-binary-handoff="in-pending"]:not([data-active-color-motion="true"]) > .card-shadow {
   opacity: 1;
 }
 
@@ -1863,6 +1863,50 @@ body[data-layout-transition="true"] .about-section {
   from {
     opacity: 0;
   }
+}
+
+/* And the cover is not flat: along its spine it goes down into the binding and is in
+   shade there, always as well (Red, 2026-12-29: 「每一个booklet的正侧方阴影也应该保持一直
+   存在」; it came only with the live booklet, under the pointer). The closed booklet's own
+   again (card-spines.js, from scripts/make-card-shadows.mjs). It lies on the picture, and on
+   its very pixels: a box of its shape, as high and in the middle, is laid out like it. */
+.card-spine {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: auto;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 1;
+}
+
+/* It has no coming and going of its own: it is there when its picture is, and what is
+   laid over that, snow or dots, is laid over both. */
+.project-card[data-cover-shown] .card-spine {
+  visibility: visible;
+}
+
+.catalog[data-active-filter] .project-card.is-filter-muted .card-spine {
+  visibility: hidden;
+}
+
+.catalog[data-active-filter] .project-card.is-filter-muted.is-muted-restore-intent[data-active-color-restore-ready="true"] .card-spine,
+.catalog[data-active-filter][data-project-preview-filter="true"] .project-card.is-filter-muted[data-binary-handoff^="in"] .card-spine {
+  visibility: visible;
+}
+
+.project-card.is-project-preview .card-spine {
+  display: none;
+}
+
+/* Lying in the binding, the sheet begins a hair further in than its picture does. What
+   shows beside it is the shadow, up to the very paper, as with the live booklet. */
+.project-card[data-booklet]:not(.is-project-preview) .project-media > img {
+  clip-path: inset(0 0 0 calc(50% - 56.25% * var(--cover-shape, 0) * (0.5 - var(--cover-hair, 0)) + 0.25px));
+}
+
+.project-card[data-booklet]:not(.is-project-preview) .card-spine {
+  clip-path: inset(0 0 0 calc(100% * var(--cover-hair, 0) + 0.25px));
 }
 
 .project-card[data-booklet]:not(.is-project-preview) > .project-media,

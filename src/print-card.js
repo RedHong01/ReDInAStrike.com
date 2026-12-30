@@ -16,8 +16,8 @@
 // Who owns the picture: the <img> until the booklet has covered it exactly, the
 // canvas until the booklet has closed again, never both and never neither. The
 // canvas comes and goes over the picture it repeats, and its shadow over the
-// picture's; what is seen to come is only the paper: its tone, the shade along the
-// spine.
+// picture's; what is seen to come is only the paper's tone. The shade along the spine
+// lies on the resting picture as well (styles.css, .card-spine).
 //
 // Used through print-mockup-entry.js, which loads it when it is wanted.
 import { printPublications, paperStocks } from "./print-mockup-data.js"
@@ -48,7 +48,7 @@ const closing = (share) => { const x = clamp(share); return Math.acos(clamp(1 - 
 // Where a page is held, from the middle of its edge down (in heights): by its lower
 // part. Rice paper hangs from a hand: brought home like that it goes aslant, past the
 // rule above it, so then it is taken further up.
-const HOLD = 0.32, HOLD_UP = 0.1
+const HOLD = 0.32, HOLD_UP = 0.06
 // How closely the pages keep to that hand, and so how long they are behind it (s).
 // The book goes with its page, not with the hand: it sets off when the page has left
 // the table, and both lie still at the same moment. (It was ahead of its page by a
@@ -108,7 +108,7 @@ export function cardBook(id) {
     const closed = layout.scene(0).stacks.at(-1), pose = stackPose({ side: 1, aspect: layout.aspect, mech: layout.inner, rise: closed.rise, base: closed.base })
     const spine = leafPoint(pose, 0, 0, [0, 0, 0]), far = leafPoint(pose, 1, 0, [0, 0, 0])
     const { first, cover, back } = publication.preview
-    books.set(id, { id, pages, stock, settings, layout, aspect: layout.aspect, height: far[2], low: spine[2], lost: 1 - far[0], first, last: layout.maxSpread, wrapped: Boolean(wrapper), cover: closedPicture(cover), back: closedPicture(back), coming: [], home: [] })
+    books.set(id, { id, pages, stock, settings, layout, aspect: layout.aspect, height: far[2], low: spine[2], lost: 1 - far[0], first, last: layout.maxSpread, wrapped: Boolean(wrapper), cover: closedPicture(cover), back: closedPicture(back), coming: [], home: [], lying: [] })
   }
   return books.get(id)
 }
@@ -148,6 +148,8 @@ const comingPages = (book, spread) => {
   const to = nextSpread(book, spread)
   return (book.coming[spread] ||= to === null ? [] : [...new Set([...pagesOf(sceneOf(book, spread, to)), ...homePages(book, to)])])
 }
+// What is seen while it lies at a spread. A closing booklet may be called back there.
+const lyingPages = (book, spread) => (book.lying[spread] ||= pagesOf(sceneOf(book, spread)))
 // Every page a card shows, in the order it shows them (for the script that makes
 // the small pages).
 export function previewPages(id) {
@@ -157,6 +159,14 @@ export function previewPages(id) {
 }
 
 /* ---------- the stages ---------- */
+
+// The lens over a card: a page standing up, its edge one page width above the table (in
+// every preview, within 2 %), stays a tenth below the rule. `half`: the cover's half
+// height, `grow`: that and the room over it, in shares of it.
+const lensOver = (half, grow) => clamp(Math.atan(half * (grow - 1) / grow / 1.1) * 360 / PI, 3, FOV)
+// By how much the closed booklet's spine lies inside the edge of its picture, in page
+// widths: it is lower there, and so farther from the eye.
+const hairOf = (book, fov, reach) => { const eye = reach / Math.tan(fov * PI / 360); return 0.5 - (0.5 - book.lost) * (eye - book.height) / (eye - book.low) }
 
 // A canvas with its renderer. It goes from card to card; what it has loaded and
 // compiled stays with it.
@@ -233,17 +243,12 @@ function seat(it) {
   // share of its box (styles.css, --image-scale), seen from the closed book's
   // own height. (Its place across: centerOf.)
   const share = Number.parseFloat(getComputedStyle(media.querySelector("img")).getPropertyValue("--image-scale")) || 1
-  // At its highest a page's edge stands one page width above the table (in
-  // every preview, within 2 %), and a tenth is left over between it and the rule.
   it.share = share
   const sheet = box.height * share, grow = 1 + ((box.height - sheet) / 2 + above) / (sheet / 2)
   const bare = it.book.aspect / 2 / share
-  it.fov = clamp(Math.atan(bare * (grow - 1) / grow / 1.1) * 360 / PI, 3, FOV)
+  it.fov = lensOver(bare, grow)
   it.reach = bare + it.book.height * Math.tan(it.fov * PI / 360)
-  // By how much its spine lies inside the picture's edge, in page widths: it is
-  // lower there, and so farther from the eye (trimPicture).
-  const eye = it.reach / Math.tan(it.fov * PI / 360)
-  it.hair = 0.5 - (0.5 - it.book.lost) * (eye - it.book.height) / (eye - it.book.low)
+  it.hair = hairOf(it.book, it.fov, it.reach)
   it.pageWidth = sheet / it.book.aspect
   // The shadow of a page standing up falls this far below the sheet.
   const { settings, stock } = it.book, room = (box.height - sheet) / 2 + below
@@ -281,31 +286,37 @@ function cameraFor(it) {
   return bookCamera({ stageWidth: it.size.width, stageHeight: it.size.height, aspect: it.book.aspect, center: it.place.x, fov: it.fov, overscan: it.overscan, reach: it.reach })
 }
 
-// The <img> under the canvas. Its own rules say `visible !important` in several
-// states of the catalogue, so this is said on the element.
+// The <img> under the canvas, and the shade that lies on it. Its own rules say
+// `visible !important` in several states of the catalogue, so this is said on the element.
 function hidePicture(it, hidden) {
   if (it.hidden === hidden) return
   it.hidden = hidden
-  if (hidden) it.picture.style.setProperty("visibility", "hidden", "important")
-  else it.picture.style.removeProperty("visibility")
+  for (const node of [it.picture, it.spine]) {
+    if (hidden) node?.style.setProperty("visibility", "hidden", "important")
+    else node?.style.removeProperty("visibility")
+  }
 }
 
 // The booklet is a hair smaller than its picture: its cover dips into the binding
-// along the spine, and its edges are soft within the last pixel. The picture
-// gives way by as much while the two change places; else that hair would go, and
-// come back, in one frame. And so does the shadow the picture lies on (styles.css,
+// along the spine, and its edges are soft within the last pixel. The resting picture
+// begins there too (styles.css), but for what this window makes of it; that and the
+// last pixel it gives way by while the two change places, and the shade on it with it;
+// else that hair would go, and come back, in one frame. The shade itself stays: the
+// canvas comes over both, and has the same one. But the shadow the picture lies on goes (styles.css,
 // .card-shadow): the booklet has its own, and two would be darker than either.
 function trimPicture(it, share) {
   const { style, naturalWidth: w, naturalHeight: h } = it.picture, shadow = it.shadow?.style
   if (!share) {
-    style.removeProperty("clip-path")
+    style.removeProperty("clip-path"); it.spine?.style.removeProperty("clip-path")
     shadow?.removeProperty("opacity"); shadow?.removeProperty("transition")
     return
   }
   // (Not where the dots are under the booklet by now: they throw none.)
   shadow?.setProperty("transition", "none"); shadow?.setProperty("opacity", it.dots ? "0" : (1 - share).toFixed(3))
   const shown = w * Math.min(it.size.width / w, it.size.height / h), pixel = 1 / it.size.dpr / it.share
-  style.setProperty("clip-path", `inset(${(1.3 * pixel * share).toFixed(3)}px 0 0 ${((it.size.width - shown) / 2 + (shown * it.hair + pixel / 2) * share).toFixed(3)}px)`, "important")
+  const cut = (shown * it.rest + 0.25) * (1 - share) + (shown * it.hair + pixel / 2) * share, clip = (beside) => `inset(${(1.3 * pixel * share).toFixed(3)}px 0 0 ${(beside + cut).toFixed(3)}px)`
+  style.setProperty("clip-path", clip((it.size.width - shown) / 2), "important")
+  it.spine?.style.setProperty("clip-path", clip(0), "important")
 }
 
 function turnTo(it, to) {
@@ -365,8 +376,9 @@ function step(it, dt) {
     it.alpha = clamp(it.alpha + Math.sign(want - it.alpha) * dt / SWAP_SECONDS)
     trimPicture(it, it.alpha)
   }
-  // (Also when the pointer comes back in the very frame the picture was put back in.)
-  if (it.alpha === 1 && !it.home) hidePicture(it, true)
+  // (Also when the pointer comes back in the very frame the picture was put back in.
+  // Never from a copy: the picture is the bar's by then, passCard.)
+  if (it.alpha === 1 && !it.home && !it.paint) hidePicture(it, true)
   const t = it.turn
   // Another pace is taken up within a few frames, never in one.
   it.pace += ((!it.leaving ? 1 : it.quick ? RUSH : t?.mode === "close" ? 1 : LAND) - it.pace) * (1 - Math.exp(-dt / 0.045))
@@ -417,9 +429,10 @@ function draw(it) {
     // The renderer keeps ten pictures, whatever the booklet has: what is seen, the
     // next page, what it takes to go home. (With a wrapper that can be one too many:
     // the last of them then waits until the page in the air has come down.) On its
-    // way home it asks for what it will lie as, and for nothing more: rice paper came
-    // home over an empty cover, which was there a moment later.
-    preload: it.leaving ? home : [...next, ...home],
+    // way home it asks for what it will lie as (rice paper came home over an empty
+    // cover, which was there a moment later) and keeps what it lay as: called back at
+    // its back cover, Enlargements lay down as a blank sheet.
+    preload: it.leaving || turn?.to < it.spread ? [...home, ...lyingPages(book, it.spread), ...(it.leaving ? [] : next)] : [...next, ...home],
   })
   // It begins once its cover and the pages behind it are there.
   if (!it.ready && ready && stage.renderer.areReady(next)) it.ready = true
@@ -515,7 +528,7 @@ export function openCard(card) {
   if (reduced.matches || unavailable || !book || !picture || (picture.complete && !picture.naturalWidth)) return null
   const stage = picture.complete && takeStage(book)
   if (!stage) return unavailable ? null : false
-  const it = { card, media, picture, shadow: card.querySelector(":scope > .card-shadow"), book, stage, place: glideAt(0.5), spread: 0, turn: null, looked: 0, pace: 1, alpha: 0, ready: false, leaving: false, home: false, hidden: false, done: [] }
+  const it = { card, media, picture, shadow: card.querySelector(":scope > .card-shadow"), spine: media.querySelector(":scope > .card-spine"), rest: Number(card.style.getPropertyValue("--cover-hair")) || 0, book, stage, place: glideAt(0.5), spread: 0, turn: null, looked: 0, pace: 1, alpha: 0, ready: false, leaving: false, home: false, hidden: false, done: [] }
   stage.live = it
   live.set(card, it)
   if (!seat(it)) { end(it); return null }
@@ -543,11 +556,12 @@ export function closeCard(card, { quick = false, beforeSwap = null } = {}) {
   if (!it.leaving) {
     it.leaving = true
     // Not open yet: back to the picture. A page further in falls back, or lands if
-    // it is well over; then the book closes. What was on its way home before the
-    // pointer came back goes there again.
-    const t = it.turn, back = t && t.to < it.spread
+    // it is well over; then the book closes. One the whole book goes with, as onto the
+    // back cover, is brought back by the hand (takeBack). What was on its way home
+    // before the pointer came back goes there again.
+    const t = it.turn, back = t && t.to < it.spread, over = t && it.spread > 0 && t.theta > PI * 0.56
     if (back) { if (!t.target) takeBack(it, true) }
-    else if (t) { if (it.spread) sendTurn(it, t.theta > PI * 0.56); else takeBack(it) }
+    else if (t) { if (over || (it.spread > 0 && t.scene.centerTo === t.scene.center)) sendTurn(it, over); else takeBack(it) }
   }
   // Also if it was leaving already: held on its way, its clock stands still.
   wake()
@@ -616,40 +630,71 @@ export function warmCards(ids) {
   go()
 }
 
-/**
- * For scripts/make-card-pages.mjs: the closed booklet by itself, on its front or
- * its back cover, seen straight from above and filling the picture, `width`
- * pixels wide.
- */
-export async function coverPicture(id, width, { back = false } = {}) {
-  const book = cardBook(id), scene = sceneOf(book, back ? book.last : 0), aspect = book.aspect, height = Math.round(width * aspect)
-  const canvas = document.createElement("canvas"), dpr = globalThis.devicePixelRatio || 1
+/* ---------- pictures for the resting cards ---------- */
+
+// The light and the lens of a card in the window of a laptop (seat): there the light stands
+// at 74 degrees, of 64 to 82, and over the cover is a fifteenth of its height.
+const RESTING = { light: 74, above: 0.065 }
+const restingLens = (book) => { const fov = lensOver(book.aspect / 2, 1 + RESTING.above * 2); return { fov, reach: book.aspect / 2 + book.height * Math.tan(fov * PI / 360) } }
+
+// The closed booklet by itself, on its front or its back cover, seen straight from above
+// as a card shows it: the cover `width` by `height`, with `room` round it. bare: with
+// nothing printed on it. Drawn, and answered, `fine` times as large.
+async function closedBook(book, { width, height, room = 0, fine = 1, back = false, bare = false }) {
+  const canvas = document.createElement("canvas"), dpr = globalThis.devicePixelRatio || 1, W = (width + room * 2) * fine, H = (height + room * 2) * fine
   const renderer = new PaperRenderer(canvas, { resolveUrl, invalidate() {}, onError() {}, preserve: true })
-  renderer.setSize(width / dpr, height / dpr)
-  const light = { ...studioLight(book.settings, book.stock.tint), specular: SHEEN }
-  const fov = 6, full = (page) => (page?.hd ? { ...page, src: page.hd, hd: undefined } : page)
-  const stacks = scene.stacks.map((stack) => ({ ...stack, page: full(stack.page), reverse: full(stack.reverse), under: full(stack.under) }))
-  // Print on print, as a card shows it (seat, centerOf).
-  const camera = bookCamera({ stageWidth: width, stageHeight: height, aspect, center: (0.5 - book.lost) * (back ? -1 : 1), fov, reach: aspect / 2 + book.height * Math.tan(fov * PI / 360) })
+  renderer.setSize(W / dpr, H / dpr)
+  const light = { ...studioLight({ ...book.settings, lightElevation: RESTING.light }, book.stock.tint), specular: bare ? 0 : SHEEN }
+  const face = (page) => (!page ? page : bare ? { paper: PRINTED } : page.hd ? { ...page, src: page.hd, hd: undefined } : page)
+  const stacks = sceneOf(book, back ? book.last : 0).stacks.map((stack) => ({ ...stack, page: face(stack.page), reverse: face(stack.reverse), under: bare ? null : face(stack.under) }))
+  // Print on print, as a card shows it (centerOf).
+  const camera = bookCamera({ stageWidth: width, stageHeight: height, aspect: book.aspect, center: (0.5 - book.lost) * (back ? -1 : 1), ...restingLens(book), overscan: { left: room / width, right: room / width, top: room / height, bottom: room / height } })
   for (let i = 0; i < 400; i++) {
-    const ready = renderer.render({ camera, aspect, stacks, leaf: null, leafPose: null, leafFold: null, fold: false, single: false, loupe: false, leafKey: "", mech: book.layout.inner, settings: { ...book.settings, quality: "high" }, stock: book.stock, light, lighting: light, detail: null, preload: [] })
+    const ready = renderer.render({ camera, aspect: book.aspect, stacks, leaf: null, leafPose: null, leafFold: null, fold: false, single: false, loupe: false, leafKey: "", mech: book.layout.inner, settings: { ...book.settings, quality: "high" }, stock: book.stock, light, lighting: light, detail: null, preload: [] })
     if (ready && !renderer.getStats().pendingTextures) break
     await new Promise((resolve) => setTimeout(resolve, 30))
   }
-  const out = document.createElement("canvas")
-  out.width = width; out.height = height
-  // The sheet ends a hair inside the picture (the dip along the spine, the soft
-  // edge): a slightly larger one under it, so that the picture is paper to its edges.
-  const context = out.getContext("2d"), over = 0.008
-  context.drawImage(canvas, -width * over, -height * over, width * (1 + over * 2), height * (1 + over * 2))
-  context.drawImage(canvas, 0, 0, width, height)
-  const size = [canvas.width, canvas.height]
+  const context = Object.assign(document.createElement("canvas"), { width: W, height: H }).getContext("2d", { willReadFrequently: true })
+  context.drawImage(canvas, 0, 0, W, H)
   renderer.destroy()
-  return { canvas: out, size }
+  return context
+}
+// How light a closed cover is from its one side to the other, against the paper where it
+// lies flat: along the spine it goes down into the binding. It is the same all the way
+// down, so this is the mean of the middle rows. Beside the sheet it goes on as at its edge.
+async function lightAcross(book, width, back = false) {
+  const height = Math.round(width * book.aspect), rows = Math.round(height / 2), { data } = (await closedBook(book, { width, height, back, bare: true })).getImageData(0, Math.round(height / 4), width, rows)
+  let tone = new Float32Array(width)
+  for (let x = 0; x < width; x++) for (let y = 0; y < rows; y++) { const i = (y * width + x) * 4; if (data[i + 3] < 255) { tone[x] = 0; break } tone[x] += (data[i] + data[i + 1] + data[i + 2]) / 3 / rows }
+  const first = tone.findIndex((v) => v > 0), last = tone.findLastIndex((v) => v > 0), at = (x) => clamp(x, first, last)
+  // Whole levels of 255, column by column: smoothed out.
+  for (let pass = 0, r = Math.round(width / 400); pass < 2; pass++) { const from = tone; tone = from.map((_, x) => { const near = Math.min(r, at(x) - first, last - at(x)); let sum = 0; for (let q = -near; q <= near; q++) sum += from[at(x) + q]; return sum / (near * 2 + 1) }) }
+  const flat = tone[Math.round(width / 2)]
+  return tone.map((v) => Math.min(1, v / flat))
 }
 
-// About how high the light stands over a card (seat: from 68 degrees on a phone to 82).
-const RESTING_LIGHT = 71
+/**
+ * For scripts/make-card-pages.mjs: the closed booklet by itself, on its front or
+ * its back cover, seen straight from above and filling the picture, `width`
+ * pixels wide. In even light: the shade along its spine lies on a resting cover
+ * (coverSpine), and the live booklet's paper makes its own.
+ */
+export async function coverPicture(id, width, { back = false } = {}) {
+  // (Drawn at three times the size: the engine reads its print softly, against moiré.)
+  const book = cardBook(id), height = Math.round(width * book.aspect), fine = 3, sheet = await closedBook(book, { width, height, fine, back }), light = await lightAcross(book, width * fine, back)
+  const { width: W, height: H } = sheet.canvas, image = sheet.getImageData(0, 0, W, H), { data } = image
+  // The sheet alone: the table beside it is in shadow, a dark line along the spine.
+  for (let i = 0; i < data.length; i += 4) { const k = light[(i / 4) % W]; data[i] /= k; data[i + 1] /= k; data[i + 2] /= k; if (data[i + 3] < 255) data[i + 3] = 0 }
+  sheet.putImageData(image, 0, 0)
+  // It ends a hair inside the picture (the dip along the spine, the soft edge): a
+  // slightly larger one under it, so that the picture is paper to its edges.
+  const context = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d"), over = 0.008
+  context.imageSmoothingQuality = "high"
+  context.drawImage(sheet.canvas, -width * over, -height * over, width * (1 + over * 2), height * (1 + over * 2))
+  context.drawImage(sheet.canvas, 0, 0, width, height)
+  return { canvas: context.canvas, size: [W, H] }
+}
+
 /**
  * For scripts/make-card-shadows.mjs: the shadow of the closed booklet by itself, as
  * it falls round it on a card. A resting cover lies on it (styles.css, .card-shadow),
@@ -657,39 +702,49 @@ const RESTING_LIGHT = 71
  * cover's, in pixels; `reach`: how far the picture goes on round it, in heights.
  */
 export async function coverShadow(id, height, reach) {
-  const book = cardBook(id), scene = sceneOf(book, 0), aspect = book.aspect, room = Math.round(height * reach), width = Math.round(height / aspect)
-  const canvas = document.createElement("canvas"), dpr = globalThis.devicePixelRatio || 1, W = width + room * 2, H = height + room * 2
-  const renderer = new PaperRenderer(canvas, { resolveUrl, invalidate() {}, onError() {}, preserve: true })
-  renderer.setSize(W / dpr, H / dpr)
-  const light = { ...studioLight({ ...book.settings, lightElevation: RESTING_LIGHT }, book.stock.tint), specular: SHEEN }, fov = 8
-  const camera = bookCamera({ stageWidth: width, stageHeight: height, aspect, center: 0.5 - book.lost, fov, reach: aspect / 2 + book.height * Math.tan(fov * PI / 360), overscan: { left: room / width, right: room / width, top: room / height, bottom: room / height } })
-  for (let i = 0; i < 400; i++) {
-    const ready = renderer.render({ camera, aspect, stacks: scene.stacks, leaf: null, leafPose: null, leafFold: null, fold: false, single: false, loupe: false, leafKey: "", mech: book.layout.inner, settings: { ...book.settings, quality: "high" }, stock: book.stock, light, lighting: light, detail: null, preload: [] })
-    if (ready && !renderer.getStats().pendingTextures) break
-    await new Promise((resolve) => setTimeout(resolve, 30))
-  }
-  const out = document.createElement("canvas")
-  out.width = W; out.height = H
-  const context = out.getContext("2d", { willReadFrequently: true })
-  context.drawImage(canvas, 0, 0, W, H)
-  renderer.destroy()
-  const image = context.getImageData(0, 0, W, H), { data } = image, alpha = new Float32Array(W * H)
-  for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3]
-  // Where the cover lies there is the booklet itself. The shadow goes on under its
+  const book = cardBook(id), room = Math.round(height * reach), width = Math.round(height / book.aspect), fine = 4, drawn = await closedBook(book, { width, height, room, fine })
+  const { width: W, height: H } = drawn.canvas, image = drawn.getImageData(0, 0, W, H), { data } = image, alpha = new Uint8Array(W * H)
+  // Where the sheet lies there is the booklet itself. The shadow goes on under its
   // edges as it is just outside them, and fades out further in.
-  const edge = Math.max(3, Math.round(height * 0.006)), under = height * 0.03
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const left = x - room + edge, right = room + width + edge - 1 - x, top = y - room + edge, bottom = room + height + edge - 1 - y, deep = Math.min(left, right, top, bottom)
-    let a = alpha[y * W + x]
-    if (deep > 0) {
-      const u = deep === left ? room - edge : deep === right ? room + width + edge - 1 : x, v = deep === top ? room - edge : deep === bottom ? room + height + edge - 1 : y
-      a = alpha[v * W + u] * clamp(1 - (deep - edge) / under)
-    }
-    const i = (y * W + x) * 4
-    data[i] = 0; data[i + 1] = 0; data[i + 2] = 0; data[i + 3] = Math.round(a)
+  let left = W, right = 0, top = H, bottom = 0
+  for (let i = 0; i < alpha.length; i++) {
+    alpha[i] = data[i * 4 + 3]
+    if (alpha[i] < 80) continue
+    const x = i % W, y = (i - x) / W
+    if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y
   }
-  context.putImageData(image, 0, 0)
-  return { canvas: out, size: [W, H], shape: width / height }
+  left--; right++; top--; bottom++
+  // Nearer to the paper it is never lighter. (In the drawing it is, for a pixel or two
+  // beside the fore-edge.)
+  const near = (at, out) => { for (let n = 8; n > 0; n--) alpha[at + out * (n - 1)] = Math.max(alpha[at + out * (n - 1)], alpha[at + out * n]) }
+  for (let y = 0; y < H; y++) { near(y * W + left, -1); near(y * W + right, 1) }
+  for (let x = 0; x < W; x++) { near(top * W + x, -W); near(bottom * W + x, W) }
+  const under = height * fine * 0.03
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const deep = Math.min(x - left, right - x, y - top, bottom - y), i = (y * W + x) * 4
+    data[i] = data[i + 1] = data[i + 2] = 0
+    if (deep > -8) data[i + 3] = deep <= 0 ? alpha[i / 4] : alpha[deep === y - top ? top * W + x : deep === bottom - y ? bottom * W + x : y * W + (deep === x - left ? left : right)] * clamp(1 - deep / under)
+  }
+  drawn.putImageData(image, 0, 0)
+  const context = Object.assign(document.createElement("canvas"), { width: W / fine, height: H / fine }).getContext("2d")
+  context.imageSmoothingQuality = "high"
+  context.drawImage(drawn.canvas, 0, 0, W / fine, H / fine)
+  return { canvas: context.canvas, size: [W / fine, H / fine], shape: width / height }
+}
+
+/**
+ * For the same script: how the closed booklet's cover lies in its binding. hair: how far
+ * inside its picture the sheet begins; wide: how far in the shade goes, both in widths of
+ * the cover. shade: how dark it is along that strip, as the stops of a gradient. A resting
+ * cover has it lying on it (styles.css, .card-spine).
+ */
+export async function coverSpine(id, width = 1600) {
+  const book = cardBook(id), lens = restingLens(book), hair = hairOf(book, lens.fov, lens.reach), light = await lightAcross(book, width)
+  const first = Math.round(hair * width), end = light.findIndex((v, x) => x > first && v > 0.9985), stops = [first, end]
+  // As few stops as keep within half a level of 255 of it.
+  const off = (a, b) => { let worst = [0, 0]; for (let x = a + 1; x < b; x++) { const d = Math.abs(light[x] - (light[a] + (light[b] - light[a]) * (x - a) / (b - a))); if (d > worst[0]) worst = [d, x] } return worst }
+  for (let i = 0; i < stops.length - 1;) { const [d, x] = off(stops[i], stops[i + 1]); if (d > 0.0019) stops.splice(i + 1, 0, x); else i++ }
+  return { hair: Number(hair.toFixed(5)), wide: Number((end / width).toFixed(4)), shade: stops.map((x) => `rgb(0 0 0 / ${x === end ? 0 : Number((1 - light[x]).toFixed(3))}) ${Number((x / end * 100).toFixed(1))}%`).join(", ") }
 }
 
 /** For the audits: what a card is doing, and a clock of their own. */

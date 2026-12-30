@@ -462,6 +462,28 @@ async function header(size) {
           await frame()
         }
       }
+      // A phone's browser folds its own bars away in the middle of the first scroll. That is another height and no
+      // new layout: the words go on behind the scroll and do not hop to it.
+      const longest = []
+      for (const folds of [false, true]) {
+        window.__go(0)
+        await frame()
+        await frame()
+        for (let i = 0; i < 60; i += 1) tick()
+        let before = window.__menu()
+        let by = 0
+        for (let i = 1; i <= 30; i += 1) {
+          window.__go(Math.min(i * 6, 102))
+          await frame()
+          if (folds && i === 9) window.dispatchEvent(new Event("resize"))
+          tick()
+          const now = window.__menu()
+          now.words.forEach((word, k) => { by = Math.max(by, Math.hypot(word.l - before.words[k].l, word.t - before.words[k].t)) })
+          before = now
+        }
+        longest.push(by)
+      }
+      if (longest[1] > longest[0] * 1.2 + 1) faults.push(`a word hops ${longest[1].toFixed(1)}px as the window's height changes on the way, ${longest[0].toFixed(1)}px without`)
       Object.assign(window, { requestAnimationFrame, cancelAnimationFrame })
       due.forEach((run) => window.requestAnimationFrame(run))
       return [...new Set(faults)]

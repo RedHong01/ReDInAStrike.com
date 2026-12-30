@@ -60,6 +60,17 @@
 @font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-Regular"), local("Avenir Next"); font-weight: 400; size-adjust: 92%; }
 @font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-DemiBold"), local("Avenir Next Demi Bold"); font-weight: 500 600; size-adjust: 92%; }
 @font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-Bold"), local("Avenir Next Bold"); font-weight: 700; size-adjust: 92%; }
+/* Untitled Sans (Klim) is a commercial face, and the copies at hand carry no
+   licence: no file of it is served, and none may be put into this repository,
+   which is public. It shows where it is installed (never in Safari, which hides
+   such fonts from pages). Everyone else gets Helvetica Neue or Arial, in the same
+   weights and at the same apparent size. With a web licence its url() goes first
+   in each of these lines. */
+@font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-Light"), local("Untitled Sans Light"), local("HelveticaNeue-Light"), local("Helvetica Neue Light"), local("ArialMT"), local("Arial"); font-weight: 300; size-adjust: 90%; }
+@font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-Regular"), local("Untitled Sans Regular"), local("HelveticaNeue"), local("Helvetica Neue"), local("ArialMT"), local("Arial"); font-weight: 400; size-adjust: 90%; }
+@font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-RegularItalic"), local("Untitled Sans Regular Italic"), local("HelveticaNeue-Italic"), local("Helvetica Neue Italic"), local("Arial-ItalicMT"), local("Arial Italic"); font-weight: 400; font-style: italic; size-adjust: 90%; }
+@font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-Medium"), local("Untitled Sans Medium"), local("HelveticaNeue-Medium"), local("Helvetica Neue Medium"), local("ArialMT"), local("Arial"); font-weight: 500; size-adjust: 90%; }
+@font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-Bold"), local("Untitled Sans Bold"), local("HelveticaNeue-Bold"), local("Helvetica Neue Bold"), local("Arial-BoldMT"), local("Arial Bold"); font-weight: 600 700; size-adjust: 90%; }
 
 /* The served files each system needs, loaded when a pointer or the focus
    reaches its card (main.js, warmProjectTypeSystem). */
@@ -232,6 +243,16 @@
   --zh-serif: "PingFang SC", var(--zh-sans);
   --type-system-text: "Red Avenir Next", "Avenir Next", Avenir, "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
   --type-system-display-weight: 700;
+}
+
+/* Untitled Sans: a specimen is set in the face it shows, and so are its bar and
+   its page (Red, 2026-12-30), in the weights the booklet gives them: Bold for
+   names and headings, Regular for running text, captions and dates. */
+[data-type-system="untitled-sans"]:is(.project-card.is-project-preview, .project-detail-drawer) {
+  --zh-serif: "PingFang SC", var(--zh-sans);
+  --type-system-text: "Red Untitled Sans", "Helvetica Neue", Arial, "PingFang SC", var(--zh-sans);
+  --type-system-display-weight: 700;
+  --type-system-display-tracking: -0.01em;
 }
 
 /* Assets Hub (a macOS app) and SushiGo (visionOS): SF Pro, the system's face. */

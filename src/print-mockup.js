@@ -1670,6 +1670,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       Object.assign(canvas.style, { transition: slowly ? `opacity ${fade}ms linear` : "", opacity: slowly ? "0" : "", visibility: on && !slowly ? "hidden" : "" })
       if (liftHit) liftHit.style.visibility = on ? "hidden" : ""
       if (slowly) { veilTimer = setTimeout(() => { if (!destroyed) api.veil(true) }, fade); return }
+      if (!on && fade) canvas.animate([{ opacity: 0 }, { opacity: 1 }], fade) // what was in its place looked otherwise
       // What was seen in its place stood under the page's chrome: it rises over that as after a lift.
       if (!on && lift.active && !lift.wipe?.sink) {
         const bars = findChrome(), covered = coveredBy(bars)
@@ -1692,6 +1693,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     prime() { if (root.dataset.ready !== "true") { priming = true; invalidate() } },
     getConfig: () => ({ version: 2, ...settings, view, ...(variant ? { variant } : {}) }),
     getState: () => ({
+      to: spread + (turn && (turn.mode === "auto" || (turn.mode === "free" && turn.target === PI)) ? turn.direction : 0), // where it will lie open once the leaf in the air is down
       view, variant, page: currentPage() + 1, spread, turning: !!turn && turn.mode !== "hover", hovering: turn?.mode === "hover", ready: root.dataset.ready === "true", renderer: root.dataset.renderer, frames: renderCount,
       whole: whole && !pendingVariant, // its last frame had all its pages
       mode: turn?.mode ?? null, direction: turn?.direction ?? 0, edge: turn ? leafEdge() : null, theta: turn?.theta ?? 0, progress: (turn?.theta ?? 0) / PI, bend: turn?.bend ?? 0, tilt: turn?.tilt ?? 0, grip: turn ? { s: turn.grip[0], y: turn.grip[1] } : null,

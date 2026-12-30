@@ -11,6 +11,7 @@ import { type3Projects } from "./type3-cases.js"
 import { closeCardBooklets, enhancePrintMockups, destroyPrintMockups, dropCardBooklets, passCardBooklet, preloadPrintMockup, stagePrintMockups } from "./print-mockup-entry.js"
 import { printStills } from "./print-stills.js"
 import { mediaSizes } from "./media-sizes.js"
+import { cardSpines } from "./card-spines.js"
 import { prototypeHeroMarkup, projectPrototypes } from "./prototype-embeds.js"
 import { losslessImagePairs } from "./lossless-image-pairs.js"
 import { projectArticleMarkup } from "./project-article.js"
@@ -319,6 +320,7 @@ const projects = [
     displayTitle: "Narrative Design Document",
     date: "3/10/2025",
     path: "/narrative-design-document",
+    typeSystem: "untitled-sans",
     navHash: "ongoing",
     image: "assets/framer-live/narrative-doc-2025-b.jpeg",
     mediaBackground: "#fdfdfd",
@@ -755,6 +757,9 @@ const siteState = {
   mediaBackgroundCache: new Map(),
   projectPreviewMotionId: 0,
   projectPreviewTransitionIntent: null,
+  // When the bar that is leaving will have left, and which choice was the last.
+  projectPreviewLeavesUntil: 0,
+  projectChoiceToken: 0,
   projectPreviewRefreshFrame: 0,
   projectPreviewRefreshPending: false,
   projectPreviewExitGhosts: new Set(),
@@ -2785,12 +2790,17 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
   const cardSide = loadingIndex % 2 === 0 ? "left" : "right"
   // What the cover of a booklet lies on: its own shadow (styles.css, .card-shadow).
   const [coverWidth, coverHeight] = (booklet && mediaSizes.get(project.image)) || [0, 0]
+  const cover = coverHeight ? `; --cover-shape: ${(coverWidth / coverHeight).toFixed(4)}; --cover-hair: ${cardSpines[booklet]?.hair ?? 0}` : ""
   const shadow = coverHeight
-    ? `<span class="card-shadow" aria-hidden="true" style="--cover-shape: ${(coverWidth / coverHeight).toFixed(4)}; background-image: url('${escapeHtml(asset(`assets/booklets/card/${booklet}-shadow.webp`))}')"></span>`
+    ? `<span class="card-shadow" aria-hidden="true" style="background-image: url('${escapeHtml(asset(`assets/booklets/card/${booklet}-shadow.webp`))}')"></span>`
+    : ""
+  // And the shade on it, along its spine, where it goes down into the binding (.card-spine).
+  const spine = coverHeight && cardSpines[booklet]
+    ? `<span class="card-spine" aria-hidden="true" style="aspect-ratio: ${coverWidth} / ${coverHeight}; background: linear-gradient(90deg, ${cardSpines[booklet].shade}) 0 0 / ${(cardSpines[booklet].wide * 100).toFixed(2)}% 100% no-repeat"></span>`
     : ""
 
   return `
-    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${booklet ? ` data-booklet="${escapeHtml(booklet)}"` : ""}${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
+    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${booklet ? ` data-booklet="${escapeHtml(booklet)}"` : ""}${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}${cover}"${mutedAttributes}>
       ${shadow}<figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
@@ -2801,7 +2811,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
           fetchpriority="${fetchPriority}"
           decoding="async"
         />
-        ${halftoneCanvas}
+        ${spine}${halftoneCanvas}
       </figure>
       <div class="project-meta">
         <span class="project-title">${escapeHtml(project.displayTitle)}</span>
@@ -6586,7 +6596,9 @@ function reconcileCatalogRows(catalog, category = null) {
   )
   const template = document.createElement("template")
   template.innerHTML = catalogRowsMarkup(category)
-  const fragment = template.content
+  // Of this document, not of the template's own: a picture that changes documents is
+  // loaded again, and its card stood empty for a frame or two.
+  const fragment = document.importNode(template.content, true)
   for (const card of fragment.querySelectorAll("[data-project-card]")) {
     const existing = existingByIndex.get(card.dataset.index)
     if (!existing) continue
@@ -6868,6 +6880,11 @@ function setCatalogFilter(category) {
     siteState.catalogFilterPhase !== "retracting"
   if (noChange) return
 
+  // Chosen on the way to About: the page stops there and does not go on to it.
+  if (isSectionScrollMotionActive() || siteState.sectionScrollTimers.size) {
+    cancelSectionScroll({ sync: true, suppressMagnet: SECTION_SCROLL_MAGNET_SUPPRESS_MS })
+  }
+
   siteState.catalogFilterTarget = nextCategory
   // While the preview retracts, only the target changes; the exit that
   // follows reads it. The catalogue itself stays untouched until then.
@@ -7030,6 +7047,9 @@ function setupNavHoverInteraction() {
       if (item.dataset.navCategory === "resume") {
         event.preventDefault()
         siteState.catalogFilterLocked = null
+        // about-nav.js lights the menu now. What was lit here is forgotten, or the same
+        // category tapped again afterwards (no hover on a phone) stays unlit.
+        visualStateKey = ""
 
         if (!document.querySelector(".catalog")) {
           window.location.href = `${hrefFor("/")}#resume`
@@ -7346,7 +7366,10 @@ function setupHeader() {
       if (isHomeReturnTransitionActive()) {
         applyHomeReturnTransitionVisual()
       } else {
-        applyHeaderProgress(siteState.visualProgress)
+        // Only another width sets out the masthead anew. With another height alone (a
+        // phone's browser folds its bars away in the first scroll) the menu goes on
+        // behind the scroll: put in place at once, its words hopped by up to 60 px.
+        applyHeaderProgress(siteState.visualProgress, { follow: document.body.dataset.layoutTransition !== "true" })
         // That has sent the edge to its new place; the bar goes there with it.
         followPaintedHeader()
         holdReadingPlace()
@@ -7655,11 +7678,12 @@ function openProjectRouteAsDrawer(path, { scroll = true } = {}) {
         const centerTarget = projectPreviewCardCenterTargetY(card)
         const currentY = window.scrollY || window.pageYOffset || 0
         if (Number.isFinite(centerTarget) && Math.abs(centerTarget - currentY) > 1.5) {
-          smoothScrollProjectPreviewCardToCenter(card, () => {
+          smoothScrollProjectPreviewCardToCenter(card, (stay) => {
             if (!card.isConnected || siteState.projectRouteEntry !== entry) return
             if (!siteState.projectPreviewTransitionIntent) {
               scheduleProjectPreviewTransitionIntent(card, true, target)
             }
+            if (stay) siteState.projectPreviewTransitionIntent.stay = true
             flushProjectPreviewTransitionIntent()
           })
           // A reader who scrolls stops the centring, not the project: the next
@@ -7705,7 +7729,8 @@ function flushProjectPreviewTransitionIntent() {
   siteState.projectPreviewTransitionIntent = null
   if (!intent.card.isConnected) return
   if (intent.expanded && activeProjectPreview() !== intent.card) {
-    requestProjectPreviewExpansion(intent.card)
+    if (intent.stay) setProjectPreview(intent.card, true)
+    else requestProjectPreviewExpansion(intent.card)
     if (intent.target) {
       scheduleProjectPreviewTransitionIntent(intent.card, true, intent.target)
       // Without motion nothing stands between the bar and its article, and the
@@ -8389,8 +8414,8 @@ function createProjectPreviewSourceLayer(card) {
   if (picture) {
     const left = clones[originals.indexOf(keptImage)]
     left.style.setProperty("visibility", "hidden", "important")
-    // And what it lies on (a booklet's cover: .card-shadow).
-    left.closest(".project-card")?.querySelector(":scope > .card-shadow")?.style.setProperty("visibility", "hidden", "important")
+    // And what it lies on, and the shade on it (a booklet's cover: .card-shadow, .card-spine).
+    left.closest(".project-card")?.querySelectorAll(".card-shadow, .card-spine").forEach((shade) => shade.style.setProperty("visibility", "hidden", "important"))
     for (const name of ["background-color", "background-image"]) left.parentElement.style.setProperty(name, name === "background-color" ? "transparent" : "none", "important")
   }
   const place = (element) => {
@@ -8483,7 +8508,7 @@ function createProjectPreviewSourceLayer(card) {
 // previous inline value is restored exactly.
 function hideLiveProjectPreviewLayers(card, hidden) {
   if (!card) return
-  card.querySelectorAll(".project-media > img, .project-media canvas, .project-media video, .project-halftone").forEach((node) => {
+  card.querySelectorAll(".project-media > :is(img, .card-spine), .project-media canvas, .project-media video, .project-halftone").forEach((node) => {
     if (hidden) {
       if (node.__projectPreviewHiddenBy) return
       node.__projectPreviewHiddenBy = { value: node.style.getPropertyValue("visibility"), priority: node.style.getPropertyPriority("visibility") }
@@ -8684,8 +8709,7 @@ function runProjectPreviewExitGhost(
   const kept = keptTo ? projectPictureLayer(ghostPicture, paintedPicture(ghostPicture)) : null
   if (kept) {
     holdInline(homePicture, "visibility", "hidden")
-    const homeShadow = targetCard.querySelector(":scope > .card-shadow")
-    if (homeShadow) holdInline(homeShadow, "visibility", "hidden")
+    for (const shade of targetCard.querySelectorAll(".card-shadow, .card-spine")) holdInline(shade, "opacity", "0")
     holdInline(homePicture.parentElement, "background-color", "transparent")
     ghostPicture.style.setProperty("visibility", "hidden", "important")
   }
@@ -8763,6 +8787,7 @@ function runProjectPreviewExitGhost(
   })
   ghost.__projectPreviewExitCleanup = cleanup
   ghost.__projectBarMotion = clock
+  siteState.projectPreviewLeavesUntil = performance.now() + groundFrom + groundMs
   return groundFrom + groundMs
 }
 
@@ -8917,7 +8942,9 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
     restoreProjectPreviewScrollBehavior()
     delete document.documentElement.dataset.projectPreviewScrollMotion
     syncScrollDrivenVisuals({ publishMoving: false })
-    onComplete?.()
+    // Also if it cannot open yet, because another bar is still leaving.
+    if (stay && siteState.projectPreviewTransitionIntent) siteState.projectPreviewTransitionIntent.stay = true
+    onComplete?.(stay)
   }
 
   if ((Math.abs(distance) <= 1.5 && !atLeast) || duration <= 1) {
@@ -9824,14 +9851,16 @@ function leaveProjectDetail(next) {
   return true
 }
 
-// Whatever is open leaves by its own motions, article first, then `next` runs.
-function leaveOpenProject(next) {
+// Whatever is open leaves by its own motions, article first, then `next` runs: also
+// after a bar that was leaving already, and not at all if the visitor has chosen
+// something else in the meantime (handleRouteLinkClick counts the choices).
+function leaveOpenProject(next, choice = siteState.projectChoiceToken) {
   if (siteState.projectPreviewScrollCard) cancelProjectPreviewScrollMotion()
-  if (leaveProjectDetail(() => leaveOpenProject(next))) return
+  if (leaveProjectDetail(() => leaveOpenProject(next, choice))) return
   const preview = activeProjectPreview()
-  if (!preview) { next(); return }
-  setProjectPreview(preview, false)
-  afterProjectPreviewTransition(next)
+  siteState.projectPreviewTransitionIntent = null
+  if (preview) setProjectPreview(preview, false)
+  afterProjectPreviewTransition(() => { if (choice === siteState.projectChoiceToken) next() })
 }
 
 function captureProjectDetailSwitchAnchor(drawerState) {
@@ -10266,7 +10295,7 @@ function dismissProjectPreview(event) {
 function afterProjectPreviewTransition(run) {
   const waitingSince = performance.now()
   const look = () => {
-    if (document.documentElement.dataset.projectPreviewTransition && performance.now() - waitingSince < 1500) {
+    if (document.documentElement.dataset.projectPreviewTransition && performance.now() - waitingSince < 2400) {
       window.setTimeout(look, 30)
     } else run()
   }
@@ -10275,8 +10304,9 @@ function afterProjectPreviewTransition(run) {
 
 function handleProjectPreviewKeydown(event) {
   if (event.key !== "Escape") return
-  const waiting = siteState.projectPreviewScrollCard
+  const waiting = siteState.projectPreviewScrollCard || siteState.projectPreviewTransitionIntent?.expanded
   cancelProjectPreviewScrollMotion()
+  siteState.projectPreviewTransitionIntent = null
   // The next project was called off on the way to it: the catalogue, kept
   // muted for it, gets its colour back once the last bar has left.
   if (waiting) {
@@ -10314,6 +10344,8 @@ function handleRouteLinkClick(event) {
     return
   }
   if (!target) return
+  // The last choice counts: what was to follow a bar on its way out does not any more.
+  siteState.projectChoiceToken += 1
 
   if (isHomeReturnTransitionActive()) {
     event.preventDefault()
@@ -10342,10 +10374,22 @@ function handleRouteLinkClick(event) {
   if (projectCard && document.documentElement.hasAttribute("data-project-preview-transition")) {
     event.preventDefault()
     event.stopPropagation()
-    const sameIntent = siteState.projectPreviewTransitionIntent?.card === projectCard
-    const wantsDetail = sameIntent || (activeProjectPreview() === projectCard &&
-      document.documentElement.dataset.projectPreviewTransition !== "exiting")
+    // A category waits for this bar: it was chosen last, and may not hold this card.
+    if (siteState.catalogFilterPhase === "retracting") return
+    const exiting = document.documentElement.dataset.projectPreviewTransition === "exiting"
+    const { card: waiting, stay } = siteState.projectPreviewTransitionIntent || {}
+    const sameIntent = waiting === projectCard
+    const wantsDetail = sameIntent || (activeProjectPreview() === projectCard && !exiting)
+    // While a bar leaves, the page goes to the card chosen; to another one it turns
+    // round at once, not when it has been to the first. (The glide drops what was
+    // waiting, so it comes before the new choice is put down.)
+    if (exiting && !sameIntent) {
+      smoothScrollProjectPreviewCardToCenter(projectCard, flushProjectPreviewTransitionIntent, {
+        atLeast: Math.max(0, siteState.projectPreviewLeavesUntil - performance.now()),
+      })
+    }
     scheduleProjectPreviewTransitionIntent(projectCard, true, wantsDetail ? target : null)
+    if (sameIntent && stay) siteState.projectPreviewTransitionIntent.stay = true
     return
   }
   if (projectCard && target.path !== routeFromLocation() && !projectCard.classList.contains("is-project-preview")) {

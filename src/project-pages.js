@@ -597,7 +597,7 @@ export const projectPages = {
     summary: "A booklet about the typeface Untitled Sans.",
     book: { publication: "specimen", start: 1 },
     intro: pair(
-      "Untitled Sans was made to look ordinary. I paired it with Under the Skin, Jonathan Glazer’s film about an alien who looks ordinary too.",
+      "Untitled Sans was made to look ordinary. I paired it with *Under the Skin*, Jonathan Glazer’s film about an alien who looks ordinary too.",
       "Untitled Sans 是一款故意做得很普通的字体。我把它和 Jonathan Glazer 的电影《皮囊之下》放在一起，片中的外星人看上去也很普通。",
     ),
     facts: [["Role", "Design and layout"], ["Format", "16 pages, 9¼ × 12⅛ in"], ["Typeface", "Untitled Sans"], ["Foundry", "Klim"]],

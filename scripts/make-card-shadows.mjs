@@ -4,6 +4,9 @@
 // light (src/print-card.js, coverShadow), so a resting cover and the live booklet
 // that takes its place have the same one.
 //
+// And the shade along each one's spine, which lies on that cover (.card-spine): a
+// gradient, in src/card-spines.js.
+//
 //   node scripts/make-card-shadows.mjs [base URL] [publication,...]
 //
 // Run it with the dev server up after changing a booklet's cover, its paper, its
@@ -13,6 +16,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { mkdir, writeFile } from "node:fs/promises"
 import { printPublications } from "../src/print-mockup-data.js"
+import { cardSpines } from "../src/card-spines.js"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -30,14 +34,22 @@ try {
   const page = await browser.newPage()
   await page.goto(base, { waitUntil: "domcontentloaded" })
   for (const id of Object.keys(printPublications).filter((id) => printPublications[id].preview && (!only || only.includes(id)))) {
-    const { data, size } = await page.evaluate(async ({ id, HEIGHT, REACH }) => {
-      const { coverShadow } = await import("/src/print-card.js")
+    const { data, size, spine } = await page.evaluate(async ({ id, HEIGHT, REACH }) => {
+      const { coverShadow, coverSpine } = await import("/src/print-card.js")
       const { canvas, size } = await coverShadow(id, HEIGHT, REACH)
       const bytes = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.8))).arrayBuffer())
-      return { data: btoa(String.fromCharCode(...bytes)), size }
+      return { data: btoa(String.fromCharCode(...bytes)), size, spine: await coverSpine(id) }
     }, { id, HEIGHT, REACH })
     const file = Buffer.from(data, "base64")
     await writeFile(new URL(`${id}-shadow.webp`, folder), file)
-    console.log(`${id}-shadow.webp`.padEnd(32), size.join(" × ").padEnd(12), `${Math.round(file.length / 1024)} KB`)
+    console.log(`${id}-shadow.webp`.padEnd(32), size.join(" × ").padEnd(12), `${Math.round(file.length / 1024)} KB`.padEnd(8), `spine ${(spine.hair * 100).toFixed(2)} % in, ${spine.shade.split(",").length} stops`)
+    cardSpines[id] = spine
   }
+  await writeFile(new URL("../src/card-spines.js", import.meta.url), `// Written by scripts/make-card-shadows.mjs, from the engine that opens the booklets.
+// How each closed booklet's cover lies in its binding (styles.css, .card-spine). hair: how
+// far inside its picture the sheet begins; wide: how far in the shade along the spine goes,
+// both in widths of the cover. shade: how dark it is along that strip, a gradient.
+export const cardSpines = {
+${Object.keys(printPublications).filter((id) => cardSpines[id]).map((id) => `  ${id}: { hair: ${cardSpines[id].hair}, wide: ${cardSpines[id].wide}, shade: "${cardSpines[id].shade}" },\n`).join("")}}
+`)
 } finally { await browser.close() }

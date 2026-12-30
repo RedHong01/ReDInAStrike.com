@@ -272,9 +272,11 @@ let books = null, booksPromise = null, copiedRow = null
 const on = { card: null, since: 0, timer: 0, clicked: null, still: false, x: -1, y: -1, at: -1e4, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
 const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
 // A cover lies on its shadow from the moment it is there (styles.css, .card-shadow):
-// on a slow line there would be the shadow of nothing.
+// on a slow line there would be the shadow of nothing. It is there once it is decoded.
 document.addEventListener("load", ({ target }) => {
-  if (target instanceof HTMLImageElement && target.matches(".project-card[data-booklet] > .project-media > img")) target.closest(".project-card").dataset.coverShown = "true"
+  if (!(target instanceof HTMLImageElement && target.matches(".project-card[data-booklet] > .project-media > img"))) return
+  const shown = () => { const card = target.closest(".project-card"); if (card) card.dataset.coverShown = "true" }
+  target.decode().then(shown, shown)
 }, true)
 
 function loadCardBooks() {

@@ -9,3 +9,12 @@ node_modules
 * [0-9][0-9]
 * [0-9].*
 * [0-9][0-9].*
+
+# Made again by the tools, or by macOS and Windows themselves.
+._*
+Thumbs.db
+desktop.ini
+__pycache__/
+*.pyc
+.venv/
+venv/

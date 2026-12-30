@@ -44,7 +44,7 @@ const browser = await playwright.chromium.launch({ args: ["--force-color-profile
 async function lightAlone({ bare, low = false, film = false }) {
   const files = await Promise.all(["renderer", "light"].map((n) => readFile(new URL(`src/print-fold-${n}.js`, root), "utf8")))
   const put = (i, from, to) => { assert.equal(files[i].split(from).length, 2, `the audit no longer finds its place: ${from.slice(0, 70)}`); files[i] = files[i].replace(from, () => to) }
-  put(0, "c = filmShade(silver, behind, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);", "float nl = dot(n, uLight); o = vec4(1.0 - (1.0 - light.y) * clamp(nl * 3.0, 0.0, 1.0), light.w, (20.0 + 4.0 * float(uSelf * 8 + (vS.x < 0.0 ? 4 : 0) + (front ? 2 : 0) + (nl > 0.0 ? 1 : 0))) / 255.0, 1.0); return;")
+  put(0, "c = filmShade(silver, behind, plies, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);", "float nl = dot(n, uLight); o = vec4(1.0 - (1.0 - light.y) * clamp(nl * 3.0, 0.0, 1.0), light.w, (20.0 + 4.0 * float(uSelf * 8 + (vS.x < 0.0 ? 4 : 0) + (front ? 2 : 0) + (nl > 0.0 ? 1 : 0))) / 255.0, 1.0); return;")
   put(0, "    if (staples.length) {\n", "    if (0) {\n"); put(0, "this.lines(frame.tracks,", "this.lines([],"); put(0, "    if (live > 0) { gl.disable", "    if (0) { gl.disable")
   put(1, "  vec3 lit = mix(vec3(1.0), srgb(", "  { o = vec4(keyLight(vP, vFrom.x, -1, 0).y, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, -1.0).y, 0.0, 1.0); return; }\n  vec3 lit = mix(vec3(1.0), srgb(")
   if (bare) {
@@ -86,8 +86,9 @@ const parts = {
     const { page, close } = await open({ swap: await lightAlone({ bare: true }) }), light = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]).direction, done = [], wrong = []
     // The levels (of 255) the two may be apart, as a root mean square: the table's soft box and its
     // room; the sheets' the same, the first weighed by how steeply it falls there. (A little more for
-    // the pages since they curl as they are turned: wide and soft, and nowhere to be seen as such.)
-    for (const [moment, ...most] of [["h:0:50:0.87", 3, 3, 2, 4], ["h:180:50:0.87", 3, 3, 4, 4], ["h:0:107:1.34", 3, 3, 3, 2], ["h:-12:112:1.33", 3, 4, 3, 2], ["h:20:60:0.95:18", 3, 4, 4, 4], ["h:155:179.4:0.012", 3, 3, 3, 3], ["h:25:1.2:0.01:8", 3, 3, 3, 3], ["3.17", 3, 3, 3, 3], ["3.4", 3, 3, 3, 3], ["3.53", 4, 4, 4, 5], ["4.18", 4, 4, 4, 7], ["4.3", 4, 4, 8, 8], ["5.5", 3, 4, 5, 5], ["6.6", 3, 3, 6, 6], ["8.54", 2, 2, 13, 5], ["9.4", 2, 2, 4, 7], ["10.72", 4, 4, 2, 4], ["10.8", 4, 3, 9, 5], ["10.95", 3, 3, 6, 3]]) {
+    // the pages since they curl as they are turned: wide and soft, and nowhere to be seen as such. More again
+    // since they bend as film does and not as paper, 30 Dec: under the foot of a page our shadow is the lighter one.)
+    for (const [moment, ...most] of [["h:0:50:0.87", 3, 3, 2, 4], ["h:180:50:0.87", 3, 3, 4, 4], ["h:0:107:1.34", 3, 3, 3, 2], ["h:-12:112:1.33", 3, 4, 3, 2], ["h:20:60:0.95:18", 3, 4, 4, 4], ["h:155:179.4:0.012", 3, 3, 3, 3], ["h:25:1.2:0.01:8", 3, 3, 3, 3], ["3.17", 3, 3, 3, 3], ["3.4", 3, 3, 3, 3], ["3.53", 4, 4, 4, 5], ["4.18", 4, 4, 4, 7], ["4.3", 4, 4, 8, 8], ["5.5", 3, 4, 5, 5], ["6.6", 3, 3, 6, 6], ["8.54", 2, 2, 13, 7], ["9.4", 2, 2, 4, 7], ["10.3", 2, 2, 3, 7], ["10.78", 2, 3, 2, 7], ["12.04", 4, 4, 9, 9], ["12.12", 4, 4, 9, 8], ["12.2", 4, 3, 8, 8], ["12.32", 4, 3, 8, 8], ["12.5", 3, 3, 10, 7]]) {
       const { sheets, vp, eye, px, w, h } = await page.evaluate((moment) => { const { px, w, h, f } = window.picture(moment); let s = ""; for (let i = 0; i < px.length; i += 32768) s += String.fromCharCode(...px.subarray(i, i + 32768)); return { sheets: f.sheets.map((s) => Array.from(s.v, (x) => +x.toFixed(6))), vp: [...f.camera.vp], eye: f.camera.eye, px: btoa(s), w, h } }, moment)
       const got = Buffer.from(px, "base64"), step = 14, places = await trace({ sheets, columns: COLUMNS, rows: ROWS, vp, eye, floor: -0.018, light, radius: softBox(0.6), width: w, height: h, step }), on = new Map(places.map(([x, y, k]) => [`${x},${y}`, k]))
       const apart = [[], [], [], []]
@@ -119,7 +120,7 @@ const parts = {
   // they are a hair apart the lines cannot tell a gap of light from an edge as good as touching, so
   // the picture is asked place by place (not at the crease and the binding), as far as one sees it.
   async gaps() {
-    const { page, close } = await open({ swap: await lightAlone({ bare: true }) }), light = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]).direction, moments = [8.54, 9, 9.44, 10.62, 10.7, 10.76, ...Array.from({ length: 10 }, (_, i) => 10.82 + i * 0.0143)], wrong = []; let many = 0
+    const { page, close } = await open({ swap: await lightAlone({ bare: true }) }), light = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]).direction, moments = [8.54, 9, 9.44, 9.92, 10.38, 10.84, ...Array.from({ length: 16 }, (_, i) => 12 + i * 0.036)], wrong = []; let many = 0
     for (const moment of moments) {
       const { small, sheets, eye, box } = await page.evaluate((moment) => {
         const { f } = window.picture(String(moment)), l = window.test.renderer().light, gl = l.gl, px = new Float32Array(512 * 384 * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, l.rooms); gl.readPixels(0, 0, 512, 384, gl.RGBA, gl.FLOAT, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
@@ -164,7 +165,7 @@ const parts = {
     }
     const from = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => (a + (b - a) * i / n).toFixed(4)), turn = (phi, spin = 0) => Array.from({ length: 20 }, (_, i) => { const d = 6 + i * 8.6, q = d / 180; return `h:${phi}:${d.toFixed(1)}:${Math.min(d * Math.PI / 180, 1.112 * d * Math.PI / 180 * (1 - q * q)).toFixed(4)}:${spin}` })
     const bent = [-1.2, 178, 60, 25].flatMap((phi) => [60, 85, 100, 125, 138, 150].map((d) => `h:${phi}:${d}:${Math.min(d * Math.PI / 180, 1.6, (Math.PI - d * Math.PI / 180) * 1.7).toFixed(4)}`))
-    const done = await Promise.all([look("the poster in a hand, also askew and much bent", [...turn(0), ...turn(140), ...turn(180, 20), ...bent]), look("the sheets being folded", from(2.76, 5.1, 130)), look("the stack and the pages", [...from(5.2, 10.5, 50), ...from(10.6, 11.2, 70)])])
+    const done = await Promise.all([look("the poster in a hand, also askew and much bent", [...turn(0), ...turn(140), ...turn(180, 20), ...bent]), look("the sheets being folded", from(2.76, 5.1, 130)), look("the stack and the pages", [...from(5.2, 10.98, 56), ...from(11.88, 12.66, 78)])])
     done.push(...await Promise.all([look("the red light under the poster", [...turn(0), ...turn(180, 20), ...bent], red), look("the red light under the sheets", from(2.76, 5.1, 80), red)]))
     assert(!wrong.length, `there is a line in the shadow of ${wrong.join("; of ")}`); console.log(`PASS lines: ${done.join(", ")}`)
   },
@@ -241,14 +242,14 @@ const parts = {
       return `${steps} steps of ${name}`
     }
     const from = (a, b) => Array.from({ length: Math.round((b - a) * 120) + 1 }, (_, i) => (a + i / 120).toFixed(4)), turn = (phi) => Array.from({ length: 121 }, (_, i) => { const d = i * 1.5, q = d / 180; return `h:${phi}:${d}:${Math.min(d * Math.PI / 180, 1.112 * d * Math.PI / 180 * (1 - q * q)).toFixed(4)}` })
-    const done = await Promise.all([walk("the poster coming up on the right, on the left and aslant", turn(0), turn(180), turn(140)), walk("the sheets on their way", from(2.8, 6.45)), walk("the pack and the pages", from(6.45, 7.6), from(8.32, 9.6), from(10.5, 11.1))])
+    const done = await Promise.all([walk("the poster coming up on the right, on the left and aslant", turn(0), turn(180), turn(140)), walk("the sheets on their way", from(2.8, 6.45)), walk("the pack and the pages", from(6.45, 7.6), from(8.32, 10.98), from(11.88, 12.64))])
     // What the reckoning switches (who is asked for a shadow where, what is hidden in the pile, how many
     // pieces, posts or strips a sheet is taken as): the table just before and just after, 20 × 20
     // pixels at a time; and on the paper, how many pixels change by eight levels or more.
     const { page, close } = await open(), [many, worst, when, what, spots, where] = await page.evaluate(() => {
       const r = window.test.renderer(), gl = r.gl, W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, says = (t) => { window.picture(t); const l = r.light; return JSON.stringify([l.hidden, [...l.bits], [0, 1, 2, 3, 4, 5].map((k) => { const { key, wires } = l.on(k); return [key, wires] }), l.kin.map((m) => m && [m.flat, m.shut, m.edgeOn > 0, m.pieces.length, m.lies, m.up])]) }
       let many = 0, worst = 0, when = 0, what = "", spots = 0, where = 0, was = says("2.7")
-      for (let i = 1; i <= 8.7 * 400; i++) {
+      for (let i = 1; i <= 10.2 * 400; i++) {
         const t = 2.7 + i / 400, is = says(String(t)); if (is === was) continue
         let lo = t - 1 / 400, hi = t; for (let j = 0; j < 24; j++) { const mid = (lo + hi) / 2; if (says(String(mid)) === was) lo = mid; else hi = mid }
         const a = window.picture(String(lo)).px, b = window.picture(String(hi)).px, cells = new Float64Array(Math.ceil(W / 20) * Math.ceil(H / 20)); let on = 0; many++
@@ -266,7 +267,7 @@ const parts = {
   /* ---------- one moment, one picture ---------- */
   async same() {
     const { page, close } = await open({ dpr: 2 })
-    const off = await page.evaluate(() => { const moments = ["0", "3.4", "6.7", "8.54", "10.8", "h:140:60:0.9"], once = moments.map((m) => window.picture(m).px.slice()); for (const m of ["9.9", "h:0:120:1.2", "1.4", "5"]) window.picture(m); return moments.filter((m, i) => { const again = window.picture(m).px; return again.some((v, k) => v !== once[i][k]) }) })
+    const off = await page.evaluate(() => { const moments = ["0", "3.4", "6.7", "8.54", "12.2", "h:140:60:0.9"], once = moments.map((m) => window.picture(m).px.slice()); for (const m of ["9.9", "h:0:120:1.2", "1.4", "5"]) window.picture(m); return moments.filter((m, i) => { const again = window.picture(m).px; return again.some((v, k) => v !== once[i][k]) }) })
     assert.deepEqual(off, [], "the same moment is the same picture"); await close(); console.log("PASS same: six moments drawn twice, with others between them, to the last bit")
   },
 

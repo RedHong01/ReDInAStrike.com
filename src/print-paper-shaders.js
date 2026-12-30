@@ -134,6 +134,11 @@ uniform float uCockle;
 // uOutline: where its roll turns away from the eye, a straight line on the screen
 // (its pixels, and how many of them a place lies inside it); 1 everywhere else.
 uniform float uBehind, uSlant;
+// A leaf of two plies on its way over (print-paper-model.js, plyGap): how far apart they
+// are at most, and where a hand holds them together. uJoin: how far the other ply faces
+// the eye at the fold, from the foot up.
+uniform vec3 uPlies;
+uniform float uJoin[9];
 uniform vec3 uOutline;
 uniform vec4 uOverPage, uOverSheet, uOverGap;
 ${shadowMask}
@@ -221,6 +226,20 @@ vec3 reverseOf(vec2 uv, bool fine) {
   return uFiner.y > 0.0 ? mix(c, artwork(uReverseFiner, at, uReverseCrop, uFinerFit.zw, fine).rgb, uFiner.y) : c;
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// How far the other ply is behind this place.
+float plyGap() {
+  float s = vUV.x, x = 1.0 - clamp((1.0 - s) / 0.2, 0.0, 1.0); vec2 held = vec2(s, (vUV.y - 0.5) * uAspect) - uPlies.yz;
+  return uPlies.x * (1.0 - x * x) * smoothstep(0.0, 0.35, s) * (1.0 - exp(-dot(held, held) / 0.05));
+}
+// Through the film one sees the other ply where it is: its print moves against the one on
+// this ply as the leaf turns. The place on it that lies on the way from the eye through
+// here (z: 0 past its edge).
+vec3 seenThrough(vec2 uv, vec3 n) {
+  if (uPlies.x <= 0.0) return vec3(uv, 1.0);
+  vec3 v = normalize(uEye - vWorld), e = (n - v / max(dot(v, n), 0.12)) * plyGap(), x = dFdx(vWorld), y = dFdy(vWorld), up = cross(x, y);
+  vec2 by = (dFdx(uv) * dot(cross(e, y), up) + dFdy(uv) * dot(cross(x, e), up)) / max(dot(up, up), 1e-18), at = uv + clamp(by, -0.3, 0.3), wide = max(fwidth(uv), 1e-5) * 1.5;
+  vec2 on = smoothstep(-wide, wide, at) * (1.0 - smoothstep(1.0 - wide, 1.0 + wide, at)); return vec3(clamp(at, 0.0, 1.0), on.x * on.y);
+}
 // Where on the pages this lies, for the shadow of the leaf in the air. The hair a
 // sheet behind has beyond the spine (fillFold's first column) is part of its roll.
 vec3 lying() { return vUV.x < 0.0 ? vec3(min(vWorld.x, -0.004), vWorld.yz) : vWorld; }
@@ -272,7 +291,8 @@ float studio(vec3 r, float spread, float valley) {
 }
 vec4 filmShade(vec3 art, vec2 uv, vec3 n, float s, float coverage) {
   float silver = silverOf(art);
-  float under = uShowThrough > 0.0005 ? silverOf(reverseOf(uv, true)) : 0.0;
+  vec3 there = seenThrough(uv, n);
+  float under = uShowThrough > 0.0005 ? silverOf(reverseOf(there.xy, true)) * there.z : 0.0;
   vec3 T = uTint, T2 = T * T;
   vec3 v = normalize(uEye - vWorld), l = uLight, r = reflect(-v, n);
   vec2 kept = uReceive > 0.5 ? leafShadow(lying()) : vec2(0.0);
@@ -315,6 +335,12 @@ void main() {
                  * clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y) - uInset, 0.0, 1.0)
                  * clamp(dot(uOutline, vec3(gl_FragCoord.xy, 1.0)), 0.0, 1.0);
   vec3 n = normalize(vNormal) * uNormalSign;
+  if (uPlies.x > 0.0) {
+    // Its fore-edge is a fold: where the other ply is seen beyond it, the paper goes on.
+    // (No soft edge there on either side of it, or the ground would look out between them.)
+    float at = vUV.y * 8.0; int i = int(min(at, 7.0));
+    coverage = mix(coverage, clamp(pixelsTo(min(vUV.y, 1.0 - vUV.y), vUV.y), 0.0, 1.0), smoothstep(-0.02, 0.02, mix(uJoin[i], uJoin[i + 1], at - float(i))));
+  }
   float s = vUV.x;
   vec2 uv = vec2(uFlipU > 0.5 ? 1.0 - s : s, vUV.y);
   vec3 art = artwork(uFace, uv, uFaceCrop, uFaceFit, true).rgb;

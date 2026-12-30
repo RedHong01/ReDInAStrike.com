@@ -10,9 +10,12 @@
 //           on every way from one arrangement to the next, also with the edge far
 //           ahead, no two parts touch and nothing leaves the bar.
 //   header  the site header scrolled in steps of 4px, both ways, with and without
-//           a chosen word: its menu is a column or a row, never anything between.
-//           On the way from the one to the other no two words touch and nothing
-//           leaves the header.
+//           a chosen word: its menu goes from its column to its row with the
+//           scroll and stands where the scroll stands (Red, 2026-12-29). No two
+//           words touch, nothing leaves the header, nothing jumps, and up is the
+//           same way as down. After a flick, a leap, a change of height or one of
+//           the page's own scrolls it is home soon, at that very place, and does
+//           not go on by itself.
 //   page    after one step of the page nothing outside the header moves any
 //           more, and an open bar's inside is home soon.
 //   resize  a bar that is open, or folded, stays where it is when the window
@@ -45,8 +48,11 @@ const sizes = option("sizes", ["1440x900", "1180x820", "834x1194", "390x844"])
 const projects = option("projects", null)
 // Per step of the scroll, while the arrangement stays the same.
 const LONGEST_STEP = 6
-// Per frame of the menu's way from its column to its row, sideways.
-const LONGEST_WAY = 80
+// Per step of 4px, a word of the menu on its way from the column to the row.
+const LONGEST_WAY = 32
+// How long after the scroll the menu is home, in frames, and how near.
+const HOME_FRAMES = 15
+const HOME = 0.75
 // What everything keeps to the upper and the lower edge of a bar.
 const LEAST_ROOM = 11.5
 const PAGES = 4
@@ -343,9 +349,10 @@ const installMenu = (page) => page.evaluate(() => {
     })
     const chosen = [...document.querySelectorAll(".nav-detail.is-typewriter-visible")].filter((detail) => detail.textContent).map((detail) => {
       const box = detail.getBoundingClientRect()
-      const cut = Number(/inset\([^ ]+ ([\d.]+)%/.exec(detail.style.clipPath)?.[1] || 0) / 100
+      // What the fold (in %) or the spacing guard (in px) has cut off its ends.
+      const [, right = 0, unit, left = 0] = /inset\(\S+ ([\d.]+)(%|px) \S+ ([-\d.]+)px/.exec(detail.style.clipPath) || []
       const pad = box.height * 0.12
-      return { name: "the chosen line", l: box.left, r: box.right - box.width * cut, t: box.top + pad, b: box.bottom - pad }
+      return { name: "the chosen line", l: box.left + Math.max(0, left), r: box.right - (unit === "%" ? box.width / 100 : 1) * right, t: box.top + pad, b: box.bottom - pad }
     }).filter((line) => line.r - line.l > 1)
     const parts = [logo, ...words, ...chosen]
     const faults = []
@@ -356,10 +363,7 @@ const installMenu = (page) => page.evaluate(() => {
         if (over > 2) faults.push(`${part.name} touches ${other.name} by ${over.toFixed(0)}px`)
       }
     })
-    const spread = (values) => Math.max(...values) - Math.min(...values)
-    const column = spread(words.map((word) => word.r)) < 1
-    const row = spread(words.map((word) => word.foot)) < 1
-    return { faults, words, layout: column ? "column" : row ? "row" : "neither" }
+    return { faults, words }
   }
 })
 
@@ -376,32 +380,36 @@ async function header(size) {
       await one.waitForTimeout(1500)
     }))
     // Wherever it stops.
-    const stopping = page.evaluate(async () => {
+    const stops = await page.evaluate(async () => {
       const faults = []
+      const down = new Map()
       let far = { by: 0 }
+      let apart = { by: 0 }
       let before = null
       for (const way of [1, -1]) for (let i = 0; i <= 40; i += 1) {
         const y = way > 0 ? i * 4 : 160 - i * 4
         window.__go(y)
         await window.__frames(2)
         const now = window.__menu()
-        if (now.layout === "neither") faults.push(`neither a column nor a row at ${y}`)
         faults.push(...now.faults.map((fault) => `${fault} at ${y}`))
-        if (before?.layout === now.layout) now.words.forEach((word, k) => {
+        if (way > 0) down.set(y, now)
+        now.words.forEach((word, k) => {
           for (const side of ["l", "t"]) {
-            const by = Math.abs(word[side] - before.words[k][side])
+            const by = before ? Math.abs(word[side] - before.words[k][side]) : 0
             if (by > far.by) far = { by, name: word.name, y }
+            const off = Math.abs(word[side] - down.get(y).words[k][side])
+            if (off > apart.by) apart = { by: off, name: word.name, y }
           }
         })
         before = now
       }
-      return { faults: [...new Set(faults)], far }
+      return { faults: [...new Set(faults)], far, apart, places: Object.fromEntries([...down].map(([y, menu]) => [y, menu.words.map(({ l, t }) => [l, t])])) }
     })
-    // And from the one to the other: at the turn; in one leap; just after the
-    // window has taken another height, as it does when a phone's browser folds its
-    // own bars away; and in one of the page's own scrolls, on a slow screen. The
-    // page's clock is moved by hand, so that no frame is left out on a busy machine.
-    const going = moving.evaluate(async (longest) => {
+    // And with motion: a scroll, a leap, just after the window has taken another
+    // height, as it does when a phone's browser folds its own bars away, and one of
+    // the page's own scrolls, on a slow screen. The page's clock is moved by hand,
+    // so that no frame is left out on a busy machine.
+    const ways = await moving.evaluate(async ({ places, soon, near }) => {
       const { requestAnimationFrame, cancelAnimationFrame } = window
       const frame = () => new Promise((done) => requestAnimationFrame.call(window, done))
       const due = new Map()
@@ -416,8 +424,8 @@ async function header(size) {
         now.forEach((run) => run(time))
       }
       const faults = []
-      const layouts = []
-      const ways = [[30, 100], [100, 30], [0, 400], [400, 0], [30, 100, "after a change of height"], [0, "About", "in the page's own scroll"]]
+      const off = (menu, y) => Math.max(...menu.words.map((word, k) => Math.max(Math.abs(word.l - places[y][k][0]), Math.abs(word.t - places[y][k][1]))))
+      const ways = [[0, 60], [60, 100], [100, 40], [0, 160], [160, 0], [28, 80, "after a change of height"], [0, "About", "in the page's own scroll"]]
       for (const [from, to, how = ""] of ways) {
         window.__go(from)
         await frame()
@@ -428,7 +436,6 @@ async function header(size) {
           window.dispatchEvent(new Event("resize"))
           await frame()
         }
-        let before = window.__menu()
         if (own) {
           time = performance.now()
           // A press takes the focus along, and with it the line of the word before.
@@ -440,17 +447,13 @@ async function header(size) {
           await frame()
           await frame()
         }
-        for (let i = 0; i < 45; i += 1) {
+        const on = `on the way from ${from} to ${to}${how && ` ${how}`}`
+        for (let i = 1; i <= 45; i += 1) {
           tick(own ? 1000 / 30 : undefined)
           if (own) await frame()
           const now = window.__menu()
-          const at = `on the way from ${from} to ${to}${how && ` ${how}`}, frame ${i}`
-          faults.push(...now.faults.map((fault) => `${fault} ${at}`))
-          now.words.forEach((word, k) => {
-            const by = Math.abs(word.l - before.words[k].l)
-            if (by > longest * (own ? 2 : 1)) faults.push(`${word.name} jumps ${by.toFixed(0)}px sideways ${at}`)
-          })
-          before = now
+          faults.push(...now.faults.map((fault) => `${fault} ${on}, frame ${i}`))
+          if (!own && i >= soon && off(now, to) > near) faults.push(`${off(now, to).toFixed(1)}px from where the scroll stands ${on}, frame ${i}`)
         }
         // At rest means at rest: the page's own scroll runs in real frames, and the words glide aside for a chosen
         // word's line in real time. On a busy machine both can take longer than the frames counted above.
@@ -458,18 +461,15 @@ async function header(size) {
           tick(1000 / 30)
           await frame()
         }
-        for (const glide of document.getAnimations()) if (glide instanceof CSSTransition && glide.effect.target?.closest?.(".nav-list")) glide.finish()
-        layouts.push(window.__menu().layout)
       }
       Object.assign(window, { requestAnimationFrame, cancelAnimationFrame })
       due.forEach((run) => window.requestAnimationFrame(run))
-      if (layouts.join() !== "row,column,row,column,row,row") faults.push(`it comes to rest as ${layouts.join(", ")}`)
-      return faults
-    }, LONGEST_WAY)
-    const [stops, ways] = await Promise.all([stopping, going])
+      return [...new Set(faults)]
+    }, { places: stops.places, soon: HOME_FRAMES, near: HOME })
     const faults = [...stops.faults, ...ways]
-    if (stops.far.by > LONGEST_STEP) faults.push(`${stops.far.name} jumps ${stops.far.by.toFixed(1)}px at ${stops.far.y}`)
-    say(!faults.length, `${size} header${chosen ? `, ${chosen} chosen` : ""}: ${faults.slice(0, 4).join("; ") || `a column or a row at every stop, ${stops.far.name} ${stops.far.by.toFixed(1)}px a step at most`}`)
+    if (stops.far.by > LONGEST_WAY) faults.push(`${stops.far.name} jumps ${stops.far.by.toFixed(1)}px at ${stops.far.y}`)
+    if (stops.apart.by > HOME) faults.push(`${stops.apart.name} is ${stops.apart.by.toFixed(1)}px elsewhere on the way back at ${stops.apart.y}`)
+    say(!faults.length, `${size} header${chosen ? `, ${chosen} chosen` : ""}: ${faults.slice(0, 4).join("; ") || `the menu stands where the scroll stands, ${stops.far.name} ${stops.far.by.toFixed(1)}px a step at most`}`)
   }
   await page.close()
   await moving.close()

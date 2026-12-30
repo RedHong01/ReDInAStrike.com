@@ -1198,7 +1198,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     let ready
     try {
       ready = renderer.render({
-        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: view === "book" && layout.fold, aside: refit.near && !layout.fold ? fanArt()?.page : null, dips: layout.dips, raised: between() ? REFIT_RAISED * Math.sin(PI * clamp(refit.x / 0.92)) ** 2 : 0, mech: layout.inner, detail, loupe: loupe.on,
+        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, plies, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: view === "book" && layout.fold, aside: refit.near && !layout.fold ? fanArt()?.page : null, dips: layout.dips, raised: between() ? REFIT_RAISED * Math.sin(PI * clamp(refit.x / 0.92)) ** 2 : 0, mech: layout.inner, detail, loupe: loupe.on,
         settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: view === "sheet",
         staples: Boolean(publication.staples) && view === "book", lastPage: pages.length - 1,
       })

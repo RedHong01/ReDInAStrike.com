@@ -39,19 +39,24 @@ try {
     return [...new Map(Object.keys(printPublications).filter((id) => printPublications[id].preview && (!only || only.includes(id))).flatMap((id) => previewPages(id).filter((entry) => entry.hd !== entry.src).map((entry) => [entry.src, entry.hd])))]
   }, only)
   // The cover of a booklet whose paper is the point is a picture of the booklet
-  // (preview.cover): its card shows that, and the booklet that opens is the same.
+  // (preview.cover, and preview.back for its other side): its card shows that, and
+  // the booklet that opens is the same.
   const covers = await page.evaluate(async (only) => {
     const { coverPicture } = await import("/src/print-card.js")
     const { printPublications } = await import("/src/print-mockup-data.js")
     const out = []
     for (const id of Object.keys(printPublications)) {
-      const path = printPublications[id].preview?.cover
-      if (!path || (only && !only.includes(id))) continue
-      const { canvas, size } = await coverPicture(id, 1304)
-      const bytes = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.92))).arrayBuffer())
-      let text = ""
-      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
-      out.push({ path, data: btoa(text), size: [canvas.width, canvas.height], drawn: size })
+      if (only && !only.includes(id)) continue
+      for (const side of ["cover", "back"]) {
+        const path = printPublications[id].preview?.[side]
+        if (!path) continue
+        const { canvas, size } = await coverPicture(id, 1304, { back: side === "back" })
+        // The front is the card's own picture. The back is only ever a page: a JPEG, like those.
+        const bytes = new Uint8Array(await (await new Promise((resolve) => canvas.toBlob(resolve, path.endsWith(".jpg") ? "image/jpeg" : "image/webp", 0.92))).arrayBuffer())
+        let text = ""
+        for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
+        out.push({ path, data: btoa(text), size: [canvas.width, canvas.height], drawn: size })
+      }
     }
     return out
   }, only)

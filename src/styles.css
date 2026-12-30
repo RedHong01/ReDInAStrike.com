@@ -211,10 +211,10 @@
   /* Keep the edge wipe visible as a physical colour bar moving across the
      viewport. The gentler curve avoids front-loading almost the whole travel
      into the first frames, which made the last part read as a small tail. */
+  /* One time for each, there and back: what goes away is as quick as it was
+     when it came (Red, 2026-12-29). */
   --project-preview-surface-duration: 560ms;
-  --project-preview-surface-retract-duration: 280ms;
-  --project-detail-open-duration: 640ms;
-  --project-detail-close-duration: 520ms;
+  --project-detail-duration: 640ms;
   --project-preview-surface-ease: cubic-bezier(0.42, 0, 0.58, 1);
   --project-preview-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --nav-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -625,8 +625,9 @@ html[data-header-edge="scroll"] body:not([data-home-return-transition]) .header-
 }
 
 /* The menu's column and its row are each set for the logo they stand beside at
-   rest. The column then gets smaller with that logo, as a whole
-   (--nav-column-scale, header-nav-fold.js), and stays as high as it. */
+   rest, whatever size that logo has just now: the words are painted on their
+   way from the one place to the other (header-nav-fold.js), and what they set
+   out from has to keep still. */
 .nav-list {
   --logo-size: 150px;
   --logo-width: calc(var(--logo-size) * 0.7776);
@@ -796,7 +797,7 @@ body[data-nav-density="full"] .nav-list {
   gap: var(--vertical-nav-gap);
   margin-left: auto;
   margin-right: 0;
-  transform: scale(var(--nav-column-scale, 1));
+  transform: none;
 }
 
 body[data-nav-density="full"] .nav-item {
@@ -1800,12 +1801,85 @@ body[data-layout-transition="true"] .about-section {
   position: relative;
 }
 
+/* A cover that is a booklet lies on the page, so it has a shadow, always (Red,
+   2026-12-29: 「这些可以一直保持有阴影的状态」): the closed booklet's own, drawn by the
+   engine that opens it (scripts/make-card-shadows.mjs), so nothing changes where
+   the live one takes its place; print-card.js hands it over. A real element: the
+   copy of a clicked row has no ::before. Its frame lets it be seen, and the card
+   its upper edge. (The row clips at its rules.) */
+.card-shadow {
+  /* How far the picture goes on round the cover, in cover heights. */
+  --reach: 0.12;
+  position: absolute;
+  z-index: -1;
+  /* No `top`: it begins where the frame does, under whatever room the card keeps
+     over it. In shares of the card's width: the frame is 16 to 9, the cover as high. */
+  left: calc(50% - 28.125% * (var(--cover-shape) + 2 * var(--reach)));
+  width: calc(56.25% * (var(--cover-shape) + 2 * var(--reach)));
+  aspect-ratio: calc((var(--cover-shape) + 2 * var(--reach)) / (1 + 2 * var(--reach)));
+  margin-top: calc(-56.25% * var(--reach));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease 50ms;
+}
+
+/* From the moment the cover is there (print-mockup-entry.js). */
+.project-card[data-cover-shown] > .card-shadow {
+  opacity: 1;
+}
+
+.project-card.is-project-preview > .card-shadow {
+  display: none;
+}
+
+/* It belongs to the cover in its colours. Dots are print and throw none, and while
+   the cards are arranged anew, or a cover that came late is still coming through,
+   there is snow, or blank paper, in its place. */
+.catalog .project-card.is-filter-muted:not([data-active-color-restore-ready="true"]) > .card-shadow,
+.catalog .project-card[data-active-color-motion="true"]:not([data-active-color-restore-ready="true"]) > .card-shadow,
+.catalog[data-filter-phase] .project-card > .card-shadow {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+/* As a project opens the others show their covers until the dots are laid over them. */
+.catalog[data-project-preview-filter="true"] .project-card.is-filter-muted[data-cover-shown][data-binary-handoff="in-pending"] > .card-shadow {
+  opacity: 1;
+}
+
+/* A project opens or closes: with the cover itself (binary-pixel-handoff.js). The
+   card beside a bar was not there, and what was not there has no transition. */
+.catalog .project-card.is-filter-muted[data-binary-handoff="in"]:not([data-active-color-restore-ready="true"]) > .card-shadow {
+  transition: opacity 660ms linear;
+}
+
+.project-card[data-cover-shown][data-binary-handoff="out"] > .card-shadow {
+  animation: card-shadow-comes 350ms ease both;
+}
+
+@keyframes card-shadow-comes {
+  from {
+    opacity: 0;
+  }
+}
+
+.project-card[data-booklet]:not(.is-project-preview) > .project-media,
+.catalog[data-project-preview-filter="true"] .project-card[data-booklet].is-filter-muted[data-binary-handoff^="in"] > .project-media {
+  background: transparent;
+}
+
+.project-card:where([data-booklet]:not(.is-project-preview)) {
+  clip-path: inset(calc(var(--project-first-card-gap) * -1) 0 0 0);
+}
+
 .catalog .project-card[data-booklet-live="true"] {
   clip-path: none;
 }
 
 /* The card's clip hides its ring; without the clip it would come and go. */
-.catalog .project-card[data-booklet-live="true"]:focus-visible {
+.catalog .project-card[data-booklet]:not(.is-project-preview):focus-visible {
   outline-color: transparent;
 }
 
@@ -2067,12 +2141,16 @@ body[data-layout-transition="true"] .about-section {
    retraces the same frames in reverse; the clip edge never flips with the
    scroll direction. */
 .about-section {
-  --drawer-clip-start: 0 0 calc((1 - var(--about-info-reveal, 1)) * 100%) 0;
+  /* What is drawn reaches a little out of its box: the tail of a comma, the lines
+     under the links and their focus rings. */
+  --drawer-clip-start: -8px -8px calc((1 - var(--about-info-reveal, 1)) * (100% + 16px) - 8px) -8px;
 }
 
-/* The lines under its links and their focus rings lie a little outside. */
-.contact-copy {
-  --drawer-clip-start: 0 -8px calc((1 - var(--about-info-reveal, 1)) * (100% + 8px) - 8px) -8px;
+/* The word reaches further: its italic leans over the end of a line that its tight
+   tracking makes shorter, and paper lies round the letters. Where its box is only as
+   wide as the word (up to 700px), the last e was cut. */
+.resume-word {
+  --drawer-clip-start: -0.3em -0.3em calc((1 - var(--about-info-reveal, 1)) * (100% + 0.6em) - 0.3em) -0.3em;
 }
 
 .about-copy,
@@ -2261,7 +2339,7 @@ body[data-layout-transition="true"] .about-section {
   .profile-card,
   .resume-word,
   .resume-detail {
-    clip-path: inset(0 0 0 0);
+    clip-path: none;
     opacity: 1;
     transform: none;
   }
@@ -2860,7 +2938,7 @@ body[data-nav-density="tiny"] .nav-list {
   min-height: 0;
   gap: var(--vertical-nav-gap);
   padding-bottom: 0;
-  transform: translateY(-50%) scale(var(--nav-column-scale, 1));
+  transform: translateY(-50%);
 }
 
 body[data-nav-density="mobile"] .nav-list::-webkit-scrollbar,
@@ -3796,11 +3874,11 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 .project-card.is-project-preview[data-project-preview-collapsing="true"][data-card-side="left"]::before {
-  animation: preview-surface-collapse-left var(--project-preview-surface-retract-duration) var(--project-preview-surface-ease) both !important;
+  animation: preview-surface-collapse-left var(--project-preview-surface-duration) var(--project-preview-surface-ease) both !important;
 }
 
 .project-card.is-project-preview[data-project-preview-collapsing="true"][data-card-side="right"]::before {
-  animation: preview-surface-collapse-right var(--project-preview-surface-retract-duration) var(--project-preview-surface-ease) both !important;
+  animation: preview-surface-collapse-right var(--project-preview-surface-duration) var(--project-preview-surface-ease) both !important;
 }
 
 .project-card.is-project-preview::after {
@@ -3821,7 +3899,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 .project-card.is-project-preview[data-project-preview-collapsing="true"]::after {
-  animation: preview-rule-collapse var(--project-preview-surface-retract-duration) var(--project-preview-surface-ease) both !important;
+  animation: preview-rule-collapse var(--project-preview-surface-duration) var(--project-preview-surface-ease) both !important;
 }
 
 .project-card.is-project-preview[data-project-preview-expanding="true"]:not([data-project-preview-expand-ghosting="true"]) .project-preview-copy {

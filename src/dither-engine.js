@@ -2,6 +2,7 @@ import {
   isBinaryDitherMode,
   resolveBinarySurfaceGrid,
   logicalGridForMedia,
+  picturePlacement,
 } from "./binary-surface-core.js?v=20260905-perf1"
 
 export const DITHER_MODES = [
@@ -267,9 +268,7 @@ function sampleImage(img, media, config) {
     img.naturalHeight,
     cols,
     rows,
-    style.objectFit || "fill",
-    style.objectPosition || "50% 50%",
-    style.getPropertyValue("--image-scale").trim() || "1",
+    picturePlacement(img, style),
   ].join("|")
   const cached = sampleCache.get(key)
   if (cached) return cached
@@ -717,6 +716,7 @@ export function renderCard(card, config) {
   canvas.dataset.ditherGridBucket = binaryMode ? String(Math.round(surfaceGrid.widthBucket)) : ""
   canvas.dataset.ditherAdaptive = binaryMode ? String(surfaceGrid.adaptive) : "false"
   canvas.dataset.ditherSource = sourceKey
+  canvas.dataset.ditherPlacement = picturePlacement(img)
   canvas.dataset.ditherSurfaceVersion = binaryMode ? "1" : "0"
   canvas.dataset.ditherPixelScale = binaryMode ? "1" : String(dpr)
 

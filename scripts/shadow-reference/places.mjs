@@ -16,7 +16,7 @@ await page.goto(`${process.env.BASE || "http://127.0.0.1:5173"}/off-screen`); aw
 // every folded page, cut across at five heights, at a hundred moments
 const FOLD = COLUMNS / 2, cuts = await page.evaluate(async ([COLUMNS, ROWS]) => {
   const { SCREENS, at } = await import("/src/print-fold-play.js"), { view } = document.querySelector("[data-print-fold]").printFold.test.state(), cuts = []
-  for (let t = 8.2; t < 11.4; t += 0.032) for (const { v, closed = 0 } of at(t / SCREENS, view, {}).sheets) if (closed >= 1) for (let q = 0; q < 5; q++) cuts.push(Array.from({ length: COLUMNS / 2 + 1 }, (_, c) => { const i = (Math.round(ROWS * q / 4) * (COLUMNS + 1) + c) * 8; return [v[i], v[i + 1], v[i + 2], 1 + v[i + 6]] }))
+  for (let t = 8.2; t < 12.9; t += 0.046) for (const { v, closed = 0 } of at(t / SCREENS, view, {}).sheets) if (closed >= 1) for (let q = 0; q < 5; q++) cuts.push(Array.from({ length: COLUMNS / 2 + 1 }, (_, c) => { const i = (Math.round(ROWS * q / 4) * (COLUMNS + 1) + c) * 8; return [v[i], v[i + 1], v[i + 2], 1 + v[i + 6]] }))
   return cuts
 }, [COLUMNS, ROWS])
 await browser.close()

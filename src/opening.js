@@ -1,4 +1,4 @@
-// The opening. On the first visit to the front page the page is set like type, line by line (Red, 2026-12-29: 「用排版吧」).
+// The opening. Every time the front page is loaded it is set like type, line by line (Red, 2026-12-29: 「用排版吧」).
 //
 // The rule under the header runs from left to right. The name is set where it starts, stroke by stroke; the menu where it
 // arrives. The next line follows a beat later: one edge crosses it, and grounds, captions and the rule below come out from
@@ -21,14 +21,29 @@
   const query = new URLSearchParams(location.search), asked = query.has("opening")
   const site = new URL(document.body.dataset.base || "./", location.href).pathname
   const home = location.pathname === site || location.pathname === `${site}index.html`
-  // Once in a visit; not on the way back; not for a link to a category or a project; not for those who ask for stillness.
-  // A page that is driven by a test opens at once, unless the test asks for the opening (audit-opening.mjs).
+  // With every refresh (Red, 2026-12-29: 「每一次刷新，就能够被唤起一次」) and every fresh visit. Not on the way back; not for one
+  // who has seen it and is led here by another page of the site; not for a link to a category or a project; not for those
+  // who ask for stillness. A page that is driven by a test opens at once, unless the test asks for the opening
+  // (audit-opening.mjs).
   let seen = false
   try { seen = sessionStorage.getItem("red-opening") === "1" } catch {}
-  const returned = performance.getEntriesByType("navigation")[0]?.type === "back_forward"
+  const kind = performance.getEntriesByType("navigation")[0]?.type, refreshed = kind === "reload"
+  const led = !refreshed && seen && document.referrer.startsWith(location.origin + site)
   if (!home || location.hash || matchMedia("(prefers-reduced-motion: reduce)").matches) return
-  if (!asked && (seen || returned || navigator.webdriver)) return
+  if (!asked && (led || kind === "back_forward" || navigator.webdriver)) return
   try { sessionStorage.setItem("red-opening", "1") } catch {}
+  // A refresh starts the page anew, from its top, where the opening begins. Left to itself the browser takes the reader
+  // back to where they were, in the middle of it. It has that task again once the page has loaded and is set, or is left
+  // before that (refreshed once more, a link): the history keeps the setting together with the page.
+  const restoring = (way) => { try { history.scrollRestoration = way } catch {} }
+  // (Firefox has made up its mind by now and goes there all the same, unless the page is scrolled before.)
+  if (refreshed) { restoring("manual"); scrollTo(0, 0); addEventListener("pagehide", () => restoring("auto"), { once: true }) }
+  const giveBack = () => {
+    if (!refreshed) return
+    const done = () => setTimeout(() => restoring("auto"))
+    if (document.readyState === "complete") done()
+    else addEventListener("load", done, { once: true })
+  }
 
   const wide = innerWidth, app = document.getElementById("app"), css = (curve) => `cubic-bezier(${curve})`
   // When, on a curve, has this share of the way been covered?
@@ -72,6 +87,7 @@
     onPage.remove()
     onHead.remove()
     for (const [type, act] of exits) removeEventListener(type, act, true)
+    giveBack()
     note.state = "set"
     note.end = performance.now()
   }
@@ -180,7 +196,12 @@
     for (const line of set) {
       line.prints = line.cards.flatMap((card) => {
         const media = card.querySelector(".project-media"), picture = media?.querySelector("img")
-        return picture ? [{ card, media, picture, piece: slip(onPage, box(media), PAPER, "50% 100%") }] : []
+        if (!picture) return []
+        // A booklet's cover lies on its shadow, which goes a little beyond the frame (styles.css, .card-shadow): printed
+        // as one. Over it there is room up to the rule, under it down to the words of the caption.
+        const [x, y, w, h] = box(media), beyond = card.dataset.booklet ? h * 0.12 : 0, meta = card.querySelector(".project-meta")
+        const over = Math.max(0, Math.min(beyond, y - line.top - 1)), under = Math.min(beyond, (meta && parseFloat(getComputedStyle(meta).paddingTop)) || 0)
+        return [{ card, media, picture, piece: slip(onPage, [x, y - over, w, h + over + under], PAPER, "50% 100%") }]
       })
     }
     for (const line of set) line.cover = slip(onPage, [line.x - 2, line.top, line.w + 4, line.bottom - line.top], PAPER, "100% 50%")
@@ -215,6 +236,8 @@
       settled()
     }
     withType(app.querySelector(".project-meta *") || app.querySelector(".project-meta"), run)
+    // Somebody was using the page before there was one: now that it is there, it is theirs.
+    if (hurried) setTimeout(end, HURRY + 40)
   }
   if (app.querySelector(".project-row")) build()
   else {

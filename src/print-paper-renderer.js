@@ -18,7 +18,7 @@
 //   coverage all hand over continuously as the leaf lifts and lands.
 // - Every texture lookup on the paper is mipmapped, anisotropic and in page
 //   coordinates; nothing samples per screen pixel noise.
-import { createGrid, fillLeaf, fillFold, foldPoint, freeFold, LEAF_LIP, FOLD_GRID, FAN_SHEETS, FAN_STRIP, fanStrip, rollOutline, sheetLies, stackEdges, stackPose, framebufferSize, leafLanding, leafPoint, leafLoose, leafRest, mix, pageLies, smoothstep, softBox, lightRays, shadowField, KEY_RAYS, ROOM_RAYS, TABLE } from "./print-paper-model.js"
+import { createGrid, fillLeaf, fillPly, plyGap, fillFold, foldPoint, freeFold, LEAF_LIP, FOLD_GRID, FAN_SHEETS, FAN_STRIP, fanStrip, rollOutline, sheetLies, stackEdges, stackPose, framebufferSize, leafLanding, leafPoint, leafLoose, leafRest, mix, pageLies, smoothstep, softBox, lightRays, shadowField, KEY_RAYS, ROOM_RAYS, TABLE } from "./print-paper-model.js"
 import { surfaceVertex, paperFragment, edgeFragment, floorFragment, maskVertex, maskFragment } from "./print-paper-shaders.js"
 import { STAPLES, STAPLE_LIES, STAPLE_X, stapleFragment, stapleMesh, stapleVertex } from "./print-staples.js"
 
@@ -430,7 +430,7 @@ export class PaperRenderer {
     this.compiler = gl.getExtension("KHR_parallel_shader_compile")
     const shadow = ["Mask", "Light", "MaskMin", "MaskSize", "MaskOn", "MaskCells", "MaskSoft", "Through", "Room"]
     this.starting = {}
-    this.starting.paper = startProgram(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle", "KeyShare", "Behind", "OverPage", "OverSheet", "OverGap", "Slant", "Outline", "Shown", "Seam", "FaceFiner", "ReverseFiner", "Finer", "FinerFit"])
+    this.starting.paper = startProgram(gl, surfaceVertex, paperFragment, ["ViewProjection", ...shadow, "Face", "Reverse", "Fiber", "FaceCrop", "FaceFit", "ReverseCrop", "ReverseFit", "FiberScale", "FlipU", "NormalSign", "Aspect", "Tint", "Eye", "Grain", "Roughness", "InkGloss", "ShowThrough", "InkBlack", "InkSaturation", "Formation", "Toner", "Marks", "Flecks", "Pits", "Spread", "Key", "Ambient", "Specular", "Exposure", "SpineShade", "Receive", "Transmit", "Softness", "Inset", "Film", "SeeThrough", "Rest", "Under", "Cockle", "KeyShare", "Behind", "OverPage", "OverSheet", "OverGap", "Slant", "Outline", "Shown", "Seam", "FaceFiner", "ReverseFiner", "Finer", "FinerFit", "Plies", "Join"])
     this.starting.edge = startProgram(gl, surfaceVertex, edgeFragment, ["ViewProjection", ...shadow, "Tint", "Leaves", "Key", "Ambient", "Exposure"])
     this.starting.floor = startProgram(gl, surfaceVertex, floorFragment, ["ViewProjection", ...shadow, "Sides", "Block", "SoftBox", "KeyShare", "Loose", "Aspect", "Eye", "Ground", "Roll", "Sheets", "Sheet", "SheetHigh"])
     this.starting.mask = startProgram(gl, maskVertex, maskFragment, ["Rays", "MaskMin", "MaskSize", "MaskCells", "Bed", "Hinge"])
@@ -444,6 +444,8 @@ export class PaperRenderer {
     this.createMask()
     this.leafGrid = createGrid(...PAGE_GRID)
     this.leafBuffer = this.createBuffer(this.leafGrid, gl.DYNAMIC_DRAW)
+    // Its two plies, if it is folded (fillPly): made when there is such a leaf.
+    this.plyBuffers = null
     // The leaf as the light sees it: every other line of its mesh is enough.
     this.leafOutline = { ...this.leafBuffer, ibo: gl.createBuffer(), count: 0 }
     {
@@ -854,7 +856,7 @@ export class PaperRenderer {
     gl.uniform1f(u.Shown, FAN_STRIP.head / aspect)
   }
 
-  // frame: { camera, aspect, stacks, leaf, leafPose, fan, mech, settings, stock, light, preload, single, fold }
+  // frame: { camera, aspect, stacks, leaf, leafPose, plies, fan, mech, settings, stock, light, preload, single, fold }
   // fold: the book is folded (bookLayout's fold); fan: the sheets behind its
   // page, from the inside out: { up, down, cover, roll, fold, lift, z0, over,
   // strip }. strip: only its head is drawn, from fanArt ({ page, count }: the one
@@ -933,6 +935,10 @@ export class PaperRenderer {
         const { alpha, side } = frame.leafPose, over = side > 0 ? alpha : Math.PI - alpha, page = frame.stacks.some((s) => s.side > 0)
         fillLeaf(this.leafGrid, frame.leafPose, frame.fold && page ? LEAF_LIP * smoothstep(1.6, 1.9, over) : 0)
         this.updateBuffer(this.leafBuffer, this.leafGrid); this.leafBuffer.key = key; this.maskKey = ""
+        if (frame.plies > 1) {
+          this.plyGrids ||= [1, -1].map(() => createGrid(...PAGE_GRID)); this.plyBuffers ||= this.plyGrids.map((grid) => this.createBuffer(grid, gl.DYNAMIC_DRAW))
+          this.plyGrids.forEach((grid, i) => this.updateBuffer(this.plyBuffers[i], fillPly(grid, this.leafGrid, frame.leafPose, i ? -1 : 1)))
+        }
       }
       const casts = frame.rounding ? this.fanMesh(fan.length - 1, fan.at(-1), frame) : this.leafOutline
       const maskKey = `${key}|${light.key}`
@@ -991,7 +997,7 @@ export class PaperRenderer {
       // lies on; uRest stays far above everything (lying on it) except on a
       // turning leaf.
       gl.uniform1f(u.SeeThrough, st.seeThrough ?? 0); gl.uniform1f(u.Rest, 10); gl.uniform2f(u.Under, 0, 0)
-      gl.uniform1f(u.Cockle, st.cockle ?? 0); gl.uniform1f(u.Behind, 0); gl.uniform3f(u.Outline, 0, 0, 1); gl.uniform1f(u.Seam, 0.65 * asFolded)
+      gl.uniform1f(u.Cockle, st.cockle ?? 0); gl.uniform1f(u.Behind, 0); gl.uniform3f(u.Plies, 0, 0, 0); gl.uniform3f(u.Outline, 0, 0, 1); gl.uniform1f(u.Seam, 0.65 * asFolded)
       gl.uniform1f(u.Key, lighting.key); gl.uniform1f(u.Ambient, lighting.ambient); gl.uniform1f(u.Specular, lighting.specular); gl.uniform1f(u.KeyShare, keyShare)
       gl.uniform1f(u.Exposure, settings.exposure); gl.uniform1f(u.Softness, settings.softness)
     }
@@ -1009,20 +1015,30 @@ export class PaperRenderer {
       const hinge = Math.min(frame.leafPose.alpha, Math.PI - frame.leafPose.alpha)
       return Math.max(0, 1 - hinge / 0.35) * Math.max(0, 1 - Math.abs(frame.leafPose.beta) / 0.6) * valley.leaf
     }
-    // The turning leaf: one surface, its two faces culled apart.
+    // The turning leaf: one surface, its two faces culled apart. Of a folded one each face is on a
+    // ply of its own (fillPly).
     const drawLeaf = () => {
-      const leaf = frame.leaf
+      const leaf = frame.leaf, { most, grip } = plyGap(frame.leafPose), apart = frame.plies > 1 && most > 1e-4
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE)
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2)
       gl.frontFace(leaf.side > 0 ? gl.CCW : gl.CW)
-      this.bind(p, this.leafBuffer)
-      for (const [cull, face, reverse, flip, sign] of [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]) {
+      const faces = [[gl.BACK, leaf.up, leaf.down, leaf.side < 0, 1], [gl.FRONT, leaf.down, leaf.up, leaf.side > 0, -1]]
+      // how far a ply faces the eye at the fold, in nine places from the foot up
+      const facing = (ply) => Array.from({ length: 9 }, (_, i) => {
+        const { columns, rows, vertices: v } = this.plyGrids[ply], o = (Math.round(i / 8 * rows) * (columns + 1) + columns - 1) * 8, to = [0, 1, 2].map((n) => camera.eye[n] - v[o + n])
+        return (to[0] * v[o + 3] + to[1] * v[o + 4] + to[2] * v[o + 5]) / Math.hypot(...to) * (ply ? -1 : 1)
+      })
+      // (Not brought forward as steeply as it stands: a ply that is all but edge on would come through the other.)
+      if (apart) gl.polygonOffset(smoothstep(0, 0.006, most) - 1, -2); else this.bind(p, this.leafBuffer)
+      for (const [i, [cull, face, reverse, flip, sign]] of faces.entries()) {
         // Each face is drawn as its own paper: they are the same sheet's, but
         // for several leaves turned as one, whose outside may be a wrapper's.
         const own = face?.paper || null, thin = (own || settings).showThrough * (leaf.cover ? 0.2 : 1)
+        if (apart) this.bind(p, this.plyBuffers[i])
         paperCommon(own)
         gl.uniform1f(u.Receive, 0); gl.uniform1f(u.SpineShade, leafSpine()); gl.uniform1f(u.Inset, 0)
+        if (apart) { gl.uniform3f(u.Plies, most, ...grip); gl.uniform1fv(u.Join, facing(1 - i)) }
         // A see-through leaf shows the page under it only where it still lies on
         // it, on a side of the spine that has pages.
         gl.uniform1f(u.Rest, leafRest(leaf, frame.leafPose.theta))
@@ -1032,7 +1048,7 @@ export class PaperRenderer {
         this.faceUniforms(u, face, reverse, aspect)
         gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip, own)
         gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, own?.transmit ?? Math.min(0.5, thin * 4))
-        this.draw(this.leafBuffer)
+        this.draw(apart ? this.plyBuffers[i] : this.leafBuffer)
       }
       gl.disable(gl.POLYGON_OFFSET_FILL)
     }
@@ -1239,7 +1255,7 @@ export class PaperRenderer {
     for (const [url, item] of this.detail) this.removeDetail(url, item)
     this.urls.clear(); this.detailUrls.clear()
     for (const entry of this.stackBuffers.values()) { this.deleteBuffer(entry.top); this.deleteBuffer(entry.edges) }
-    this.deleteBuffer(this.leafBuffer); this.deleteBuffer(this.floorBuffer); this.fanBuffers.forEach((buffer) => this.deleteBuffer(buffer))
+    this.deleteBuffer(this.leafBuffer); this.deleteBuffer(this.floorBuffer); [...this.fanBuffers, ...(this.plyBuffers || [])].forEach((buffer) => this.deleteBuffer(buffer))
     for (const texture of [this.blank, ...[...this.fibres.values()].flatMap((entry) => [entry.texture, entry.marks].filter(Boolean)), this.maskTexture]) gl.deleteTexture(texture)
     gl.deleteFramebuffer(this.maskFramebuffer); gl.deleteRenderbuffer(this.maskDepth); gl.deleteBuffer(this.leafOutline.ibo)
     gl.deleteVertexArray(this.vao)

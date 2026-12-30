@@ -186,6 +186,17 @@ export function logicalGridFromCanvas(canvas) {
   return { cols: Math.round(cols), rows: Math.round(rows) }
 }
 
+// How a picture stands in its box. The number of cells does not tell: up to 700px
+// a picture is shown whole, above that it fills its card, and a card has 220 x 124
+// cells at 542px as well as at 1440px.
+export function picturePlacement(img, style = getComputedStyle(img)) {
+  return [
+    style.objectFit || "fill",
+    style.objectPosition || "50% 50%",
+    style.getPropertyValue("--image-scale").trim() || "1",
+  ].join("|")
+}
+
 export function binaryGridNeedsUpdate(canvas, media, config) {
   if (!canvas || canvas.dataset.active !== "true") return true
   const current = logicalGridFromCanvas(canvas)

@@ -1,34 +1,28 @@
 // The site menu between its column (large header) and its row (small header).
 //
 // Both are ordinary layouts (styles.css, by data-nav-density and
-// data-header-compact), with their own hover and their own detail lines. The
-// column stands beside the logo and is as high as the logo, so it gets smaller
-// together with it (`--nav-column-scale`). When it is down to about the size of
-// the row's letters, the menu turns from the one to the other (scroll-fold.js),
-// on a clock of its own. Until 28 December 2026 the scroll itself drew the words
-// from the column to the row, and wherever it stopped on the way the five of
-// them stood on a staircase.
+// data-header-compact), with their own hover and their own detail lines. Each
+// word has one path from its place in the column to its place in the row, and is
+// painted on it as far along as the page is scrolled: wherever the scroll stops,
+// the words stand at that point, and scrolling back takes them back the same
+// way. Which of the two layouts lies underneath changes on the way, and nobody
+// can see it, because each word is moved from wherever that layout has it.
 //
-// On that way each word has one path from its place in the column to its place
-// in the row, and is painted on it: which of the two layouts lies underneath
-// changes as it begins, and nobody can see it, because each word is moved from
-// wherever that layout has it.
+// On 28 December 2026 the menu was given a turn on a clock instead, like an open
+// project's bar (scroll-fold.js): past 60% of the fold it ran on to the row by
+// itself. Red had asked for that in the bar only, and wanted the menu's own way
+// back (29 December: 「scroll到哪里，定点到哪里」). It keeps it.
 //
 // Nobody touches anybody. Going straight, the words ran into each other in the
 // middle, so they first go apart sideways while they are still well above one
 // another, and then close in on the line: the column leans over into the row.
 // The numbers below keep any two of them apart at every width, also with a
-// chosen word's detail line between them (measured, 390 to 1632px).
-const SIDEWAYS_UNTIL = 0.55
+// chosen word's detail line between them (`audit:scroll-fold`, 390 to 2560px).
+const SIDEWAYS_UNTIL = 0.75
 const sideways = (fold) => (fold >= SIDEWAYS_UNTIL ? 1 : 1 - (1 - fold / SIDEWAYS_UNTIL) ** 1.5)
-const together = (fold) => fold ** 3.5
+const together = (fold) => fold * fold
 const lerp = (from, to, t) => from + (to - from) * t
 const clamp = (value) => Math.min(1, Math.max(0, value))
-// The words set off and arrive softly.
-const soft = (turn) => turn * turn * (3 - 2 * turn)
-// They set out from a column no smaller than this, even if a flick has already
-// made the logo beside it as small as it gets.
-const COLUMN_LEAST = 0.6
 // The room above the highest word and under the lowest line, and beside the
 // logo.
 const CLEAR_OF_EDGES = 4
@@ -58,7 +52,6 @@ function read(nav) {
   const inner = nav.closest(".header-inner")?.getClientRects()[0]
   if (!inner) return null
   const range = document.createRange()
-  const edge = nav.getClientRects()[0].right - inner.right
   const matrix = new DOMMatrixReadOnly(getComputedStyle(nav).transform)
   const scale = matrix.a || 1
   const middle = inner.top + inner.height / 2
@@ -78,8 +71,6 @@ function read(nav) {
       lies: text.right - inner.right - (guard?.shift(item) || 0) * scale,
       left: text.left - inner.right,
       top: text.top - middle,
-      // The side the column gets smaller towards.
-      edge,
       letters: text.height,
       size: parseFloat(getComputedStyle(title).fontSize) * scale,
       scale,
@@ -108,22 +99,6 @@ function readMark(nav) {
   return { left: logo.left - inner.right, shape: logo.width / logo.height, size }
 }
 
-// The column at `size` of its full size, about its right edge and its middle.
-function columnAt(words, size) {
-  if (size === 1) return words
-  return words.map((word) => ({
-    ...word,
-    right: word.edge + (word.right - word.edge) * size,
-    lies: word.edge + (word.lies - word.edge) * size,
-    left: word.edge + (word.left - word.edge) * size,
-    top: word.top * size,
-    letters: word.letters * size,
-    size: word.size * size,
-    scale: word.scale * size,
-    line: word.line && Object.fromEntries(Object.entries(word.line).map(([name, value]) => [name, value * size])),
-  }))
-}
-
 // How much of a line its first n letters take, for one that is typed on the way.
 function lettersOf(detail) {
   const text = detail.firstChild
@@ -139,9 +114,8 @@ function lettersOf(detail) {
 }
 
 // The words and lines at `fold` (0 column, 1 row) in a header `height` high,
-// beside a logo that is `logo` high; `column`: how large the column is by now.
-function places({ large: full, small, mark }, fold, height, logo, column) {
-  const large = columnAt(full, Math.max(column, COLUMN_LEAST))
+// beside a logo that is `logo` high.
+function places({ large, small, mark }, fold, height, logo) {
   const aside = sideways(fold)
   const beside = mark.left + logo * mark.shape
   // The row beside the logo as it is now: until the header is small, what
@@ -177,7 +151,7 @@ function places({ large: full, small, mark }, fold, height, logo, column) {
     }
   })
 
-  // With a line in it the column is taller, and a flick has the edge up before
+  // With a line in it the column is taller, and the edge comes up faster than
   // it closes: it is then as tall as there is room, letters and all.
   const highest = Math.min(...words.map((word) => word.top))
   const lowest = Math.max(...words.map((word) => word.top + word.tall))
@@ -232,7 +206,6 @@ export function createHeaderNavFold(setLayout) {
   let plan = null
   // The last painting while the menu is on its way, else null.
   let last = null
-  let sized = null
   let lay = null
   let away = null
   let paintedAt = 0
@@ -273,32 +246,22 @@ export function createHeaderNavFold(setLayout) {
     return result
   }
 
-  // How large the column stands beside the logo. The row has a size of its own.
-  const setColumn = (nav, size) => {
-    if (sized?.nav === nav && Math.abs(sized.size - size) < 0.0005) return
-    sized = { nav, size }
-    nav.style.setProperty("--nav-column-scale", size.toFixed(4))
-  }
-
-  // Both layouts are read in one task, the column at its full size and without
-  // the moves of a turn under way; nothing of it is painted.
+  // Both layouts are read in one task, without the moves of a fold under way;
+  // nothing of it is painted.
   const measure = (nav, small) => {
     const folding = nav.hasAttribute("data-nav-folding")
-    const size = sized?.nav === nav ? sized.size : 1
     release(nav)
     const next = atOnce(nav, () => {
       let large = null
       let row = null
       let mark = null
       let whole = null
-      setColumn(nav, 1)
       for (const layout of [!small, small]) {
         setLayout(layout)
         window.__RED_NAV_SPACING__?.settle()
         if (layout) [row, mark] = [read(nav), readMark(nav)]
         else [large, whole] = [read(nav), readMark(nav)]
       }
-      setColumn(nav, size)
       if (!large || !row || !mark) return null
       row.forEach(({ line, right }, index) => {
         if (!line) return
@@ -332,7 +295,7 @@ export function createHeaderNavFold(setLayout) {
 
   const changed = () => {
     changedAt = performance.now()
-    if (last) paint(last)
+    if (last) paint(...last)
     else prepare()
   }
 
@@ -349,27 +312,19 @@ export function createHeaderNavFold(setLayout) {
   }
 
   /**
-   * The menu at `turn` of its way (0 column, 1 row) in a header that has `height`
-   * for it. `logo`: the size of the logo beside it; `column`: what share of its
-   * full size that is, and so the column's; `least`: it is as small as it gets,
-   * which is what the row is laid out for. `small`: which layout is in effect.
+   * The words at `fold` (0 column, 1 row) in a header that has `height` for
+   * them, beside a logo of the size `logo`; `small`: which layout is in effect.
    */
-  function paint(state) {
-    const { turn, small, height, logo, column, least } = state
+  function paint(fold, small, height, logo) {
     const nav = list()
     if (!nav) return
-    setColumn(nav, column)
     watch(nav)
     window.cancelAnimationFrame(frame)
     frame = 0
     // Whether the layout is still the one the words were last painted in.
     const same = lay === small
     lay = small
-    // The layout in effect has them where they belong. In the first frame of a
-    // turn it is the other one already; and beside a logo that is still larger
-    // the row stands clear of it.
-    const home = small ? turn >= 1 && least : turn <= 0
-    const fold = soft(turn)
+    const home = fold <= 0 || fold >= 1
     if (home && !last) return
 
     const now = performance.now()
@@ -392,21 +347,21 @@ export function createHeaderNavFold(setLayout) {
       // Seen from the path they were on, or from where they are if they were
       // still gliding when the scroll began.
       const before = last
-        ? plan && places(plan, fold, height, logo, column)
+        ? plan && places(plan, fold, height, logo)
         : same && now - changedAt < AT_REST && read(nav)
       const next = measure(nav, small)
       if (!next) return
       if (before && !still?.matches) {
-        const off = between(before, last ? places(next, fold, height, logo, column) : small ? next.small : columnAt(next.large, column))
+        const off = between(before, last ? places(next, fold, height, logo) : small ? next.small : next.large)
         away = off.map((word, index) => word.map((value, part) => value + (away?.[index]?.[part] || 0)))
       }
       plan = next
     }
 
-    last = state
+    last = [fold, small, height, logo]
     nav.setAttribute("data-nav-folding", "")
-    const base = small ? plan.small : columnAt(plan.large, column)
-    const words = places(plan, fold, height, logo, column)
+    const base = small ? plan.small : plan.large
+    const words = places(plan, fold, height, logo)
     items(nav).forEach((item, index) => {
       const word = words[index]
       const lies = base[index]
@@ -432,7 +387,7 @@ export function createHeaderNavFold(setLayout) {
         detail.style.removeProperty("clip-path")
       }
     })
-    if (away) frame = window.requestAnimationFrame(() => { if (last) paint(last) })
+    if (away) frame = window.requestAnimationFrame(() => { if (last) paint(...last) })
   }
 
   window.addEventListener("resize", prepare, { passive: true })

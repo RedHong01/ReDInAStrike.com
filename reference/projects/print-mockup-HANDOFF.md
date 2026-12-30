@@ -7,6 +7,51 @@
 
 ## Status
 
+### Covers as high as the frame, always on their shadow, closed calmly (29 Dec, late)
+
+Red, with marked screenshots of the front page: 「所有booklet的项目记得vertically和卡盘是等高的，因此我希望你scale那些小的去fit整个网格逻辑」, 「这些可以一直保持有阴影的状态」, 「等在我unhover之后，我希望它翻页翻回去能够更佳优雅一些，目前有点太快太急躁了」. Not committed; `docs/` not rebuilt.
+
+- **Height:** `mediaStyle()` (`main.js`) gives every project with a booklet `--image-scale: 1`; the 0.86 of the five is gone. Dots, snow and the live booklet read the same number and followed. There is less room over the sheet now (24 px), so `seat()` takes a longer lens and pages rise more flatly than before; `room` allows a shade of 2 % at the upper rule (6 of 255, was 3).
+- **Shadow at rest:** `.card-shadow` (`styles.css`), a real element under a transparent frame, with a picture of the closed booklet's own shadow (`coverShadow()` in `print-card.js`, `scripts/make-card-shadows.mjs`; five files, 10 to 14 KB each). `trimPicture()` hands it over by `1 - alpha`; beside the cover nothing changes by more than two levels of 255. It is there from the moment the picture has loaded (`data-cover-shown`, `print-mockup-entry.js`), and only while the cover is seen in its colours.
+- **Closing:** one S-curve for the page's edge as seen from above (`closing()`), 1.05 s, 203 degrees a second at most, the book gliding home in the same time: 1.4 s in all (it was 0.7, with 756 degrees a second). Left while its cover is only just opening, it is taken back from where it is (`takeBack()`). `RUSH` (a category waits) is as quick as before, about 0.55 s. Rice paper is held further up its edge, or its corner passes the upper rule.
+- **Checked:** new parts `fit`, `shadow` and `home` of `audit:print-cards`.
+- The other session's patch for pages that come late (`tick()` draws before it decides) is in; reproduced before and after with every picture 800 ms late.
+
+### A folded leaf has two plies on its way over (29 Dec, night)
+
+Red, on OFF SCREEN: 「两页对折起来看起来没厚度」, 「根据它的实际厚度，做一下优化」. Its leaves are French-folded
+(`plies: 2`), but the turning leaf was one surface: edge on it shrank to a line, and the print that
+shows through the red film stuck to the front. Only publications with `plies` above 1 are drawn
+differently; every other booklet renders as before (one colour value of a whole picture, one level).
+
+- **Shape (`print-paper-model.js`, `plyGap`, `fillPly`):** the two plies are one line at the fold and in
+  the binding and up to `PLY_GAP` (0.024 page widths, 3 mm) apart between them, by the sine of the
+  leaf's angle: nothing at the start and at the end of a turn, so both hand over as before. Where a hand
+  holds the page they are pressed together. The same shape as in the scroll piece
+  (`print-fold-model.js`, `bulges`).
+- **Drawing (`print-paper-renderer.js`, `drawLeaf`):** each face on a ply of its own. The offset that
+  brings the leaf in front of the page it lies on may not grow with its slope here: a ply that is all
+  but edge on came through the other one in single light pixels.
+- **The fold (`uJoin`):** where both plies face the eye the paper goes on over the fold, so neither fades
+  out there. With the usual soft edge on both sides the ground looked out between them, as a dashed line.
+- **Through the film (`seenThrough`):** the print of the other ply is read where the line of sight meets
+  it, so it slides behind the front as the page turns.
+- The inner sides are not drawn. From over the book one never sees in, and the canvas has no
+  multisampling: drawn first they leave holes along the edges, drawn last dark dots.
+- The booklets on the catalogue's cards do not pass `plies` to the renderer and are as they were.
+
+### On a card the booklet turns to its last page (29 Dec, night)
+
+Red, on Hohhot's card: 「我希望这个翻页如果用户一直在hover，能够翻页到最后一页」. It used to stop after three or four chosen spreads. Not committed; `docs/` not rebuilt.
+
+- It opens at `preview.first` (`print-mockup-data.js`; Pitchfork at its contents, the others at their first spread) and turns every page from there, at the pace it had: 1.2 s a turn. To the back cover in 7 s (OFF SCREEN), 10 s (Hohhot, Untitled Sans), 11 s (Pitchfork), 14 s (Enlargements). There it lies until the hand goes. Hohhot's third spread, left out before, is among them.
+- Home from anywhere in one swing, from the back cover too: the closed booklet goes over as one block, 0.7 s.
+- Enlargements ends with its rice paper coming down on the back cover. For the way home from there it has a picture of that side as well (`preview.back`, made by `scripts/make-card-pages.mjs` with `coverPicture(id, width, { back: true })`), as it has one of its front.
+- The renderer keeps ten pictures, so not all pages can stay loaded. What it keeps (`comingPages`, `homePages`): what is seen, the next page, what it takes to go home. A page that cannot be loaded ends the turning there.
+- Lesson: a page that came after its spread had been looked at stopped the booklet for good (Enlargements at spread 4 of 10 on a line of 100 Mbit/s; on the local server hardly ever). The clock asked for the next turn before the picture had gone to the graphics card, and nobody asked again. Each frame is drawn first now, then asked. `end` lets every picture come 300 ms late.
+- 34 more small pages in `public/assets/booklets/card/` (8.8 MB in all; each loaded only when its turn comes).
+- **Checked:** `audit:print-cards` in both engines; new part `end` (every page, one after the other, to the back cover and home), and `room` now goes the whole way at four window sizes.
+
 ### A brisker pace, and no click is lost (29 Dec, evening)
 
 Red: 「目前这个平滑可能有点慢，我希望你把它调的更利索一些（同时也要保证自然）」. 「平滑」 is Red's word for the book moving over (28 Dec, below). Not committed; `docs/` not rebuilt.
@@ -214,15 +259,15 @@ Not committed; `docs/` not rebuilt.
 - Both cards of a row can have a booklet open, when the hand has just come over. Each goes out in its own copy of the row (`copyOf`), never in the first canvas found.
 - Enlargements' flap takes all the room beside its cover, and the canvas ends at the card: on a card the book is out of its way before the flap comes down, and stays there until it stands upright again (`placeGoal`).
 - The closed booklet is a hair smaller than its picture (its cover dips into the binding, its edges are soft). The picture gives way by as much while the two change places (`trimPicture`); before, one device pixel of black came and went in one frame.
-- On the way home the renderer is asked to keep every page it has (`preload`), or it drops the cover the booklet is about to close with.
+- On the way home the renderer is asked to keep what the way home shows (`preload`), or it drops the cover the booklet is about to close with.
 - One renderer stays warm for as long as there is a catalogue; an article frees both, and the first mouse move after it warms one again.
-- What it shows: `preview` in `print-mockup-data.js` (`spreads`, `version`, `cover`). Its pages are small copies in `public/assets/booklets/card/`. **After changing a booklet or its `preview`, run `node scripts/make-card-pages.mjs`.** JPEG on purpose: a WebP is decoded again on upload, 10–19 ms a page in the middle of a turn.
+- What it shows: `preview` in `print-mockup-data.js` (`first`, `version`, `cover`, `back`; since 29 Dec to the back cover, above). Its pages are small copies in `public/assets/booklets/card/`. **After changing a booklet or its `preview`, run `node scripts/make-card-pages.mjs`.** JPEG on purpose: a WebP is decoded again on upload, 10–19 ms a page in the middle of a turn.
 - On a card the ink is the artwork's own (`PLAIN`), or the closed booklet would not look like its picture. Enlargements is the exception: there the picture is a picture of the booklet (`preview.cover`).
 - Lesson: the renderer's `invalidate` and the end of the frame both asked for the next one; the frames doubled until Safari stood still. One clock, one request: the audit counts them.
 - The canvas ends at the row's rules, so two things follow the room a card has (`seat`): the lens (a page standing up stays a tenth below the upper rule) and the light's height (its shadow is gone before the lower one). `audit:print-cards --parts=room` looks at all four edges at four window sizes.
 - When it opens: 90 ms after the hand has slowed down on the card (`REST_MS`, `QUICK`: above 700 px/s it is on its way somewhere) and 140 ms after the last scroll. After a project has opened or closed, or a category has changed, the card that has come to lie under a still hand waits until that hand moves or scrolls (`on.still`). With both renderers busy closing, those hurry.
 - Rice paper lets through what it touches, so the last hundredth of a page of Enlargements' wrapper coming down is to be seen: it is not cut short (`sheer` in `step`), or the text under it comes in one frame.
-- Checks: `audit:print-cards` (ground, hover, room, tone, click, pair, undo, dots, category, quiet; `--parts=`, `--engines=`; the parts can run side by side), `audit:print-physics`, `audit:print-mockup`. `AUDIT_PARTS=390` or `rest` runs a part of the last one. Leave its widths to the software renderer: with `AUDIT_GPU=1` 「A turn starts without a pixel changing」 fails by a few levels, on the engine of 20 Dec too, while the real page shows no difference.
+- Checks: `audit:print-cards` (ground, hover, end, room, tone, click, pair, undo, dots, category, quiet; `--parts=`, `--engines=`; the parts can run side by side), `audit:print-physics`, `audit:print-mockup`. `AUDIT_PARTS=390` or `rest` runs a part of the last one. Leave its widths to the software renderer: with `AUDIT_GPU=1` 「A turn starts without a pixel changing」 fails by a few levels, on the engine of 20 Dec too, while the real page shows no difference.
 - **Open for Red:** OFF SCREEN's bar now shows the brochure's cover, which reads only 「off」; the poster read 「off screen」.
 
 ### How a book opens with its drawer (20 Dec)

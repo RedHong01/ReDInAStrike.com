@@ -7,7 +7,7 @@
 //                       down); the single frames are kept beside the film
 //
 // It is the real page (http://127.0.0.1:5173, BASE=… for another) on a clock of its own: every
-// frame is drawn, however long it takes. Some 46 s of film take about three minutes.
+// frame is drawn, however long it takes. Some 48 s of film take about three minutes.
 // Needs ffmpeg. The film carries the sRGB curve, so that a Mac shows the page's own colours.
 import { spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
@@ -21,9 +21,9 @@ const size = option("size", "1536x960@2"), [WH, dpr = "2"] = size.split("@"), [W
 const base = process.env.BASE || "http://127.0.0.1:5173", part = option("part", null)
 const run = (command, list) => new Promise((done, fail) => { const child = spawn(command, list, { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (text) => { said += text }); child.on("error", fail); child.on("close", (code) => (code ? fail(new Error(`${command} ended with ${code}`)) : done(said.trim()))) })
 
-// The film is made in parts, four at a time. A part begins in the plain scroll (0, or 5.7 to 26 s) or,
+// The film is made in parts, four at a time. A part begins in the plain scroll (0, or 5.7 to 28.6 s) or,
 // after that, where everything lies still: it has to have turned the booklet's pages first.
-const PARTS = [[34.7, 45.8], [0, 9], [9, 13], [13, 17], [17, 21], [21, 26], [26, 31.1], [31.1, 34.7]], END = 45.8
+const PARTS = [[37.3, 48.4], [0, 9], [9, 13], [13, 17], [17, 21], [21, 25], [25, 28.6], [28.6, 33.7], [33.7, 37.3]], END = 48.4
 
 if (!part) {
   const film = resolve(args.find((a) => !a.startsWith("--")) || "off-screen.mp4"), frames = args.includes("--keep") ? `${film.replace(/\.\w+$/, "")}-frames` : mkdtempSync(join(tmpdir(), "print-fold-"))
@@ -69,15 +69,15 @@ if (!part) {
   const ease = (q) => { q = Math.min(1, Math.max(0, q)); return q * q * (3 - 2 * q) }, E = 0.05
   const steady = (q) => (q < E ? q * q / (2 * E) : q > 1 - E ? 1 - E - (1 - q) ** 2 / (2 * E) : q - E / 2) / (1 - E)
   // The page: [seconds, how far down, how it gets there].
-  const keys = [[0, at.open], [0.7, at.open], [1.9, at.start, ease], [5.7, at.start], [27.7, at.end, steady], [34.9, at.end], [36.1, at.text, ease], [38.2, at.text], [39.5, at.heard, ease], [41.4, at.heard], [43.4, at.scene, ease], [45.8, at.scene]]
+  const keys = [[0, at.open], [0.7, at.open], [1.9, at.start, ease], [5.7, at.start], [30.3, at.end, steady], [37.5, at.end], [38.7, at.text, ease], [40.8, at.text], [42.1, at.heard, ease], [44, at.heard], [46, at.scene, ease], [48.4, at.scene]]
   const where = (t) => { const i = keys.findIndex(([k]) => k > t); if (i < 1) return (i ? keys.at(-1) : keys[0])[1]; const [a, u] = keys[i - 1], [b, v, how = (q) => q] = keys[i]; return u + (v - u) * how((t - a) / (b - a)) }
   // The hand: it pulls from a to b, in page widths from the middle of the poster, or of the booklet's stage.
   const { px } = at.poster, onPoster = ([x, y]) => [at.poster.x + x * px, at.top + at.poster.y - y * px], onBook = ([x, y]) => [W / 2 + x * at.book * 0.45, at.top + at.book * (0.5 - y * 0.45)]
   const pulls = [
     { a: 2.3, b: 3.5, from: onPoster([1.82, 0.5]), to: onPoster([-1.5, 0.75]) },
     { a: 4.25, b: 5.2, from: onPoster([1.7, -0.6]), to: onPoster([-1.45, -0.2]) },
-    { a: 28.5, b: 29.9, from: onBook([0.44, -0.3]), to: onBook([-0.84, -0.12]) },
-    { a: 32, b: 33.4, from: onBook([phone ? 0.42 : 0.94, -0.35]), to: onBook([-0.84, -0.16]) },
+    { a: 31.1, b: 32.5, from: onBook([0.44, -0.3]), to: onBook([-0.84, -0.12]) },
+    { a: 34.6, b: 36, from: onBook([phone ? 0.42 : 0.94, -0.35]), to: onBook([-0.84, -0.16]) },
   ]
   const along = (p, q, k) => [0, 1].map((i) => p[i] + (q[i] - p[i]) * k)
   // The mouse comes in from the right, pulls, goes on to the next pull and out on the left (null:
@@ -99,7 +99,7 @@ if (!part) {
     await page.mouse.move(x, y); if (what === "down") await page.mouse.down(); if (what === "up") await page.mouse.up()
   }
 
-  const lead = begin > 26 ? begin - 26 : begin ? 2.5 : 0; let inside = false
+  const lead = begin > 28.6 ? begin - 28.6 : begin ? 2.5 : 0; let inside = false
   for (let n = Math.round((begin - lead) * F); n < Math.round(stop * F); n++) {
     const t = n / F; await page.evaluate((y) => scrollTo({ top: y, behavior: "instant" }), where(t))
     if (!phone) {

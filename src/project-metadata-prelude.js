@@ -2,7 +2,7 @@
   const PROJECT_OVERRIDES = {
     "/narrative-design-document": {
       pageTitle: "Untitled Sans",
-      displayTitle: "Type 2 Specimen Booklet",
+      displayTitle: "Untitled Sans Specimen Booklet",
       navHash: "graphic",
     },
   }

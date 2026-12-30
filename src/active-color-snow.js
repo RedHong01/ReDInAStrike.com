@@ -6,6 +6,7 @@ import {
 import { PUBLISHED_DITHER_CONFIG } from "./dither-default.js?v=20260905-perf1"
 import {
   logicalGridForMedia,
+  picturePlacement,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import {
   activeBoundaryCanvas,
@@ -835,9 +836,7 @@ function paletteDescriptor(img, media, config) {
     img.naturalWidth,
     img.naturalHeight,
     `${cols}x${rows}`,
-    imgStyle.objectFit || "fill",
-    imgStyle.objectPosition || "50% 50%",
-    imgStyle.getPropertyValue("--image-scale").trim() || "1",
+    picturePlacement(img, imgStyle),
     background,
     config.activeColorPaletteLevels,
     config.activeColorNeighborRadius,

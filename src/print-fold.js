@@ -16,7 +16,7 @@
 // Frame rate, as in print-scene.js: frames are timed while it moves; where they stay long
 // the canvas renders fewer pixels, and what a device needs again and again is kept. At rest
 // it is drawn once more with all of them.
-import { CLOSING, FAR, FOOT, HANDS, LANDED, SCREENS, RUN, at, lowest, notesAt, settled } from "./print-fold-play.js"
+import { CLOSING, FAR, FOLLOWS, FOOT, HANDS, LANDED, RESTS, SCREENS, RUN, at, lowest, notesAt, settled } from "./print-fold-play.js"
 import { FoldRenderer, prepareFold } from "./print-fold-renderer.js"
 import { createHand } from "./print-fold-hand.js"
 import { STAPLE_LIES, STAPLE_X } from "./print-staples.js"
@@ -35,13 +35,14 @@ export const printFolds = {
 const ROOM = 80 //        px more above it for a poster that is turned aslant in the hand
 const BUDGET = 4.6e6, CLOSE_BUDGET = 6.4e6, MIN_SCALE = 0.45, SLOW_FRAME = 18.5
 const MOVING = 0.84 //    on a phone's screen (three pixels to one) it moves with a few less than it rests with
-const CRISP = 11.05 //    but not on its last way: small type that turns sharp as it stops is seen.
+const CRISP = CLOSING + 0.61 // but not on its last way: small type that turns sharp as it stops is seen.
 //                        From there on the canvas is only as wide as the brochure and its shadow need:
 //                        a large window at two pixels to one has not enough of them for all of it
 const STAYS_MS = 140 //   and handed over again once the page has stood still that long
 const FADE_MS = 110 //    the live book goes in this time, where it lies otherwise than this can draw it
-const CLOSES = 9 //       a book left open closes at this rate (a spring's, 1/s)
-const OMEGA = 17 //       the spring that follows the scroll
+const CLOSES = 9 //       a page left open goes back at this rate (a spring's, 1/s), and several one close after the other
+const OMEGA = 17 //       the spring that follows the scroll; to the end it follows closer, up to
+const CLOSER = 2.2 //     so much, or on a hard flick the pages would still be up when the words under them come
 const PACE = 9 //         page numbers a second at most, so that one always comes after the other
 const HOLD_MS = 260 //    after a new size: the site puts the reader back in their place first (main.js, holdReadingPlace)
 const CATCH_UP = 6 //     come late (a slow line), it goes to where the reader is at this rate, not in one frame
@@ -50,7 +51,7 @@ let settledScale = globalThis.devicePixelRatio > 2.5 ? MOVING : 1, cuts = 0
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 const smooth = (t) => { t = clamp(t); return t * t * (3 - 2 * t) }
-const closed = () => ({ n: 0, a: 0, v: 0, waits: 0 })
+const closed = () => ({ n: 0, a: 0, v: 0, waits: 0, stays: false })
 const resolveUrl = (src) => new URL(src, document.body.dataset.base || new URL("../", location.href).href).href
 
 // The pages, fetched ahead as the files they are (1.4 MB). They are decoded two at a time, on
@@ -111,7 +112,8 @@ export function mountPrintFold(host, config) {
   let late = false // it is on its way to where the reader already is
   let kept = false, posed = false // for the audits: no hand-over; the play stands where it was put
   // The live book as the reader has left it, open on its n-th leaf. a: how far open it still is,
-  // once those leaves go over again.
+  // once those leaves go over again. stays: they are not far from the end; so long it lies as they left
+  // it, and is given back so.
   let open = closed(), upAt = 0, goneOn = 0, seenAt = NaN, asked = null
   const hand = createHand(), frames = []
   const live = () => place?.printMockup ?? null
@@ -174,7 +176,7 @@ export function mountPrintFold(host, config) {
   const toward = (a, b, most) => a + clamp(b - a, -most, most)
   // One step in time; true while anything still moves.
   function step(dt, snap = false) {
-    const g = goal(), w = late ? CATCH_UP : OMEGA
+    const g = goal(), w = late ? CATCH_UP : OMEGA * (1 + (CLOSER - 1) * smooth((g * SCREENS - CLOSING) / (SCREENS - CLOSING)))
     if (snap) { p = g; speed = 0; wind = 0; late = false } else if (!held()) {
       for (let i = 0; i < 4; i++) { const h = dt / 4; speed += ((g - p) * w * w - 2 * w * speed) * h; p += speed * h }
       if ((Math.abs(g - p) < 1e-6 && Math.abs(speed) < 1e-5) || (g === 1 && p > LANDED)) { p = g; speed = 0 }
@@ -192,9 +194,12 @@ export function mountPrintFold(host, config) {
     if (begun) { if (pressed) release(true); hand.home() }
     if (t > HANDS + 0.3) hand.reset()
     const turning = hand.step(dt, FAR)
+    // Where the play comes to turn its pages itself, they go back, and the live book is closed for the
+    // next time. (On its back it lies as the play has it there.)
+    if (open.stays && t < (open.n === 6 ? CLOSING : RESTS)) { open = open.n === 6 ? closed() : { ...open, stays: false }; putAway(0) }
     if (open.waits > 0) open.waits -= dt
-    else if (open.a) { open.v += (-CLOSES * CLOSES * open.a - 2 * CLOSES * open.v) * dt; open.a += open.v * dt; if (snap || open.a < 0.0015) open = closed() }
-    return p !== g || speed !== 0 || wind !== 0 || turning || open.a > 0 || tags.out !== ask.out || tags.gone !== ask.gone
+    else if (open.a && !open.stays) { const rate = CLOSES / (1 + (open.n - 1) * FOLLOWS); open.v += (-rate * rate * open.a - 2 * rate * open.v) * dt; open.a += open.v * dt; if (snap || open.a < 0.0015) open = closed() }
+    return p !== g || speed !== 0 || wind !== 0 || turning || (open.a > 0 && !open.stays) || tags.out !== ask.out || tags.gone !== ask.gone
   }
   const left = () => 1 - smooth((p * SCREENS - HANDS) / 0.3) // how much of the hand's doing is left
   function draw() {
@@ -225,9 +230,9 @@ export function mountPrintFold(host, config) {
   /* ---------- the live book takes over, and gives back ---------- */
 
   // What lies at the end is the live book as soon as the page has come to it. Both show the
-  // same picture then, closed or open; only on paper, as single sheets, enlarged, or folded on
-  // a phone is the live book something this cannot draw.
-  const alike = (is) => is.view === "book" && is.variant === config.version && is.zoom.s === 1 && !is.zooming && !is.turning && !is.refitting && (!is.spread || (!is.fold && is.spread < 6))
+  // same picture then, closed, open or closed on its back; only on paper, as single sheets,
+  // enlarged, or folded on a phone is the live book something this cannot draw.
+  const alike = (is) => is.view === "book" && is.variant === config.version && is.zoom.s === 1 && !is.zooming && !is.turning && !is.refitting && (!is.spread || is.spread === 6 || !is.fold)
   function handOver() {
     const book = live(); if (!book || over || kept || p !== 1 || speed !== 0) return
     // The page may have a part of a pixel to go yet, and the live book with it: while it goes on,
@@ -236,9 +241,10 @@ export function mountPrintFold(host, config) {
     if (lent) { if (performance.now() - upAt < STAYS_MS) return }
     // the last picture stays until the book is there, with all its pages
     else {
-      const is = book.getState(); if (open.a || !is.ready) return
-      // it begins closed, on red film, whatever has happened to it meanwhile (a phone turned round)
-      if (is.spread || !alike(is)) { if (!is.turning && !is.refitting) book.rest?.(); return }
+      const is = book.getState(); if ((open.a && !open.stays) || !is.ready) return
+      // It begins closed, on red film, or as the reader left it a moment ago, whatever has happened to it
+      // meanwhile (a phone turned round).
+      if (is.spread !== open.n || !alike(is)) { open.stays = false; if (!is.turning && !is.refitting) book.rest?.(); return }
       if (is.renderer === "webgl" && !is.whole) return
     }
     lent = false; open = closed(); veil(false)
@@ -248,13 +254,14 @@ export function mountPrintFold(host, config) {
   // out whole from under the bar (over which the live one lies). Now both still ride with the
   // page; at the end this one stands still, and the live book would go on down with the page
   // for a frame. It is only lent: should they stop here, they get their book again as it
-  // was. Taken back for good it closes, and is as the article has it when they come again.
+  // was, and also from a little further up (stays). From there on it closes, and is as the article has
+  // it when they come again.
   function takeBack(early) {
     const is = live()?.getState(), same = !is || alike(is)
     if (early && !same) return
-    open = same && is?.spread ? { n: is.spread, a: 1, v: 0, waits: early ? Infinity : 0 } : closed()
+    open = same && is?.spread ? { ...closed(), n: is.spread, a: 1, waits: early ? Infinity : 0, stays: true } : closed()
     lent = early; key = ""; veil(true, same ? 0 : FADE_MS)
-    if (!early) putAway(same ? 0 : FADE_MS + 30)
+    if (!early && !open.stays) putAway(same ? 0 : FADE_MS + 30)
   }
   const putAway = (ms) => { const away = () => { if (!over && !lent && !dead) live()?.rest?.() }; if (ms) setTimeout(away, ms); else away() }
   // Its buttons come up before it is there, and the closing brochure looks as if it were there.
@@ -314,7 +321,7 @@ export function mountPrintFold(host, config) {
     if (rose > 0.5) { upAt = now; asked = null } else if (rose < -0.5) upAt = 0
     // (At a new size the page stands elsewhere for a moment: that is nobody scrolling back.)
     if (over && !held()) { if (g < 1) takeBack(false); else if (rose > 0.5 && past < Math.max(6, view.land.clear - 4, 1.5 * rose) && !kept) takeBack(true) }
-    else if (lent && g < 1) { lent = false; host.dataset.over = "false"; open.waits = 0; putAway(0) }
+    else if (lent && g < 1) { lent = false; host.dataset.over = "false"; open.waits = 0; if (!open.stays) putAway(0) }
     if (!over) { reach(p * SCREENS < HANDS + 0.3 && hand.pose(left()) ? ROOM : 0); sharpen(moves && !(p * SCREENS > CRISP && scale >= MOVING) ? scale : 1, p * SCREENS); draw() }
     handOver()
     if (pressed?.wants && !pressed.dragging) grab()

@@ -17,10 +17,8 @@ const assets = [
     "analog-game.png",
     "https://framerusercontent.com/images/CzSQdqgWZgHfvxg4sv2gNOwbGpE.png?scale-down-to=1024&lossless=1&width=1792&height=1024",
   ],
-  [
-    "my-fridge.png",
-    "https://framerusercontent.com/images/VVYb2RJDaPRfbQ6ISU9NXpguc.png?scale-down-to=1024&lossless=1&width=3018&height=2160",
-  ],
+  // my-fridge.png is not fetched any more: since 29 December 2026 it carries the fridge drawn for this
+  // site (title-logos/my-fridge.svg, in white), and the old site still has the one with Apple's symbol.
   ["youtube-pjbu-hq.jpg", "https://i.ytimg.com/vi/PjBUK45MWJs/hqdefault.jpg"],
   [
     "uiux-prototype-2024.png",

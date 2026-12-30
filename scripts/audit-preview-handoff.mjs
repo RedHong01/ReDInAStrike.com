@@ -722,6 +722,81 @@ async function checkSwitchRetractsFirst(width, from, to) {
   console.log(`PASS ${label}`)
 }
 
+// What goes away is as quick as it was when it came: a bar's ground, and an
+// article (Red, 29 Dec 2026: 「上一个回退的速度似乎比它出现的速度更快，我希望速度上应该是一致的」).
+// The page's clock is moved by hand, a sixtieth of a second a frame, so that a
+// busy machine does not count.
+async function checkPace(width, height, from, to) {
+  const label = `pace ${width}x${height} ${from}->${to}`
+  const page = await open(width, height)
+  const card = await openPreviewFully(page, from)
+  await page.waitForTimeout(200)
+  const sheet = () => page.evaluate(() => new Promise((resolve) => {
+    let left = 600
+    const look = () => {
+      const effect = document.getAnimations().map((animation) => animation.effect).find((one) => one?.target?.matches?.(".project-detail-drawer-edge"))
+      if (effect || !(left -= 1)) resolve(effect?.getTiming().duration ?? null)
+      else requestAnimationFrame(look)
+    }
+    look()
+  }))
+  // Watched from before the click: on a busy machine the article is out before the click returns.
+  const [out] = await Promise.all([sheet(), card.click({ position: { x: 80, y: 40 } })])
+  await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'))
+  const [back] = await Promise.all([sheet(), page.keyboard.press("Escape")])
+  assert(out > 0 && out === back, `${label}: an article takes as long to go back as to come out (${out} and ${back} ms)`)
+  await page.waitForFunction(() => !document.querySelector(".project-detail-drawer, .is-project-preview, .project-preview-exit-ghost") && !document.documentElement.dataset.projectPreviewTransition)
+  const ways = await page.evaluate(async ([from, to]) => {
+    const frame = window.requestAnimationFrame.bind(window)
+    const due = new Map()
+    let id = 1e7
+    let time = performance.now()
+    window.requestAnimationFrame = (run) => { due.set(id += 1, run); return id }
+    window.cancelAnimationFrame = (which) => due.delete(which)
+    performance.now = () => time
+    // How much of its width a bar shows.
+    const shown = (bar) => {
+      const width = bar.getBoundingClientRect().width
+      const sides = (/inset\(([^)]*)\)/.exec(getComputedStyle(bar).clipPath)?.[1] || "0px").split(/\s+/)
+      const px = (value) => Number.parseFloat(value) * (value.endsWith("%") ? width / 100 : 1) || 0
+      return 1 - Math.max(px(sides[1] ?? sides[0]), px(sides[3] ?? sides[1] ?? sides[0])) / width
+    }
+    const go = async (index) => {
+      const card = document.querySelector(`[data-project-card][data-index="${index}"]`)
+      const film = { back: [], in: [] }
+      card.click()
+      for (let i = 0; i < 600 && card.getAttribute("data-project-preview-ready") !== "true"; i += 1) {
+        time += 1000 / 60
+        const now = [...due.values()]
+        due.clear()
+        now.forEach((run) => run(time))
+        await new Promise((done) => frame(done))
+        for (const [way, bar] of [["back", ".project-preview-exit-ghost"], ["in", "[data-project-bar-push]"]]) {
+          const element = document.querySelector(bar)
+          if (element) film[way].push([time, shown(element)])
+        }
+      }
+      return film
+    }
+    const first = await go(from)
+    const second = await go(to)
+    // From a twentieth of the way to nineteen of them, in ms.
+    const taken = (film) => {
+      const at = (share) => {
+        const i = film.findIndex(([, now], k) => k && (film[k - 1][1] - share) * (now - share) <= 0 && now !== film[k - 1][1])
+        const [[t0, s0], [t1, s1]] = [film[i - 1], film[i]]
+        return t0 + (t1 - t0) * (share - s0) / (s1 - s0)
+      }
+      return Math.abs(at(0.95) - at(0.05))
+    }
+    return { came: taken(first.in), went: taken(second.back), next: taken(second.in) }
+  }, [from, to])
+  assert(Math.abs(ways.went - ways.came) < 12 && Math.abs(ways.next - ways.came) < 12,
+    `${label}: a bar leaves as fast as it came (${ways.came.toFixed(0)} ms in, ${ways.went.toFixed(0)} ms back, the next ${ways.next.toFixed(0)} ms in)`)
+  await page.close()
+  console.log(`PASS ${label}: ${ways.came.toFixed(0)} ms in, ${ways.went.toFixed(0)} ms back; an article ${out} and ${back} ms`)
+}
+
 // One column: the open pushes out only the clicked card's band and leaves the
 // sibling standing, so the close pulls back only that card. Pulling the whole
 // row threw the sibling off the far edge for a frame and slid it back in.
@@ -1657,6 +1732,9 @@ const groups = {
     await checkSwitchRetractsFirst(1280, 4, 6)
     await checkSwitchRetractsFirst(1280, 7, 4)
     await checkCloseKeepsSibling(940)
+  },
+  async pace() {
+    await Promise.all([[1280, 900, 0, 3], [834, 1194, 1, 3], [390, 844, 0, 2]].map((one) => checkPace(...one)))
   },
   async stack() {
     // A set title, a picture that is the logo, a title logo, a portrait tablet.

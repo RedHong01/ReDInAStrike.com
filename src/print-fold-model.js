@@ -1,6 +1,13 @@
 // The six sheets of the OFF SCREEN poster as film: pure geometry, no drawing. Used by
 // print-fold-play.js (what happens when) and print-fold-renderer.js (how it is seen).
 //
+// Red, 29 Dec 2026: two pages folded together looked as if they had no thickness; it is to be
+// what it really is. The film is 0.1 mm thick, a folded leaf 0.2 mm, the brochure 1.2 mm where the
+// staples hold it: less than half a pixel a leaf. What one sees of a folded leaf is something
+// else: its crease springs open. So its two halves are two surfaces here, each with its own cut
+// edge (print-fold-renderer.js, edge), and how far they stand apart in the pile comes from the film's
+// stiffness and from the weight that lies on them (piled).
+//
 // Units are page widths (5½ in). x runs across, y up the sheet, z off the table.
 // A sheet is 2 × 2 (11 × 11 in), printed on its upper side. s runs across it from
 // the left cut edge (-1) over the fold (0) to the right cut edge (1). Folded, the
@@ -15,8 +22,9 @@ export const smooth = (t) => { t = clamp(t); return t * t * (3 - 2 * t) }
 export const smoother = (t) => { t = clamp(t); return t * t * t * (t * (6 * t - 15) + 10) }
 export const span = (t, a, b, ease = smoother) => ease((t - a) / (b - a))
 
-export const R = 0.0034        // half the gap between the two halves of a folded leaf
-export const LEAF = 0.0094     // the height one folded leaf takes in the pile
+export const PLY = 0.1 / 139.7 // the film: 0.1 mm (print-mockup-data.js, redPetSilver) on a page of 139.7 mm
+export const R = 0.0034        // half the gap between the two halves at the fold, freshly folded
+export const LEAF = 0.0094     // the height one folded leaf takes in the loose pile: 1.3 mm, most of it air
 export const STRIP = 0.036     // the staples hold this much of every leaf (print-staples.js: they stand at 0.026)
 export const home = (k) => ({ x: k % 2 ? 1 : -1, y: 2 - 2 * Math.floor(k / 2) })
 
@@ -67,28 +75,39 @@ function finish(sheet) {
   return sheet
 }
 
-// A folded leaf that follows a surface: base(x, y, point, normal), x from the spine.
-// meet: 0 to 1, how far its two halves come together at the cut edge. The lower one ends a hair
-// further in: seen from beside the spine it would look out from under the other by less than a
-// pixel, a row of dots.
+// A folded leaf that follows a surface: base(x, y, point, normal), x from the spine. Its upper half
+// lies r over that, the lower one r under it: so round is the fold.
+// gape: how much further apart they are than there, or less: a function of how far a place is from
+// the fold (0 to 1) and, if it takes a second value, of y. The lower half takes `lower` of it (0 to 1), the upper one the rest. A
+// half that stands off is bent and never stretched: its cut edge ends so much further in.
+// tuck: 0 to 1. The lower half ends a hair further in: pressed together, and seen from beside the
+// spine, it would look out from under the other by less than a pixel, a row of dots.
 const P = [0, 0, 0], N = [0, 0, 1], Q = [0, 0, 0], TUCK = 0.0026
-export function leafSheet(sheet, base, r = R, bound = 0, meet = 1, live = 0) {
+const G = new Float64Array(COLUMNS + 1), SHORT = new Float64Array(COLUMNS + 1)
+export function leafSheet(sheet, base, { r = R, bound = 0, live = 0, gape = null, lower = 1, tuck = 0 } = {}) {
   sheet.closed = 1
-  const bend = PI * r, h = bend / 2, end = 1 - h, w = COLUMNS + 1, v = sheet.v
-  columns(bend, bound, 0, live)
+  const bend = PI * r, h = bend / 2, end = 1 - h, w = COLUMNS + 1, v = sheet.v, L = NL + NB
+  columns(bend, bound, 0, live); G.fill(0); SHORT.fill(0)
+  let slope = 0
   for (let j = 0; j <= ROWS; j++) {
     const y = -1 + 2 * j / ROWS
+    if (gape && (!j || gape.length > 1)) {
+      slope = gape(2e-3, y) / 2e-3
+      for (let c = L; c <= COLUMNS; c++) { G[c] = gape(S[c] - h, y); if (c > L) SHORT[c] = SHORT[c - 1] + (G[c] - G[c - 1]) ** 2 / (2 * (S[c] - S[c - 1])) }
+    }
     base(end - 0.004, y, Q, null); base(end, y, P, N)
     let tx = P[0] - Q[0], ty = P[1] - Q[1], tz = P[2] - Q[2]; const l = Math.hypot(tx, ty, tz) || 1; tx /= l; ty /= l; tz /= l
     const ex = P[0], ey = P[1], ez = P[2], nx = N[0], ny = N[1], nz = N[2]
+    // The bend: from the way the upper half comes in to the way the lower one goes back.
+    const up = Math.atan(slope * (1 - lower)), down = Math.atan(slope * lower), round = PI - up - down, q = bend / round, dx = q * (Math.sin(down) - Math.sin(up)), dz = q * (Math.cos(down) + Math.cos(up)) - r
     for (let c = 0; c <= COLUMNS; c++) {
       const s = S[c], i = (j * w + c) * 8
       if (Math.abs(s) < h) {
-        const a = s / h * PI / 2, ca = Math.cos(a) * r, sa = -Math.sin(a) * r
+        const a = up + round * (s + h) / bend, ca = q * (Math.sin(a) - Math.sin(up)), sa = r + q * (Math.cos(a) - Math.cos(up))
         v[i] = ex + tx * ca + nx * sa; v[i + 1] = ey + ty * ca + ny * sa; v[i + 2] = ez + tz * ca + nz * sa
       } else {
-        const u = 1 - Math.abs(s), d = (s < 0 ? r : -r) * mix(1 - 0.85 * meet, 1, smooth(u / 0.12))
-        base(s < 0 ? u : u + meet * TUCK * (1 - smooth(u / 0.03)), y, P, N)
+        const u = 1 - Math.abs(s), front = s < 0, m = front ? COLUMNS - c : c, part = front ? 1 - lower : lower, d = front ? r + part * G[m] : -dz - part * G[m]
+        base(u + part * part * SHORT[m] + (front ? 0 : dx + tuck * TUCK * (1 - smooth(u / 0.03))), y, P, N)
         v[i] = P[0] + N[0] * d; v[i + 1] = P[1] + N[1] * d; v[i + 2] = P[2] + N[2] * d
       }
       v[i + 6] = s; v[i + 7] = j / ROWS
@@ -103,23 +122,24 @@ export function leafSheet(sheet, base, r = R, bound = 0, meet = 1, live = 0) {
 
 // A leaf hanging in the air: stiff, a little cupped. It is turned about its own
 // middle by three small angles. cup bends it across, dip along.
-export function flyingLeaf(sheet, { at, turn = [0, 0, 0], cup = 0, dip = 0, r = R, meet = 1 }) {
-  const [cx, cy, cz] = turn.map(Math.cos), [sx, sy, sz] = turn.map(Math.sin), o = [0, 0, 0], a = [0, 0, 0], b = [0, 0, 0]
-  const surface = (x, y) => cup * ((x - 0.5) ** 2 - 0.0833) + dip * (y * y - 0.333) * 0.5
-  const put = (v, x, y, z) => {
-    x -= 0.5
-    const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x2 = x * cy + z1 * sy, z2 = -x * sy + z1 * cy
-    v[0] = x2 * cz - y1 * sz + 0.5 + at[0]; v[1] = x2 * sz + y1 * cz + at[1]; v[2] = z2 + at[2]
-  }
+// over: how much higher than that it is at x from the spine (piled).
+export function flyingLeaf(sheet, { at, turn = [0, 0, 0], cup = 0, dip = 0, over = null, ...folded }) {
+  const [cx, cy, cz] = turn.map(Math.cos), [sx, sy, sz] = turn.map(Math.sin)
+  const turned = (v, x, y, z) => { const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x2 = x * cy + z1 * sy; v[0] = x2 * cz - y1 * sz; v[1] = x2 * sz + y1 * cz; v[2] = -x * sy + z1 * cy }
   return leafSheet(sheet, (x, y, p, n) => {
-    put(p, x, y, surface(x, y))
+    turned(p, x - 0.5, y, cup * ((x - 0.5) ** 2 - 0.0833) + dip * (y * y - 0.333) * 0.5 + (over ? over(x) : 0)); p[0] += 0.5 + at[0]; p[1] += at[1]; p[2] += at[2]
     if (!n) return
-    const e = 0.003
-    put(o, x, y, surface(x, y)); put(a, x + e, y, surface(x + e, y)); put(b, x, y + e, surface(x, y + e))
-    const ax = a[0] - o[0], ay = a[1] - o[1], az = a[2] - o[2], bx = b[0] - o[0], by = b[1] - o[1], bz = b[2] - o[2]
-    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, l = Math.hypot(nx, ny, nz) || 1
-    n[0] = nx / l; n[1] = ny / l; n[2] = nz / l
-  }, r, 0, meet)
+    // square to it: from how it climbs across and up (how high it lies on the others is measured upright)
+    const a = 2 * cup * (x - 0.5), b = dip * y, l = Math.sqrt(1 + a * a + b * b)
+    turned(n, -a / l, -b / l, 1 / l)
+  }, folded)
+}
+
+// The middle of all its paper, as airSheet turns a sheet about it.
+export function middle({ v }) {
+  const w = COLUMNS + 1, sum = [0, 0, 0]; let all = 0
+  for (let j = 0; j <= ROWS; j++) for (let c = 1; c <= COLUMNS; c++) { const i = (j * w + c) * 8, d = v[i + 6] - v[i - 2]; for (let k = 0; k < 3; k++) sum[k] += (v[i + k] + v[i + k - 8]) / 2 * d; all += d }
+  return sum.map((x) => x / all)
 }
 
 // How high the front of a leaf lies at s (-1 its spine edge, 0 its fold) and y.
@@ -132,14 +152,15 @@ export function heightAt({ v }, s, y) {
 
 /* ---------- the bound brochure ---------- */
 
-// The turning leaf of the site's own book (print-paper-model.js), two plies thick.
-const paper = paperMechanics({ caliper: 248, gsm: 204, modulus: 2.3, curl: 0.5, pageWidthMm: 139.7 })
+// The turning leaf of the site's own book (print-paper-model.js), as thick, heavy and stiff as two plies of
+// its film are (print-mockup-data.js, redPetSilver: 0.1 mm, 139 g/m2, 4.6 GPa; print-mockup.js, layout).
+const paper = paperMechanics({ caliper: 200, gsm: 278, modulus: 2.3, curl: 0.5, pageWidthMm: 139.7 })
 const profile = (h) => ({ rise: 0.011 + h * 0.6, base: h * 0.35 })
 
 // Leaf k of six in a brochure bound at x = 0 (the line it bends along, STRIP from
 // its spine). turned: 0 lies on the right, 1 on the left; back: it is on its way back,
-// so the hand that has it pulls the other way. bound: 0 still loose in the pile, 1 held
-// by the staples (or a function of y). grip: where it is held. live: 0 to 1, how far it lies
+// so the hand that has it pulls the other way. bound(y): 0 loose there, 1 held
+// by a staple. grip: where it is held. live: 0 to 1, how far it lies
 // as it does in the site's own mockup, which takes the brochure over from here; rest: how it
 // lies there ({ side, rise, base }, from bookLayout in print-paper-model.js). lead: how much
 // further its held edge has come than the rest of it, at most, on the way over. under: how many
@@ -147,39 +168,127 @@ const profile = (h) => ({ rise: 0.011 + h * 0.6, base: h * 0.35 })
 // uppermost the most, and a red edge under a silver page would blink with every pixel it moves.
 // curl: how much further round (y: up the page) its outer edge has come there than the rest of the
 // leaf. The hand has it by a corner: that one goes first and the other comes last, in a curve.
-export function boundLeaf(sheet, k, turned, { bound = 1, grip = [0.96, -0.35], tilt = 0, press = 1, sink = 0, back = false, live = 0, rest = null, lead = 0, under = 0, curl = null } = {}) {
+// lain: 1 as long as it lies in the pile as it was put down there, 0 as it does in a brochure that has
+// been opened. bulge: how far apart its halves are in the middle of the page, at most, while it goes over.
+// over: 0 to PI, how far the stapled strips have gone over themselves. They lie still while leaves are
+// turned over them; but the last leaf is one flat sheet with them and takes them along (rootAngle): the
+// binding rolls over (cutEdge). In the end no leaf is bent beside the strips any more (whole), and the
+// brochure lies closed on its back, as the site's own book does. Coming back that leaf goes first.
+const boundPose = (k, turned, { grip = [0.96, -0.35], tilt = 0, press = 1, back = false, lead = 0 }) => {
   // Loose, the leaves stand a little apart; the staples press them together.
-  const step = LEAF * mix(1, 0.55, press), right = (6 - k) * step, left = (k + 1) * step
-  const a = profile(right), b = profile(left), theta = clamp(turned) * PI
+  const step = LEAF * mix(1, 0.55, press), a = profile((6 - k) * step), b = profile((k + 1) * step), theta = clamp(turned) * PI
   const bend = back ? -restingBend(PI - theta, paper) : restingBend(theta, paper) + lead * Math.sin(theta) * (1 - 0.7 * theta / PI)
-  const pose = leafPose({ theta, bend, tilt, grip, aspect: 2, mech: paper, side: 1, rise0: a.rise, rise1: b.rise, base0: a.base, base1: b.base })
-  const loose = (6 - k) * LEAF - LEAF / 2, p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
+  return leafPose({ theta, bend, tilt, grip, aspect: 2, mech: paper, side: 1, rise0: a.rise, rise1: b.rise, base0: a.base, base1: b.base })
+}
+// Where the cut edges are while the strips go over: on the left of the line the pages bend along, then
+// under it. As the last leaf comes down the brochure is drawn to the left by the width of the strips
+// (drawn: 0 to 1), so that closed on its back it lies just where the left-hand pages belong, and its
+// spine on that line.
+const TABLE = 0.018 // the table lies this far under everything (print-fold-light.js, FLOOR_Z)
+const drawn = (over) => smooth(over / PI * 2 - 1)
+export const cutEdge = (over) => -STRIP * (Math.cos(over) + drawn(over))
+// A page on its way is bent: how far round leaf k has come where it is bound.
+export const rootAngle = (k, turned, how) => boundPose(k, turned, how).alpha
+export function boundLeaf(sheet, k, turned, how = {}) {
+  const { bound = null, press = 1, sink = 0, live = 0, rest = null, under = 0, curl = null, lain = 0, bulge = 0, over = 0 } = how
+  const pose = boundPose(k, turned, how), { theta, alpha } = pose, co = Math.cos(over), so = Math.sin(over), whole = smooth(over / PI), hinge = -STRIP * drawn(over)
+  // Standing up beside the bare table the binding is on the table itself: else light would come under it.
+  const step = LEAF * mix(1, 0.55, press), foot = (mix(profile(step).base, profile(6 * step).base, over / PI) + TABLE) * so * so
+  // bent evenly from the binding to the edge, and not stretched by it
+  const round = (d, yy, p, n) => {
+    const a = curl(yy) * d, z0 = pose.bz[0], x = p[0] * (1 - a * a / 6), z = (p[2] - z0) * (1 - a * a / 6), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(2 * a), sb = Math.sin(2 * a), nx = n[0]
+    p[0] = x * ca - z * sa; p[2] = z0 + x * sa + z * ca; n[0] = nx * cb - n[2] * sb; n[2] = nx * sb + n[2] * cb
+  }
+  const p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]
+  // How far apart its halves are: held at the spine they lie on each other there; to that comes what the
+  // air does to it on its way over (bulge).
+  const r = mix(CREASE, 0.0006, live), half = mix(0.0022, 0.0006, live), loose = LOOSE[k], tied = HELD[k]
+  let asked = NaN, answer = 0; const holds = (yy) => { if (yy !== asked) { asked = yy; answer = bound(yy) } return answer } // (once a row)
+  const own = (xi) => mix(2 * r, 2 * half * mix(0.15, 1, smooth((1 - xi - PI * r / 2) / 0.12)), smooth(xi / 0.06)) - 2 * r + bulge * bulges(xi)
+  // As it was put down it lies as the pile does, loose or held.
+  const gape = lain > 0 ? (xi, yy) => mix(own(xi), mix(loose.gape(xi), tied.gape(xi), holds(yy)), lain) : own
+  const lower = mix(0.5, 1, lain * (1 - press)) // hanging, its lower half was the one that hung open
+  const lying = (s, yy) => { const h = holds(yy); return mix(loose.middle(s), tied.middle(s), h) + (lower > 0.5 ? (lower - 0.5) * mix(loose.gape(1 - s), tied.gape(1 - s), h) : 0) }
   const lies = live > 0 && rest ? stackPose({ aspect: 2, mech: paper, ...rest }) : null
   return leafSheet(sheet, (s, yy, out, normal) => {
-    const d = s - STRIP, held = typeof bound === "function" ? bound(yy) : bound
-    if (d >= 0) {
+    const d = s - STRIP
+    if (lain >= 1) { out[0] = d * (1 - 0.0008 * under); out[1] = yy; out[2] = lying(s, yy); if (normal) { normal[0] = normal[1] = 0; normal[2] = 1 } return }
+    if (whole < 1 && d >= 0) {
       leafPoint(pose, d, yy, p, n)
-      if (curl) { // bent evenly from the binding to the edge, and not stretched by it
-        const a = curl(yy) * d, z0 = pose.bz[0], x = p[0] * (1 - a * a / 6), z = (p[2] - z0) * (1 - a * a / 6), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(2 * a), sb = Math.sin(2 * a), nx = n[0]
-        p[0] = x * ca - z * sa; p[2] = z0 + x * sa + z * ca; n[0] = nx * cb - n[2] * sb; n[2] = nx * sb + n[2] * cb
-      }
-    } else {
+      if (curl) round(d, yy, p, n)
+      if (over) { p[0] += hinge; p[2] += STRIP * so * (1 - smooth(d / 0.6)) } // the strip it hangs on stands up under it
+    } else if (whole < 1) {
       leafPoint(pose, 0, yy, p, n)
       const flat = 1 - sink // the strips go down together under the leaves that are turned over them, in their order
       const up = smooth(-d / 0.012) // round the line it bends along
       p[0] = d; p[2] = mix(0.0006 * (6 - k), p[2], flat); n[0] *= 1 - up; n[1] *= 1 - up; n[2] = mix(n[2], 1, up)
+      if (over) { p[0] = d * co + hinge; p[2] = s * so + p[2] * Math.abs(co) }
     }
-    if (held < 1) { p[0] = mix(d, p[0], held); p[2] = mix(loose, p[2], held); n[0] *= held; n[1] *= held; n[2] = mix(1, n[2], held) }
+    if (whole > 0) { leafPoint(pose, s, yy, q, m); if (curl) round(s, yy, q, m); q[0] += hinge - STRIP * Math.cos(alpha); if (d < 0 && whole < 1) q[0] = mix(p[0], q[0], smooth((whole - 0.6) / 0.4)); for (let i = 0; i < 3; i++) { p[i] = whole < 1 ? mix(p[i], q[i], whole) : q[i]; n[i] = whole < 1 ? mix(n[i], m[i], whole) : m[i] } }
+    if (foot > 0) p[2] -= foot * (k === 5 ? 1 : 1 - smooth(d / 0.3))
+    if (bulge) { const by = bulge * bulges(1 - s) * Math.cos(theta) / 2; for (let i = 0; i < 3; i++) p[i] += n[i] * by } // away from the pile it leaves, and from the one it comes to
+    if (lain > 0) { p[0] = mix(p[0], d, lain); p[2] = mix(p[2], lying(s, yy), lain); n[0] *= 1 - lain; n[1] *= 1 - lain; n[2] = mix(n[2], 1, lain) }
     if (lies) {
       leafPoint(lies, Math.max(s, 0), yy, q, m)
-      p[0] = mix(p[0], q[0] - STRIP, live); p[1] = mix(p[1], q[1], live); p[2] = mix(p[2], q[2], live)
+      p[0] = mix(p[0], q[0] + cutEdge(over), live); p[1] = mix(p[1], q[1], live); p[2] = mix(p[2], q[2], live)
       for (let i = 0; i < 3; i++) n[i] = mix(n[i], m[i] * rest.side, live) // turned, its front looks down
     }
     out[0] = p[0] * (1 - 0.0008 * under * (1 - live)); out[1] = p[1]; out[2] = p[2]
     if (normal) { const l = Math.hypot(n[0], n[1], n[2]) || 1; normal[0] = n[0] / l; normal[1] = n[1] / l; normal[2] = n[2] / l }
-  }, mix(mix(R, 0.0022, press), 0.0006, live), press, 1, live)
+  }, { r, bound: press * (1 - lain), live, gape, lower, tuck: press }) // (as long as it lies there it is curved at the fold)
 }
 export const pileHeight = (k) => (6 - k) * LEAF - LEAF / 2
+// The place on a sheet at s (from cut edge to cut edge, -1 to 1) and y, and the way its printed side faces there.
+export function placeOn({ v }, s, y) {
+  const w = COLUMNS + 1, r = clamp((y + 1) / 2 * ROWS, 0, ROWS - 1e-6), j = Math.floor(r); let c = 0
+  while (c < COLUMNS - 1 && v[(c + 1) * 8 + 6] < s) c++
+  const f = clamp((s - v[c * 8 + 6]) / (v[(c + 1) * 8 + 6] - v[c * 8 + 6] || 1)), at = (i) => { const a = (j * w + c) * 8 + i, b = a + w * 8; return mix(mix(v[a], v[a + 8], f), mix(v[b], v[b + 8], f), r - j) }
+  const n = [at(3), at(4), at(5)], l = Math.hypot(...n) || 1
+  return { p: [at(0), at(1), at(2)], n: n.map((a) => a / l) }
+}
+
+/* ---------- a pile of folded leaves ---------- */
+
+// Lying loose, a leaf's crease springs open: the upper half comes away from the fold at an angle, stands
+// off most a little way in, and comes down again where the weight on it has bent it back. Reckoned as
+// beams that lie on one another (0.1 mm, 4.6 GPa, 139 g/m2, creases that open by 10 degrees), one leaf
+// alone stands 2 mm off, a fifth of the page from its fold, and touches down four fifths from it; under n
+// times the weight both are n ** -1/3 as much. So six of them make a wedge: 7 to 8 mm at the folds,
+// and at the cut edges hardly more than their film. So is the real brochure. (Quite flat they do not
+// lie before the staples hold them: CREASE.)
+// Past the place where the leaves under it stand highest a leaf goes on level: each fold comes out by
+// itself, clear of the next.
+const CREASE = 0.0012 // half the gap at the fold once there is weight on it, and at least as much all over a loose leaf
+const AIR = 1.25 * PLY // from one leaf to the next, the film itself among it
+const SPRING = [1, 3, 5, 7, 9, 11].map((n) => n ** (-1 / 3)), REACH = SPRING.map((v) => 0.8 * v), arch = (u) => (u < 1 ? 256 / 27 * u * (1 - u) ** 3 : 0) // 1 at its highest, a quarter of the way
+const HIGH = 6 * (LEAF - AIR - 2 * CREASE) / SPRING.reduce((a, b) => a + b)
+const springs = (k, xi) => HIGH * SPRING[k] * arch(xi / REACH[k])
+// How each of the six lies on those under it. rests: for each, how much it does (0 it hangs free, 1 it
+// lies on the next one, the last on the table). Answers { r, over, gape, middle }: half the gap at its fold; how
+// much higher than on a flat leaf its upper half is at x from the spine; how much further than at the
+// fold its halves are apart; the height half way between them.
+export function piled(rests) {
+  const out = []; let level = 0
+  for (let k = 5; k >= 0; k--) {
+    const s = rests[k], base = level = s * (level + AIR + 2 * CREASE - LEAF + (k === 5 ? 0.0008 : 0)), r = mix(R, CREASE, s), gape = (xi) => s * springs(k, xi)
+    const over = (x) => { let z = base + gape(1 - x); for (let j = k + 1; j < 6; j++) z += s * rests[j] * springs(j, Math.max(1 - x, REACH[j] / 4)); return z }
+    out[k] = { r, over, gape, middle: (x) => pileHeight(k) + R + over(x) - r - gape(1 - x) / 2 }
+  }
+  return out
+}
+// (Once the staples come, that is asked for every place of the net: so it is reckoned beforehand.)
+const table = (f) => { const v = Float64Array.from({ length: 258 }, (_, i) => f(i / 256)); return (x) => { const g = clamp(x) * 256, i = Math.floor(g); return v[i] + (v[i + 1] - v[i]) * (g - i) } }
+const tabled = ({ gape, middle }) => ({ gape: table(gape), middle: table(middle) })
+const LOOSE = piled([1, 1, 1, 1, 1, 1]).map(tabled)
+// The staples press the strip they stand in together, to its twelve films; from there the leaves come
+// up to lie as before, folds and all.
+const HELD = LOOSE.map(({ gape, middle }, k) => {
+  const near = (xi) => smooth((xi - 0.5) / (0.5 - STRIP))
+  return tabled({ gape: (xi) => mix(gape(xi), PLY - 2 * CREASE, near(xi)), middle: (x) => mix(middle(x), 0.35 * 0.55 * LEAF * (6 - k), near(1 - x)) })
+})
+// On its way over a leaf is bent, and its inner half, which has the shorter way, comes away from the
+// outer one; at the fold and in the binding they are one.
+const bulges = (xi) => (1 - (1 - clamp(xi / 0.2)) ** 2) * smooth((1 - xi) / 0.35)
 
 /* ---------- the view ---------- */
 
@@ -235,16 +344,16 @@ export const quat = {
 const LUT = 40, SPAN = 1.6
 const Xs = new Float64Array((COLUMNS + 1) * (ROWS + 1)), Zs = new Float64Array((COLUMNS + 1) * (ROWS + 1))
 const la = new Float64Array(LUT + 1), lz = new Float64Array(LUT + 1), lp = new Float64Array(LUT + 1)
-export function airSheet(sheet, { fold = 0, pace = 1, at = [0, 0, 0], q = quat.id, dir = [1, 0], bow = 0, sweep = 0, peel = null, twist = 0, lead = 0.16, wake = null, shift = null, r = R } = {}) {
+export function airSheet(sheet, { fold = 0, pace = 1, at = [0, 0, 0], q = quat.id, dir = [1, 0], bow = 0, sweep = 0, peel = null, twist = 0, lead = 0.16, wake = null, shift = null, r = R, open = 0 } = {}) {
   sheet.closed = smooth((clamp(fold) - 0.6) / 0.4)
-  const u = clamp(fold), f = (v) => PI * smoother(v) ** 1.02, turn = f(u), speed = (f(clamp(u + 0.01)) - f(clamp(u - 0.01))) / 0.02 * pace
-  const rise = turn / 2 * (1 - smooth((turn / PI - 0.42) / 0.58))
+  const u = clamp(fold), f = (v) => (PI - open) * smoother(v) ** 1.02, turn = f(u), speed = (f(clamp(u + 0.01)) - f(clamp(u - 0.01))) / 0.02 * pace
+  const done = turn / (PI - open), rise = turn / 2 * (1 - smooth((done - 0.42) / 0.58))
   const bend = Math.max(PI * r, mix(1.15, PI * r, smooth(u / 0.86) ** 0.8)), h = bend / 2
   const sagR = clamp(speed * 0.05, 0, 0.5), sagL = -clamp(speed * 0.018, 0, 0.2), w = COLUMNS + 1
   columns(bend, 0, 1 - smooth(u / 0.12))
   let mx = 0, mz = 0, all = 0
   for (let j = 0; j <= ROWS; j++) {
-    const y = -1 + 2 * j / ROWS, t = clamp(turn + lead * y * Math.sin(clamp(turn / PI) * PI), 0, PI)
+    const y = -1 + 2 * j / ROWS, t = clamp(turn + lead * y * Math.sin(clamp(done) * PI), 0, PI)
     let x = 0, z = 0; Xs[j * w] = 0; Zs[j * w] = 0
     for (let c = 1; c <= COLUMNS; c++) {
       const a = S[c - 1], b = S[c], m = (a + b) / 2, ds = b - a, e = m <= -h ? 0 : m >= h ? 1 : (m + h) / bend

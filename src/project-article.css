@@ -215,7 +215,7 @@
   /* The lower edge of the site's header and the folded bar (readHeaderMetrics in
      main.js, projectBarCompactHeight in project-bar-fold.js). */
   --pf-top: 170px;
-  --pf-run: 7334px;
+  --pf-run: 8269px;
   /* On a tall window no taller than leaves the words under the book out of the
      picture until it closes. */
   --pf-stage: min(calc(100svh - var(--pf-top)), calc(max(240px, var(--pm-lead-height)) + 560px));
@@ -259,7 +259,7 @@
 @media (max-width: 979px) { .project-article .pf { --pf-top: 162px; } }
 @media (max-width: 759px) { .project-article .pf { --pf-top: 172px; } }
 @media (max-width: 700px) {
-  .project-article .pf { --pf-run: 4584px; }
+  .project-article .pf { --pf-run: 5168px; }
   .pf-row { bottom: 8px; flex-direction: column; align-items: flex-start; justify-content: flex-end; line-height: 20px; }
   .pf-steps { gap: 0 14px; }
 }

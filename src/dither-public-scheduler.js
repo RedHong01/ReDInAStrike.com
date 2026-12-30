@@ -3,6 +3,7 @@ import { renderCard } from "./dither-engine.js?v=20261222-tone1"
 import { boundaryRevealMotionConfig } from "./motion-default.js?v=20260905-perf1"
 import {
   binaryGridNeedsUpdate,
+  picturePlacement,
 } from "./binary-surface-core.js?v=20260905-perf1"
 import {
   cancelReveal,
@@ -408,8 +409,20 @@ function ditherCanvasIsCurrent(card, catalog) {
   if (!img?.complete || img.naturalWidth <= 0 || !canvas || canvas.width <= 1 || canvas.height <= 1) return false
   if ((canvas.dataset.ditherMode || "native") !== publishedMode()) return false
   if (canvas.dataset.ditherSource !== imageSource(img)) return false
+  if (canvas.dataset.ditherPlacement !== picturePlacement(img)) return false
   if (canvas.dataset.ditherSurfaceVersion !== "1" && publishedIsGenerated()) return false
   return !binaryGridNeedsUpdate(canvas, media, PUBLISHED_DITHER_CONFIG)
+}
+
+// The card shows its picture under the pointer, and the dots under it are old: the
+// window has another width since it was lit. They are made anew there, where nobody
+// sees it, and the card goes back to the right ones.
+function oldDotsLieUnseen(card, catalog) {
+  return (
+    card.getAttribute(ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE) === "true" &&
+    card.getAttribute(ACTIVE_COLOR_MOTION_ATTRIBUTE) !== "true" &&
+    !ditherCanvasIsCurrent(card, catalog)
+  )
 }
 
 function cancelScheduledWork() {
@@ -489,7 +502,7 @@ function renderOne(card, catalog, generation, tier) {
     !card?.isConnected ||
     !isMutedByActiveFilter(card, catalog)
   ) return false
-  if (activeColorOwnsCard(card)) return false
+  if (activeColorOwnsCard(card) && !oldDotsLieUnseen(card, catalog)) return false
 
   const img = card.querySelector(".project-media img")
   bindImageLoad(img, card)
@@ -737,7 +750,7 @@ function queueMutedCards(catalog, cards, { restart = false } = {}) {
       card.setAttribute(CATEGORY_ENTER_DITHER_ATTRIBUTE, "true")
     }
 
-    if (activeColorOwnsCard(card)) {
+    if (activeColorOwnsCard(card) && !oldDotsLieUnseen(card, catalog)) {
       card.removeAttribute("data-dither-pending")
       releaseUnlessHeld(card)
       continue
@@ -901,11 +914,20 @@ function requestSettledResizeRender(entries = null) {
   }
 
   clearTimeout(state.resizeTimer)
-  state.resizeTimer = window.setTimeout(() => {
-    state.resizeTimer = 0
-    state.perf.logicalResizeRenders += 1
-    requestRender()
-  }, RESIZE_SETTLE_MS)
+  state.resizeTimer = window.setTimeout(renderResizedDither, RESIZE_SETTLE_MS)
+}
+
+// While the header glides to its height at the new width no dots are made. Asked for
+// then, only the cards near the window would get theirs once it stands, and the
+// others would change under the eyes of whoever comes to them.
+function renderResizedDither() {
+  if (resamplingIsDeferred()) {
+    state.resizeTimer = window.setTimeout(renderResizedDither, RESIZE_SETTLE_MS)
+    return
+  }
+  state.resizeTimer = 0
+  state.perf.logicalResizeRenders += 1
+  requestRender()
 }
 
 function requestLayoutSettleRender() {

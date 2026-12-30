@@ -2,7 +2,7 @@
 // where): six sheets of red film with one metallic silver, one key light from the upper left
 // and the room round them. What keeps the light from where, and so every shadow, is in
 // print-fold-light.js. Nothing is random: the same frame is the same picture.
-import { COLUMNS, ROWS, STRIP, clamp, mix, sheetIndices, smooth } from "./print-fold-model.js"
+import { COLUMNS, PLY, ROWS, clamp, mix, sheetIndices, smooth } from "./print-fold-model.js"
 import { softBox, studioLight } from "./print-paper-model.js"
 import { floorFragment, surfaceVertex } from "./print-paper-shaders.js"
 import { prepareShaders } from "./print-gl-prepare.js"
@@ -11,10 +11,15 @@ import { COLOR, FoldLight, HEAD, lightPrograms, lighting, sheetOver } from "./pr
 
 const VERTEX = `${HEAD}
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aS;
-uniform mat4 uVP;
-out vec3 vP; out vec3 vN; out vec2 vS; centroid out vec2 vPrint; flat out vec3 vSide;
+uniform mat4 uVP; uniform int uSelf;
+out vec3 vP; out vec3 vN; out vec2 vS; centroid out vec2 vPrint; centroid out vec3 vOther, vAlong; flat out vec3 vSide;
 ${sheetOver}
-void main() { vP = aP; vN = vSide = aN; vS = vPrint = aS; over(aP, aN); gl_Position = uVP * vec4(vP, 1.0); }`
+vec3 mine(int c) { return texelFetch(uNet, ivec2(c * 2, uSelf * ${ROWS + 1} + gl_VertexID / ${COLUMNS + 1}), 0).xyz; }
+void main() {
+  vP = aP; vN = vSide = aN; vS = vPrint = aS; over(aP, aN); gl_Position = uVP * vec4(vP, 1.0);
+  // of a folded one: to the same place on its other half, and the way across it, from its left cut edge on
+  int c = gl_VertexID % ${COLUMNS + 1}; vOther = mine(${COLUMNS} - c) - aP; vAlong = mine(min(c + 1, ${COLUMNS})) - mine(max(c - 1, 0));
+}`
 // A staple: as thick as one can see while it is in the air, put in its place, leaning with the paper it lies on.
 const WIRE = `${HEAD}
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aS;
@@ -46,7 +51,8 @@ vec3 studio(vec3 r, float spread, vec3 key, vec3 room) {
 }
 // key, room: how much of the soft box and of the room is seen from here, for each colour. What is
 // hidden is not mirrored either, nor does it glow through from behind.
-vec3 filmShade(float silver, float under, vec3 n, bool front, vec3 key, vec3 room) {
+// under: the silver one sees through the film, on the other half; plies: how much of that half there is.
+vec3 filmShade(float silver, float under, float plies, vec3 n, bool front, vec3 key, vec3 room) {
   vec3 T = uPass, T2 = T * T, v = normalize(uEye - vP), l = uLight;
   // No sheet is truly flat. Bent by a hair, it is never lit all at once: a light goes over it as
   // a band. In the air it turns quickly, and is bent more: there the band is narrow.
@@ -64,8 +70,8 @@ vec3 filmShade(float silver, float under, vec3 n, bool front, vec3 key, vec3 roo
   // words on the other side flare up as the cover comes down. Up to there nothing is taken off: darker
   // than the film they would stand out as well.)
   vec3 shines = T2 * mirror; shines -= 0.75 * uClosed * max(shines - 1.3 * book, 0.0);
-  vec3 through = T2 * mix(mix(open, book, uClosed), shines, under);
-  through += max(-dot(n, l), 0.0) * uKey * T * (1.0 - under) * (1.0 - 0.6 * uClosed) * 0.6 * key * room;
+  vec3 through = T2 * mix(mix(open, book, plies), shines, under);
+  through += max(-dot(n, l), 0.0) * uKey * T * (1.0 - under) * (1.0 - 0.6 * plies) * 0.6 * key * room;
   top = 1.0 - exp(-1.5 * top); // the highlight rolls off long before it is white: it stays a metal
   return front ? mix(sheen + through, top, silver) : sheen + mix(through, T2 * mirror, silver);
 }
@@ -88,15 +94,42 @@ vec3 bookShade(float silver, float under, vec3 n, float s) {
 }
 `
 const sheet = (light) => `${HEAD}
-in vec3 vP; in vec3 vN; in vec2 vS; centroid in vec2 vPrint; flat in vec3 vSide; out vec4 o;
+in vec3 vP; in vec3 vN; in vec2 vS; centroid in vec2 vPrint; centroid in vec3 vOther, vAlong; flat in vec3 vSide; out vec4 o;
 uniform sampler2D uL, uR; uniform float uLive, uThick, uTight;
 ${COLOR}${lighting}${FILM}
-// The film's own edge, red whatever is printed there: how much of it one pixel shows, seen aslant.
-// (uThick: how many pixels it is thick, seen from the side.)
-float edge(vec3 n) {
-  vec2 in_ = vec2(1.0 - abs(vS.x), 2.0 * min(vS.y, 1.0 - vS.y)), d = in_ / max(fwidth(in_), 1e-6); float v = dot(n, normalize(uEye - vP));
-  vec2 a = clamp(min(d + 0.5, uThick * sqrt(max(1.0 - v * v, 0.0))) - max(d - 0.5, 0.0), 0.0, 1.0);
+// The film's own edge: how much of it one pixel shows. Only that is seen which faces the eye: at the
+// foot and along the cut edge, not at the head behind them. (uThick: how many pixels it is thick, seen
+// from the side; way, up: across the sheet and up it; rims: how far a place is from the one and the other.)
+vec2 rims() { return vec2(1.0 - abs(vS.x), 2.0 * min(vS.y, 1.0 - vS.y)); }
+vec2 faces(vec3 way, vec3 up) { vec3 v = normalize(uEye - vP); return max(vec2(dot(way, v) * sign(vS.x), dot(up, v) * sign(vS.y - 0.5)), 0.0); }
+float edge(vec3 way, vec3 up) {
+  vec2 in_ = rims(), d = in_ / max(fwidth(in_), 1e-6), a = clamp(min(d + 0.5, uThick * faces(way, up)) - max(d - 0.5, 0.0), 0.0, 1.0);
   return max(a.x, a.y);
+}
+// Into a folded leaf one looks through a slit between its two edges (n: from this half to the other;
+// one: how much of the paper lies in a pixel, inwards from the one edge and from the other). How many
+// pixels high it is there, and how many the edge under it is.
+vec2 slit(vec3 n, vec3 way, vec3 up, vec2 one) {
+  vec3 v = normalize(uEye - vP); vec2 to = faces(way, up), in_ = rims(), sees = max(dot(vOther, n), 0.0) * to / max(dot(n, v), 0.08) + 1e-6;
+  // of the two sides that are open to the eye the one it looks in by
+  return in_.y / sees.y < in_.x / sees.x ? vec2(sees.y / one.y, uThick * to.y) : vec2(sees.x / one.x, uThick * to.x);
+}
+// The place on a folded leaf's other half that is met on the way 'to' from here (n: as above): across
+// and up the print, and how far off that half is.
+vec3 beyond(vec3 to, vec3 n, vec3 way, vec3 up) {
+  float gap = max(dot(vOther, n), 0.0); vec3 e = to * (gap / max(dot(to, n), 0.12)) - vOther; float x = -(vS.x + dot(e, way));
+  return vec3(x * vS.x > 0.0 ? 0.0 : x, vS.y + 0.5 * dot(e, up), gap); // no further than the fold
+}
+// How much of it is on that half, and not past its cut edge, its head or its foot: a line so wide.
+float onHalf(vec2 at, vec2 wide) { vec4 x = part(vec4((1.0 - abs(at.x)) / wide.x, 2.0 * at.y / wide.y, 2.0 * (1.0 - at.y) / wide.y, 0.0)); return x.x * x.y * x.z; }
+// The light inside a folded leaf. The soft box comes in past the edges of the half that is over it, and
+// through its film where no silver is; the room from beside, the less the deeper it is in, and through
+// the film as well. (As long as it is still closing it has the shadow of that half from the tiles.)
+vec4 inside(vec4 light, vec3 n, vec3 way, vec3 up) {
+  vec3 at = beyond(uLight, n, way, up), deep = vec3(rims().x, 2.0 * vS.y, 2.0 * (1.0 - vS.y)); float gap = at.z, back = 0.05 + 0.95 * pow(1.0 - max(dot(n, uLight), 0.0), 5.0);
+  vec2 pass = uSun.zw * (1.0 - back) * (1.0 - back) * clear(uSelf, clamp(at.xy, vec2(-1.0, 0.0), vec2(1.0)), clamp(log2(gap * 22.0 + 1e-4), 0.0, 8.0)), film = uSun.zw * 0.85 * (1.0 - textureLod(uSilver, vec3(0.5, 0.5, float(uSelf)), 8.0).r);
+  vec3 sees = 0.5 - 0.5 * deep / sqrt(deep * deep + gap * gap + 1e-9); float open = min(sees.x + sees.y + sees.z, 1.0);
+  return vec4(light.xy * (uClosed < 1.0 ? vec2(1.0) : mix(vec2(1.0), pass, onHalf(at.xy, vec2(0.27 * gap + 1e-4)))), open + (1.0 - open) * film * roomHere(vS, false, 1.0));
 }
 float art(float s, float v, vec2 g1, vec2 g2) {
   return s < 0.0 ? textureGrad(uL, vec2(clamp(1.0 + s, 0.0005, 0.9995), 1.0 - v), g1, g2).r : textureGrad(uR, vec2(clamp(s, 0.0005, 0.9995), 1.0 - v), g1, g2).r;
@@ -118,18 +151,36 @@ void main() {
   // in part; beside it lies the other page.)
   vec2 at = vS; if (uClosed > 0.99 && abs(vPrint.x) < 0.004) at = vec2((vPrint.x < 0.0) == (dot(own, uEye - vP) > 0.0) ? -abs(vPrint.x) : abs(vPrint.x), vPrint.y);
   if (uClosed > 0.99 && dot(n, uEye - vP) < 0.0) n = -n; // round the fold (print-fold-model.js, leafSheet)
-  vec2 g1 = vec2(dFdx(vS.x), dFdx(vS.y)) * 0.8, g2 = vec2(dFdy(vS.x), dFdy(vS.y)) * 0.8;
-  float silver = art(at.x, at.y, g1, g2), behind = uClosed > 0.001 ? art(-at.x, at.y, 3.0 * vec2(-g1.x, g1.y), 3.0 * vec2(-g2.x, g2.y)) * uClosed : 0.0;
-  if (!front && uClosed > 0.5) silver = art(vS.x, vS.y, g1 * 40.0, g2 * 40.0);
-  if (uLive > 0.0 && front) silver = mix(silver, seen(at, dFdx(vS), dFdy(vS)), uLive);
-  // What looks out at the foot of a pack is less than a pixel of each page. Bright, those lines would
-  // weave with every pixel the pack moves: they stay nearly as red as what is between them.
-  if (uTight > 0.0) silver *= 1.0 - 0.85 * uTight * (1.0 - smoothstep(0.004, 0.007, 2.0 * min(vS.y, 1.0 - vS.y)));
+  vec2 dx = dFdx(vS), dy = dFdy(vS), g1 = dx * 0.8, g2 = dy * 0.8, one = max(vec2(length(vec2(dx.x, dy.x)), 2.0 * length(vec2(dx.y, dy.y))), 1e-6);
+  vec3 out_ = normalize(own), way = normalize(vAlong - out_ * dot(vAlong, out_) + 1e-9), up = cross(out_, way);
+  float silver = art(at.x, at.y, g1, g2), behind = 0.0, plies = uClosed, thin = 0.0; vec2 mouth = vec2(0.0);
+  if (uClosed > 0.0 && front) {
+    // Through the film one sees the other half, as far behind this one as it is: its print moves
+    // against the print here, and past its edges there is one film less.
+    vec3 to = beyond(normalize(vP - uEye), -out_, way, up); plies *= onHalf(to.xy, 1.5 * one + 1e-4);
+    behind = art(clamp(to.x, -1.0, 1.0), clamp(to.y, 0.0, 1.0), 3.0 * vec2(-g1.x, g1.y), 3.0 * vec2(-g2.x, g2.y)) * plies;
+  } else if (uClosed > 0.0) {
+    // Inside, through a slit a few pixels high, one sees how much silver there is, but no print; and one
+    // of a pixel or two is not to be told from the edges beside it (thin): both together are one colour,
+    // or line and slit would weave where the pack moves.
+    mouth = slit(n, way, up, one); float shut = smoothstep(0.5, 0.9, uClosed), far = mix(1.0, 40.0, shut * (1.0 - smoothstep(5.0, 16.0, mouth.x)));
+    silver = art(vS.x, vS.y, g1 * far, g2 * far); plies *= 0.5; thin = shut * (1.0 - smoothstep(1.3, 2.9, mouth.x));
+  }
+  if (uLive > 0.0 && front) silver = mix(silver, seen(at, dx, dy), uLive);
+  // What looks out at the foot and at the spine of a pack is less than a pixel of each page. Bright,
+  // those lines would weave with every pixel the pack moves: they stay as red as what is between them.
+  if (uTight > 0.0) silver *= 1.0 - uTight * (1.0 - smoothstep(0.006, 0.014, min(2.0 * min(vS.y, 1.0 - vS.y), 1.0 - abs(vS.x))));
   vec3 c = vec3(0.0);
   if (uLive < 1.0) {
     // Red, and the rest of the light: under another sheet of film only red is left.
-    vec4 light = ${light}; c = filmShade(silver, behind, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);
-    if (uThick > 0.0) c = mix(c, uPass * uPass * 0.3, edge(n));
+    vec4 light = ${light}; float sky = roomHere(vS, front, 1.0).x; vec3 edges = uPass * uPass * (0.34 + 0.54 * sky + 0.4 * (front ? light.x : sky)); // (the lower half's too: not by what falls between the two)
+    float within = front ? 0.0 : smoothstep(0.6, 0.98, uClosed); if (within > 0.0) light = mix(light, inside(light, n, way, up), within);
+    c = filmShade(silver, behind, plies, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);
+    c *= 1.0 - 0.5 * within; // what the inside mirrors is the inside of the other half, not the ceiling
+    // At the spine of a pack one sees a hair of each leaf, right under the edge of the one above it: little light gets there.
+    c *= 1.0 - 0.4 * uTight * (1.0 - smoothstep(0.006, 0.03, 1.0 - abs(vS.x)));
+    // What light runs about in the film comes out at its edges: they are brighter than its face.
+    if (uThick > 0.0) c = mix(c, edges, mix(edge(way, up), mouth.y / (mouth.x + mouth.y + 0.25), thin));
   }
   if (uLive > 0.0 && front) c = mix(c, bookShade(silver, art(-vS.x, vS.y, vec2(-g1.x, g1.y), vec2(-g2.x, g2.y)), n, 1.0 - abs(vS.x)), uLive);
   o = vec4(srgb(shoulder(c)), 1.0);
@@ -184,7 +235,7 @@ const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 // The mockup's studio as it opens (print-mockup.js, defaults).
 const STUDIO = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]), SOFT = 0.6, L = STUDIO.direction
 const GROUND = 218 / 255 // the page's own grey
-const FILM_EDGE = 0.0014 // how thick the film is drawn, in page widths (it is half that)
+const FINEST = 0.6 // the film's edge is drawn as thick as it is (PLY), but at least so many pixels: the finest line that holds still
 const SHEET_BYTES = (COLUMNS + 1) * (ROWS + 1) * 32
 
 export class FoldRenderer {
@@ -296,19 +347,22 @@ export class FoldRenderer {
     for (const k of shadows ? this.light.nearest(frame.camera.eye) : [0, 1, 2, 3, 4, 5]) {
       const s = sheets[k], on = shadows ? this.light.on(k) : { self: k }, u = film(on.key || on.wires ? this.sheet : this.bare)
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.pages[k * 2]); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.pages[k * 2 + 1])
-      gl.uniform1f(u.uClosed, s.closed ?? 0);
-      // (of the lowest, which lies against the light table, both plies are seen)
-      gl.uniform1f(u.uThick, frame.whole ? 0 : FILM_EDGE * frame.camera.px * this.ratio * (k === 5 ? 1 + (s.closed ?? 0) : 1)); gl.uniform1f(u.uTight, (s.tight ?? 0) * (1 - smooth((frame.camera.px * this.ratio * 0.0026 - 1.2) / 1.8))); gl.uniform1f(u.uAirborne, s.air ?? 0); gl.uniform3fv(u.uCentre, s.centre || [0, 1, 2].map((i) => (s.box[i] + s.box[3 + i]) / 2))
+      gl.uniform1f(u.uClosed, s.closed >= 1 ? 1 : Math.min(s.closed ?? 0, 0.99999)); // (as the light has it: closed is closed)
+     
+      gl.uniform1f(u.uThick, frame.whole ? 0 : Math.max(PLY * frame.camera.px * this.ratio, FINEST * (s.closed ?? 0))); gl.uniform1f(u.uTight, (s.tight ?? 0) * (1 - smooth((frame.camera.px * this.ratio * 1.25 * PLY - 1.2) / 1.8))); gl.uniform1f(u.uAirborne, s.air ?? 0); gl.uniform3fv(u.uCentre, s.centre || [0, 1, 2].map((i) => (s.box[i] + s.box[3 + i]) / 2))
       gl.uniform1i(u.uSelf, on.self); if (on.key || on.wires) { gl.uniform1i(u.uKeyFrom, on.key); gl.uniform1i(u.uWires, on.wires); gl.uniform1f(u.uTurn, on.turn) }
       this.bind(this.vbo[k], this.idx); gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0)
     }
 
     // The staples and their tracks, over everything that is drawn, behind whatever is in front of them.
     if (staples.length) {
-      const u = begin(this.steel); this.bind(this.stVbo, this.stIdx); gl.uniform1f(u.uLit, shadows ? mix(1 - 0.8 * this.light.shut, 1, live) : 1)
+      const u = begin(this.steel); this.bind(this.stVbo, this.stIdx)
       // seen from afar the wire is thinner than a pixel: it is drawn as wide as one, or it falls into dots
       const { px } = frame.camera, thin = Math.max(0, 0.64 / (px * this.ratio) - 0.0035), fat = clamp(1.4 / px - 0.0035, 0, 0.0042)
-      for (const s of staples) { gl.uniform3f(u.uAt, s.x, s.y, s.z); gl.uniform2f(u.uLean, Math.cos(s.lean), Math.sin(s.lean)); gl.uniform1f(u.uAir, s.air); gl.uniform1f(u.uFat, Math.max(fat * s.air, thin)); gl.drawElements(gl.TRIANGLES, this.stCount, gl.UNSIGNED_SHORT, 0) }
+      // While they are in the pile the cover, on its way over, comes between them and the light; those
+      // that lie on a cover (print-fold-play.js, onCovers) have as much of it as that has.
+      const lit = (s) => (s.rides ? 0.2 + 0.8 * smooth((Math.sin(s.lean) * L[0] + Math.cos(s.lean) * L[2]) / 0.3) : 1 - 0.8 * this.light.shut)
+      for (const s of staples) { gl.uniform1f(u.uLit, shadows ? mix(lit(s), 1, live) : 1); gl.uniform3f(u.uAt, s.x, s.y, s.z); gl.uniform2f(u.uLean, Math.cos(s.lean), Math.sin(s.lean)); gl.uniform1f(u.uAir, s.air); gl.uniform1f(u.uFat, mix(-0.003, Math.max(fat * s.air, thin), s.seen ?? 1)); gl.drawElements(gl.TRIANGLES, this.stCount, gl.UNSIGNED_SHORT, 0) }
     }
     if (shadows) this.light.table(this.table, vp, 1 - live)
     this.lines(frame.tracks, vp, rush)
@@ -317,12 +371,12 @@ export class FoldRenderer {
     gl.disable(gl.SCISSOR_TEST)
   }
   // The shadow of the brochure lying there, as the mockup draws it (print-paper-renderer.js,
-  // "Table: shadows only"). Its spine lies at 0, ours at -STRIP. pile: print-fold-play.js.
+  // "Table: shadows only"). Its spine lies at 0, ours at pile.spine. pile: print-fold-play.js.
   lying(camera, share, pile) {
     const gl = this.gl, { p, u } = this.floor, vp = new Float32Array(camera.vp)
-    for (let r = 0; r < 4; r++) vp[12 + r] -= STRIP * vp[r]
+    for (let r = 0; r < 4; r++) vp[12 + r] += pile.spine * vp[r]
     gl.useProgram(p); gl.uniformMatrix4fv(u.uViewProjection, false, vp); gl.uniform3fv(u.uLight, L)
-    gl.uniform2f(u.uSides, pile.left, 1); gl.uniform2f(u.uBlock, pile.base, pile.rise); gl.uniform1f(u.uAspect, 2); gl.uniform1f(u.uSoftBox, softBox(SOFT))
+    gl.uniform2f(u.uSides, pile.left, pile.right); gl.uniform2f(u.uBlock, pile.base, pile.rise); gl.uniform1f(u.uAspect, 2); gl.uniform1f(u.uSoftBox, softBox(SOFT))
     const key = STUDIO.key * L[2]; gl.uniform1f(u.uKeyShare, key / (key + STUDIO.ambient)); gl.uniform1f(u.uShare, share)
     this.bind(this.flVbo, this.flIdx); gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0)
   }

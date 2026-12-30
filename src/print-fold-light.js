@@ -71,7 +71,7 @@ const CASTV = `${HEAD}${SHEETS}
 uniform highp sampler2D uNet;
 out vec4 vEdges; out vec4 vRises; out vec4 vWhere;
 const int WIDE = ${COLUMNS + 3}, TALL = ${ROWS + 3}, LAST = ${ROWS};
-vec4 net(int k, int c, float r, int half_) { int i = int(r + 1e-3), x = c * 2 + half_, y = k * ${TALL} + i; float f = r - float(i); vec4 a = texelFetch(uNet, ivec2(x, y), 0); return f < 1e-3 ? a : mix(a, texelFetch(uNet, ivec2(x, y + 1), 0), f); }
+vec4 net(int k, int c, float r, int half_) { int i = int(r + 1e-3), x = c * 2 + half_, y = (uPly[k].x > 0.5 ? k + 6 : k) * ${TALL} + i; float f = r - float(i); vec4 a = texelFetch(uNet, ivec2(x, y), 0); return f < 1e-3 ? a : mix(a, texelFetch(uNet, ivec2(x, y + 1), 0), f); }
 vec2 down(vec3 p) { return p.xy - uSun.xy * p.z; }
 // Where column c passes at v along the piece, as the light sees it.
 vec3 beside(int k, int c, vec2 rows, float v) {
@@ -214,7 +214,7 @@ float inStrips(int k, vec3 p, vec2 q, out vec4 b, out vec2 lets) {
     float way = 0.0, left = 0.0, right = 0.0; // how far across the walk has come, and has ever been
     for (int j = 0, m = int(uPly[k].w); j < m; j++) {
       int o = k * 36 + j * 3; vec4 A = uStrip[o], B = uStrip[o + 1]; if (halves == 2) { if (h == 0) B.xyz = uStrip[o + 2].xyz; else A.xyz = uStrip[o + 2].xyz; }
-      A.xyz -= p; B.xyz -= p; float high = max(A.z, B.z), high0 = max(A0.z, B0.z); vec2 T = uBits.w == 1 ? uTurned[j].xy : vec2(-1.0, 0.0); Post now = post(k, A, B, T);
+      A.xyz -= p; B.xyz -= p; float high = max(A.z, B.z), high0 = max(A0.z, B0.z); vec2 T = uBits.w == 1 ? uTurned[j].xy : vec2(-1.0, B.w); Post now = post(k, A, B, T);
       if (j > 0 && max(high, high0) > 0.0) {
         Post from = was, to = now; float turn;
         if (min(min(A.z, B.z), min(A0.z, B0.z)) < 0.0) { turn = walk(k, was, A0, B0, now, A, B, mix(T0.y, T.y, 0.5)); float cut = clamp(high0 / (high0 - high + 1e-9), 0.0, 1.0); from = brink(k, was, A0, B0, A, B, mix(T0, T, high0 < 0.0 ? cut : 0.0)); to = brink(k, now, A, B, A0, B0, mix(T0, T, high < 0.0 ? cut : 1.0)); }
@@ -481,14 +481,15 @@ vec2 shaded(vec2 light) { return 1.0 - uShade * (1.0 - light); }
 // which piece of its sheet s is on (uTurn: where it turns over)
 int piece(float s, float closed) { return (closed < 1.0 ? s : -abs(s)) < uTurn ? 0 : 1; }
 // The small picture's tile i, at s: a cubic B-spline through its texels, in four reads, once.
-vec4 seen_; bool read_ = false;
+vec4 seen_; int read_ = -1;
 vec4 small(int i, vec2 s) {
-  if (read_) return seen_; read_ = true;
+  if (read_ == i) return seen_; read_ = i;
   vec2 at = clamp(vec2(s.x < 0.0 ? 1.0 + s.x : s.x, s.y), 0.0, 1.0) * vec2(60.0, 124.0) + 1.5, b = floor(at), f = at - b, g = 1.0 - f, o = vec2(float(i & 7) * 64.0, float(i >> 3) * 128.0);
   vec2 w0 = g * g * g / 6.0, w1 = (4.0 + f * f * (3.0 * f - 6.0)) / 6.0, w3 = f * f * f / 6.0, h = w0 + w1, k = 1.0 - h, p0 = (o + b - 0.5 + w1 / h) / vec2(512.0, 384.0), p1 = (o + b + 1.5 + w3 / k) / vec2(512.0, 384.0);
   return seen_ = h.y * (h.x * textureLod(uRoom, p0, 0.0) + k.x * textureLod(uRoom, vec2(p1.x, p0.y), 0.0)) + k.y * (h.x * textureLod(uRoom, vec2(p0.x, p1.y), 0.0) + k.x * textureLod(uRoom, p1, 0.0));
 }
-vec2 roomHere(vec2 s, bool front, float closed) { return small(uSelf * 4 + (s.x < 0.0 ? 0 : 2) + (front || closed >= 1.0 ? 0 : 1), s).xy; }
+// (Inside a closed leaf: on the half that is over this place.)
+vec2 roomHere(vec2 s, bool front, float closed) { if (!front && closed >= 1.0) s.x = -s.x; return small(uSelf * 4 + (s.x < 0.0 ? 0 : 2) + (front || closed >= 1.0 ? 0 : 1), s).xy; }
 // The soft box: from the sheets' tiles, or, on a page that another stands edge on over, from the
 // small picture (then without the staples, which are too fine for it). vS: the place on the print,
 // as the program that takes this in calls it.
@@ -551,8 +552,25 @@ function shape(posts, grain, { ends, to, area, bent }) {
   return { mid, face, bent: off, round, size: [most((p) => Math.abs(dot(p, cross(grain, face)))), most((p) => Math.abs(dot(p, grain))), off, area / Math.PI] }
 }
 
-function measured(s, L, slope, low) {
-  const { v } = s, shut = (s.closed ?? 0) >= 1, last = shut ? FOLD : COLUMNS, X = (i) => v[i] - slope[0] * v[i + 2], Y = (i) => v[i + 1] - slope[1] * v[i + 2]
+// A folded leaf is one piece to the light, as large as its two halves together: each of its three open
+// edges is that of the half which reaches further there, as the light sees it (little by little, where
+// they are even), and between them it goes over from the one half to the other. Answers its left half so.
+const halves = Array.from({ length: 6 }, () => new Float32Array(WIDE * TALL * 8))
+function together(k, v, slope) {
+  const out = halves[k], other = (c, r) => point(COLUMNS - c, r), seen = (i, j) => [v[j] - v[i] - slope[0] * (v[j + 2] - v[i + 2]), v[j + 1] - v[i + 1] - slope[1] * (v[j + 2] - v[i + 2])]
+  // the way from the cut edge to the fold, and from the foot to the head
+  const way = (i, j) => { const [x, y] = seen(i, j), l = Math.hypot(x, y) || 1; return [x / l, y / l] }, m = ROWS / 2, across = way(point(0, m), point(FOLD, m)), up = way(point(FOLD / 2, 0), point(FOLD / 2, ROWS))
+  const further = (places, [x, y]) => { let sum = 0; for (const [c, r] of places) { const [a, b] = seen(point(c, r), other(c, r)); sum += a * x + b * y } return smooth(0.5 + sum / places.length / 0.024) }
+  const columns = [0, 6, 12, 18], cut = further([[0, 0], [0, m], [0, ROWS]], across.map((x) => -x)), foot = further(columns.map((c) => [c, 0]), up.map((x) => -x)), head = further(columns.map((c) => [c, ROWS]), up)
+  for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= FOLD; c++) {
+    const i = point(c, r), j = other(c, r), ends = foot + (head - foot) * r / ROWS, share = ends + (cut - ends) * v[i + 6] ** 2
+    for (let n = 0; n < 8; n++) out[i + n] = v[i + n]; for (let n = 0; n < 3; n++) out[i + n] += (v[j + n] - v[i + n]) * share
+  }
+  return out
+}
+
+function measured(s, k, L, slope, low) {
+  const shut = (s.closed ?? 0) >= 1, v = shut ? together(k, s.v, slope) : s.v, last = shut ? FOLD : COLUMNS, X = (i) => v[i] - slope[0] * v[i + 2], Y = (i) => v[i + 1] - slope[1] * v[i + 2]
   // grain: the way its fold runs; along and across: that, as the light sees it, and square to it
   let grain = [0, 0, 0]; for (let c = 0; c <= last; c++) for (let j = 0; j < 3; j++) grain[j] += v[point(c, ROWS) + j] - v[point(c, 0) + j]
   { const l = Math.hypot(...grain) || 1; grain = grain.map((x) => x / l) }
@@ -596,16 +614,17 @@ function measured(s, L, slope, low) {
   // How far it leaves its plane (its left half's, if it is folded). A flat one needs no posts but its own two edges.
   const bent = (mid, face) => { let most = 0; for (let r = 0; r <= ROWS; r += 6) for (let c = 0; c <= last; c += 2) { const i = point(c, r); most = Math.max(most, Math.abs((v[i] - mid[0]) * face[0] + (v[i + 1] - mid[1]) * face[1] + (v[i + 2] - mid[2]) * face[2])) } return most }
   const how = shape(posts, grain, shut ? { ends: [0, 6], to: 6, area: 2, bent } : { ends: [0, 2, 4], to: 1, area: 4, bent })
-  const flat = how.bent < 0.003; if (flat) posts.copyWithin(8, 48, 56)
+  const flat = how.bent < 0.003, all = posts.slice(); if (flat) posts.copyWithin(8, 48, 56)
   const e = pieces[0].ends
-  return { ...how, shut, flat, grain, posts, pieces, closed: s.closed ?? 0, lies: !shut && s.box[5] - low < 0.06, edgeOn, turn: turn === last ? 9 : v[point(turn, 0) + 6], axes: [ax, ay, tx, ty], reach: [spread([ax, ay], L), spread([ax, ay], L), spread(e.slice(0, 2), L), spread(e.slice(2), L)] }
+  return { ...how, v, shut, flat, grain, posts, all, pieces, closed: s.closed ?? 0, lies: !shut && s.box[5] - low < 0.06, edgeOn, turn: turn === last ? 9 : v[point(turn, 0) + 6], axes: [ax, ay, tx, ty], reach: [spread([ax, ay], L), spread([ax, ay], L), spread(e.slice(0, 2), L), spread(e.slice(2), L)] }
 }
 // Do all six lie in one binding: folded, and their cut edges at one place?
 const bound = (sheets) => sheets.every(({ v, closed = 0 }) => closed >= 1 && [0, ROWS].every((r) => { const i = point(0, r), o = sheets[0].v; return Math.hypot(v[i] - o[i], v[i + 1] - o[i + 1], v[i + 2] - o[i + 2]) < 0.06 }))
 const rimOf = (L, high) => Math.max(0.06, FADE * SOFT_BOX / L[2] ** 2 * high + 0.012)
-// a sheet's posts for the strips
-const stripped = (v, shut) => {
-  let bow = 0; const strip = columns(v, STRIPS, shut).flatMap((c) => { const [a, b, m] = [0, ROWS, ROWS / 2].map((r) => { const i = point(c, r); return [v[i], v[i + 1], v[i + 2]] }); bow = Math.max(bow, ...m.map((x, i) => Math.abs(x - (a[i] + b[i]) / 2))); return [...a, v[point(c, 0) + 6], ...b, 0, ...m, 0] })
+// a sheet's posts for the strips. stands: how much it is one that stands on the table with its foot,
+// and throws its shadow right from there (print-fold-play.js: the last leaf, on its way over)
+const stripped = (v, shut, stands = 0) => {
+  let bow = 0; const strip = columns(v, STRIPS, shut).flatMap((c) => { const [a, b, m] = [0, ROWS, ROWS / 2].map((r) => { const i = point(c, r); return [v[i], v[i + 1], v[i + 2]] }); bow = Math.max(bow, ...m.map((x, i) => Math.abs(x - (a[i] + b[i]) / 2))); return [...a, v[point(c, 0) + 6], ...b, stands, ...m, 0] })
   if (bow > 1e-3) for (let i = 11; i < strip.length; i += 12) strip[i] = 1
   return strip
 }
@@ -648,24 +667,27 @@ function poster(held, L, slope, low) {
   return { ...how, shut: false, flat: false, closed: 0, lies: false, grain: along, posts, strip, turned, meets, edgeOn: 1, held: [dx, dy, ...on], curl: [theta, bend / half / 2, 0.7 - 0.6 * smooth(Math.sign(bend) * faces / 0.4), side[0]], turn: 9, axes: [dx, dy, -dy, dx], reach: [to, to, along, along].map((d) => spread(d, L)), pieces: [{ from: [0, 0], box, ends: [0, 0, 0, 0], plane: [0, 0, 0, 0], tile: [x0 - rim, y0 - rim, 1 / (x1 - x0 + 2 * rim), 1 / (y1 - y0 + 2 * rim)] }] }
 }
 
-// Is no post of the one sheet further than that from the other's?
+// Is no post of the one sheet further than that from the other's? (all: before a flat one is told in fewer)
 function near(a, b, most) { for (let i = 0; i < 56; i += 4) if (Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > most) return false; return true }
 
 // Closed leaves pressed together are one thick leaf to the light: the uppermost and the lowest stand
 // for all of them (more: how much of what comes through the first the others let through as well).
 // alike: how much a sheet lies along the one before it that still counts (up); that comes with the
 // folding, not with the moment it is done. Returns those hidden, a bit each.
+// To each other they are more than that: what one sees of a leaf in the pile, a hair of it at the edge, is
+// dark because of the leaf next to it, not only of the uppermost, further off (beside: a bit each).
 function press(kin, leaf) {
   let hidden = 0, was = -1, first = -1 // the sheet before; the one its pile begins with
   kin.forEach((m, k) => {
     if (!m) return
     const n = kin[was]; m.alike = 0; m.more = 1; m.up = Math.max(was, 0)
     const same = n ? dot(n.grain, m.grain) : 0; if (n) m.alike = smooth((same - 0.985) / 0.013) * smooth((Math.min(n.closed, m.closed) - 0.6) / 0.4)
-    if (n?.shut && m.shut && same > 0.9998 && dot(n.face, m.face) > 0.9995 && near(m.posts, n.posts, 0.0125)) {
+    if (n?.shut && m.shut && same > 0.9998 && dot(n.face, m.face) > 0.9995 && near(m.all, n.all, 0.015)) {
       if (was !== first) { hidden |= 1 << was; kin[first].more *= leaf; m.up = first }
     } else first = k
-    was = k
+    m.first = first; was = k
   })
+  kin.forEach((m, k) => { if (m) m.beside = [k - 1, k + 1].reduce((bits, j) => (kin[j]?.first === m.first ? bits | 1 << j : bits), 0) })
   return hidden
 }
 
@@ -738,8 +760,8 @@ export class FoldLight {
       if (!whole && !gl.isContextLost()) throw new Error("light target")
       return fb
     }
-    // the nets as a picture, two texels a point; the tiles of the pieces; the room's light on the sheets; the silver
-    this.net = texture(gl.TEXTURE_2D, gl.NEAREST, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, WIDE * 2, TALL * 6))
+    // the nets as a picture, two texels a point, and under them the folded ones as the light has them (together); the tiles of the pieces; the room's light on the sheets; the silver
+    this.net = texture(gl.TEXTURE_2D, gl.NEAREST, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, WIDE * 2, TALL * 12))
     this.tiles = [0, 1, 2].map(() => texture(gl.TEXTURE_2D, gl.LINEAR, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, TILE * 4, TILE * 3))); this.casts = target(this.tiles, [TILE * 4, TILE * 3])
     this.room = texture(gl.TEXTURE_2D, gl.LINEAR, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 512, 384)); this.rooms = target([this.room])
     this.silver = texture(gl.TEXTURE_2D_ARRAY, gl.LINEAR_MIPMAP_LINEAR, () => gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 9, gl.RGBA8, 256, 256, 7)); this.covered = false
@@ -782,18 +804,19 @@ export class FoldLight {
     if (!this.covered) this.cover(programs.cover, pages)
     gl.disable(gl.BLEND)
     const low = Math.min(FLOOR_Z, ...sheets.map((s) => s.box[2])), high = Math.max(low + 0.1, ...sheets.map((s) => s.box[5]))
-    const kin = this.kin = whole ? [poster(held, L, slope, low), null, null, null, null, null] : sheets.map((s) => measured(s, L, slope, low))
+    const kin = this.kin = whole ? [poster(held, L, slope, low), null, null, null, null, null] : sheets.map((s, k) => measured(s, k, L, slope, low))
     const hidden = this.hidden = whole ? 0 : press(kin, this.leaf)
     if (whole) Object.assign(kin[0], { alike: 0, more: 1, up: 0 })
     // which sheets come between the soft box and each; and is that to be taken from the small picture?
-    const asks = this.asks = kin.map((m, k) => (whole ? 0 : over(kin, k, L, true) & ~hidden)), one = !whole && bound(sheets), small = asks.map((from) => (one ? kin.reduce((most, m, k) => (from >> k & 1 ? Math.max(most, m.edgeOn) : most), 0) : 0))
+    const seenBy = (m, bits) => bits & (~hidden | m.beside)
+    const asks = this.asks = kin.map((m, k) => (whole ? 0 : seenBy(m, over(kin, k, L, true)))), one = !whole && bound(sheets), small = asks.map((from) => (one ? kin.reduce((most, m, k) => (from >> k & 1 ? Math.max(most, m.edgeOn) : most), 0) : 0))
     let pieces = 0, flat = 0; at.uFrom.fill(0); at.uSmall.set(small)
     kin.forEach((m, k) => {
       if (!m) return
       if (m.flat) flat |= 1 << k
       m.pieces.forEach((q, j) => { const i = 2 * k + j; pieces |= 1 << i; at.uRows.set(q.rows ?? [0, ROWS, 0, 0], i * 4); if (!one || m.edgeOn < 1) at.uFrom.set([...q.from, low - 0.05, 1 / (high - low + 0.1)], i * 4); at.uTile.set(q.tile, i * 4); at.uPlane.set(q.plane, i * 4); at.uEnds.set(q.ends, i * 4) })
       at.uAxes.set(m.axes, k * 4); at.uReach.set(m.reach, k * 4); at.uBall.set([...m.mid, m.round], k * 4); at.uGrain.set([...m.grain, m.up + 0.49 * m.alike], k * 4); at.uFace.set([...m.face, m.flat ? m.bent : m.round], k * 4); at.uSize.set(m.size, k * 4); at.uPost.set(m.posts, k * 56)
-      const strip = m.edgeOn > 0 ? m.strip || stripped(sheets[k].v, m.shut) : null; at.uPly.set([m.shut ? 1 : 0, m.more, m.edgeOn, strip ? strip.length / 12 : 0], k * 4)
+      const strip = m.edgeOn > 0 ? m.strip || stripped(m.v, m.shut, sheets[k].stands) : null; at.uPly.set([m.shut ? 1 : 0, m.more, m.edgeOn, strip ? strip.length / 12 : 0], k * 4)
       if (strip) {
         const [ax, ay, tx, ty] = m.axes, near = [1e9, -1e9, 1e9, -1e9]
         for (let i = 0; i < strip.length; i += 4) { if (i % 12 === 8 && !strip[i + 3]) continue; const h = strip[i + 2], x = strip[i] - slope[0] * h, y = strip[i + 1] - slope[1] * h; [[x * ax + y * ay, m.reach[0], 0], [x * tx + y * ty, m.reach[2], 2]].forEach(([d, reach, o]) => { const soft = Math.max(reach * (h - low), 0.045); near[o] = Math.min(near[o], d - soft); near[o + 1] = Math.max(near[o + 1], d + soft) }) }
@@ -811,12 +834,13 @@ export class FoldLight {
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.block); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.data)
     if (whole) return
 
-    gl.activeTexture(gl.TEXTURE6); sheets.forEach((s, k) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, k * TALL, WIDE * 2, TALL, gl.RGBA, gl.FLOAT, s.v))
+    gl.activeTexture(gl.TEXTURE6); const lay = (k, v) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, k * TALL, WIDE * 2, TALL, gl.RGBA, gl.FLOAT, v)
+    sheets.forEach((s, k) => { lay(k, s.v); if (kin[k].shut) lay(k + 6, kin[k].v) })
     gl.useProgram(programs.cast.p); gl.bindFramebuffer(gl.FRAMEBUFFER, this.casts); gl.viewport(0, 0, TILE * 4, TILE * 3); gl.enable(gl.DEPTH_TEST); gl.depthMask(true)
     gl.clearBufferfv(gl.COLOR, 0, [8, 8, -8, -8]); gl.clearBufferfv(gl.COLOR, 1, [-100, 0, 0, 1]); gl.clearBufferfv(gl.COLOR, 2, [-100, -100, -100, -100]); gl.clearBufferfv(gl.DEPTH, 0, [1])
     gl.bindVertexArray(this.tileNet.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.tileNet.count, gl.UNSIGNED_SHORT, 0, 12)
     // The room, on both sides of a sheet while it is being folded, else on the one that is seen.
-    const eye = camera.eye, seen = [], both = ({ shut, flat }) => !shut && !flat, above = kin.map((m, k) => (over(kin, k, eye.map((v, i) => v - m.mid[i])) | (both(m) ? over(kin, k, eye.map((v, i) => m.mid[i] - v)) : 0)) & ~hidden)
+    const eye = camera.eye, seen = [], both = ({ shut, flat }) => !shut && !flat, above = kin.map((m, k) => seenBy(m, over(kin, k, eye.map((v, i) => v - m.mid[i])) | (both(m) ? over(kin, k, eye.map((v, i) => m.mid[i] - v)) : 0)))
     kin.forEach((m, k) => { for (let i = 0; i < 4; i++) if (both(m) || !(i & 1)) seen.push(k, i >> 1, i & 1, both(m) && i & 1 ? 1 : 0) })
     const { p, u } = programs.rooms; gl.useProgram(p); gl.uniform4iv(u.uTiles, seen); gl.uniform1iv(u.uOver, above); gl.uniform1iv(u.uAsks, asks.map((from, k) => (small[k] > 0 ? from : 0))); gl.uniform3fv(u.uLight, L)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.rooms); gl.viewport(0, 0, 512, 384); gl.disable(gl.DEPTH_TEST)

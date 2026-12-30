@@ -6,6 +6,16 @@
 
 ## 当前状态
 
+**12-29 深夜：顶部菜单重新跟着滚动走；收起和展开一样快。** Red 提出：① 顶部菜单「我还是喜欢旧版的……scroll到哪里，定点到哪里」；② 点另一个项目时「上一个回退的速度似乎比它出现的速度更快，我希望速度上应该是一致的」。（录屏在系统的临时文件夹里，没有权限打开，是照文字和 git 历史确认的。）
+
+- **菜单**：恢复 12-23 的路线（`4a7ea55`，也是线上现在那版）。每 4px 停一次和那版逐字比对，六种窗口（Safari 内核三种），偏差 0。12-28 改成「到六成自动换排版」是当时顺手加的，Red 圈的三处都是项目条；**项目条的自动换排版没有动**。后来的修正都留着（手机收工具栏、说明文字躲开大 logo）。删掉了 `main.js` 的 `headerTurn`、`glide`、`scrolled`，和 `--nav-column-scale`。
+- **速度**：展开和收起共用一个时长，不再有单独的收起时长：条的底色 560ms（窄屏 480ms，`--project-preview-surface-duration`），文章 640ms（`--project-detail-duration`）；图和字收走从 130ms 改成 300ms。逐帧量过：条收起 0.35 → 0.78 秒；点另一个项目从点击到新的展开完 1.18 → 1.62 秒，开着文章时 1.73 → 2.28 秒。Red 要是觉得太久，先缩短两边共用的时长，不要只缩一边。
+- 页面滑向新卡片的那一段，现在和条的收起同时停下（`smoothScrollProjectPreviewCardToCenter()` 的 `atLeast`）；原来先停的话，叠放的版式里卡片还会被条的下沿带着走。
+- **收回变慢以后跟着修的**：项目刚关、条还在收回时点分类，原来整条色块一帧消失（还铺着 95% 以上）；现在先收完再换分类，也不会误开别的项目（`main.js` 的 `startCatalogFilterTransition()`）。
+- **顺手修的**：手机横排菜单里换选中的词时，正在删掉的旧说明会压在新说明上（14 种切换里有 7 种）。现在旧的只留到新的起点之前（`nav-spacing-guard.js` 的 `cutLine()`）。
+- **检查**：`audit:preview-handoff` 多了 `pace` 一组（条和文章，来回时长必须相等，页面的时钟由脚本推，机器忙也不会误报）；`audit:scroll-fold` 的 `header` 一组按新规则重写：停在哪都不相碰、去和回是同一条路、滚动停下后不会自己接着走。
+- 没有提交；`docs/` 没有重做。真 iPhone 和触控板没有试过。
+
 **12-29 凌晨：点阵卡片只剩两条规则，整套逻辑重新理过。** Red 看录屏后提出：①「只有在我的鼠标 hover 在 dither 效果的卡片之上的时候，dither 的效果才会被解除」，只滚动、不动鼠标时，靠上的卡片也会变回彩色；② 卡片恢复成点阵时「直接恢复的就是部分的它，depends on its location and rules」，不要先变成完整点阵、再消散。并要求「系统层面的……go through 整套逻辑，优化性能表现和规则化表现」。规格第 3 节是新写的，以它为准。代码已在 `11be35d` 里（`main`，已推送；之后只有 `scripts/audit-dots.mjs` 和本文件又改了几行，还没提交）；`docs/` 里的网站代码没有重新生成，线上还是旧的。
 
 - **谁能变彩色，只有一处说了算**：`active-color-snow.js` 的 `settleColours()`。鼠标、焦点、滚动、小册子合上、点做好了、项目开合完了，都只是请它再判断一次。`main.js` 只决定哪些卡是点阵，不再碰彩色的标记。原来滚动停下后会把最靠近 header 的那张也还原（`restoreMutedCardAtScrollEdge`，9 月 5 日加的）；`main.js` 开关项目时又会剥掉标记，鼠标下的彩色卡一帧变回点阵。
@@ -24,7 +34,7 @@
 - 规则（规格第 6、9 节）：**滚动只能改变一种排版的大小，不能把一种排版拖成另一种。** 换排版是一个 480ms 的自动动作（`scroll-fold.js` 的 `createScrollTurn()`），到了临界点自己走完，往回滚就从当前位置倒着走。这取代了 12-22「没有阈值、没有计时」那条；同一种排版里面仍然没有阈值。
 - 桌面条两种排版：图文并排 → 标题居中（图缩到一半时换；图本身就是 logo 的在 0.68 时换）。窄屏三种：打开 → 图文同轴居中（收缩 24–40px 后，简介先退场）→ 标题居中（图缩到 0.42 时换；图就是 logo 的跳过中间一种）。
 - 标题居中之后，名字先大后小，随条一起缩到迷你条（`miniBarAt()`）。桌面迷你条的 logo 改成按视觉分量定大小：OFF SCREEN、MyFridge、DAD、Slow'em Down 比原来大三四成；Space Bounty Hunter 小了一点（名字 32 → 28px），上下从 9px 变成 12px。
-- 顶部菜单同样的问题一起修了：竖列跟着 logo 整体缩小，缩到六成时自动换成横排，不再停在楼梯上。
+- 顶部菜单同样的问题一起修了：竖列跟着 logo 整体缩小，缩到六成时自动换成横排，不再停在楼梯上。（**12-29 已撤回**，见最上面：Red 要菜单停在滚动到的位置。）
 - 改的文件：`src/scroll-fold.js`、`project-bar-fold.js`、`project-bar-parts.js`、`paired-project-bar.js`、`stacked-project-bar.js`、`header-nav-fold.js`、`main.js`（`headerTurn`、`paintHeaderInterior()`、`setHeaderTurn()`、`isProjectBarAway()`）、`styles.css`（`--nav-column-scale`；收缩中的条里图框的底色）。
 - 检查：`audit:scroll-fold` 重写了 `bars` 和 `header` 两组，现在直接问「停在这里是不是一个完整的排版」。`audit:preview-handoff` 的 `stack` 组跟着新规则改（换排版的那一步不再要求和滚动一比一）。
 - 跑过并通过：`audit:scroll-fold` 四组；`audit:preview-handoff` 十三组（`snapshot` 在负载 230 时误报过一次：项目字体来晚了，标题先用备用字体排成两行；单独重跑通过）；`audit:responsive` 的 `--details-only` 和 `--rules-only`（390、834、1440）。另外用同样的问题查了 12 种窗口尺寸（375×667 到 2560×1300，含手机横放，每种 22 个项目），Safari 内核查了 8 个项目、3 种宽度。
@@ -141,7 +151,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 
 文件在 `public/assets/case-study/title-logos/`，项目数据 `titleLogo`。规则（Red）：矢量从 Figma 或项目自己的字体导出，不从图里抠；没有矢量才用原图（Super99）。logo 要完整，小字、线条、条码都算在内；名字占整个 logo 高度的比例写在 `titleLogoName`。
 
-**SushiGo 换了新标志（12-22 晚，Red：「只是让 ReDInAStrike 作品集网站用这个logo……替换掉当前的的logo」「一起换」）。** 标题 logo 现在是矢量 `title-logos/sushigo.svg`：横排，SushiGō 在前、「寿司」在后，深底、小尺寸版（Red 看过对比图后选了横排；上下叠在迷你条里太小）。旧的 `sushigo.png` 已删；封面图 `alt-controller-2025-b.png/.webp` 的暖帘换成了上下叠的新标志，尺寸不变。**12-29 起暖帘上改用横排的白色版（白字红鱼）**，Red：「应该是白色版本的logo，并且是横版的」；宽度和最早的字标一样，上下放在布的正中（现成的横排蒙版下移 14 像素），白字留一点布的明暗。`scripts/download-live-assets.mjs` 不再下载这张封面，否则旧图会从旧站盖回来。不要给标志加描边，不要把 Go 单独标红：旧标志就是这样才像别家的注册商标，才被换掉。各种画法见仓库外的 README。
+**SushiGo 换了新标志（12-22 晚，Red：「只是让 ReDInAStrike 作品集网站用这个logo……替换掉当前的的logo」「一起换」）。** 标题 logo 现在是矢量 `title-logos/sushigo.svg`：横排，SushiGō 在前、「寿司」在后，深底、小尺寸版（Red 看过对比图后选了横排；上下叠在迷你条里太小）。旧的 `sushigo.png` 已删；封面图 `alt-controller-2025-b.png/.webp` 的暖帘换成了上下叠的新标志，尺寸不变。**12-29 起暖帘上改用横排的白色版（白字红鱼）**，Red：「应该是白色版本的logo，并且是横版的」；宽度和最早的字标一样，上下放在布的正中（现成的横排蒙版下移 14 像素），白字留一点布的明暗。`scripts/download-live-assets.mjs` 不再下载这张封面，否则旧图会从旧站盖回来。**12-30 起，单独的标志和暖帘上的都有深色描边**（Red：「logo应该加上outline，both在海报里和单独的logo里」）：`#0e0f12`，围着字往外加 100 个单位（字高 1600），字的大小和位置不变（`titleLogoName`）；S、G、o 里漏出底色的小缝也填上。暖帘上的描边和字一样留着布的明暗。不要把 Go 单独标红：旧标志是黑描边加红色的 Go，像别家的注册商标，才被换掉；最早的定稿说明因此写过「不加描边」，描边是 Red 后来自己要的。重做的脚本在仓库外的 README 里。各种画法见仓库外的 README。
 
 ### 6. 项目自己的字体
 
@@ -164,7 +174,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 ## 12 月 20 日下午（Red 看过之后的修改）
 
 - Space Bounty Hunter 的 logo 原来只有中间那行字，现在是完整的：YEAR 4039、下面的线、名字、条码。矢量来自 Figma「Game as Sevice」的 `1443:2782`（年份 `1443:2787`、名字 `1443:2784`、条码 `1477:7051`）。`titleLogoName: 110 / 174` 让名字保持原来的大小，年份和条码加在外面。
-- MyFridge 现在用自己的 logo（`title-logos/my-fridge.svg`），颜色是站点的黑（#001122，Red 要求）。文字的矢量来自 Figma「Interaction G4」的 `1466:1661`。原来的冰箱图标是苹果 SF Symbols 的符号，许可不允许用在 logo 里，Red 同意按网站的风格重画：两块实心方角的门，上门对齐「My」，下门底边压在「Fridge」的基线上，两只脚的底边对齐「g」的最低点（含 overshot，Red 选定的 A3），把手是镂空的。卡片封面图里画着的还是旧图标。
+- MyFridge 现在用自己的 logo（`title-logos/my-fridge.svg`），颜色是站点的黑（#001122，Red 要求）。文字的矢量来自 Figma「Interaction G4」的 `1466:1661`。原来的冰箱图标是苹果 SF Symbols 的符号，许可不允许用在 logo 里，Red 同意按网站的风格重画：两块实心方角的门，上门对齐「My」，下门底边压在「Fridge」的基线上，两只脚的底边对齐「g」的最低点（含 overshot，Red 选定的 A3），把手是镂空的。**卡片封面图（`framer-live/my-fridge.png/.webp`）左上角 12-29 起也是这个标志**，白色，Red：「这个logo也给我应用到外面的卡片logo的位置」；和旧标志同一个框（左上角 52, 44，140.5 × 69 px，冰箱 34 px 宽，门边和脚都落在整像素上），图的其余部分一个像素没动。`scripts/download-live-assets.mjs` 不再下载这张封面，旧站上还是旧图标。
 - 其他 12 个项目的 logo 和各自的图逐个对比过，没有缺的部分。
 - OFF SCREEN「The Silver Version」上方的红色粗线去掉了（`.case-scene-section .gdd-plates`）。海报和册子图组上方同样的线保留。
 - 窄屏小 header 的顶边原来会留下图片的一条细线（DAD、Slow'em Down 等），图片现在多推出去 2px。
@@ -198,7 +208,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 - Narrative Design Document 卡片用的是 Untitled Sans 海报，不是文档本身。
 - 图里有课程信息（"Assignment 1"、"GD4" 等）。
 - 名字写法不统一：Build and Shoot / Build n Shoot，Assets Hub / Asset Hub。
-- Space Bounty Hunter 标题图的署名；MyFridge 小组 logo 的归属，以及封面图和内页截图里的旧冰箱图标（SF Symbols）要不要也换；Assets Hub 整张海报缩小后是否可以接受。
+- Space Bounty Hunter 标题图的署名；MyFridge 小组 logo 的归属（封面图的标志 12-29 已换；内页截图底栏里那个小冰箱是 App 的功能图标，没有动）；Assets Hub 整张海报缩小后是否可以接受。
 
 ## 怎么验证
 

@@ -1,11 +1,17 @@
 // OFF SCREEN's poster becomes its brochure by the scroll (src/print-fold.js).
 //
 //   npm run audit:print-fold                      everything, about a minute
-//   node scripts/audit-print-fold.mjs --only=play,paper,land,near,hand,sizes,life,calm
+//   node scripts/audit-print-fold.mjs --only=play,pages,thick,paper,land,near,hand,sizes,life,calm
 //
 // play   the play itself, in numbers: no sheet, staple, track or part of the plan jumps or is
 //        suddenly there, neither the view nor a sheet changes its pace from one frame to the next,
 //        and the plan does not look out through the cuts, whatever the size of the window
+// pages  the brochure is turned to its last page: every page lies open once, in order, and is lit in
+//        the plan, and only when it has closed on its back does the view leave the plan; and it comes
+//        back to its front cover page by page, each as slowly as it went, one close after the other
+// thick  a folded leaf is two halves of 0.1 mm film: how far they stand apart, in millimetres, hanging and
+//        on the way over, and that the one never comes through the other; the pile is a wedge, thin at the
+//        cut edges and high at the folds, and a staple moves nothing but the strip it goes through
 // paper  no sheet passes through another, however hard the page is scrolled
 // sizes  on ten windows: the paper stays clear of the row of steps and of the words that
 //        come up at the end, and the closed brochure lies where the live book does
@@ -116,8 +122,8 @@ const parts = {
       }
       assert.equal(had.size, 4)
       // Neither the view nor a sheet on its way changes its pace from one frame to the next, scrolled
-      // through in 22 s. (Where the pack closes, a leaf goes at once with the one that comes down on it.)
-      const pace = SCREENS / 22 / 60, tracks = Array.from({ length: 10 }, () => []); let worst = [0, 0]
+      // through in 25 s. (Where the pack closes, a leaf goes at once with the one that comes down on it.)
+      const pace = SCREENS / 25 / 60, tracks = Array.from({ length: 10 }, () => []); let worst = [0, 0]
       for (let t = 0; t < SCREENS; t += pace) {
         const { camera, sheets } = at(t / SCREENS, view, { wind: 0 }), middle = ({ v }) => { const m = [0, 0, 0]; for (let i = 0; i < v.length; i += 8) for (let k = 0; k < 3; k++) m[k] += v[i + k] * 8 / v.length; return m }
         ;[[0, 0, 0], [1, 1, 0], [1, -1, 0], [-1, 1, 0], ...sheets.map(middle)].forEach((q, i) => { const list = tracks[i]; list.push(camera.project(q)); const [a, b, c] = list.slice(-3); if (c) { const jerk = Math.hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1]); if (jerk > worst[0] && (i < 4 || t < 6.38)) worst = [jerk, t, i] } })
@@ -127,6 +133,53 @@ const parts = {
       for (let t = 1; t < 2.75; t += 0.05) assert.equal(at(t / SCREENS, view, { wind: 0 }).ink, "", `${W}×${H}: the plan is drawn under the sheets at ${t.toFixed(2)} screens`)
       console.log(`PASS play ${W}×${H}: nothing jumps or changes its pace at once (${worst[0].toFixed(2)} px), nothing is suddenly there (${looks} moments looked at)`)
     }
+  },
+
+  /* ---------- to the last page ---------- */
+  async pages() {
+    for (const [W, H, lead] of [[1440, 730, [1265, 700]], [390, 684, [354, 443]], [834, 1032, [760, 434]]]) {
+      const view = { W, H, top: 0, stage: H - 56, land: landing({ width: lead[0], height: lead[1], above: 0 }, printFolds.offscreen) }, open = [], whole = at(8.6 / SCREENS, view).plan.slice(1, 4)
+      for (let t = 8.29; t < SCREENS; t += 0.01) {
+        const boxes = (t) => at(t / SCREENS, view).sheets.map(({ box }) => [...box]), then = boxes(t + 0.002), { sheets, ink, plan } = at(t / SCREENS, view)
+        if (sheets.some(({ box }, k) => box.some((v, i) => Math.abs(v - then[k][i]) > 2e-4))) continue // something is on its way
+        // the leaves on the left, the back of the last of them up; and the front of the next one, on the right
+        const over = sheets.filter(({ box }) => box[0] + box[3] < 0).length, up = [over * 2 - 1, over * 2].filter((n) => n >= 0 && n < 12).join("|")
+        if (open.at(-1)?.up !== up) open.push({ up, t, lit: [...ink.matchAll(/id="pf-lit(\d+)"/g)].map((m) => m[1]).join("|"), whole: whole.every((v, i) => Math.abs(plan[i + 1] - v) < 1e-6) })
+      }
+      const said = open.map(({ up }) => up).join(", "), turned = open.slice(0, 7)
+      assert.equal(said, "0, 1|2, 3|4, 5|6, 7|8, 9|10, 11, 0", `${W}×${H}: the pages that lie open, one spread after the other, to the last page, and closed again`)
+      // (Pages 5 and 6 are the two cells the brochure lies on.)
+      // The way back: the last leaf first; each sets off when the one before it has hardly risen, takes as
+      // long as it took to come, and all the while the paper keeps inside the window.
+      const middle = (t) => at(t / SCREENS, view).sheets.map(({ v }) => { let z = 0; for (let i = 0; i < v.length; i += 8) z += v[i + 2]; return z / v.length * 8 }) // how high its middle is: on its way, it is up
+      const flight = (from, to) => { const times = Array.from({ length: 6 }, () => []); for (let t = from; t < to; t += 0.004) middle(t).forEach((z, k) => { if (z > 0.06) times[k].push(t) }); return times.map((list) => [list[0], list.at(-1)]) }
+      const there = flight(8.25, 11.05), back = flight(11.8, 12.7), order = [5, 4, 3, 2, 1, 0]
+      order.forEach((k, i) => {
+        const [a, b] = there[k], [c, d] = back[k], next = back[order[i + 1]]; assert(Math.abs((d - c) - (b - a)) < 0.05, `${W}×${H}: leaf ${k + 1} takes ${(d - c).toFixed(2)} screens to come back, and took ${(b - a).toFixed(2)} to go`)
+        if (next) assert(next[0] - c > 0.04 && next[0] - c < 0.4 * (d - c), `${W}×${H}: leaf ${order[i + 1] + 1} sets off ${(next[0] - c).toFixed(2)} screens after leaf ${k + 1}, which is ${(d - c).toFixed(2)} on its way`)
+      })
+      // Closed on its back it lies just on its cell, and the pages under the last leaf have hardly stirred.
+      const lies = at(11.03 / SCREENS, view).sheets.map(({ box }) => box); assert(lies.every((b) => Math.abs(b[0] + 1) < 0.012 && Math.abs(b[3]) < 0.006), `${W}×${H}: closed on its back it lies from ${lies[5][0].toFixed(3)} to ${lies[5][3].toFixed(3)}, its cell from -1 to 0`)
+      for (const { up, lit, t, whole } of turned) { assert.equal(lit, up === "5|6" ? "" : up, `${W}×${H}: what is lit in the plan at ${t.toFixed(2)} screens`); assert(whole || up === "0", `${W}×${H}: the plan is not all there at ${t.toFixed(2)} screens, with ${up} open`) }
+    }
+    console.log("PASS pages: the brochure is turned to its last page, every page lit in the whole plan, before the view goes on, and comes back page by page, one close after the other, none quicker than it went; wide, on a phone and upright")
+  },
+
+  /* ---------- as thick as it is ---------- */
+  // Red, 29 Dec 2026: two pages folded together looked as if they had no thickness. (print-fold-model.js, piled)
+  async thick() {
+    const MM = 139.7, view = { W: 1440, H: 730, top: 0, stage: 674, land: landing({ width: 1265, height: 700, above: 0 }, printFolds.offscreen) }, w = COLUMNS + 1, F = COLUMNS / 2, m = ROWS / 2, sheets = (t) => at(t / SCREENS, view, { wind: 0 }).sheets
+    const place = ({ v }, c, r) => { const i = (r * w + c) * 8; return v.subarray(i, i + 6) }, gap = (s, c, r) => { const a = place(s, c, r), b = place(s, COLUMNS - c, r); return ((a[0] - b[0]) * a[3] + (a[1] - b[1]) * a[4] + (a[2] - b[2]) * a[5]) * MM } // from the front half to the back one
+    const column = ({ v }, u) => { let c = 0; while (c < F - 1 && 1 + v[(c + 1) * 8 + 6] < u) c++; return c }, high = (s, u, r = m) => (place(s[0], column(s[0], u), r)[2] - place(s[5], COLUMNS - column(s[5], u), r)[2]) * MM // the whole pile, so far from the spine
+    // (the play lends its nets out only until it is asked again)
+    const mouths = sheets(6).map((s) => gap(s, 0, m)), said = (v) => v.toFixed(1), [at0, at1] = [0, 0.85].map((u) => high(sheets(7.06), u)), pinned = Math.round((STAPLES[1] + 1) / 2 * ROWS), [held, free, fold] = [[0.01, pinned], [0.01, m], [0.85, m]].map(([u, r]) => high(sheets(7.93), u, r)), under = Math.min(...sheets(7.93).map((s) => s.box[2])) * MM
+    assert(mouths.every((v) => v > 6 && v < 12), `hanging, a leaf is open by ${mouths.map(said).join(", ")} mm`)
+    assert(at1 > 6.5 && at1 < 9 && at0 > 1.2 && at0 < at1 / 2, `the loose pile is ${said(at0)} mm high at the spine and ${said(at1)} at the fold`)
+    assert(held > 1.2 && held < 1.75 && free > held && free < at0 && Math.abs(fold - at1) < 0.3 && under < 0.3, `at a staple it is ${said(held)} mm thick (twelve times 0.1), between two ${said(free)}, at the fold ${said(fold)}, and ${said(under)} off the table`)
+    let over = 0, least = 9, when = 0
+    for (let t = 3.45; t < SCREENS; t += 0.02) for (const s of sheets(t)) if (s.closed >= 1) for (let r = 0; r <= ROWS; r += 3) for (let c = 0; c < F - 6; c += 2) { const v = gap(s, c, r); if (v < least) { least = v; when = t } if (t > 8.3 && v > over) over = v }
+    assert(over > 2 && over < 4.5, `on the way over the halves of a page are ${said(over)} mm apart at most`); assert(least > 0, `the two halves of a leaf go through each other at ${when.toFixed(2)} screens`)
+    console.log(`PASS thick: a leaf hangs open by ${mouths.map(said).join(", ")} mm; the loose pile is ${said(at0)} mm high at the spine and ${said(at1)} at the fold, at a staple ${said(held)}, between two ${said(free)}; a page on its way over up to ${said(over)}; no half comes through the other`)
   },
 
   /* ---------- paper is not passed through ---------- */
@@ -152,7 +205,7 @@ const parts = {
     }
     for (const [W, H, lead] of [[1440, 730, [1265, 700]], [834, 1032, [760, 434]]]) for (const wind of [0, 1, -1]) {
       const view = { W, H, top: 0, stage: H - 56, land: landing({ width: lead[0], height: lead[1], above: 0 }, printFolds.offscreen) }, order = new Map()
-      for (let t = 2.7; t <= 11.3; t += t > 6.3 && t < 7.1 ? 1 / 120 : 1 / 40) {
+      for (let t = 2.7; t <= 12.7; t += t > 6.3 && t < 7.1 ? 1 / 120 : 1 / 40) {
         const { sheets } = at(t / SCREENS, view, { wind }), maps = []
         for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
           const A = sheets[i].box, B = sheets[j].box, pair = i * 6 + j
@@ -176,12 +229,17 @@ const parts = {
     // Nor does a staple look through a page that has gone over it: the wire stays under the lowest
     // of what lies there past the line the pages bend along.
     const view = { W: 1440, H: 730, top: 0, stage: 674, land: landing({ width: 1265, height: 700, above: 0 }, printFolds.offscreen) }, w = COLUMNS + 1
-    for (let t = 8.6; t < 10.72; t += 0.04) {
-      const { sheets, staples } = at(t / SCREENS, view, { wind: 0 })
-      for (const { x, y, z } of staples) for (const { v } of sheets.slice(0, 3)) for (let i = 0; i < v.length - 8; i += 8) {
+    // (Not while the last leaf has the binding with it, there and back: then they lie on the back cover.)
+    for (let t = 8.6; t < 12.64; t += t > 10.58 && t < 12.26 ? 1.7 : 0.04) {
+      const { sheets, staples } = at(t / SCREENS, view, { wind: 0 }); assert.equal(staples.length, 4)
+      for (const { x, y, z } of staples) for (const { v } of sheets) for (let i = 0; i < v.length - 8; i += 8) {
         if ((i / 8) % w === COLUMNS || Math.abs(v[i + 1] - y) > STAPLE_LENGTH || Math.max(Math.abs(v[i + 6]), Math.abs(v[i + 14])) > 0.963) continue
         for (const X of [x - 0.0035, x, x + 0.0035]) { const f = (X - v[i]) / (v[i + 8] - v[i]); if (f >= 0 && f <= 1) { const gap = v[i + 2] + (v[i + 10] - v[i + 2]) * f - z - 0.0028; assert(gap > 0.001, `the staple at ${y.toFixed(2)} looks through the page over it at ${t.toFixed(2)} screens (${gap.toFixed(4)})`) } }
       }
+    }
+    for (let t = 10.62; t < SCREENS; t += 0.02) {
+      const { sheets, staples } = at(t / SCREENS, view, { wind: 0 }), up = Math.max(...sheets.map(({ box }) => box[5]))
+      assert(staples.length <= 4, `${staples.length} staples at ${t.toFixed(2)} screens`); if ((t > 11 && t < 11.84) || t > 12.7) assert(staples.length === 4 && staples.every(({ z }) => up - z < 0.02), `the four staples lie on the closed brochure at ${t.toFixed(2)} screens`)
     }
     console.log("PASS paper: no sheet passes through another, wide and upright, still and scrolled hard both ways; no staple through a page")
   },
@@ -196,8 +254,8 @@ const parts = {
         const h = document.querySelector("[data-print-fold]"), t = h.printFold.test, { view } = t.state(), run = t.run(), row = document.querySelector(".pf-row"), words = [...document.querySelectorAll(".case-print-lead > [data-print-mockup] .pm-caption, .case-print-lead > [data-print-mockup]")][0]
         const f = h.getBoundingClientRect(), lead = document.querySelector(".pm-stage, .print-lead-stage").getBoundingClientRect(), comes = lead.bottom - f.top - run // the words under the book, once it lies there
         let close = Infinity, at = 0, out = 0, outAt = 0, high = Infinity, highAt = 0
-        for (let n = 0; n <= 580; n++) {
-          const p = n / 580, frame = t.frame(p), low = lowest(frame, view.H), rises = comes + (1 - p) * run
+        for (let n = 0; n <= 650; n++) {
+          const p = n / 650, frame = t.frame(p), low = lowest(frame, view.H), rises = comes + (1 - p) * run
           if (rises < view.H && rises - low < close) { close = rises - low; at = p }
           if (p * SCREENS > 2.9) for (const s of frame.sheets) for (let i = 0; i < s.v.length; i += 8 * 13) { const [x, y] = frame.camera.project([s.v[i], s.v[i + 1], s.v[i + 2]]), off = Math.max(-x, x - view.W, -y); if (off > out) { out = off; outAt = p } }
           // (every point: the tip of a page that stands up is one of them alone)
@@ -248,11 +306,27 @@ const parts = {
     const spread = () => page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.getState().spread), opened = (n) => page.waitForFunction((n) => { const s = document.querySelector("[data-print-mockup]").printMockup.getState(); return s.spread === n && !s.turning && !s.gliding }, n, { timeout: 12000 })
     for (const n of [1, 2]) { await page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next()); await opened(n) } await wait(500)
     const wide = await compare(); assert(wide.mean < 7.5 && wide.far < 0.1 && wide.tone < 0.4 && wide.crisp > 0.85 && wide.crisp < 1.15, `and open: ${JSON.stringify(wide)}`); assert.equal(await spread(), 2, "lent back, it stays open")
-    // Scrolling up, the picture is taken back before the page would carry the live book past its place;
-    // the two leaves go over, and the live book is closed for the next time.
+    // turned to its last page, and closed on its back: the same picture too
+    for (const n of [3, 4, 5, 6]) { await page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next()); await opened(n) } await wait(500)
+    const under = await compare(); assert(under.mean < 3 && under.far < 0.03 && under.tone < 0.6 && under.crisp > 0.85 && under.crisp < 1.15, `and on its back: ${JSON.stringify(under)}`); assert.equal(await spread(), 6, "lent back, it stays on its back")
+    // Scrolled up a little and down again they have it back as they left it, and the words under it say so
+    // all the while (30 px are so few that the page is at the end again at once). Turned round again and
+    // again no page hangs in the air. Further up it is the play's own, and closed for the next time.
+    const kept = async (n, up) => {
+      await go(1, up); await until((s) => s.over === "false" && s.p === s.goal, "taken back"); await wait(500); const { open } = await state()
+      assert(open.n === n && open.a === 1, `${-up} px up it is as they left it: ${JSON.stringify(open)}`); assert.equal(await spread(), n, "and so say the words under it"); assert.equal(await drawn(), 0, "at rest nothing is drawn")
+      await go(1, 40); await until((s) => s.over === "true", `${-up} px up and down again it is there`, 9000); assert.equal(await spread(), n, "as it was")
+    }
+    const next = async (...list) => { for (const n of list) { await page.evaluate(() => document.querySelector("[data-print-mockup]").printMockup.next()); await opened(n) } await wait(500) }
+    await kept(6, -30); await kept(6, -300)
+    await go(1, -60); for (const by of [20, -30, 25, -40, 30]) { await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), by); await wait(70) } await wait(600); { const { open } = await state(); assert(open.a === 0 || open.a === 1, `turned round again and again it lies: ${JSON.stringify(open)}`) }
+    await go(0.9); await until((s) => s.p === s.goal && s.open.a === 0, "further up it is the play's own"); assert.equal(await spread(), 0, "and closed for the next time")
+    await go(1); await until((s) => s.over === "true", "and there again", 9000); assert.equal(await spread(), 0); await next(1, 2); await kept(2, -60)
+    // Scrolling up, the picture is taken back before the page would carry the live book past its place.
+    // Where the play turns its pages itself the two leaves go over, and the live book is closed.
     await go(1, 200); await wait(400)
     const late = await page.evaluate(async () => { const h = document.querySelector("[data-print-fold]"); let late = 0; for (let n = 0; n < 18; n++) { scrollBy({ top: -18, behavior: "instant" }); if (h.printFold.test.state().goal < 1 && h.dataset.over === "true") late++; await new Promise(requestAnimationFrame) } return late })
-    assert.equal(late, 0, "in time"); await until((s) => s.over === "false" && s.open.a === 0, "it closes"); assert.equal(await spread(), 0, "and is closed for the next time")
+    assert.equal(late, 0, "in time"); await go(0.96); await until((s) => s.over === "false" && s.open.a === 0, "it closes"); assert.equal(await spread(), 0, "and is closed for the next time")
     // Its buttons are up before it is there: asked for a page, the piece goes to its end first.
     // (Pressed from here: Playwright's own click would scroll the button into view before, far past
     // the end, and coming back up from there counts as a change of mind.)
@@ -261,7 +335,7 @@ const parts = {
     await page.locator('[data-print-mockup] [data-version="paper"]').click(); await wait(900); await go(0.9); await until((s) => s.over === "false" && Math.abs(s.p - 0.9) < 1e-3, "taken back from paper"); await go(1); await until((s) => s.over === "true", "and there again", 9000)
     assert.deepEqual(await page.evaluate(() => { const s = document.querySelector("[data-print-mockup]").printMockup.getState(); return [s.variant, s.spread, s.whole] }), ["film", 0, true], "on film, closed, with all its pages")
     await go(0.5); await until((s) => Math.abs(s.p - 0.5) < 1e-3 && s.p === s.goal, "and back it goes"); assert.equal((await state()).over, "false")
-    await close(); console.log(`PASS land: nothing drawn at rest; the last picture against the live book ${apart.mean.toFixed(2)} levels, its type ${(apart.crisp * 100).toFixed(0)} % as crisp, left open ${wide.mean.toFixed(2)}; it takes over, gives back in time, closes when left open, and answers its buttons`)
+    await close(); console.log(`PASS land: nothing drawn at rest; the last picture against the live book ${apart.mean.toFixed(2)} levels, its type ${(apart.crisp * 100).toFixed(0)} % as crisp, left open ${wide.mean.toFixed(2)}, on its back ${under.mean.toFixed(2)}; it takes over, gives back in time, closes when left open, and answers its buttons`)
   },
 
   /* ---------- the poster in a hand ---------- */

@@ -18,10 +18,9 @@ export const type3Projects = [
     mediaBackground: "#ffffff",
     titleLogo: "assets/case-study/title-logos/enlargements.svg",
     imagePosition: "center bottom",
-    // Print pieces sit whole on the card's ground instead of being cropped to
-    // its edges with their type against them (Red, 2026-12-19; main.js).
+    // Print pieces are shown whole, never cropped (Red, 2026-12-19). How high they
+    // stand on the card: mediaStyle, main.js.
     imageFit: "contain",
-    imageScale: 0.86,
   },
   {
     pageTitle: "OFF SCREEN",
@@ -41,7 +40,6 @@ export const type3Projects = [
     mediaBackground: "#b0141f",
     drawerSurface: "#dadada",
     imageFit: "contain",
-    imageScale: 0.86,
   },
   {
     pageTitle: "Hohhot",
@@ -54,6 +52,5 @@ export const type3Projects = [
     mediaBackground: "#000000",
     imagePosition: "center top",
     imageFit: "contain",
-    imageScale: 0.86,
   },
 ]

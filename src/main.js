@@ -17,7 +17,7 @@ import { projectArticleMarkup } from "./project-article.js"
 import { projectPages } from "./project-pages.js"
 import { pictureRelayPrepare, pictureRelayPlay, pictureRelayReset, preloadPictureRelays } from "./picture-relay.js"
 import { projectBarCurve, projectBarGround, runProjectBarClock } from "./project-bar-motion.js"
-import { createScrollFold, createScrollTurn } from "./scroll-fold.js"
+import { createScrollFold } from "./scroll-fold.js"
 import { createHeaderNavFold } from "./header-nav-fold.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
@@ -117,15 +117,12 @@ const projects = [
     // and then has the picture too late, and the bar stood on bare paper.
     mediaBackground: "#ffffff",
     imagePosition: "center top",
-    // A print piece sits whole on the card's paper white, not cropped to the
-    // card's edges with its type against them (Red, 2026-12-19). Contain plus
-    // a scale is the one fit the CSS and the dither/snow engines draw alike.
+    // A print piece is shown whole, never cropped (Red, 2026-12-19).
     imageFit: "contain",
-    imageScale: 0.86,
   },
   {
     pageTitle: "Build and Shoot",
-    displayTitle: "Analog Game",
+    displayTitle: "Tabletop Game Prototype",
     date: "11/15/2024",
     path: "/analog-game",
     typeSystem: "build-and-shoot",
@@ -145,7 +142,7 @@ const projects = [
   },
   {
     pageTitle: "Assets Hub",
-    displayTitle: "Production Design",
+    displayTitle: "Interaction Prototype",
     date: "8/14/2024",
     path: "/assethub",
     typeSystem: "apple-system",
@@ -166,7 +163,7 @@ const projects = [
   },
   {
     pageTitle: "Frontroomsss",
-    displayTitle: "Individual Game Project",
+    displayTitle: "Ongoing Game Project",
     date: "10/2/2026-Present",
     path: "/frontrooms-3d",
     navHash: "ongoing",
@@ -249,10 +246,12 @@ const projects = [
     typeSystem: "apple-system",
     navHash: "ongoing",
     image: "assets/framer-live/alt-controller-2025-b.png",
-    // The game's logo since 22 December 2026, in one line (Red chose it for the
-    // mini bar; the cover shows the stacked one) and in the version for small
-    // sizes, where the fish is not cut.
+    // The game's logo in one line, in the version for small sizes, where the fish
+    // is not cut, with a dark outline (Red, 30 December 2026). The curtains on the
+    // cover carry the same one. The outline lies round the letters: they are as
+    // large as they were without it.
     titleLogo: "assets/case-study/title-logos/sushigo.svg",
+    titleLogoName: 1673 / 1873,
   },
   {
     pageTitle: "Slow'em Down",
@@ -266,7 +265,7 @@ const projects = [
   },
   {
     pageTitle: "Butter Beatdown 2",
-    displayTitle: "Alternative Controller Final Project",
+    displayTitle: "Alternative Controller Game Prototype",
     date: "12/10/2025",
     path: "/butter-beatdown",
     typeSystem: "butter-beatdown",
@@ -325,7 +324,6 @@ const projects = [
     mediaBackground: "#fdfdfd",
     imagePosition: "center top",
     imageFit: "contain",
-    imageScale: 0.86,
   },
   // Enlargements, OFF SCREEN and Hohhot (Type 3, Fall 2026): src/type3-cases.js.
   ...type3Projects,
@@ -390,7 +388,6 @@ const PROJECT_EXPAND_MASK_FADE_MS = 260
 // CSS values are mirrored here so the state teardown never truncates a slow,
 // physical-looking edge motion.
 const PROJECT_PREVIEW_SURFACE_DURATION_MS = 560
-const PROJECT_PREVIEW_SURFACE_RETRACT_DURATION_MS = 280
 // The site's one black (`--rich-black` in styles.css), for colours JS writes.
 const RICH_BLACK = Object.freeze({ css: "rgb(0, 17, 34)", red: 0, green: 17, blue: 34 })
 const ROUTE_EXIT_SNOW_MAX_CELLS = 76000
@@ -406,13 +403,11 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
-// How far the masthead has folded when the menu turns from its column into its
-// row, and back (header-nav-fold.js): the logo, and the column with it, are then
-// down to 0.6 of their size, where its letters are about as large as the row's.
-const HEADER_COMPACT_ENTER = 0.6
-const HEADER_COMPACT_EXIT = 0.5
-// More than this at once, and not by the scroll, is no way but a jump.
-const HEADER_JUMP = 0.3
+// Which of the menu's two layouts (column, row) lies under its words while
+// they are on their way between the two (header-nav-fold.js): the nearer one,
+// with a dead band.
+const HEADER_COMPACT_ENTER = 0.74
+const HEADER_COMPACT_EXIT = 0.66
 const HEADER_VISUAL_STYLE_PROPERTIES = new Set([
   "--header-height",
   "--logo-size",
@@ -897,7 +892,6 @@ function isHeaderMotionActive() {
   return Boolean(siteState.followFrame) ||
     Boolean(siteState.headerTrackSettleTimer) ||
     headerFold.moving ||
-    headerTurn.moving ||
     Math.abs(siteState.targetProgress - siteState.visualProgress) > 0.0015
 }
 
@@ -2055,9 +2049,6 @@ function syncScrollDrivenVisuals({
   syncFooter = true,
   syncRules = true,
   publishMoving = false,
-  // A frame of one of the page's own scrolls: however far it goes, the header
-  // folds in it as it does under the reader's hand.
-  glide = false,
 } = {}) {
   const currentY = window.scrollY || window.pageYOffset || 0
   siteState.lastScrollY = currentY
@@ -2072,7 +2063,7 @@ function syncScrollDrivenVisuals({
       siteState.targetProgress = progress
       siteState.visualProgress = progress
       publishHeaderMotionState(true)
-      applyHeaderProgress(progress, { scrolled: glide })
+      applyHeaderProgress(progress)
     } else {
       setHeaderTarget(progress, true)
     }
@@ -2715,7 +2706,10 @@ function mediaStyle(project) {
     "--media-aspect: 16 / 9",
     `--image-fit: ${project.imageFit || "cover"}`,
     `--image-position: ${project.imagePosition || "center center"}`,
-    `--image-scale: ${project.imageScale ?? 1}`,
+    // A booklet has no ground to keep a distance to: its cover is as high as the
+    // frame, like every picture beside it (Red, 2026-12-29). Contain plus a scale
+    // is the one fit the CSS and the dither/snow engines draw alike.
+    `--image-scale: ${projectBooklet(project) ? 1 : project.imageScale ?? 1}`,
     `--preview-image-fit: ${project.previewImageFit || "contain"}`,
     `--preview-image-position: ${project.previewImagePosition || project.imagePosition || "center center"}`,
     ...(projectBooklet(project) ? ["--media-bg: var(--media-surface)", ...(project.mediaBackground ? [`--preview-media-bg: ${background}`] : [])] : [`--media-bg: ${background}`]),
@@ -2789,10 +2783,15 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
     ? `<canvas class="project-halftone" aria-hidden="true"></canvas>`
     : ""
   const cardSide = loadingIndex % 2 === 0 ? "left" : "right"
+  // What the cover of a booklet lies on: its own shadow (styles.css, .card-shadow).
+  const [coverWidth, coverHeight] = (booklet && mediaSizes.get(project.image)) || [0, 0]
+  const shadow = coverHeight
+    ? `<span class="card-shadow" aria-hidden="true" style="--cover-shape: ${(coverWidth / coverHeight).toFixed(4)}; background-image: url('${escapeHtml(asset(`assets/booklets/card/${booklet}-shadow.webp`))}')"></span>`
+    : ""
 
   return `
     <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${booklet ? ` data-booklet="${escapeHtml(booklet)}"` : ""}${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}"${mutedAttributes}>
-      <figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
+      ${shadow}<figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
           ${pictureRoomAttr(project.image)}
@@ -3937,32 +3936,23 @@ function syncHeaderEdgeMode(progress, coverProgress = 0, scrollTop = window.scro
   }
 }
 
-// The masthead's inside: the logo's size, and the menu beside it. It follows the
-// edge on the site's one curve (scroll-fold.js); everywhere but on the scroll it
-// goes with the edge. What has to fit under the edge, the logo and the middle
-// everything stands about, is held in by it: closing, it goes with the edge;
-// opening, it follows. The menu is a column as high as the logo until it is too
-// small for that, then it turns into a row (header-nav-fold.js): wherever the
-// scroll stops, it is the one or the other. All of it is drawn inside the
-// fixed-height header box only (styles.css scopes --logo-size to it while the
-// browser draws the edge), so nothing outside the header moves after the scroll
-// stops.
-const headerFold = createScrollFold((fold) => paintHeaderInterior(fold, headerFold.moving))
-const headerTurn = createScrollTurn(() => paintHeaderInterior(headerFold.value, true))
-const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
-
-function paintHeaderInterior(interior, moving) {
-  applyHeaderInterior(interior)
-  if (!moving) return
+// The masthead's inside: the logo's size, and the menu between its column and
+// its row (header-nav-fold.js). It follows the edge on the site's one curve
+// (scroll-fold.js); everywhere but on the scroll it goes with the edge. What
+// has to fit under the edge, the logo and the middle everything stands about,
+// is held in by it: closing, it goes with the edge; opening, it follows. The
+// words of the menu stand where the scroll has brought them, also half way. All
+// of it is drawn inside the fixed-height header box only (styles.css scopes
+// --logo-size to it while the browser draws the edge), so nothing outside the
+// header moves after the scroll stops.
+const headerFold = createScrollFold((fold) => {
+  applyHeaderInterior(fold)
+  if (!headerFold.moving) return
   // The header reports "moving" until its inside has settled too.
   siteState.headerTrackSettleAt = performance.now() + HEADER_TRACK_SETTLE_MS
   if (!siteState.headerTrackSettleTimer) scheduleHeaderTrackSettle(HEADER_TRACK_SETTLE_MS)
-}
-
-// `how`: "to", on its clock, or "jump", for a page that opens in the middle.
-function setHeaderTurn(progress, how) {
-  headerTurn[how](Number(progress > (headerTurn.target ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)))
-}
+})
+const headerNavFold = createHeaderNavFold((small) => setHeaderNavLayout(small))
 
 function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
   const held = Math.max(interior, headerFold?.target || 0)
@@ -3971,17 +3961,11 @@ function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
   setRootStyleProperty("--header-interior-logo-size", `${logo.toFixed(2)}px`)
   setRootStyleProperty("--header-interior-height", `${height.toFixed(2)}px`)
   // Which of the menu's two layouts lies under its words. The change is not
-  // seen: from there on they are painted on their way.
-  const small = headerTurn.target === 1
+  // seen: they are painted on their way between the two all along.
+  const wasSmall = document.body.dataset.headerCompact === "true"
+  const small = interior > (wasSmall ? HEADER_COMPACT_EXIT : HEADER_COMPACT_ENTER)
   setHeaderNavLayout(small, metrics)
-  headerNavFold.paint({
-    turn: headerTurn.value,
-    small,
-    height,
-    logo,
-    column: logo / metrics.fullLogo,
-    least: logo <= metrics.compactLogo + 0.5,
-  })
+  headerNavFold.paint(interior, small, height, logo)
 }
 
 function setHeaderNavLayout(small, metrics = readHeaderMetrics()) {
@@ -4057,9 +4041,6 @@ function applyHeaderProgress(progress, options = {}) {
   siteState.detailHeaderLiveBottom = height
   siteState.detailHeaderLiveBottomDirty = false
   syncHeaderFlowGap(height, scrollTop)
-  const opens = !Number.isFinite(headerFold.target)
-  const jumped = !options.follow && !options.scrolled && Math.abs(progress - headerFold.target) >= HEADER_JUMP
-  setHeaderTurn(progress, opens || jumped ? "jump" : "to")
   if (options.follow) headerFold.to(progress)
   else headerFold.jump(progress)
   syncHeaderEdgeMode(progress, coverProgress, scrollTop)
@@ -6511,7 +6492,7 @@ function scrollToPageSection(hash, options = {}) {
     const eased = smoothstep(raw)
     const nextY = clamp(startY + (targetY - startY) * eased, 0, pageMaxScrollY())
     window.scrollTo({ top: nextY, left: 0, behavior: "auto" })
-    syncScrollDrivenVisuals({ publishMoving: true, glide: true })
+    syncScrollDrivenVisuals({ publishMoving: true })
 
     if (raw >= 1) {
       finish()
@@ -6722,6 +6703,21 @@ function requestMutedCategoryEnterReveal(catalog) {
 }
 
 function startCatalogFilterTransition() {
+  // A bar closed a moment ago, or left for another card, is still on its way back.
+  // It gets there first, as an open one does; taken off here, it was gone in one
+  // frame with most of the window still under it. Nothing opens after it.
+  if (siteState.projectPreviewExitGhosts.size && document.documentElement.dataset.projectPreviewTransition === "exiting") {
+    const token = ++siteState.catalogFilterRetractToken
+    siteState.catalogFilterPhase = "retracting"
+    siteState.projectPreviewTransitionIntent = null
+    if (siteState.projectPreviewScrollCard) cancelProjectPreviewScrollMotion()
+    afterProjectPreviewTransition(() => {
+      if (token !== siteState.catalogFilterRetractToken || siteState.catalogFilterPhase !== "retracting") return
+      siteState.catalogFilterPhase = "idle"
+      startCatalogFilterTransition()
+    })
+    return
+  }
   clearProjectPreviewExitGhosts()
   // A card the page was still gliding to is not opened any more: the category
   // was chosen after it, and may not even hold it.
@@ -7104,8 +7100,7 @@ function setHeaderTarget(nextProgress, immediate = false) {
     siteState.visualProgress = siteState.targetProgress
     publishHeaderMotionState(true)
     applyHeaderProgress(siteState.visualProgress)
-    // If the menu is still on its way, its own last frame says so.
-    publishHeaderMotionState(headerTurn.moving)
+    publishHeaderMotionState(false)
     return
   }
 
@@ -7351,7 +7346,7 @@ function setupHeader() {
       if (isHomeReturnTransitionActive()) {
         applyHomeReturnTransitionVisual()
       } else {
-        applyHeaderProgress(siteState.visualProgress, { scrolled: true })
+        applyHeaderProgress(siteState.visualProgress)
         // That has sent the edge to its new place; the bar goes there with it.
         followPaintedHeader()
         holdReadingPlace()
@@ -7599,14 +7594,6 @@ function projectPreviewSurfaceEasing() {
   return getComputedStyle(document.documentElement).getPropertyValue("--project-preview-surface-ease").trim() || "ease"
 }
 
-function projectPreviewSurfaceRetractDurationMs() {
-  const cssValue = parseDurationMs(
-    getComputedStyle(document.documentElement).getPropertyValue("--project-preview-surface-retract-duration"),
-  )
-  if (Number.isFinite(cssValue) && cssValue > 0) return cssValue
-  return PROJECT_PREVIEW_SURFACE_RETRACT_DURATION_MS
-}
-
 function projectCardForPath(path) {
   return [...document.querySelectorAll("[data-project-card]")].find((card) => {
     const href = card.getAttribute("href")
@@ -7824,6 +7811,9 @@ function createProjectPreviewExitGhost(card) {
 
   const rect = card.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return null
+  // Further down than the window reaches, nobody sees it go: there is no motion then
+  // and nothing to wait for. (Above it is never: there it is pinned.)
+  if (rect.top >= window.innerHeight) return null
 
   const sourceRect = {
     left: rect.left,
@@ -8399,6 +8389,8 @@ function createProjectPreviewSourceLayer(card) {
   if (picture) {
     const left = clones[originals.indexOf(keptImage)]
     left.style.setProperty("visibility", "hidden", "important")
+    // And what it lies on (a booklet's cover: .card-shadow).
+    left.closest(".project-card")?.querySelector(":scope > .card-shadow")?.style.setProperty("visibility", "hidden", "important")
     for (const name of ["background-color", "background-image"]) left.parentElement.style.setProperty(name, name === "background-color" ? "transparent" : "none", "important")
   }
   const place = (element) => {
@@ -8506,7 +8498,7 @@ function hideLiveProjectPreviewLayers(card, hidden) {
 }
 
 function runProjectPreviewMotion(card, from, to, { expanding, imageFrom, imageTo, onSettled }) {
-  const duration = expanding ? projectPreviewSurfaceDurationMs() : projectPreviewSurfaceRetractDurationMs()
+  const duration = projectPreviewSurfaceDurationMs()
   const easing = getComputedStyle(document.documentElement).getPropertyValue("--project-preview-surface-ease").trim() || "ease"
   const base = expanding ? to : from
   const compact = expanding ? from : to
@@ -8613,11 +8605,12 @@ function releaseProjectPreviewExitSource(ghost) {
   hideLiveProjectPreviewLayers(ghost?.__projectPreviewExitSourceCard, false)
 }
 
-// The close is the open played backwards: what is printed on the bar goes
-// first, then the ground slides back out to the viewport edge on the card's
-// side, and the compact row, committed underneath, is pulled back in from the
-// far side, edge against edge. A frame that lands is the last one: nothing is
-// held for a settle, or a strip of the bar hangs in place after it has arrived.
+// The close is the open played backwards, each part as fast as it came: what is
+// printed on the bar goes first, then the ground slides back out to the viewport
+// edge on the card's side, and the compact row, committed underneath, is pulled
+// back in from the far side, edge against edge. A frame that lands is the last
+// one: nothing is held for a settle, or a strip of the bar hangs in place after
+// it has arrived. Answers how long it takes, in ms.
 function runProjectPreviewExitGhost(
   exitMotion,
   targetCard,
@@ -8629,7 +8622,7 @@ function runProjectPreviewExitGhost(
       delete document.documentElement.dataset.projectPreviewTransition
     }
     onCleaned?.()
-    return
+    return 0
   }
 
   const { ghost, sourceRect } = exitMotion
@@ -8691,6 +8684,8 @@ function runProjectPreviewExitGhost(
   const kept = keptTo ? projectPictureLayer(ghostPicture, paintedPicture(ghostPicture)) : null
   if (kept) {
     holdInline(homePicture, "visibility", "hidden")
+    const homeShadow = targetCard.querySelector(":scope > .card-shadow")
+    if (homeShadow) holdInline(homeShadow, "visibility", "hidden")
     holdInline(homePicture.parentElement, "background-color", "transparent")
     ghostPicture.style.setProperty("visibility", "hidden", "important")
   }
@@ -8700,8 +8695,8 @@ function runProjectPreviewExitGhost(
   const print = projectBarPrint(ghost, side)
   ghost.setAttribute("data-project-bar-seams", "drawn")
   const curve = projectBarCurve(projectPreviewSurfaceEasing())
-  const groundMs = projectPreviewSurfaceRetractDurationMs()
-  const groundFrom = print.away
+  const groundMs = projectPreviewSurfaceDurationMs()
+  const groundFrom = print.away(groundMs)
   const seatBar = () => {
     seat()
     const box = ghost.getBoundingClientRect()
@@ -8768,6 +8763,7 @@ function runProjectPreviewExitGhost(
   })
   ghost.__projectPreviewExitCleanup = cleanup
   ghost.__projectBarMotion = clock
+  return groundFrom + groundMs
 }
 
 function clearProjectPreviewExpandMotion(card) {
@@ -8876,7 +8872,8 @@ function projectPreviewCardCenterTargetY(card) {
   )
 }
 
-function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
+// `atLeast`: something else is under way for so long, in ms.
+function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 } = {}) {
   const targetY = projectPreviewCardCenterTargetY(card)
   if (!Number.isFinite(targetY)) {
     onComplete?.()
@@ -8902,7 +8899,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
   const distance = targetY - startY
   const duration = prefersReducedMotion()
     ? 1
-    : clamp(220 + Math.abs(distance) * 0.18, 220, 620)
+    : Math.max(atLeast, clamp(220 + Math.abs(distance) * 0.18, 220, 620))
 
   // `stay`: the reader has taken the page over. The card that was chosen still
   // opens, where the page stands.
@@ -8923,7 +8920,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
     onComplete?.()
   }
 
-  if (Math.abs(distance) <= 1.5 || duration <= 1) {
+  if ((Math.abs(distance) <= 1.5 && !atLeast) || duration <= 1) {
     finish()
     return
   }
@@ -8944,7 +8941,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete) {
       behavior: "auto",
     })
     siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
-    syncScrollDrivenVisuals({ publishMoving: true, glide: true })
+    syncScrollDrivenVisuals({ publishMoving: true })
     if (raw >= 1) {
       finish()
       return
@@ -9000,8 +8997,9 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   // The open waits on the queue: it runs once the retract has landed and the
   // centring has stopped, and a later click replaces it.
   scheduleProjectPreviewTransitionIntent(card, true)
+  let leaves = 0
   if (exitMotion) {
-    runProjectPreviewExitGhost(exitMotion, current, {
+    leaves = runProjectPreviewExitGhost(exitMotion, current, {
       clearTransition: true,
       motionId,
       onCleaned: () => {
@@ -9013,7 +9011,9 @@ function retractProjectPreviewBeforeSwitch(current, card) {
     clearProjectPreviewMotion(current)
     refreshAfterProjectPreviewChange()
   }
-  smoothScrollProjectPreviewCardToCenter(card, flushProjectPreviewTransitionIntent)
+  // The page comes to rest together with the bar that leaves, not before it:
+  // where cards stack, that bar's lower edge still brings the clicked card up.
+  smoothScrollProjectPreviewCardToCenter(card, flushProjectPreviewTransitionIntent, { atLeast: leaves })
 }
 
 // A project's own typefaces load on the way to its card (pointer, focus, or
@@ -9117,7 +9117,7 @@ function scrollBarToHeader(state) {
     const next = startY + (target - startY) * progress
     const now = window.scrollY || window.pageYOffset || 0
     setPageScrollTop(way > 0 ? Math.max(now, next) : way < 0 ? Math.min(now, next) : next)
-    syncScrollDrivenVisuals({ publishMoving: true, glide: true, syncFooter: false, syncRules: false })
+    syncScrollDrivenVisuals({ publishMoving: true, syncFooter: false, syncRules: false })
   })
 }
 
@@ -9292,10 +9292,11 @@ function activeProjectDetailDrawer() {
     : null
 }
 
-function projectDetailMotionTiming(drawer, opening) {
+// The same out and back.
+function projectDetailMotionTiming(drawer) {
   const css = getComputedStyle(drawer)
   return {
-    duration: parseDurationMs(css.getPropertyValue(opening ? "--project-detail-open-duration" : "--project-detail-close-duration")) || (opening ? 640 : 520),
+    duration: parseDurationMs(css.getPropertyValue("--project-detail-duration")) || 640,
     easing: css.getPropertyValue("--project-preview-surface-ease").trim() || "ease",
   }
 }
@@ -9408,7 +9409,7 @@ function openProjectDetailSheet(state, scene) {
   state.sheetScrollY = window.scrollY || window.pageYOffset || 0
   state.scrolledFirst = !unfolding
   state.motionWidth = window.innerWidth
-  state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, ...projectDetailMotionTiming(drawer, true) })
+  state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, ...projectDetailMotionTiming(drawer) })
   if (unfolding) scrollBarToHeader(state)
   followCardsWhileTheyMove(state)
   const { motion } = state
@@ -9678,7 +9679,7 @@ function closeProjectDetailSheet(state, finish) {
   updateHeaderFromScroll()
   rebaseScrollOwners()
   if (prefersReducedMotion()) { finish(); return }
-  const motion = playDrawerClosing({ card, drawer, inner, from, sheet, screen, ...projectDetailMotionTiming(drawer, false) })
+  const motion = playDrawerClosing({ card, drawer, inner, from, sheet, screen, ...projectDetailMotionTiming(drawer) })
   state.motion = motion
   state.motionWidth = window.innerWidth
   followCardsWhileTheyMove(state)
@@ -9772,7 +9773,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
 // its top meanwhile): everything stands that much off, and goes home from there.
 function carryPageHome(card, distance) {
   if (!(Math.abs(distance) > 1) || !card?.isConnected || prefersReducedMotion()) return
-  const { easing } = projectDetailMotionTiming(card, false)
+  const { easing } = projectDetailMotionTiming(card)
   for (let part = card.closest(".catalog"); part; part = part.nextElementSibling) {
     part.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], { duration: 260, easing })
   }
@@ -9785,7 +9786,7 @@ function carryBarHome(card, from) {
   const rect = card?.isConnected ? card.getClientRects()[0] : null
   const distance = from - rect?.top
   if (!(Math.abs(distance) > 1) || prefersReducedMotion() || rect.top > window.innerHeight) return
-  const { easing } = projectDetailMotionTiming(card, false)
+  const { easing } = projectDetailMotionTiming(card)
   card.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], { duration: 260, easing })
 }
 

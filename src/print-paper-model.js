@@ -1025,6 +1025,34 @@ export function fillLeaf(grid, pose, lip = 0) {
   return grid
 }
 
+// A French-folded leaf (publication.plies 2) is two plies, joined at the fold and in the
+// binding. Lying, they lie on each other. On its way over the leaf is bent, and the
+// inner ply, which has the shorter way, comes away from the outer one: by PLY_GAP page
+// widths at most, 3 mm on OFF SCREEN, a function of the leaf's own pose. Where a hand
+// holds it (grip) they are pressed together. The same shape as in the piece that shows
+// how that brochure is made (print-fold-model.js, bulges).
+export const PLY_GAP = 0.024
+export const plyGap = ({ theta, grip }) => ({ most: PLY_GAP * Math.sin(theta), grip })
+const gapAt = ({ most, grip }, s, y) => most * (1 - (1 - clamp((1 - s) / 0.2)) ** 2) * smoothstep(0, 0.35, s) * (1 - Math.exp(-((s - grip[0]) ** 2 + (y - grip[1]) ** 2) / 0.05))
+// One ply of the leaf in `base` (fillLeaf): side 1 the one whose face started up, -1 the
+// other. At the fold the two are one line.
+export function fillPly(grid, base, pose, side) {
+  const { columns, rows } = base, v = grid.vertices, b = base.vertices, w = columns + 1, gap = plyGap(pose), aspect = pose.aspect
+  const g = (r, c) => gapAt(gap, b[(r * w + c) * 8 + 6], (r / rows - 0.5) * aspect) * side / 2
+  for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) {
+    const i = (r * w + c) * 8, off = g(r, c); let x = b[i + 3], y = b[i + 4], z = b[i + 5]
+    v[i] = b[i] + x * off; v[i + 1] = b[i + 1] + y * off; v[i + 2] = b[i + 2] + z * off
+    // it leans as far as that grows, across the page and up it
+    for (const [p, q, d] of [[Math.max(c - 1, 0), Math.min(c + 1, columns), 0], [Math.max(r - 1, 0), Math.min(r + 1, rows), 1]]) {
+      const j = (d ? p * w + c : r * w + p) * 8, k = (d ? q * w + c : r * w + q) * 8, tx = b[k] - b[j], ty = b[k + 1] - b[j + 1], tz = b[k + 2] - b[j + 2], grows = (d ? g(q, c) - g(p, c) : g(r, q) - g(r, p)) / (tx * tx + ty * ty + tz * tz || 1)
+      x -= tx * grows; y -= ty * grows; z -= tz * grows
+    }
+    const l = Math.hypot(x, y, z) || 1
+    v[i + 3] = x / l; v[i + 4] = y / l; v[i + 5] = z / l; v[i + 6] = b[i + 6]; v[i + 7] = b[i + 7]
+  }
+  return grid
+}
+
 // The three outward faces of a stack block: fore-edge, foot and head. Their
 // material coordinates hold (position along the edge, height in leaves).
 export function stackEdges(pose, top, leaves, columns = 40) {

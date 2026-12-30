@@ -1,8 +1,9 @@
-// The opening (src/opening.js): the front page is set line by line on the first visit, and then it is simply the page.
+// The opening (src/opening.js): the front page is set line by line whenever it is loaded, and then it is simply the page.
 //
 //   npm run audit:opening                     screens, the late drawing, and when it plays; Chromium, then WebKit
 //   npm run audit:opening -- --only=screens   one part: screens, beat, visits, exits, missing
 //   npm run audit:opening -- --engines=webkit --widths=390,1440
+//   npm run audit:opening -- --only=visits --engines=firefox    it keeps its place differently
 //   BASE=http://127.0.0.1:5173                the local site, which is always running
 //
 // On every screen: the copy of the name stands exactly where the page's own name stands, the whole takes no longer than
@@ -46,11 +47,14 @@ for (const engine of engines) {
         const height = heights[width] || 900, page = await visit({ viewport: { width, height } })
         await page.goto(base)
         const ended = await over(page), s = await state(page)
-        const places = () => page.evaluate(() => [...document.querySelectorAll(".brand-logo, .nav-title, .project-media")].slice(0, 10).map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => v.toFixed(2)).join(" ") }).join("|"))
+        const places = (one = page) => one.evaluate(() => [...document.querySelectorAll(".brand-logo, .nav-title, .project-media")].slice(0, 10).map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => v.toFixed(2)).join(" ") }).join("|"))
         const with_ = await places()
-        await page.reload()
-        await page.waitForTimeout(900)
-        const same = with_ === (await places())
+        // The same page without it, as a test gets it.
+        const plain = await visit({ visitor: false, viewport: { width, height } })
+        await plain.goto(base)
+        await plain.waitForTimeout(900)
+        const same = with_ === (await places(plain))
+        await plain.context().close()
         say(ended && !s.left && s.shift === 0 && s.length <= LIMIT && s.lines > 0 && same, `${engine} ${width}x${height}: set, gone, and the page is where it would have been`, `${s.lines} lines in ${s.length}ms${s.shift ? `, the copy of the name is ${s.shift}px off` : ""}${same ? "" : ", something has moved"}`)
         await page.context().close()
       }
@@ -78,12 +82,37 @@ for (const engine of engines) {
       let page = await visit()
       await page.goto(base)
       say(await over(page), `${engine}: the first visit plays it`)
+      // Every refresh does (Red, 2026-12-29), wherever the page was, and from its top.
+      for (const [from, what] of [[0, "at the top"], [700, "half way down"], [700, "and once more"]]) {
+        await page.evaluate((top) => { window.scrollTo({ top, behavior: "instant" }) }, from)
+        await page.waitForTimeout(300)
+        await page.reload()
+        const played = await over(page), s = await state(page)
+        await page.waitForTimeout(500)
+        const after = await page.evaluate(() => ({ y: Math.round(scrollY), keeps: history.scrollRestoration }))
+        say(played && !s.hurried && !s.left && !after.y && after.keeps === "auto", `${engine}: a refresh plays it again, ${what}, and the page stands at its top`, `at ${after.y}, place kept: ${after.keeps}`)
+      }
+      // Twice in a row, the second time while it still plays: the browser's own memory for places is not left switched off.
+      await page.reload({ waitUntil: "commit" })
+      await page.waitForFunction(() => window.__RED_OPENING__).catch(() => {})
       await page.reload()
-      await page.waitForTimeout(700)
-      say(!(await state(page)).state, `${engine}: again in the same visit it does not`)
+      await over(page)
+      await page.waitForTimeout(500)
+      say((await page.evaluate(() => history.scrollRestoration)) === "auto", `${engine}: refreshed twice in a row, the page still keeps its place afterwards`)
+      await page.goto(base)
+      say(await over(page), `${engine}: so does the address, entered once more`)
       await page.goto(`${base}?opening`)
       await begun(page)
-      say((await state(page)).state, `${engine}: asked for by the address (?opening) it does, every time`)
+      say((await state(page)).state, `${engine}: asked for by the address (?opening) it does`)
+      // Another page of the site leads here: it has been seen in this visit. (A plain page: a project's own is the same document.)
+      await page.route(`${base}elsewhere`, (route) => route.fulfill({ contentType: "text/html", body: `<a href="${base}">home</a>` }))
+      await page.goto(`${base}elsewhere`)
+      const away = await page.evaluate(() => performance.timeOrigin)
+      await page.click("a")
+      await page.waitForSelector(".project-row")
+      await page.waitForTimeout(700)
+      const led = await page.evaluate((away) => performance.timeOrigin !== away && document.referrer.endsWith("/elsewhere"), away)
+      say(led && !(await state(page)).state, `${engine}: led here by another page of the site it does not, once seen`)
       await page.context().close()
       page = await visit()
       await page.goto(`${base}pitchfork/`)
@@ -122,6 +151,18 @@ for (const engine of engines) {
         await page.context().close()
       }
       let page = await visit()
+      // A hand on the wheel before the page is even laid out: the page is given to it as soon as it is there.
+      await page.route("**/src/main.js*", async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue() })
+      await page.goto(base, { waitUntil: "commit" })
+      await page.waitForFunction(() => window.__RED_OPENING__)
+      await page.mouse.move(700, 500)
+      await page.mouse.wheel(0, 1)
+      const early = await page.evaluate(() => Boolean(window.__RED_OPENING__.hurried) && !document.querySelector(".project-row"))
+      await begun(page)
+      await page.waitForTimeout(600)
+      say(early && !(await state(page)).left, `${engine}: used before it is laid out, the page is free as soon as it is there`, early ? "" : "the wheel came too late to say")
+      await page.context().close()
+      page = await visit()
       await page.goto(base, { waitUntil: "commit" })
       await begun(page, ".project-card")
       await page.waitForTimeout(450)

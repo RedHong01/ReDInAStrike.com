@@ -414,14 +414,13 @@ function ensureRevealCanvas(card, cols, rows) {
   return canvas
 }
 
+// The cells are those of what is drawn on the plate, not of a plate of this size
+// with this picture: the dots of a wide window came up under the pointer in a narrow
+// one, where the same picture stands otherwise in as many cells.
 function gridCacheKey(finalCanvas, config, cols, rows) {
-  const card = finalCanvas.closest(".project-card")
-  const img = card?.querySelector(".project-media img")
   return [
-    `${finalCanvas.width}x${finalCanvas.height}`,
+    finalCanvasSignature(finalCanvas),
     `${cols}x${rows}`,
-    finalCanvas.dataset.publishedMode || "",
-    img?.currentSrc || img?.src || "",
     config.revealSeed,
     config.revealDirection,
     config.revealThresholdBias,

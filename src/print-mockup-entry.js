@@ -271,6 +271,11 @@ const mouse = matchMedia("(hover: hover) and (pointer: fine)"), stillness = matc
 let books = null, booksPromise = null, copiedRow = null
 const on = { card: null, since: 0, timer: 0, clicked: null, still: false, x: -1, y: -1, at: -1e4, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
 const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
+// A cover lies on its shadow from the moment it is there (styles.css, .card-shadow):
+// on a slow line there would be the shadow of nothing.
+document.addEventListener("load", ({ target }) => {
+  if (target instanceof HTMLImageElement && target.matches(".project-card[data-booklet] > .project-media > img")) target.closest(".project-card").dataset.coverShown = "true"
+}, true)
 
 function loadCardBooks() {
   booksPromise ||= import("./print-card.js").then((module) => (books = module), (error) => { booksPromise = null; throw error })
@@ -428,9 +433,10 @@ export function closeCardBooklets() {
 // snow would only begin when its category leaves, and that leaves from the dots.
 // They are there again when the closed booklet fades.
 function backToDots(card) {
-  if (!card.classList.contains("is-filter-muted")) return
+  if (!card.classList.contains("is-filter-muted")) return false
   card.removeAttribute("data-active-color-restore-ready")
   card.classList.remove("is-muted-restore-intent", "is-muted-restore-return")
+  return true
 }
 
 // The card becomes the project's bar now: its picture is its own again. Its row

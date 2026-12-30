@@ -12,20 +12,22 @@ const outExpo = (t) => t >= 1 ? 1 : 1 - 2 ** (-10 * clamp(t))
 const inOut = (t) => { const x = clamp(t); return x * x * (3 - 2 * x) }
 
 // Times in ms. `turn`: share of the ground's way after which the print begins.
+// There are none for the way out: what goes takes as long as it took to come
+// (Red, 2026-12-29: 「速度上应该是一致的」; it took 130ms until then).
 const WAYS = {
   // The ground's own hard edge again, but only across each thing itself.
-  wipe: { turn: 0.84, picture: 300, title: 40, lines: 60, step: 28, line: 210, leave: 130, follow: 70 },
+  wipe: { turn: 0.84, picture: 300, title: 40, lines: 60, step: 28, line: 210 },
   // Each line comes up from behind its own foot, the picture from its lower edge.
-  rise: { turn: 0.84, picture: 360, title: 40, lines: 70, step: 36, line: 320, leave: 140, follow: 70 },
+  rise: { turn: 0.84, picture: 360, title: 40, lines: 70, step: 36, line: 320 },
   // The picture that was clicked stays where it is; the ground passes under it.
-  stay: { turn: 0.8, picture: 0, title: 0, lines: 30, step: 28, line: 210, leave: 110, follow: 40 },
+  stay: { turn: 0.8, picture: 0, title: 0, lines: 30, step: 28, line: 210 },
   // No motion of its own: one thing after the other is there. Eight frames
   // from the picture to the last of the small type.
-  cut: { turn: 0.92, picture: 0, title: 50, lines: 100, step: 17, line: 0, leave: 0, follow: 40 },
+  cut: { turn: 0.92, picture: 0, title: 50, lines: 100, step: 17, line: 0 },
   // In its place, from nothing to full strength.
-  fade: { turn: 0.84, picture: 260, title: 30, lines: 60, step: 0, line: 260, leave: 130, follow: 70 },
+  fade: { turn: 0.84, picture: 260, title: 30, lines: 60, step: 0, line: 260 },
   // The picture as in `wipe`, the small type from the site's typewriter.
-  typed: { turn: 0.84, picture: 300, title: 40, lines: 60, step: 0, line: 0, leave: 130, follow: 70 },
+  typed: { turn: 0.84, picture: 300, title: 40, lines: 60, step: 0, line: 0 },
 }
 
 // Read once: opening an article changes the address.
@@ -113,10 +115,12 @@ const ALL = "inset(50%)"
  * `come(at)`: ms since its turn began, below 0 nothing is there yet; answers
  * whether all of it has arrived.
  * `leave(at)`: ms since the bar began to go. `from(groundMs)`: when its turn
- * comes; `away`: when the ground may follow on the way out.
+ * comes; `away(groundMs)`: when the ground follows on the way out. The two are
+ * under way together for as long as they were when the bar came.
  */
 export function projectBarPrint(bar, side, { way = projectBarWay(), picture, type } = {}) {
   const time = WAYS[way]
+  const leaving = Math.max(time.picture, time.line)
   const image = bar.querySelector(".project-media > img")
   // The mini bar's logo (a bar may come in folded, and leave folded).
   const logo = bar.querySelector(".project-preview-logo")
@@ -177,7 +181,7 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
   }
   return {
     way,
-    away: time.follow,
+    away: (groundMs) => Math.max(0, leaving - groundMs * (1 - time.turn)),
     from: (groundMs) => groundMs * time.turn,
     come(at) {
       if (at < 0) return false
@@ -204,7 +208,7 @@ export function projectBarPrint(bar, side, { way = projectBarWay(), picture, typ
         set = splitLines(bar)
         if (logo) covered = coveredShare(logo)
       }
-      const share = time.leave ? inOut(at / time.leave) : Number(at > 0)
+      const share = leaving ? inOut(at / leaving) : Number(at > 0)
       if (way !== "stay") drawPicture(share)
       if (logo) wipe(logo, 1 - (1 - share) * (1 - covered))
       set.lines.forEach((line) => drawLine(line, share))

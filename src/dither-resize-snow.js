@@ -5,6 +5,7 @@ import {
   drawBinaryBits,
   hash01,
   logicalGridForMedia,
+  picturePlacement,
   readBinaryColors,
   sampleBinaryCanvas,
   smooth01,
@@ -106,7 +107,7 @@ function canTransitionFromCurrentCanvas(img, canvas, grid, config, force) {
 
   const oldCols = Number(canvas.dataset.ditherColumns)
   const oldRows = Number(canvas.dataset.ditherRows)
-  return oldCols !== grid.cols || oldRows !== grid.rows
+  return oldCols !== grid.cols || oldRows !== grid.rows || canvas.dataset.ditherPlacement !== picturePlacement(img)
 }
 
 function ensureCanvas(card, cols, rows) {

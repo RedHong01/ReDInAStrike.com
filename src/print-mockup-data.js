@@ -9,9 +9,10 @@ const image = (book, index) => `assets/booklets/${book}-${String(index).padStart
 // detail textures).
 const detail = (book, index) => `assets/booklets/hd/${book}-${String(index).padStart(2, "0")}.jpg`
 
-// preview: what the booklet shows on its catalogue card while a pointer rests on
-// it (print-card.js): the spreads it is opened at, one turn each, and which
-// version of it, if there are several.
+// preview: the booklet on its catalogue card, while a pointer rests there
+// (print-card.js). first: the spread it is opened at; from there it turns page
+// after page, to its back cover. version: which one, if there are several.
+// cover, back: pictures of it closed, where its paper is the point (a wrapper).
 // fan: one picture of the heads of all its pages, for the pages that show behind
 // the one facing the viewer when it is folded, on a phone (fanStrip); a version
 // with pages of its own has its own.
@@ -22,8 +23,8 @@ const detail = (book, index) => `assets/booklets/hd/${book}-${String(index).padS
 const heads = (book) => `assets/booklets/fan/${book}.jpg`
 export const printPublications = {
   pitchfork: {
-    // The contents, Beyoncé, brat.
-    preview: { spreads: [2, 3, 4] },
+    // At the contents.
+    preview: { first: 2 },
     fan: heads("pitchfork"),
     // Folded on a phone, the cover lies alone behind pages 2 and 3: turned a little
     // less, or the tip of the masthead's k stands on it like a speck.
@@ -45,7 +46,7 @@ export const printPublications = {
     ],
   },
   specimen: {
-    preview: { spreads: [1, 2, 3] },
+    preview: { first: 1 },
     fan: heads("specimen"),
     title: "Untitled Sans",
     folios: bookletFolios.specimen,
@@ -65,9 +66,9 @@ export const printPublications = {
   // rendered from the final print PDFs at the per-texture budget, so none is
   // resampled on upload. Labels follow each book's own folios.
   enlargements: {
-    // The rice paper lifts off its cover, then the dome, then two more.
-    // cover: rice paper and newsprint as they lie together, drawn by the engine.
-    preview: { spreads: [1, 2, 3, 4], cover: "assets/booklets/card/enlargements-cover.webp" },
+    // The rice paper lifts off its cover first, and lies down on the other one last.
+    // cover, back: rice paper and newsprint as they lie together, drawn by the engine.
+    preview: { first: 1, cover: "assets/booklets/card/enlargements-cover.webp", back: "assets/booklets/card/enlargements-back.jpg" },
     fan: heads("enlargements"),
     title: "Enlargements",
     folios: bookletFolios.enlargements,
@@ -100,7 +101,7 @@ export const printPublications = {
   offscreen: {
     // On paper: the card has no ground, and in the bar the film's cover would
     // sink into a ground of its own red.
-    preview: { spreads: [1, 2, 3], version: "paper" },
+    preview: { first: 1, version: "paper" },
     fan: heads("offscreen"),
     title: "OFF SCREEN",
     folios: bookletFolios.offscreen,
@@ -136,8 +137,7 @@ export const printPublications = {
     ],
   },
   hohhot: {
-    // The temple, the calligraphy, the word on its shoulder.
-    preview: { spreads: [1, 2, 4] },
+    preview: { first: 1 },
     fan: heads("hohhot"),
     title: "Hohhot",
     folios: bookletFolios.hohhot,

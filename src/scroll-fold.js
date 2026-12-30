@@ -16,10 +16,14 @@
 // arrangements, each in order at every size it is used at. Going from one to
 // the next is a turn (`createScrollTurn()`): the scroll only says on which side
 // of it the page stands, and a short clock runs the way to its end, or back.
+// That is for a project's bar. The site's menu has no turn: its words stand
+// where the scroll has brought them, also half way (Red, 2026-12-29:
+// 「scroll到哪里，定点到哪里」).
 //
-// Used by the site header (main.js, header-nav-fold.js) and by an open
-// project's bar in every layout, with an article under it or without
-// (main.js, project-bar-fold.js, paired-project-bar.js, stacked-project-bar.js).
+// The follower is used by the site header (main.js, header-nav-fold.js), and
+// both by an open project's bar in every layout, with an article under it or
+// without (main.js, project-bar-fold.js, paired-project-bar.js,
+// stacked-project-bar.js).
 
 // The follower is a spring without a swing. It starts softly after a wheel
 // notch, keeps the pace of an even scroll and is home, to the eye, 0.15s after

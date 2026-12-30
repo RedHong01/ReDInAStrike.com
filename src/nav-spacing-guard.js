@@ -3,12 +3,16 @@
   const MIN_GAP_PX = 8
   const MAX_GAP_PX = 14
   const EPSILON = 0.2
+  // Between a new line and what is left of the last one: a gap, and room for the
+  // letter that is typed before this is looked at again.
+  const LINE_CLEARANCE_PX = 12
 
   let frame = 0
   let currentNav = null
   let observer = null
   const corrections = new WeakMap()
   const detailOffsets = new WeakMap()
+  const detailCuts = new WeakMap()
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return
@@ -84,11 +88,24 @@
     return detail.classList.contains("is-typewriter-visible") && detail.textContent !== ""
   }
 
+  // What is left of such a line ends where the new one begins: on a phone both
+  // hang under the same words, and its last letter lay on the new line.
+  function cutLine(detail, left, right) {
+    const value = left > 0 || right > 0 ? `inset(-4px ${right.toFixed(1)}px -4px ${left.toFixed(1)}px)` : ""
+    // The fold clips lines, too, and takes its clip off again (header-nav-fold.js).
+    if ((detailCuts.get(detail) || "") === value && Boolean(detail.style.clipPath) === Boolean(value)) return false
+    detailCuts.set(detail, value)
+    if (value) detail.style.setProperty("clip-path", value, "important")
+    else detail.style.removeProperty("clip-path")
+    return true
+  }
+
   function clearConstraints(items = [], { lines = false } = {}) {
     let changed = false
     items.forEach((item) => {
       changed = setCorrection(item, 0) || changed
       const detail = item.querySelector(".nav-detail")
+      if (detail) cutLine(detail, 0, 0)
       if (detail && (lines || !isLeaving(detail))) changed = setDetailOffset(detail, 0) || changed
     })
     return changed
@@ -247,6 +264,10 @@
         : (minDetailShift + maxDetailShift) * 0.5
     const detailShiftCss = detailShiftRendered / scale
     let changed = setDetailOffset(activeDetail, detailShiftCss)
+    changed = cutLine(activeDetail, 0, 0) || changed
+    // The strip the new line takes, and room for the letters that come next.
+    const lineLeft = detailNative.left + detailShiftRendered - LINE_CLEARANCE_PX
+    const lineRight = detailNative.right + detailShiftRendered + LINE_CLEARANCE_PX
 
     const exclusionLeft = detailNative.left + detailShiftRendered - gap
     // It hangs under the titles, so those after it have nothing to clear.
@@ -290,11 +311,20 @@
         const detail = item.querySelector(".nav-detail")
         if (!detail) return
         let offset = 0
+        let cut = [0, 0]
         if (isLeaving(detail)) {
           // Its word makes room for the new line, but may not take it onto the logo.
-          const here = detail.getBoundingClientRect().left - (paintedShift(item) + getDetailOffset(detail)) * scale
+          const box = detail.getBoundingClientRect()
+          const here = box.left - (paintedShift(item) + getDetailOffset(detail)) * scale
           offset = Math.max(getDetailOffset(detail), (logoRight + MIN_GAP_PX - here - desiredRenderedShifts[index]) / scale)
+          // Where it is painted by now: its word is still gliding aside.
+          const left = box.left + (offset - getDetailOffset(detail)) * scale
+          const right = left + box.width
+          if (locked && right > lineLeft && left < lineRight) {
+            cut = left + right < lineLeft + lineRight ? [0, (right - lineLeft) / scale] : [(lineRight - left) / scale, 0]
+          }
         }
+        changed = cutLine(detail, ...cut) || changed
         changed = setDetailOffset(detail, offset) || changed
       }
     })

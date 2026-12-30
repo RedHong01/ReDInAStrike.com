@@ -33,6 +33,12 @@ installed. The app deliberately uses `scripts/dev-server.py` instead, which
 needs nothing beyond the python3 that ships with macOS; both render identical
 HTML.
 
+### On Windows
+
+Install Node 24 or later and run `npm run dev`, then open <http://127.0.0.1:5173/>.
+Nothing else has to be installed to look at the site. `serve-local.sh` and
+`make-mac-app.sh` are for the Mac only.
+
 ## Build
 
 ```bash

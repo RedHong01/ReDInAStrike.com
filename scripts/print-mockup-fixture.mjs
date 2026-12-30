@@ -2,6 +2,7 @@
 // can be checked without a server or cross-origin image permissions.
 import { readFile, writeFile, mkdir } from "node:fs/promises"
 import { resolve, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 import { printPublications } from "../src/print-mockup-data.js"
 import { GLIDE_SECONDS } from "../src/print-paper-model.js"
@@ -163,4 +164,4 @@ if(new URLSearchParams(location.search).has('test'))runPrintVerification().catch
   console.log(`Offline print preview: ${output}`)
   return output
 }
-if (process.argv[1] === new URL(import.meta.url).pathname) await createPrintFixture(process.argv[2])
+if (process.argv[1] === fileURLToPath(import.meta.url)) await createPrintFixture(process.argv[2])

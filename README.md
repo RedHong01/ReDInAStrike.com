@@ -40,8 +40,9 @@ npm install
 npm run build
 ```
 
-The generated site is written to `dist/`. For GitHub Pages branch deploys, the
-current build is also committed in `docs/`.
+The generated site is written to `dist/`, which is not committed. This is only for
+looking at a production build here (`npm run preview`): the public site is built
+by GitHub, see [GitHub Pages](#github-pages).
 
 Production builds bundle and minify the entry modules, share common modules,
 and combine stylesheets in their original cascade order. Asset filenames include
@@ -99,15 +100,18 @@ This repo uses the free GitHub Pages project URL:
 https://redhong01.github.io/ReDInAStrike.com/
 ```
 
-Enable **Settings -> Pages** with:
+**Every push to `main` is published.** GitHub builds the site and puts it online a
+few minutes later (`.github/workflows/publish.yml`; Red, 30 December 2026). Nothing
+has to be built or committed by hand, and unfinished work that is pushed is public
+too. A commit alone, without a push, changes nothing online. When a build fails, the
+site stays as it was. The runs and their logs are under the repository's **Actions**
+tab; **Run workflow** there publishes `main` once more.
 
-```text
-Source: Deploy from a branch
-Branch: main
-Folder: /docs
-```
+**Settings -> Pages -> Source** has to stay on **GitHub Actions**. Leave **Custom
+domain** empty unless you later buy and configure a domain.
 
-Leave **Custom domain** empty unless you later buy and configure a domain.
+`docs/` holds the last build published the old way, of 23 December 2026. Nothing
+reads it any more.
 
 ## Preserve playable project pages
 

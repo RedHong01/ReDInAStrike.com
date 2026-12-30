@@ -3,8 +3,8 @@ import { join, resolve } from "node:path"
 import { productionAssets } from "./production-assets.mjs"
 
 const root = resolve(".")
+// Published from here by .github/workflows/publish.yml, on every push to main.
 const dist = join(root, "dist")
-const docs = join(root, "docs")
 const faviconVersion = "20260904"
 // Every project opens as a drawer on the home page, so none of these is a page
 // of its own any more. They stay in the build because a project URL is still a
@@ -84,6 +84,5 @@ async function writeSite(outRoot, { clean = false } = {}) {
 }
 
 await writeSite(dist, { clean: true })
-await writeSite(docs, { clean: true })
 
-console.log(`Built ${routes.length} routes to ${dist} and ${docs}`)
+console.log(`Built ${routes.length} routes to ${dist}`)

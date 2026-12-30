@@ -1,0 +1,55 @@
+# Every push to main makes the site anew and puts it online, a few minutes later
+# (Red, 2026-12-30: 「改成每次推送都自动生成并发布；没做完的改动也会马上公开」).
+# When something here fails, nothing is published: the site stays as it was.
+# Settings -> Pages -> Source has to be "GitHub Actions".
+name: Publish the site
+
+on:
+  push:
+    branches: [main]
+  # And by hand: Actions -> Publish the site -> Run workflow.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time. Of several pushes in a row, the last one is what stays online.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Without docs/, the build that used to be committed: 400 MB nobody reads here.
+          sparse-checkout: |
+            /*
+            !/docs/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

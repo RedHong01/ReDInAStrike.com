@@ -113,7 +113,7 @@
    - GDF2 样例语料：做成仿 inspector 的 `spec-table`
 5. **删掉访客可见的核查口吻**，以及指向 `reference/` 的链接。需要链接的话换成 Figma 或其他公开链接。
 6. **构建并验证：**
-   - 构建命令：`/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node scripts/build.mjs`（会写 `dist/` 和 `docs/`）。
+   - 构建命令：`/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node scripts/build.mjs`（只写 `dist/`，用来在本机看成品；线上由 GitHub 在每次推送后自己生成，见 `README.md`）。
    - 在抽屉里验证，不要在独立 URL 上验证。
    - 画廊要填满整行 12 栏。
 7. **不要 commit。** 由 Red 自己提交。

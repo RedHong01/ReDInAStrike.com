@@ -100,6 +100,9 @@ const BREAKS = {
   "a bar is not pinned at the header": { part: "foot", says: /the bar is pinned at|pinned in time/, css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]:not([data-project-bar-loose]) { top: 40px !important }" },
   "what is held beside the page is pinned on the page itself": { part: "column", says: /a layer of its own/, css: ".side-strip { will-change: auto !important }" },
   "the header's end lies on the level of what goes by under it": { part: "column", says: /goes by under its end|carries the bar off/, css: ".side-strip--over { z-index: 18 !important }" },
+  "lying, the open header has the column": { part: "column", says: /lying, Safari finds nothing/, css: "@media (max-height: 420px) { .side-guard { z-index: 19 !important } }" },
+  "turned upright again, the page stays beside its place": { part: "column", says: /brought back at once/, source: ["side-strip.js", "    straighten(performance.now() + 1200)\n", ""] },
+  "the old bar's end beside the page is left pinned while a script moves that": { part: "column", says: /goes with every step/, source: ["main.js", "follow() { seatBar(); ground.follow() }", "follow() { seatBar() }"] },
   "a bar's ground does not go on beside the page while it comes": { part: "column", says: /while a bar comes/, css: ".side-strip--ground > b { width: 0 !important }" },
   "no guard lies over the page": { part: "column", says: /Safari finds/, css: ".side-guard { display: none !important }" },
   "unfolded, the guard lies over the header as well": { part: "column", says: /upper edge/, css: ".side-guard { z-index: 90 !important }" },
@@ -858,6 +861,23 @@ if (wanted("column")) {
     await page.evaluate(() => document.querySelector("#goes-by").remove())
     assert.equal(dark, 0, `what goes by under the header goes by under its end beside the page as well: ${dark} dark points there`)
   }
+  {
+    // An article is open and passed, its small bar at the header, and the next card is pressed: the old bar goes while a
+    // script brings the page to the new one. The bar is fixed; what is pinned beside it Safari has a step behind then
+    // (only seen in a film: 1 to 2 px, another way in every frame). So that lies on the page, and goes with every step.
+    await page.evaluate(() => document.querySelectorAll("[data-project-card]")[5].click()); await sleep(900); await quiet(); await sleep(900)
+    await page.evaluate(() => document.querySelectorAll("[data-project-card]")[5].click()); await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(900)
+    await page.evaluate(() => { const at = document.querySelectorAll("[data-project-card]")[6].getBoundingClientRect(); scrollBy({ top: at.top + at.height / 2 - innerHeight / 2, behavior: "instant" }) }); await sleep(900)
+    const seen = await page.evaluate(() => new Promise((done) => {
+      const all = [], { port1, port2 } = new MessageChannel(), start = performance.now(), step = () => { port2.postMessage(0); if (performance.now() - start < 1300) requestAnimationFrame(step); else done(all) }
+      port1.onmessage = () => { const bar = document.querySelector(".project-preview-exit-ghost"), end = document.querySelector(".side-strip--ground > b"); if (bar && end) all.push([scrollY, bar.getBoundingClientRect().top, end.getBoundingClientRect().top, getComputedStyle(bar).position, getComputedStyle(end).position]) }
+      document.querySelectorAll("[data-project-card]")[6].click(); requestAnimationFrame(step)
+    }))
+    const moved = seen.filter(([y], k) => k > 1 && y !== seen[k - 1][0] && y !== seen[k - 2][0]), off = moved.filter(([, bar, end]) => Math.abs(bar - end) > 0.6), pinned = moved.filter(([, , , , how]) => how === "sticky")
+    assert(moved.length > 8 && seen[0][3] === "fixed", `enough frames of a small bar that goes while the page is moved by a script (${moved.length}, ${seen[0]?.[3]})`)
+    assert(!off.length && !pinned.length, `while a script moves the page the old bar's end beside it goes with every step: ${off.length} of ${moved.length} frames apart, pinned in ${pinned.length}`)
+    await quiet(); await sleep(900)
+  }
   // A bar that ends at the foot of the window goes with the page until all of it is on the screen, and
   // so does its end: when its article comes out it is not pinned at first.
   {
@@ -916,6 +936,33 @@ if (wanted("column")) {
   assert.deepEqual(errors, [], "no errors"); await context.close()
   const plain = await open("webkit", [390, 664], { screen: { width: 390, height: 844 } })
   assert.equal((await look(plain.page)).on, false, "no other phone has it"); await plain.context.close()
+  {
+    // The outer screen lying: it is so low that the open header reaches half way down, where Safari looks, at the edge with
+    // the column. What it finds pinned there has the column from then on, upright again as well: nothing may be found.
+    const { page, context, errors } = await open("webkit", [594, 368], { screen: { width: 466, height: 678 }, deviceScaleFactor: 2, before: `Object.defineProperty(window, "outerWidth", { configurable: true, get: () => (document.documentElement?.clientWidth < 500 ? 466 : 678) })` })
+    const [low, found] = await page.evaluate(() => {
+      const all = document.head.appendChild(document.createElement("style")), pinned = (element) => /fixed|sticky/.test(getComputedStyle(element).position); all.textContent = "*, *::before, *::after { pointer-events: auto !important }"
+      const out = [4, innerWidth - 4].map((x) => { const top = document.elementsFromPoint(x, innerHeight / 2).find((element) => { for (let e = element; e && e !== document.body; e = e.parentElement) if (pinned(e)) return true; return [...element.querySelectorAll("*")].some(pinned) }); return top && top.className !== "side-guard" ? top.className || top.tagName : "" })
+      all.remove(); return [document.querySelector(".site-header").getBoundingClientRect().bottom >= innerHeight / 2, out.filter(Boolean)]
+    })
+    assert(low, "lying, the open header reaches half way down the window")
+    assert.deepEqual(found, [], `lying, Safari finds nothing pinned at the page's edges, half way down: ${found}`)
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  {
+    // Turned upright again Safari keeps room on both sides for a moment. A script that scrolls just then has the page 84 px
+    // to the right for good, and Safari says so: scrollX is -84. (No browser here does that by itself.)
+    const { page, context, errors } = await open("webkit", [594, 368], { screen: { width: 466, height: 678 }, deviceScaleFactor: 2, before: `(() => {
+      Object.defineProperty(window, "outerWidth", { configurable: true, get: () => (document.documentElement?.clientWidth < 500 ? 466 : 678) })
+      const go = window.scrollTo; window.__aside = 0; Object.defineProperty(window, "scrollX", { configurable: true, get: () => window.__aside })
+      window.scrollTo = (...to) => { if (to[0]?.left === 0) window.__aside = 0; return go.apply(window, to) }
+    })()` })
+    await page.evaluate(() => { new ResizeObserver(() => { if (document.documentElement.clientWidth === 382 && !window.__once) { window.__once = true; setTimeout(() => { window.__aside = -84; window.__since = performance.now(); const wait = () => { if (window.__aside) requestAnimationFrame(wait); else window.__took = performance.now() - window.__since }; wait() }, 60) } }).observe(document.documentElement) })
+    await page.setViewportSize({ width: 382, height: 580 }); await sleep(1600)
+    const [once, took] = await page.evaluate(() => [window.__once, window.__took])
+    assert(once, "it was turned upright"); assert(took < 80, `turned upright again, a page that Safari has left beside its place is brought back at once: ${took === undefined ? "never" : `${Math.round(took)} ms`}`)
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
   pass("column: header, bar and sheet go on to the edge of the Duo's outer screen in every state, and only there")
 }
 

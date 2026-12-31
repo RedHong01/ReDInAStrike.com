@@ -42,6 +42,8 @@ import { hasScrollClock, scrollWay } from "./scroll-clock.js"
 // How far past the page's edge everything goes (styles.css, --side-past): the column and
 // a little more. And how much a pinned bar keeps from that edge (--side-short).
 const SHORT = 8
+// No longer than this after its last step a script is moving the page.
+const MOVED_MS = 80
 
 /** A rule in its place, and out of the box that clips it. */
 export const THERE = { translate: "0px 0px" }
@@ -130,6 +132,16 @@ function keepStraight() {
 }
 addEventListener("scrollend", keepStraight, { passive: true })
 
+// Turned upright again, the outer screen keeps room for its buttons on both sides for a third of
+// a second. A script that scrolls the page just then (it brings back the reader's place) has it
+// 84 px to the right for good: Safari takes the room away and leaves the page where it was.
+let straight = 0
+function straighten(until) {
+  cancelAnimationFrame(straight)
+  if (scrollX < 0 && (visualViewport?.scale || 1) === 1) scrollTo({ left: 0, top: scrollY, behavior: "instant" })
+  if (performance.now() < until) straight = requestAnimationFrame(() => straighten(until))
+}
+
 // Enlarged with two fingers the page may be moved to the side as ever. That is said when
 // the pinch is over, and everything painted again after it, or Safari does not take it in
 // (styles.css).
@@ -200,6 +212,7 @@ export function syncSideStrip() {
 // column is there in that first frame.
 if (mayBe()) {
   const again = () => {
+    straighten(performance.now() + 1200)
     if (!box && !guard) return
     if (look().join() !== [column, high].join()) syncSideStrip()
     else keepGuard()
@@ -306,19 +319,34 @@ export function sideGround(bar, flowTop = Number.NaN) {
   grounds.add(ground)
   held.style.background = backgroundColor
   held.style.position = fixed || sticks ? "sticky" : "absolute"
+  // Where a script moves the page, Safari has what is pinned one step behind, and what is fixed not: this piece ended up
+  // to 2 px over the bar's own, another way in every frame. So long it lies on the page, and is laid anew after each step.
+  let moved = -Infinity
+  const lay = (at) => {
+    const carried = fixed && performance.now() - moved < MOVED_MS
+    if (fixed) held.style.position = carried ? "absolute" : "sticky"
+    held.style.top = `${at.top + (fixed && !carried ? 0 : scrollY)}px`
+  }
   return {
     paint(share, lower, side) {
       const at = bar.getClientRects()[0]
       if (!at) return
       // (Its piece here begins where the bar lies in the page, so that both are held and let go together.)
       if (sticks) { element.style.top ||= `${(Number.isFinite(flowTop) ? flowTop : at.top) + scrollY}px`; held.style.top = "var(--project-preview-sticky-top)" }
-      else held.style.top = `${at.top + (fixed ? 0 : scrollY)}px`
+      else lay(at)
       held.style.height = `${Math.max(0, at.height - lower)}px`
       // From where the bar ends to the screen's edge.
       const width = column + SHORT
       const whole = at.width + width
       const gone = side === "right" ? Math.max(0, whole * share - at.width) : Math.min(width, whole * share)
       held.style.clipPath = side === "right" ? `inset(0px 0px 0px ${gone.toFixed(2)}px)` : `inset(0px ${(held.offsetWidth - width + gone).toFixed(2)}px 0px 0px)`
+    },
+    /** A script has moved the page by a step, in this frame. */
+    follow() {
+      const at = fixed && bar.getClientRects()[0]
+      if (!at) return
+      moved = performance.now()
+      lay(at)
     },
     remove() {
       grounds.delete(ground)

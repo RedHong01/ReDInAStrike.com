@@ -107,6 +107,8 @@ export function projectBarGround(bar, side, flowTop = Number.NaN) {
       if (lower < 0) bar.style.setProperty("box-shadow", `0 ${(-lower).toFixed(2)}px 0 0 ${color}, 0 -1px 0 0 ${color}`, "important")
       else bar.style.removeProperty("box-shadow")
     },
+    /** A script has moved the page by a step (main.js, seatBar). */
+    follow() { beside?.follow() },
     clear() {
       beside?.remove()
       bar.style.removeProperty("clip-path")

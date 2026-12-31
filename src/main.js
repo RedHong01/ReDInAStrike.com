@@ -810,6 +810,9 @@ const siteState = {
   projectPreviewScrollToken: 0,
   projectPreviewScrollCard: null,
   projectScrollWheel: 0,
+  projectWheeledAt: -Infinity,
+  projectPressed: null,
+  projectChosen: null,
   scrollDirection: 1,
   projectDetailDrawer: null,
   // A pinned first-click preview folding into the drawer lead's mini bar
@@ -4356,7 +4359,8 @@ function requestProjectDetailHeaderUpdate() {
     drawerState.motion?.bring?.(barGroundParts())
   }
   writeProjectBarEdge(card, edge, openHeight, compactHeight)
-  foldProjectBar(card, { progress, openHeight, compactHeight })
+  // (The page goes back with the article, and this bar leaves next: it does not turn for that.)
+  foldProjectBar(card, { progress, openHeight, compactHeight, turns: !(drawerState.back > 0) })
   if (!closing) {
     const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
     syncProjectDetailRule(drawerState, drawerRect, headerHeight, seam)
@@ -6867,6 +6871,9 @@ function reconcileCatalogRows(catalog, category = null) {
   catalog.replaceChildren(fragment)
   if (Math.abs((window.scrollY || window.pageYOffset || 0) - scrollTop) > 0.5) setPageScrollTop(Math.min(scrollTop, pageMaxScrollY()))
   document.documentElement.style.overflowAnchor = overflowAnchor
+  // The card the reader was at has another place now: as the phone was turned next, the page went after it.
+  readingPlace = null
+  noteReadingPlace()
 }
 
 function commitCatalogFilterTransition(cycle) {
@@ -6932,6 +6939,8 @@ function commitCatalogFilterTransition(cycle) {
     siteState.catalogFilterPhase = "idle"
     siteState.catalogFilterTimer = 0
     siteState.catalogFilterEnterTimer = 0
+    // (Noted as the rows changed, but the cards were still coming in then.)
+    noteReadingPlace()
     requestLayoutEffectsUpdate({ rules: true, footer: true })
   }, Math.max(
     catalogFilterDuration(CATALOG_FILTER_ENTER_MS) + motionEnterDelay + 80,
@@ -8383,9 +8392,15 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeam
     },
   })
   let still = 1
+  // Opened at the header the page stands up to a pixel past the bar's pin, and at rest its rule lies as much higher,
+  // over its end (styles.css, .project-bar-over). (createProjectPreviewExitGhost has the same for the way out.)
+  const past = () => {
+    const lead = siteState.projectPreviewLead
+    return ruleUnderBar() && lead?.card === card && !(lead.progress > PROJECT_BAR_REST_EPSILON) ? Math.max(0, projectPreviewLeadHeld(card) || 0) : 0
+  }
   const drawSeams = () => {
     const box = card.getClientRects()[0]
-    if (box) seams.paint(still, { left: box.left, right: box.right + pastPinnedBar(), top: box.top, bottom: box.bottom - drift * still + ruleUnderBar() * (1 - still) })
+    if (box) seams.paint(still, { left: box.left, right: box.right + pastPinnedBar(), top: box.top, bottom: box.bottom - drift * still + (ruleUnderBar() - past()) * (1 - still) })
   }
   let landed = false
   const groundLanded = () => {
@@ -8412,7 +8427,8 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeam
     paint(at) {
       if (!landed) {
         const share = 1 - curve(at / groundMs)
-        ground.paint(share, drift * share)
+        const up = past(), end = up ? (card.getClientRects()[0].bottom - up) * window.devicePixelRatio : 0
+        ground.paint(share, drift * share + Math.max(0, up - Math.max(0, Math.round(end) - end) / window.devicePixelRatio) * (1 - share))
         sourceLayer?.push(share)
         footprint?.(share)
         still = share
@@ -8986,6 +9002,9 @@ function runProjectPreviewExitGhost(
   let gone = 0
   let shift = 0
   const seat = seatProjectPreviewExit(exitMotion, targetCard)
+  // Pushed up by its article's end, a small bar ends higher than its place in the list (by `hangs`). That came
+  // out under it in one frame, 15 px of colour with the rule along its edge: it comes out as the bar goes.
+  let hangs = Number.NaN
   ghost.setAttribute("data-project-preview-exiting", "true")
 
   // What the open pushed out is what comes back: the whole row, or, where a
@@ -9052,11 +9071,12 @@ function runProjectPreviewExitGhost(
     seat()
     const box = ghost.getBoundingClientRect()
     const slab = exitMotion.slab?.getBoundingClientRect()
+    if (Number.isNaN(hangs)) hangs = Math.max(0, (slab?.bottom ?? 0) - box.bottom)
     seams.paint(gone, {
       left: box.left,
       right: box.right + pastPinnedBar(),
       top: box.top,
-      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - over - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
+      bottom: Math.max(box.bottom, slab ? slab.bottom - hangs * (1 - gone) : box.bottom) - over - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
     })
   }
   // While the site header unfolds, the column and the row in it change after
@@ -9098,7 +9118,7 @@ function runProjectPreviewExitGhost(
       print.leave(at)
       gone = curve((at - groundFrom) / groundMs)
       ground.paint(gone, Math.max(0, over - short * (1 - gone)) + taller * gone)
-      slabGround?.paint(gone, taller * gone)
+      slabGround?.paint(gone, taller * gone + (hangs || 0) * (1 - gone))
       exitMotion.footprint?.(1 - gone)
       shift = -sign * (sourceRect.width + pastPinnedBar()) * (1 - gone)
       pulled?.style.setProperty("transform", `translate3d(${shift.toFixed(2)}px, 0, 0)`, "important")
@@ -9116,7 +9136,7 @@ function runProjectPreviewExitGhost(
     land: cleanup,
   })
   ghost.__projectPreviewExitCleanup = cleanup
-  ghost.__projectBarMotion = clock
+  ghost.__projectBarMotion = { ...clock, follow() { seatBar(); ground.follow() } }
   siteState.projectPreviewLeavesUntil = performance.now() + groundFrom + groundMs
   return groundFrom + groundMs
 }
@@ -9193,9 +9213,10 @@ const PHONE_PX = 560
 const LOW_WINDOW_PX = 700
 const barOpensAtHeader = () => headerTouchFold.finger && (window.innerWidth < PHONE_PX || Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0) < LOW_WINDOW_PX)
 function projectPreviewCardCenterTargetY(card) {
-  if (!card?.isConnected) return null
-  const rect = card.getBoundingClientRect()
-  if (!Number.isFinite(rect.top) || rect.height <= 0) return null
+  // (Not getBoundingClientRect: that answers from memory for every other card far from the window,
+  // performance-prelude.js. After a jump to an article's end it was wrong by the length of the article.)
+  const rect = card?.isConnected ? card.getClientRects()[0] : null
+  if (!(rect?.height > 0)) return null
 
   const viewportHeight = Math.max(
     window.innerHeight || 0,
@@ -9249,7 +9270,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
   const token = siteState.projectPreviewScrollToken
   siteState.projectPreviewScrollCard = card
   const startY = window.scrollY || window.pageYOffset || 0
-  const startTop = card.getBoundingClientRect().top
+  const cardTop = () => card.getClientRects()[0]?.top ?? 0, startTop = cardTop()
   const distance = targetY - startY
   const duration = prefersReducedMotion()
     ? 1
@@ -9293,8 +9314,10 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
     const liveTarget = projectPreviewCardCenterTargetY(card) ?? targetY
     // The card goes one way on the screen, from where it was to where it opens. (A bar that leaves above
     // it draws it up meanwhile: with the page alone on its way it went up first and came down again.)
-    const now = window.scrollY || window.pageYOffset || 0, drawn = card.getBoundingClientRect().top - startTop
+    const now = window.scrollY || window.pageYOffset || 0, drawn = cardTop() - startTop
     setPageScrollTop(clamp(now + drawn * (1 - eased) + (liveTarget - now) * eased, 0, pageMaxScrollY()))
+    // (A small bar on its way out stays at the header, and its rule lies on the page.)
+    siteState.projectPreviewExitGhosts.forEach((ghost) => ghost.__projectBarMotion?.follow())
     siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
     syncScrollDrivenVisuals({ publishMoving: true })
     if (raw >= 1) {
@@ -9689,8 +9712,8 @@ function aimPageBack(state, towards, rest) {
   if (gone > 0.7) return
   state.back = 0
   if (!towards?.isConnected || !(state.element.compareDocumentPosition(towards) & Node.DOCUMENT_POSITION_FOLLOWING)) return
-  const past = rest - (projectPreviewCardCenterTargetY(towards) - now)
-  if (!(past > 0.5)) return
+  const target = projectPreviewCardCenterTargetY(towards), past = rest - (target - now)
+  if (target === null || !(past > 0.5)) return
   state.back = past / (1 - gone)
   state.backFrom = now + state.back * gone
 }
@@ -9953,7 +9976,8 @@ function findReadingPlace() {
   const bar = card?.getClientRects()[0]
   const seen = bar?.bottom > header + 1 && bar.top < window.innerHeight
   const folded = Number.parseFloat(card?.style.getPropertyValue("--project-detail-header-progress")) || 0
-  if (seen && folded < 0.999) return { width, card, folded, atTop, below: folded > 0 ? 0 : Math.max(0, bar.top - header) }
+  const small = header <= readHeaderMetrics().compactHeight + 0.5
+  if (seen && folded < 0.999) return { width, card, folded, atTop, small, below: folded > 0 ? 0 : Math.max(0, bar.top - header) }
   if (atTop) return null
   const edge = seen ? bar.bottom : header
   const drawer = activeProjectDetailDrawer()?.element
@@ -9973,9 +9997,9 @@ function findReadingPlace() {
     if (book) {
       const box = book.getClientRects()[0]
       if (!box || box.top > window.innerHeight || bookIsPassed(box, edge)) continue
-      return { width, element: book, underBar: seen, passed: 0, below: box.top - edge }
+      return { width, element: book, small, underBar: seen, passed: 0, below: box.top - edge }
     }
-    return { width, element, underBar: seen, passed: Math.max(0, passed / rect.height), below: Math.max(0, -passed) }
+    return { width, element, small, underBar: seen, passed: Math.max(0, passed / rect.height), below: Math.max(0, -passed) }
   }
   return null
 }
@@ -10002,7 +10026,12 @@ function holdReadingPlace() {
   // A sheet on its way back under the bar carries its lines with it.
   if (activeProjectDetailDrawer()?.element.dataset.drawerState === "closing") return
   place.moved = true
-  const header = paintedHeaderBottom()
+  // Under a finger a header that was small is small at this width, too. (Where the page still stands it may be half open
+  // again, and the first project's place goes with its edge: so nothing was off, and the header, held small until all lay
+  // still, opened in one frame.)
+  const painted = paintedHeaderBottom(), least = readHeaderMetrics().compactHeight
+  const opens = place.small && headerTouchFold.finger && !(place.card && place.below >= 1) && painted > least + 0.5
+  const header = opens ? least : painted
   const scrollY = window.scrollY || window.pageYOffset || 0
   const card = activeProjectPreview()
   let off = Number.NaN
@@ -10034,6 +10063,7 @@ function holdReadingPlace() {
       if (book && (place.element.matches(".print-lead-still") || place.element.closest(".pf"))) off = book.top - edge
     }
   }
+  if (opens) off = Math.ceil(scrollY + off - 0.02) - scrollY
   if (!(Math.abs(off) > 0.75)) return
   setPageScrollTop(clamp(scrollY + off, 0, pageMaxScrollY()))
   updateHeaderFromScroll()
@@ -10143,7 +10173,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
   // What follows is the last thing asked for, also if it was asked meanwhile.
   if (afterClose || immediate) state.afterClose = afterClose
   // (What a reader has scrolled before this choice does not count against it.)
-  if (!immediate) { state.taken = false; siteState.projectScrollWheel = 0 }
+  if (!immediate) { state.taken = false; state.coasts = wheelRuns(); siteState.projectScrollWheel = 0 }
   if (!state.motion || element.dataset.drawerState === "closing") state.towards = towards
   if (element.dataset.drawerState === "closing" && !immediate) {
     // Chosen while it is on its way back already.
@@ -10870,8 +10900,31 @@ function handleProjectPreviewKeydown(event) {
   current.focus({ preventScroll: true })
 }
 
+// The cards come up as an article goes back, up to 100 px while a button is down. One that had left the pointer
+// when it was let go was not chosen: the click went to what held them both, as one beside, and closed the bar too.
+function cardPressedOnItsWay({ target, detail }) {
+  const card = siteState.projectPressed
+  return detail > 0 && card?.isConnected && target?.contains?.(card) && !card.classList.contains("is-project-preview") &&
+    activeProjectDetailDrawer()?.element.dataset.drawerState === "closing" ? card : null
+}
+
+// Two presses in one place are one choice (as beside an opened picture, project-lightbox.js). By the second the page is on
+// its way, and another card lay there, or the paper between two: that card opened instead, or everything closed.
+function isSecondPress({ detail, clientX, clientY }, card) {
+  if (!(detail > 0)) return false
+  const now = performance.now(), first = siteState.projectChosen
+  if (first && now - first.at < 500 && Math.hypot(clientX - first.x, clientY - first.y) < 40) return first.card !== card
+  siteState.projectChosen = card ? { card, x: clientX, y: clientY, at: now } : null
+  return false
+}
+
 function handleRouteLinkClick(event) {
-  const link = event.target?.closest?.("a[href]")
+  const link = event.target?.closest?.("a[href]") || cardPressedOnItsWay(event)
+  if (isSecondPress(event, link?.closest("[data-project-card]") || null)) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
   if (!link) return
   if (event.defaultPrevented) return
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -11188,9 +11241,24 @@ function interruptProjectProgrammaticScroll() {
 // bar opened wherever the page happened to be (Red, 2026-12-22). A wheel takes
 // the page over once it has gone this far since the page began to move.
 const WHEEL_TAKEOVER_PX = 24
+// One that was running as a card was chosen runs out: the page is not taken by that, only let go.
+function wheelRuns() {
+  return performance.now() - siteState.projectWheeledAt < 120
+}
 function interruptProjectScrollByWheel(event) {
-  if (!siteState.projectPreviewScrollFinish && !document.documentElement.dataset.projectPreviewAnchor && activeProjectDetailDrawer()?.element.dataset.drawerState !== "closing") return
+  const runs = wheelRuns(), leaving = activeProjectDetailDrawer()
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
+  siteState.projectWheeledAt = performance.now()
+  if (leaving?.coasts && leaving.element.dataset.drawerState === "closing") {
+    if (runs) {
+      siteState.projectScrollWheel += Math.abs(event.deltaY) * unit
+      if (siteState.projectScrollWheel >= WHEEL_TAKEOVER_PX) leaving.back = 0
+      return
+    }
+    leaving.coasts = false
+    siteState.projectScrollWheel = 0
+  }
+  if (!siteState.projectPreviewScrollFinish && !document.documentElement.dataset.projectPreviewAnchor && leaving?.element.dataset.drawerState !== "closing") return
   siteState.projectScrollWheel += Math.abs(event.deltaY) * unit
   if (siteState.projectScrollWheel >= WHEEL_TAKEOVER_PX) interruptProjectProgrammaticScroll()
 }
@@ -11214,12 +11282,18 @@ window.addEventListener("keydown", (event) => {
 }, { passive: true })
 window.addEventListener("wheel", interruptProjectScrollByWheel, { passive: true })
 // Not on touchstart: a tap is a choice, not a scroll, and what it chooses is
-// only known with its click.
-window.addEventListener("touchmove", interruptProjectProgrammaticScroll, { passive: true })
+// only known with its click. Nor for a tap that trembles.
+const FINGER_TAKEOVER_PX = 8
+let touchedAt = null
+window.addEventListener("touchstart", ({ touches }) => { touchedAt = touches.length === 1 ? { x: touches[0].clientX, y: touches[0].clientY } : null }, { passive: true })
+window.addEventListener("touchmove", ({ touches }) => {
+  if (touchedAt && touches.length === 1 && Math.hypot(touches[0].clientX - touchedAt.x, touches[0].clientY - touchedAt.y) < FINGER_TAKEOVER_PX) return
+  interruptProjectProgrammaticScroll()
+}, { passive: true })
 // Focus is shown for the keyboard (styles.css, data-pointer-focus): a card that
 // was clicked has none to show until the keyboard moves on.
 document.addEventListener("pointerdown", (event) => {
-  const card = event.target?.closest?.("[data-project-card]")
+  const card = siteState.projectPressed = event.target?.closest?.("[data-project-card]")
   document.querySelectorAll("[data-pointer-focus]").forEach((other) => { if (other !== card) other.removeAttribute("data-pointer-focus") })
   card?.setAttribute("data-pointer-focus", "")
 }, { passive: true, capture: true })

@@ -2688,6 +2688,15 @@ body[data-home-return-transition] .side-guard {
   z-index: 90;
 }
 
+/* Lying, the outer screen is so low that the open header reaches half way down it, where Safari
+   looks, and from then on it had the column, upright again as well. There is no bar of Safari's
+   above the page then, so nothing has to find the header. */
+@media (max-height: 420px) {
+  .side-guard {
+    z-index: 90;
+  }
+}
+
 .side-guard > i {
   position: sticky;
   top: 0;
@@ -4776,6 +4785,17 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     transition-duration: 0.001ms !important;
   }
 
+  /* No transition at all: with one of 0.001 ms Safari has a row's new margins a frame late. What was to stay
+     in its place there as an article went, was put there by the old ones, and fell by up to 680 px. So with
+     the header under a finger: its parts had the scale for sizes they got only in the next frame. */
+  .catalog,
+  .catalog .project-row,
+  .site-header,
+  .header-inner,
+  .brand {
+    transition: none !important;
+  }
+
   .footer-gallery-viewport {
     transition-duration: 0.001ms !important;
   }
@@ -5222,8 +5242,16 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 }
 
 /* Going back, the slot is as tall as before, and over the cards that come up in it: a card chosen there was
-   not heard. */
+   not heard. Only the sheet itself still takes a click, and does nothing with it. */
 .catalog .project-row.has-project-preview[data-project-detail-open="true"] > .project-detail-drawer[data-drawer-state="closing"] {
+  pointer-events: none;
+}
+
+.project-detail-drawer[data-drawer-state="closing"] > .project-detail-drawer-inner {
+  pointer-events: auto;
+}
+
+.project-detail-drawer[data-drawer-state="closing"] > .project-detail-drawer-inner > * {
   pointer-events: none;
 }
 

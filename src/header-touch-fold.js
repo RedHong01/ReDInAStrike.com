@@ -37,6 +37,7 @@ const AT_REST_MS = 120
 const GOES_OVER = { duration: 416, easing: "cubic-bezier(0.16, 1, 0.3, 1)", composite: "accumulate" }
 const ENLARGES_PAINTINGS = typeof GestureEvent !== "undefined"
 
+const clamp = (value, least, most) => Math.min(most, Math.max(least, value))
 const linear = (from, to) => (at) => from + (to - from) * at
 const px = (value) => `${value.toFixed(3)}px`
 
@@ -56,6 +57,11 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // The words that go over from one way to another.
   const going = new Map()
   let distance = 0
+  // Where the way ends: at `distance`, unless it is held.
+  let reach = 0
+  let held = false
+  // The width of the window its parts were laid for.
+  let wide = 0
   let finger = matchMedia(FINGER).matches
   let closer = false
   let on = false
@@ -72,7 +78,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // `looks`: how it looks at even places of the way, the first large, the last small.
   function send(element, looks, part = "move") {
     if (!element) return
-    const stops = looks.map((look, index) => [index / (looks.length - 1) * distance, look])
+    const stops = looks.map((look, index) => [index / (looks.length - 1) * reach, look])
     const own = ways.get(element) || {}
     if (own[part]) own[part].set(stops)
     else own[part] = scrollWay(element, stops)
@@ -149,6 +155,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   function draw(rested = look()) {
     const metrics = readMetrics()
     distance = metrics.distance
+    reach = held ? clamp(window.scrollY, 1, distance) : distance
     if (!ways.has(inner())) clear()
     const height = linear(metrics.fullHeight, metrics.compactHeight)
     const logo = linear(metrics.fullLogo, metrics.compactLogo)
@@ -189,18 +196,35 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     draw(rested)
   }
 
+  // The window has another width, and for half a second the parts glide to their new places
+  // (styles.css, data-layout-transition). Put into the other end's layout meanwhile they glided
+  // there from the sizes they had, with their ways on top: as a phone was turned with the first
+  // project open, the logo stood for a frame three times as large, above the header, and came
+  // down again, the words with it. So they keep the one they are in until that is over. It
+  // has the whole way as well.
+  // And a small header stays small (`held`): the page is brought to its place at that width only
+  // in the frames that follow (holdReadingPlace, main.js), and where it stood until then the logo
+  // was half as large again. The way ends where the page is, and not further on.
+  // (A scroll may be told before the change of width is: then it is seen by the width itself.)
+  const glides = () => document.body.dataset.layoutTransition === "true"
+  const settles = () => glides() || window.innerWidth !== wide
+
   // The layout for the end the header has come to, or is nearer to being large at. On the
   // way the boxes of the column's words, each as wide as the column, lie over the words
   // beside them: there only the words themselves answer a tap (styles.css).
   function rest() {
     resting = 0
     if (!on) return
+    if (glides()) { resting = setTimeout(rest, AT_REST_MS); return }
+    wide = window.innerWidth
+    // (The page has not come so far: it goes by the scroll again.)
+    if (held) { resync(); return }
     if (small !== progress >= 1) lay(progress >= 1)
     list()?.toggleAttribute("data-nav-between", progress > 0 && progress < 1)
   }
 
   function leave() {
-    on = between = false
+    on = between = held = false
     clearTimeout(resting)
     resting = 0
     clear()
@@ -239,7 +263,10 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
      * scroll has it, and not held anywhere by the page.
      */
     sync(next, byScroll) {
-      progress = next
+      // (Small, and not only in the small layout: on its way back to large it has that until the page lies still.)
+      const waits = on && small && progress >= 1 && next < 1 && settles(), turned = waits !== held
+      held = waits
+      progress = held ? 1 : next
       if (!(hasScrollClock && finger && !closer && byScroll && inner() && list())) {
         if (on) leave()
         return
@@ -252,9 +279,10 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
         small = document.body.dataset.headerCompact === "true"
         nav.release()
         root.dataset.headerFold = "touch"
+        wide = window.innerWidth
         lay(progress >= 1)
-      } else if (small && progress < 1 && ENLARGES_PAINTINGS) lay(false)
-      else if (distance !== readMetrics().distance || !ways.has(inner())) lay(progress >= 1)
+      } else if (turned || distance !== readMetrics().distance || !ways.has(inner())) lay(settles() ? small : progress >= 1)
+      else if (small && progress < 1 && ENLARGES_PAINTINGS && !settles()) lay(false)
       // A word chosen or a line typed just before the pull. (While the header stays at one
       // end the words are their layout's, and glide by that.)
       else if ((between || onTheWay()) && nav.stale()) draw()

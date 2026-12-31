@@ -129,16 +129,17 @@ export function projectBarMoment(card) {
 /**
  * The scroll has the bar's edge at `progress` of its way from `openHeight` to
  * `compactHeight`. `from`: where the inside begins if it was at rest.
- * `home()` is called once the bar is open again and nothing in it moves.
+ * `home()` is called once the bar is open again and nothing in it moves. `turns`: whether it
+ * turns to another arrangement on the way. One that is to leave was caught half-way through that.
  */
-export function foldProjectBar(card, { progress, openHeight, compactHeight, from = progress, home = null }) {
+export function foldProjectBar(card, { progress, openHeight, compactHeight, from = progress, home = null, turns = true }) {
   const bar = barOf(card)
   Object.assign(bar, { progress, openHeight, compactHeight, home })
   if (!Number.isFinite(bar.fold.value)) {
     bar.fold.from(from)
     setTurns(card, bar, from, "jump")
   }
-  setTurns(card, bar, progress, bar.crossed ? "jump" : "to")
+  if (turns) setTurns(card, bar, progress, bar.crossed ? "jump" : "to")
   bar.fold.to(progress)
 }
 

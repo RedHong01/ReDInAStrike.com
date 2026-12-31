@@ -267,10 +267,17 @@ export function destroyPrintMockups(root) {
 // booklet has closed: its own handlers leave a card with data-booklet-live
 // alone, and letGo() sends it on its way afterwards.
 const REST_MS = 90, STILL_MS = 140, QUICK = 0.7 // px a millisecond
+// As the window gets another size the page moves about under the hand for a while (the masthead takes 0.62 s to its new
+// height, and the reader's place is held: main.js).
+const SETTLED_MS = 700
 const stillness = matchMedia("(prefers-reduced-motion: reduce)")
 let books = null, booksPromise = null, copiedRow = null
-const on = { card: null, since: 0, timer: 0, clicked: null, still: false, fromX: -1, fromY: -1, x: -1, y: -1, at: -1e4, scrolled: -1e4, scroll: 0, changes: false, warm: false, asked: false }
+const on = { card: null, since: 0, timer: 0, clicked: null, still: false, fromX: -1, fromY: -1, here: false, x: -1, y: -1, sure: false, told: undefined, at: -1e4, scrolled: -1e4, scroll: 0, sized: 0, changes: false, warm: false, asked: false }
 const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
+// Which card lies under a hand that has not moved, when the page has: by the hand's place, as the page was last told it.
+// (`sure`: another size of the window can make that place wrong, below. Then nobody knows, and all stays as it is until
+// the browser says something, or the hand's next step does.)
+const cardUnderHand = () => (on.sure ? bookletCard(document.elementFromPoint(on.x, on.y)) : on.card)
 // A cover lies on its shadow from the moment it is there (styles.css, .card-shadow):
 // on a slow line there would be the shadow of nothing. It is there once it is decoded.
 document.addEventListener("load", ({ target }) => {
@@ -296,13 +303,14 @@ const cardIsFree = (card) => !cardIsGone(card) && !cardIsDots(card) && !listMove
 function consider() {
   clearTimeout(on.timer); on.timer = 0
   const { card } = on
-  if (!card || card === on.clicked || on.still || stillness.matches) return
+  // (While the page settles into another size, settled() asks again.)
+  if (!card || card === on.clicked || on.still || stillness.matches || settles()) return
   const wait = Math.max(on.since + REST_MS, on.scrolled + STILL_MS) - performance.now()
   if (wait > 0) { on.timer = setTimeout(consider, wait); return }
   // Not yet: the observer below asks again when that changes.
   if (!cardIsFree(card)) return
   // Things may have moved under a hand that has not.
-  if (bookletCard(document.elementFromPoint(on.x, on.y)) !== card) { leaveCard(); return }
+  if (cardUnderHand() !== card) { leaveCard(); return }
   if (!books) loadCardBooks().then(consider, () => {})
   // Two others are still closing, or its picture has not come yet: in a moment.
   else if (books.openCard(card) === false) on.timer = setTimeout(consider, 60)
@@ -330,38 +338,52 @@ function letGo(card) {
 // Where the pointer is. A hand that has lain still while the page changed under
 // it (`still`, below) counts from its first movement on: after a project, and
 // from the click on in a change of category, when it comes down from the menu.
+// Answers whether it counts. While the page settles into another size, what the browser says of the hand may be the
+// page's doing, and only a step of the hand itself does. (A booklet set off for home, and was called back.)
 function follow(event) {
-  const way = Math.hypot(event.clientX - on.x, event.clientY - on.y)
+  const settling = settles(), step = event.type === "pointermove", way = Math.hypot(event.clientX - on.x, event.clientY - on.y)
+  on.here = true
+  if (step) on.sure = true
+  if (settling && !(step && way > 2)) return false
   // While it is quick it is on its way: it rests from when it slows down.
   if (way > QUICK * (event.timeStamp - on.at)) on.since = performance.now()
-  Object.assign(on, { x: event.clientX, y: event.clientY, at: event.timeStamp })
-  if (!way || !on.still) return
+  Object.assign(on, { x: event.clientX, y: event.clientY, sure: true, at: event.timeStamp })
   // While the project moves, only a way: more than the 4 px a hand trembles in the click that gave the order.
-  if (projectMoves() && Math.hypot(on.x - on.fromX, on.y - on.fromY) <= 4) return
+  if (!way || !on.still || (projectMoves() && Math.hypot(on.x - on.fromX, on.y - on.fromY) <= 4)) return true
   on.still = false
   if (on.card) { on.since = performance.now(); consider() }
+  return true
 }
 
 const capture = { capture: true, passive: true }
-document.addEventListener("pointerover", (event) => {
-  if (event.pointerType === "touch") return
-  follow(event)
-  const card = bookletCard(event.target)
-  if (card === on.card) return
+// (With every step of the hand, not only from one thing to the next: a card that was taken for left while the hand lay on
+// it would stay shut under a hand that moves about on it.)
+function arrive(event) {
+  if (event.pointerType === "touch") { on.here = false; return }
+  const counts = follow(event), card = bookletCard(event.target)
+  // `told`: what the browser said meanwhile, for settled().
+  on.told = counts ? undefined : card
+  if (card === on.card || !counts) return
   if (on.card) leaveCard()
   if (card) enterCard(card)
-}, capture)
+}
+document.addEventListener("pointerover", arrive, capture)
 document.addEventListener("pointermove", (event) => {
-  if (event.pointerType === "touch") return
-  follow(event)
-  warmCardBooks()
+  arrive(event)
+  if (event.pointerType !== "touch") warmCardBooks()
 }, capture)
 document.addEventListener("pointerleave", (event) => {
   if (!event.isTrusted) return
-  if (on.card && [on.card, document, document.documentElement].includes(event.target)) leaveCard()
+  const out = event.target === document || event.target === document.documentElement
+  if (out) Object.assign(on, { here: false, told: undefined })
+  if (!on.card || !(out || event.target === on.card)) return
+  // (While the page settles this is only noted, as in arrive(): settled() judges.)
+  if (!out && settles()) on.told = null
+  else leaveCard()
 }, capture)
 // Nor does a hand that scrolls lie still: it has fetched what comes to lie under it.
-addEventListener("wheel", () => {
+addEventListener("wheel", (event) => {
+  Object.assign(on, { here: true, x: event.clientX, y: event.clientY, sure: true })
   if (!on.still || projectMoves()) return
   on.still = false
   // The cover under it may be the same as before, and nothing else would ask for it again.
@@ -382,12 +404,41 @@ document.addEventListener("click", (event) => {
 addEventListener("scroll", () => {
   on.scrolled = performance.now()
   // Asked only while a booklet is open; before that, consider() looks.
-  if (on.scroll || !on.card || !books?.cardIsLive(on.card)) return
+  if (on.scroll || !on.card || !books?.cardIsLive(on.card) || settles()) return
   on.scroll = requestAnimationFrame(() => {
     on.scroll = 0
-    if (on.card && books.cardIsLive(on.card) && bookletCard(document.elementFromPoint(on.x, on.y)) !== on.card) leaveCard()
+    if (on.card && books.cardIsLive(on.card) && !settles() && cardUnderHand() !== on.card) leaveCard()
   })
 }, { passive: true })
+// So does a window that gets another size, and the page beside a pane begins somewhere else then: where the hand is on it
+// is not known. But a zoom (Cmd +) leaves the hand where it is on the glass and only counts the page's pixels anew, those
+// of the hand's place like those of both sides of the window. Then the window itself is as large as before, or there are
+// other dots to a pixel. (Not so a pinch, for Safari a smaller window as well: there nothing has another place.)
+const windowNow = () => ({ wide: innerWidth, high: innerHeight, frame: `${outerWidth} ${outerHeight}`, dots: devicePixelRatio, pinch: visualViewport?.scale ?? 1 })
+let windowWas = windowNow()
+function resized() {
+  const was = windowWas, now = windowWas = windowNow(), zoom = now.wide / was.wide
+  if (now.pinch === was.pinch && Math.abs(now.high - was.high * zoom) < 2 && (now.frame === was.frame || now.dots !== was.dots)) { on.x *= zoom; on.y *= zoom }
+  else on.sure = false
+  clearTimeout(on.sized)
+  on.sized = setTimeout(settled, SETTLED_MS)
+}
+addEventListener("resize", resized)
+// Whether it is settling. (Chrome sets the page out anew and looks under the mouse before it says that there is a new size.)
+function settles() {
+  if (innerWidth !== windowWas.wide || innerHeight !== windowWas.high) resized()
+  return Boolean(on.sized)
+}
+// The page lies still again. The booklet has gone on so far, and goes on if its card is still under the hand; and one that
+// was on its way home as the hand came back to it is called back.
+function settled() {
+  const card = on.sure || on.told === undefined ? cardUnderHand() : on.told
+  Object.assign(on, { sized: 0, told: undefined })
+  if (!on.here) return
+  if (card === on.card) { if (card) consider(); return }
+  if (on.card) leaveCard()
+  if (card) enterCard(card)
+}
 // The catalogue changes round the cards. One that is no card any more has lost
 // its booklet by now; one that turns to dots because another project opens
 // closes first (binary-pixel-handoff.js waits for it). And a picture may have

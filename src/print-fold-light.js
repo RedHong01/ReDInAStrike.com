@@ -36,10 +36,11 @@ const BLOCK = {
   uFrom: 12, uRows: 12, uTile: 12, uPlane: 12, uEnds: 12, // of a piece: its columns; its rows; its window in the light's view; the plane its heights are measured from, and its rim (less than nothing: it runs the other way); square to its lower and upper edge
   uAxes: 6, uReach: 6, //     across and along the sheet, as the light sees it; how far the soft box carries an edge there for every unit it stands higher
   uBall: 6, uGrain: 6, uFace: 6, uSize: 6, // its middle and how far it reaches; the way its fold runs, and how it lies on the one before it; its plane, and how far it leaves it; its half size, and how large it is
-  uPly: 6, //                 folded or not; what the leaves pressed under it still let through; how much of it is taken as strips, and with how many posts
+  uPly: 6, //                 folded or not; what the leaves pressed under it still let through; how much of it is taken as strips
   uSmall: 2, //               how much of the soft box's light on each sheet is taken from the small picture (ROOMF)
   uLines: 3, //               the columns its posts for the room stand on: open, and folded
-  uPost: 84, uStrip: 216, //  its posts, for the room (seven at most) and for the strips (twelve at most: their two ends, and their middle)
+  uPost: 84, //               its posts, for the room (seven at most)
+  uStrip: 168, uRow: 84, uList: 1, // the posts for the strips, of one sheet after the other (fourteen each at most): their two ends; whose each is, how many of its row stand before it and after it, and where on the sheet the row begins; how many there are
   uTurned: 14, uMeets: 4, //  of the whole poster: how it is turned to the light at each post, and whether it stands there; where the table meets the edge it stands on
   uNear: 6, //                as far as those can throw a shadow, across and along, as the light sees it
   uTop: 2, //                 how high each sheet reaches
@@ -128,62 +129,94 @@ const SEVENTH = 6
 // plane laid over the soft box, and what it covers of it is summed up along its sides, as one
 // measures a field by walking round it. What faces the light one way and what has gone over are
 // summed up each by itself, as the light goes through both.
+//
+// Each of these is called from one place only, however often it is wanted, and the posts of all sheets come in one
+// list (uStrip, uRow). Direct3D's compiler (Windows) writes out every call, and thinks the whole through again for
+// every loop round it: with a loop in a loop in a loop, and thirteen calls of `side`, whoever came for the first
+// time waited seven seconds and more until the poster was alive; so it is two. (And `a ? b : c`, `&&` and `||`
+// reach it as branches; mix, all and any do not.)
 const strips = `
 // Along the edge from a to b: where it runs past the box, on the one side or on the other, that is
 // plain; the stretch that crosses it is measured in four places.
 float side(vec2 a, vec2 b) {
-  float y0 = clamp(a.y, -1.0, 1.0), y1 = clamp(b.y, -1.0, 1.0); if (abs(y1 - y0) < 1e-6) return 0.0;
-  float k = (b.x - a.x) / (b.y - a.y); vec2 x = a.x + (vec2(y0, y1) - a.y) * k; if (max(x.x, x.y) <= -1.0) return 0.0;
-  if (min(x.x, x.y) >= 1.0) { vec4 all = part(vec4(y0, y1, 0.0, 0.0)); return all.y - all.x; }
-  vec2 c = clamp(x, -1.0, 1.0), m = y0 + (y1 - y0) * (abs(x.y - x.x) > 1e-5 ? clamp((c - x.x) / (x.y - x.x), 0.0, 1.0) : vec2(0.0, 1.0)), ends = part(vec4(c, 0.0, 0.0)).xy;
-  vec4 p = part(vec4(y0, m, y1)), y = 0.5 * (m.x + m.y) + 0.5 * (m.y - m.x) * vec4(-0.8611363, -0.3399810, 0.3399810, 0.8611363), d = 1.0 - y * y;
-  return ends.x * (p.y - p.x) + 0.9375 * (m.y - m.x) * dot(part(a.x + (y - a.y) * k) * d * d, vec4(0.1739274, 0.3260726, 0.3260726, 0.1739274)) + ends.y * (p.w - p.z);
+  float y0 = clamp(a.y, -1.0, 1.0), y1 = clamp(b.y, -1.0, 1.0), k = (b.x - a.x) / (b.y - a.y); vec2 x = a.x + (vec2(y0, y1) - a.y) * k; bool some = abs(y1 - y0) >= 1e-6;
+  if (all(bvec3(some, max(x.x, x.y) > -1.0, min(x.x, x.y) < 1.0))) {
+    vec2 c = clamp(x, -1.0, 1.0), m = y0 + (y1 - y0) * mix(vec2(0.0, 1.0), clamp((c - x.x) / (x.y - x.x), 0.0, 1.0), bvec2(abs(x.y - x.x) > 1e-5)), ends = part(vec4(c, 0.0, 0.0)).xy;
+    vec4 p = part(vec4(y0, m, y1)), y = 0.5 * (m.x + m.y) + 0.5 * (m.y - m.x) * vec4(-0.8611363, -0.3399810, 0.3399810, 0.8611363), d = 1.0 - y * y;
+    return ends.x * (p.y - p.x) + 0.9375 * (m.y - m.x) * dot(part(a.x + (y - a.y) * k) * d * d, vec4(0.1739274, 0.3260726, 0.3260726, 0.1739274)) + ends.y * (p.w - p.z);
+  }
+  vec4 all_ = part(vec4(y0, y1, 0.0, 0.0)); return mix(0.0, all_.y - all_.x, all(bvec2(some, min(x.x, x.y) >= 1.0)));
 }
-// A post, laid over the soft box: its lower and its upper end, what it adds to the walk, how much of
-// the box lies below the one and the other; the place on the print where it comes nearest to the
-// middle, how high it is there, and how far the box reaches there. turned: how much of the light's way
-// one length of print takes up there (less than none: not known, only between two posts), and whether
-// the sheet stands there (then it is free of the table down to its foot) or lies. left: which part of
-// the post that is.
-struct Post { vec2 low, up, rows, turned, left; float end; vec4 at; };
-// Where a place (from p) is seen, in radii of the box from its middle.
-vec2 seen(int k, vec3 v, float stands) { vec4 a = uAxes[k]; vec2 q = v.xy - uSun.xy * v.z; return vec2(dot(q, a.xy), dot(q, a.zw)) / max(uReach[k].xz * max(v.z, 1e-3), least(max(free(k, v.z), stands))); }
+// Where two places (from p) are seen, in radii of the box from its middle.
+vec4 seen(int k, vec3 a, vec3 b, float stands) {
+  vec4 to = uAxes[k], q = vec4(a.xy - uSun.xy * a.z, b.xy - uSun.xy * b.z);
+  return vec4(dot(q.xy, to.xy), dot(q.xy, to.zw), dot(q.zw, to.xy), dot(q.zw, to.zw)) / max(uReach[k].xzxz * max(vec4(a.zz, b.zz), 1e-3), least(max(free(k, vec3(a.z, b.z, 0.0)), stands)).xxyy);
+}
 // Where the way from a to b comes up to the height of p.
 vec3 level(vec3 a, vec3 b) { return mix(a, b, clamp(a.z / (a.z - b.z), 0.0, 1.0)); }
-Post post(int k, vec4 A, vec4 B, vec2 turned) {
-  // of a post that stands aslant only what is higher than p
-  Post o; o.left = vec2(0.0, 1.0); if (A.z < -1e-5 && B.z > A.z + 1e-5) { o.left.x = min(A.z / (A.z - max(B.z, 0.0)), 1.0); A.xyz = mix(A.xyz, B.xyz, o.left.x); } else if (B.z < -1e-5 && A.z > B.z + 1e-5) { o.left.y = 1.0 - min(B.z / (B.z - max(A.z, 0.0)), 1.0); B.xyz = mix(A.xyz, B.xyz, o.left.y); }
-  o.turned = turned; o.low = seen(k, A.xyz, turned.y); o.up = seen(k, B.xyz, turned.y); o.rows = part(vec4(o.low.y, o.up.y, 0.0, 0.0)).xy; o.end = side(o.low, o.up);
-  vec4 a = uAxes[k]; float ya = dot(A.xy - uSun.xy * A.z, a.zw), yb = dot(B.xy - uSun.xy * B.z, a.zw), v = clamp(-ya / max(yb - ya, 1e-4), 0.0, 1.0), high = max(mix(A.z, B.z, v), 0.0);
-  o.at = vec4(A.w, v, high, max(uReach[k].x * max(high, 1e-3), least(max(free(k, high), turned.y)))); return o;
+// A post, laid over the soft box: its lower and its upper end; the place on the print where it comes
+// nearest to the middle, how high it is there, and how far the box reaches there; which part of the
+// post that is. stands: whether the sheet stands there (then it is free of the table down to its foot)
+// or lies.
+struct Post { vec4 ends, at; vec2 left; };
+Post post(int k, vec4 A, vec4 B, float stands) {
+  Post o; o.left = vec2(0.0, 1.0); vec3 a = A.xyz, b = B.xyz;
+  if (min(a.z, b.z) < -1e-5) { // of one that stands aslant only what is higher than p
+    bool foot = all(bvec2(A.z < -1e-5, B.z > A.z + 1e-5)), head = all(bvec2(B.z < -1e-5, A.z > B.z + 1e-5));
+    o.left = vec2(mix(0.0, min(A.z / (A.z - max(B.z, 0.0)), 1.0), foot), mix(1.0, 1.0 - min(B.z / (B.z - max(A.z, 0.0)), 1.0), head));
+    a = mix(A.xyz, mix(A.xyz, B.xyz, o.left.x), bvec3(foot)); b = mix(B.xyz, mix(A.xyz, B.xyz, o.left.y), bvec3(head));
+  }
+  vec4 to = uAxes[k], q = vec4(a.xy - uSun.xy * a.z, b.xy - uSun.xy * b.z), on = vec4(dot(q.xy, to.xy), dot(q.xy, to.zw), dot(q.zw, to.xy), dot(q.zw, to.zw));
+  float v = clamp(-on.y / max(on.w - on.y, 1e-4), 0.0, 1.0), high = max(mix(a.z, b.z, v), 0.0); vec3 soft = least(max(free(k, vec3(a.z, b.z, high)), stands));
+  o.ends = on / max(uReach[k].xzxz * max(vec4(a.zz, b.zz), 1e-3), soft.xxyy); o.at = vec4(A.w, v, high, max(uReach[k].x * max(high, 1e-3), soft.z)); return o;
 }
-// What the strip between two posts covers, if part of it lies lower than p: that is cut off along
-// the line where it passes p's height (below, above: where the lower and the upper edge do).
-float walk(int k, Post was, vec4 A0, vec4 B0, Post now, vec4 A, vec4 B, float stands) {
-  bool on0 = max(A0.z, B0.z) > 0.0, on1 = max(A.z, B.z) > 0.0, low0 = A0.z >= 0.0, low1 = A.z >= 0.0, up0 = B0.z >= 0.0, up1 = B.z >= 0.0;
-  vec2 below = low0 != low1 ? seen(k, level(A0.xyz, A.xyz), stands) : vec2(0.0), above = up0 != up1 ? seen(k, level(B0.xyz, B.xyz), stands) : vec2(0.0), a0, a1, b0, b1;
-  a0 = low0 ? was.low : low1 ? below : on0 ? was.low : above; b0 = up0 ? was.up : up1 ? above : on0 ? was.up : below;
-  a1 = low1 ? now.low : low0 ? below : on1 ? now.low : above; b1 = up1 ? now.up : up0 ? above : on1 ? now.up : below;
-  return side(a0, a1) + (on1 ? side(a1, now.low) + now.end + side(now.up, b1) : side(a1, b1)) - side(b0, b1) - (on0 ? side(a0, was.low) + was.end + side(was.up, b0) : side(a0, b0));
+// What the strip between two posts covers: along its lower side, up the one post, back along its upper
+// side and down the other (up0, up1: how much the way up each of them adds). If part of it lies lower
+// than p (cut), that is cut off along the line where it passes p's height (below, above: where the
+// lower and the upper edge do), and one also walks along what is left of the two posts.
+float walk(int k, Post was, float up0, vec4 A0, vec4 B0, Post now, float up1, vec4 A, vec4 B, float stands, bool cut) {
+  vec4 a = vec4(was.ends.xy, now.ends.xy), b = vec4(was.ends.zw, now.ends.zw); bvec4 on = bvec4(true); // of both: the one post, the other
+  if (cut) {
+    vec4 meets = seen(k, level(A0.xyz, A.xyz), level(B0.xyz, B.xyz), stands), below = meets.xyxy, above = meets.zwzw, a_ = a, b_ = b; bvec4 low = greaterThanEqual(vec4(A0.zz, A.zz), vec4(0.0)), high = greaterThanEqual(vec4(B0.zz, B.zz), vec4(0.0));
+    on = greaterThan(max(vec4(A0.zz, A.zz), vec4(B0.zz, B.zz)), vec4(0.0)); below = mix(vec4(0.0), below, notEqual(low, low.zwxy)); above = mix(vec4(0.0), above, notEqual(high, high.zwxy));
+    a = mix(mix(mix(above, a_, on), below, low.zwxy), a_, low); b = mix(mix(mix(below, b_, on), above, high.zwxy), b_, high);
+  }
+  vec4 sum = vec4(0.0, mix(0.0, up1, on.z), 0.0, mix(0.0, up0, on.x)); // the lower side, up, the upper side, down
+  for (int i = 0, sides = cut ? 6 : 2; i < sides; i++) {
+    vec4 way = mix(a, b, bvec4(i == 1)), into = mix(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), bvec4(i == 1));
+    if (i > 1) { // to the foot of what is left of a post, or, if nothing is, up the line itself; and from its head
+      bvec4 first = bvec4(i > 3), head = bvec4((i & 1) == 1); bvec2 is = i > 3 ? on.xy : on.zw; vec4 ends = mix(now.ends, was.ends, first), left = mix(vec4(a.zw, b.zw), vec4(a.xy, b.xy), first);
+      way = mix(vec4(left.xy, mix(left.zw, ends.xy, is)), vec4(ends.zw, mix(ends.zw, left.zw, is)), head); into = mix(vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0), first);
+    }
+    sum += side(way.xy, way.zw) * into;
+  }
+  return sum.x + sum.y - sum.z - sum.w;
 }
 // And as that line is one side of what is left of the strip, it stands for the post there (A0, B0; the
-// other is A, B): where all of that post is lower than p, or the box's middle passes by it.
-Post brink(int k, Post was, vec4 A0, vec4 B0, vec4 A, vec4 B, vec2 turned) {
-  bool low0 = A0.z >= 0.0, up0 = B0.z >= 0.0, low1 = A.z > 0.0, up1 = B.z > 0.0, all = !low0 && !up0; if (low0 && up0 || !all && !(!low0 && low1 && was.low.y > 0.0) && !(!up0 && up1 && was.up.y < 0.0)) return was;
+// other is A, B): where all of that post is lower than p, or the box's middle passes by it (rows: how
+// far below or above it the post's two ends are seen). Answers whether it does.
+bool brink(int k, vec2 rows, vec4 A0, vec4 B0, vec4 A, vec4 B, float stands, out Post o) {
+  o = Post(vec4(0.0), vec4(0.0), vec2(0.0)); bool low0 = A0.z >= 0.0, up0 = B0.z >= 0.0, low1 = A.z > 0.0, up1 = B.z > 0.0, under = !any(bvec2(low0, up0));
+  if (!any(bvec3(under, all(bvec3(!low0, low1, rows.x > 0.0)), all(bvec3(!up0, up1, rows.y < 0.0))))) return false;
   B0.w = A0.w; B.w = A.w; float a = A0.z / (A0.z - A.z), b = B0.z / (B0.z - B.z), post0 = clamp(A0.z / (A0.z - B0.z), 0.0, 1.0), post1 = clamp(A.z / (A.z - B.z), 0.0, 1.0);
-  vec4 low = all ? low1 ? mix(A0, A, a) : mix(A, B, post1) : low0 ? mix(A0, B0, post0) : mix(A0, A, a), up = all ? up1 ? mix(B0, B, b) : mix(A, B, post1) : low0 ? mix(B0, B, b) : mix(A0, B0, post0);
-  low.z = up.z = 0.0; Post o = post(k, low, up, turned); o.at.x = mix(low.w, up.w, o.at.y); o.left = all ? vec2(low1 ? 0.0 : post1, up1 ? 1.0 : post1) : low0 ? vec2(post0, 1.0) : vec2(0.0, post0); return o;
+  vec4 below = mix(A0, A, a), above = mix(B0, B, b), on0 = mix(A0, B0, post0), on1 = mix(A, B, post1);
+  vec4 low = mix(mix(below, on0, bvec4(low0)), mix(on1, below, bvec4(low1)), bvec4(under)), up = mix(mix(on0, above, bvec4(low0)), mix(on1, above, bvec4(up1)), bvec4(under));
+  low.z = up.z = 0.0; o = post(k, low, up, stands); o.at.x = mix(low.w, up.w, o.at.y); o.left = mix(mix(vec2(0.0, post0), vec2(post0, 1.0), bvec2(low0)), vec2(mix(post1, 0.0, low1), mix(post1, 1.0, up1)), bvec2(under)); return true;
 }
 // The strips that face one way, summed up: the place on the print, the height, how much they cover;
 // where they lie across the box, how far spread, from which row to which; and how much of the light's
-// way one length of print takes up (less than one: it is turned away from the light). Of a strip only
-// that part counts that passes before the box: near the table one strip is many boxes wide.
-struct Cover { vec4 sum, lies; float open, stands; };
-void take(inout Cover s, Post a, Post b, float much, vec2 up) {
-  vec2 x = vec2(mix(a.low.x, a.up.x, a.at.y), mix(b.low.x, b.up.x, b.at.y)), c = clamp(x, -1.0, 1.0), to = part(vec4(c, 0.0, 0.0)).xy;
-  float m = 0.5 * (c.x + c.y), u = (m - x.x) * a.at.w, v = (x.y - m) * b.at.w, mid = 0.5 * (to.x + to.y), w = to.y - to.x;
-  float t = abs(u + v) > 1e-6 ? clamp(u / (u + v), 0.0, 1.0) : 0.5; vec3 at = mix(a.at.xyz, b.at.xyz, t); at.y = up.x + up.y * mix(mix(a.left.x, a.left.y, a.at.y), mix(b.left.x, b.left.y, b.at.y), t); s.sum += vec4(at, 1.0) * much; s.lies += vec4(mid, mid * mid + w * w / 12.0, 0.5 * (a.rows + b.rows)) * much;
-  s.stands += mix(a.turned.y, b.turned.y, t) * much; s.open += much * (a.turned.x < 0.0 ? abs(x.y * b.at.w - x.x * a.at.w) / max(abs(b.at.x - a.at.x), 1e-5) : mix(a.turned.x, b.turned.x, t));
+// way one length of print takes up (less than one: it is turned away from the light), and how much of
+// them stands. Of a strip only that part counts that passes before the box: near the table one strip is
+// many boxes wide. Ta, Tb: how much of the light's way one length of print takes up at the one post and
+// at the other (less than none: not known, only between the two), and whether the sheet stands there.
+// much: how much it covers, for the one way it can face and for the other.
+struct Cover { vec4 sum, lies; vec2 how; };
+void take(inout Cover one, inout Cover two, Post a, vec2 Ta, Post b, vec2 Tb, vec2 much, vec2 up) {
+  vec2 x = vec2(mix(a.ends.x, a.ends.z, a.at.y), mix(b.ends.x, b.ends.z, b.at.y)), c = clamp(x, -1.0, 1.0), to = part(vec4(c, 0.0, 0.0)).xy; vec4 rows = part(vec4(a.ends.yw, b.ends.yw));
+  float m = 0.5 * (c.x + c.y), u = (m - x.x) * a.at.w, v = (x.y - m) * b.at.w, mid = 0.5 * (to.x + to.y), w = to.y - to.x, t = mix(0.5, clamp(u / (u + v), 0.0, 1.0), abs(u + v) > 1e-6);
+  vec3 at = mix(a.at.xyz, b.at.xyz, t); at.y = up.x + up.y * mix(mix(a.left.x, a.left.y, a.at.y), mix(b.left.x, b.left.y, b.at.y), t); vec4 lies = vec4(mid, mid * mid + w * w / 12.0, 0.5 * (rows.xy + rows.zw));
+  vec2 how = mix(Ta, Tb, t); how.x = mix(how.x, abs(x.y * b.at.w - x.x * a.at.w) / max(abs(b.at.x - a.at.x), 1e-5), Ta.x < 0.0);
+  one.sum += vec4(at, 1.0) * much.x; one.lies += lies * much.x; one.how += how * much.x; two.sum += vec4(at, 1.0) * much.y; two.lies += lies * much.y; two.how += how * much.y;
 }
 // Where all of it lies, as a box of that size (much), in shares of the light: about its middle, as
 // wide as it is spread, between the rows it is found in.
@@ -192,9 +225,9 @@ vec4 box(vec4 l, float much) {
   vec2 o = clamp(vec2(l.x, 0.5 * (l.z + l.w)) - 0.5 * vec2(wide, tall), vec2(0.0), 1.0 - vec2(wide, tall)); return vec4(o.x, o.x + wide, o.y, o.y + tall);
 }
 vec4 middle(int k, vec3 p, Cover s) {
-  vec4 at = vec4(s.sum.xyz / max(s.sum.w, 1e-6), clamp(s.sum.w / max(s.open, 1e-6), 1.0, 40.0));
+  vec4 at = vec4(s.sum.xyz / max(s.sum.w, 1e-6), clamp(s.sum.w / max(s.how.x, 1e-6), 1.0, 40.0));
   // on the whole poster: how far from its middle, across the way it bends and along it
-  if (uBits.w == 1) { vec2 on = uHeld.zw * at.x + vec2(-uHeld.w, uHeld.z) * dot(p.xy + uSun.xy * at.z, vec2(-uHeld.y, uHeld.x)); at.xy = vec2(uBend.w * on.x / ${POSTER[0]}.0, on.y / ${2 * POSTER[1]}.0 + 0.5); }
+  if (UNCUT) { vec2 on = uHeld.zw * at.x + vec2(-uHeld.w, uHeld.z) * dot(p.xy + uSun.xy * at.z, vec2(-uHeld.y, uHeld.x)); at.xy = vec2(uBend.w * on.x / ${POSTER[0]}.0, on.y / ${2 * POSTER[1]}.0 + 0.5); }
   return at;
 }
 // A poster that is stood on its edge and pulled a degree or two askew has one corner on the table and
@@ -202,46 +235,55 @@ vec4 middle(int k, vec3 p, Cover s) {
 // in there, and part the shadow from the paper by a bright line. So the table comes up to meet that
 // edge for the light (poster, meets), the less the higher it is held: a wedge of light is right then.
 float raised(vec2 p) { float up = 0.0; for (int i = 0; i < 4; i += 2) up += mix(uMeets[i].w, uMeets[i + 1].x, clamp(dot(vec3(p, 1.0), uMeets[i].xyz), 0.0, 1.0)); return up; }
-// How much of the soft box sheet k stands in front of (returned), as a box of that size (b), and what
-// it lets through.
-float inStrips(int k, vec3 p, vec2 q, out vec4 b, out vec2 lets) {
-  b = vec4(0.0); lets = vec2(0.0); if (uBits.w == 1) { float up = raised(p.xy); p.z += up; q -= uSun.xy * up; } vec4 near = uNear[k]; vec2 o = vec2(dot(q, uAxes[k].xy), dot(q, uAxes[k].zw)); if (o.x < near.x || o.x > near.y || o.y < near.z || o.y > near.w) return 0.0;
-  // A page that curls as it is turned faces the light above and has gone over below: its lower and its
-  // upper half are taken each by itself, from post to post in the middle, and lie side by side.
-  int halves = uStrip[k * 36 + 2].w > 0.0 ? 2 : 1; float total = 0.0, weight = 0.0, n = 0.0; vec4 lies = vec4(0.0);
-  for (int h = 0; h < halves; h++) {
-    Cover one = Cover(vec4(0.0), vec4(0.0), 0.0, 0.0), two = one; vec4 A0 = vec4(0.0), B0 = A0; vec2 T0 = vec2(0.0), up = halves == 2 ? vec2(0.5 * float(h), 0.5) : vec2(0.0, 1.0); Post was;
-    float way = 0.0, left = 0.0, right = 0.0; // how far across the walk has come, and has ever been
-    for (int j = 0, m = int(uPly[k].w); j < m; j++) {
-      int o = k * 36 + j * 3; vec4 A = uStrip[o], B = uStrip[o + 1]; if (halves == 2) { if (h == 0) B.xyz = uStrip[o + 2].xyz; else A.xyz = uStrip[o + 2].xyz; }
-      A.xyz -= p; B.xyz -= p; float high = max(A.z, B.z), high0 = max(A0.z, B0.z); vec2 T = uBits.w == 1 ? uTurned[j].xy : vec2(-1.0, B.w); Post now = post(k, A, B, T);
-      if (j > 0 && max(high, high0) > 0.0) {
-        Post from = was, to = now; float turn;
-        if (min(min(A.z, B.z), min(A0.z, B0.z)) < 0.0) { turn = walk(k, was, A0, B0, now, A, B, mix(T0.y, T.y, 0.5)); float cut = clamp(high0 / (high0 - high + 1e-9), 0.0, 1.0); from = brink(k, was, A0, B0, A, B, mix(T0, T, high0 < 0.0 ? cut : 0.0)); to = brink(k, now, A, B, A0, B0, mix(T0, T, high < 0.0 ? cut : 1.0)); }
-        else turn = side(was.low, now.low) + now.end - side(was.up, now.up) - was.end;
-        if (turn > 0.0) take(one, from, to, turn, up); else take(two, from, to, -turn, up);
-        way += turn; left = min(left, way); right = max(right, way);
-      }
-      was = now; A0 = A; B0 = B; T0 = T;
+// What the sheets that are taken as strips keep of the soft box from p, of each: where that lies in the
+// box (stripLies, the sum of so much: stripMany); what gets through, how much it keeps, and how much
+// there is for light to get through (stripLets).
+vec4 stripLies[6], stripLets[6]; float stripMany[6];
+void inStrips(int from, vec3 p) {
+  for (int k = 0; k < 6; k++) { stripLies[k] = stripLets[k] = vec4(0.0); stripMany[k] = 0.0; }
+  if (UNCUT) p.z += raised(p.xy); vec2 q = p.xy - uSun.xy * p.z;
+  Cover one = Cover(vec4(0.0), vec4(0.0), vec2(0.0)), two = one; vec4 A0 = vec4(0.0), B0 = A0; vec2 T0 = vec2(0.0); Post was = Post(A0, A0, T0); float up0 = 0.0;
+  float way = 0.0, left = 0.0, right = 0.0; // how far across the walk has come, and has ever been
+  for (int i = 0, many = int(uList.x); i < many; i++) {
+    // Whose post it is, how many of its row stand before it and after it. A page that curls as it is turned faces
+    // the light above and has gone over below: its lower and its upper half are a row each, from post to post in
+    // the middle, and lie side by side.
+    vec4 row = UNCUT ? vec4(0.0, float(i), float(many - 1 - i), -1.0) : uRow[i]; int k = UNCUT ? 0 : int(row.x); bool first = row.y < 0.5;
+    if (first) {
+      vec4 near = uNear[k]; vec2 o = vec2(dot(q, uAxes[k].xy), dot(q, uAxes[k].zw)); if (any(bvec3((from >> k & 1) == 0, any(lessThan(o, near.xz)), any(greaterThan(o, near.yw))))) { i += int(row.z); continue; }
+      one = Cover(vec4(0.0), vec4(0.0), vec2(0.0)); two = one; way = left = right = 0.0;
     }
-    float more = max(one.sum.w, two.sum.w); if (more <= 1e-5) continue;
+    vec4 A = uStrip[i * 2], B = uStrip[i * 2 + 1]; vec2 T = UNCUT ? uTurned[min(i, ${WHOLE - 1})].xy : vec2(-1.0, B.w); A.xyz -= p; B.xyz -= p;
+    Post now = post(k, A, B, T.y); float up1 = side(now.ends.xy, now.ends.zw), high = max(A.z, B.z), high0 = max(A0.z, B0.z);
+    if (all(bvec2(!first, max(high, high0) > 0.0))) {
+      bool cut = min(min(A.z, B.z), min(A0.z, B0.z)) < 0.0; float turn = walk(k, was, up0, A0, B0, now, up1, A, B, mix(T0.y, T.y, 0.5), cut), past = clamp(high0 / (high0 - high + 1e-9), 0.0, 1.0);
+      Post a = was, b = now, o; vec2 Ta = T0, Tb = T;
+      for (int j = 0, ends = cut ? 2 : 0; j < ends; j++) { // the one post, the other
+        bvec4 other = bvec4(j == 1); vec2 turned = mix(T0, T, mix(mix(0.0, past, high0 < 0.0), mix(1.0, past, high < 0.0), other.x));
+        if (brink(k, mix(was.ends.yw, now.ends.yw, other.xy), mix(A0, A, other), mix(B0, B, other), mix(A, A0, other), mix(B, B0, other), turned.y, o)) { if (other.x) { b = o; Tb = turned; } else { a = o; Ta = turned; } }
+      }
+      if (turn != 0.0) { take(one, two, a, Ta, b, Tb, max(vec2(turn, -turn), 0.0), mix(vec2(row.w, 0.5), vec2(0.0, 1.0), bvec2(row.w < 0.0))); way += turn; left = min(left, way); right = max(right, way); }
+    }
     // A sheet is in one piece, and what has gone over lies over the rest: the more of the two is what
-    // both hide (all; a little rounded where they are even, or there would be a crease), less what one
+    // both hide (all_; a little rounded where they are even, or there would be a crease), less what one
     // way of it covers twice where it goes to and fro. Where both do, light gets through both.
-    vec4 at = middle(k, p, one), at2 = middle(k, p, two); float stands = one.stands / max(one.sum.w, 1e-6), stands2 = two.stands / max(two.sum.w, 1e-6), c = one.sum.w * strength(max(free(k, at.z), stands), at.z), c2 = two.sum.w * strength(max(free(k, at2.z), stands2), at2.z), round_ = 0.25 * min(c, c2), all = 0.5 * (c + c2 + sqrt((c - c2) * (c - c2) + round_ * round_));
-    all -= max(more - (right - left), 0.0) / more * max(c, c2); float both = max(c + c2 - all, 0.0); c -= min(both, c); c2 -= min(both, c2);
-    vec2 l = through(k, at), l2 = through(k, at2); lets += c * l + c2 * l2 + both * l * l2; weight += c + c2 + both; total += all; lies += one.lies + two.lies; n += one.sum.w + two.sum.w;
+    float more = max(one.sum.w, two.sum.w); if (row.z < 0.5 && more > 1e-5) {
+      vec4 at = middle(k, p, one), at2 = middle(k, p, two); vec2 some = vec2(one.sum.w, two.sum.w), c = some * strength(max(free(k, vec3(at.z, at2.z, 0.0)).xy, vec2(one.how.y, two.how.y) / max(some, 1e-6)), vec2(at.z, at2.z));
+      float round_ = 0.25 * min(c.x, c.y), all_ = 0.5 * (c.x + c.y + sqrt((c.x - c.y) * (c.x - c.y) + round_ * round_)); all_ -= max(more - (right - left), 0.0) / more * max(c.x, c.y); float both = max(c.x + c.y - all_, 0.0); c -= min(vec2(both), c);
+      vec2 l = through(k, at), l2 = through(k, at2); stripLets[k] += vec4(c.x * l + c.y * l2 + both * l * l2, all_, c.x + c.y + both); stripLies[k] += one.lies + two.lies; stripMany[k] += some.x + some.y;
+    }
+    was = now; A0 = A; B0 = B; T0 = T; up0 = up1;
   }
-  if (n <= 0.0) return 0.0; lets /= max(weight, 1e-5); b = box(lies / n, total); return total;
 }
 `
 // keyLight: the share of the soft box that is seen from a place, x for red light, y for the rest
-// of it. place: "table", "paper", or "room" where only the sums are needed.
+// of it. place: "table", and "whole" while the poster is that; "paper"; or "room" where only the sums are needed.
+const each = (place) => (place === "whole" ? "for (int k = 0; k < 1; k++) {" : "for (; from != 0; from &= from - 1) {\n    int k = lowest(from);") // the sheets asked for, a bit each: the whole poster is one
 const key = (place) => `${SHEETS}
 uniform highp sampler2D uEdges, uWhere, uRises, uNet;
 uniform mediump sampler2DArray uSilver;
-uniform int uKeyFrom, uWires, uSelf;
-const float LOOSE = ${place === "table" ? "1.0" : "0.0"}; // how much the site's rules for loose paper on a table count here
+${place === "paper" ? "uniform int uKeyFrom, uWires, uSelf;\n" : ""}const float LOOSE = ${place === "table" || place === "whole" ? "1.0" : "0.0"}; // how much the site's rules for loose paper on a table count here
+#define UNCUT ${place === "paper" ? "(uBits.w == 1)" : place === "whole"} // whether the poster is whole
 // How much of the soft box lies on this side of a line that passes x of its radii from its middle.
 vec4 part(vec4 x) { x = clamp(x, -1.0, 1.0); vec4 y = x * x; return 0.5 + x * (0.9375 - y * (0.625 - 0.1875 * y)); }
 // What a sheet stands in front of is a box, in shares of the light: from x to y across it, from z to w along it.
@@ -262,14 +304,16 @@ void add(inout Sum s, vec4 box, float much, vec2 lets, float alike) {
 
 // How far a sheet has come off the table. It stands clear as soon as it is lifted; a folded leaf from
 // a little over the height of the pile, or a pile coming down would lose its weight on the way.
-float free(int k, float h) { return uPly[k].x > 0.5 ? smoothstep(0.078, 0.125, h) : smoothstep(0.0, 0.08, h); }
+vec3 free(int k, vec3 h) { return mix(smoothstep(0.0, 0.08, h), smoothstep(0.078, 0.125, h), bvec3(!UNCUT && uPly[k].x > 0.5)); }
+float free(int k, float h) { return free(k, vec3(h)).x; }
 // (That of a loose sheet on the table is never harder than this, as in the site's booklets.)
+vec3 least(vec3 free_) { return 0.04 * LOOSE * (1.0 - free_); }
 float least(float free_) { return 0.04 * LOOSE * (1.0 - free_); }
 // Piece i, seen from p along the light (q: where that comes down). at: the place on the print, how
 // high it is above p, how much of the print goes by in one length.
 vec4 inFront(int i, vec3 p, vec2 q, out vec4 at) {
   vec2 uv = (q - uTile[i].xy) * uTile[i].zw; at = vec4(0.0);
-  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return vec4(0.0);
+  if (any(bvec4(lessThanEqual(uv, vec2(0.0)), greaterThanEqual(uv, vec2(1.0))))) return vec4(0.0);
   uv = (uv + vec2(float(i & 3), float(i >> 2))) * vec2(0.25, 0.33333333);
   float level = dot(uPlane[i].xyz, vec3(q, 1.0)) - p.z; vec4 w = textureLod(uWhere, uv, 0.0), e = textureLod(uRises, uv, 0.0) + level; float h = w.x + level;
   // nothing of it is higher than p; or it sags below p between two higher edges
@@ -279,26 +323,26 @@ vec4 inFront(int i, vec3 p, vec2 q, out vec4 at) {
   vec4 d = textureLod(uEdges, uv, 0.0), r = max(uReach[i >> 1] * max(e, 1e-4), least(free(i >> 1, h)));
   // Past its upper or its lower end the foot of a standing sheet has no part in it, only what is higher.
   r.xy = max(r.xy, 1.2 * uReach[i >> 1].x * max(r.z - d.z, r.w - d.w)); vec4 x = d / r;
-  if (e.x <= 0.0) x.x = (h > 0.0 ? d.x : d.y) < 0.0 ? -1.0 : 1.0; if (e.y <= 0.0) x.y = (h > 0.0 ? d.y : d.x) < 0.0 ? -1.0 : 1.0;
-  x = part(x); at = vec4(w.yz, h, w.w);
+  x.xy = mix(x.xy, mix(vec2(1.0), vec2(-1.0), lessThan(mix(d.yx, d.xy, bvec2(h > 0.0)), vec2(0.0))), lessThanEqual(e.xy, vec2(0.0))); x = part(x); at = vec4(w.yz, h, w.w);
   return vec4(min(x.x, x.y), max(x.x, x.y), 1.0 - x.z, x.w);
 }
 // Its shadow comes little by little: a sheet that lies on another throws nothing yet, and a
 // loose one on the table less than half (both as in the site's booklets). What stands throws all of
 // it, right from its foot.
+vec2 strength(vec2 free_, vec2 h) { return mix(smoothstep(0.0015, 0.009, h), vec2(1.0), free_) * mix(vec2(1.0), mix(vec2(0.42), vec2(1.0), free_), LOOSE); }
 float strength(float free_, float h) { return mix(smoothstep(0.0015, 0.009, h), 1.0, free_) * mix(1.0, mix(0.42, 1.0, free_), LOOSE); }
 // What a sheet lets through where the light meets it: silver nothing, film the red (x) and
 // hardly any of the rest (y). Two plies once it is folded, and all that lies pressed under it.
 // (Of a sheet that lies on the table that falls under the sheet itself: beside it the shadow is plain.)
 float clear(int k, vec2 at, float lod) {
-  vec3 u = vec3(0.5 + 0.5 * at.x, at.y, float(uBits.w == 1 ? ${SEVENTH} : k)), d = vec3(0.5, -0.5, 0.0) * exp2(lod) / 256.0;
+  vec3 u = vec3(0.5 + 0.5 * at.x, at.y, float(UNCUT ? ${SEVENTH} : k)), d = vec3(0.5, -0.5, 0.0) * exp2(lod) / 256.0;
   return 1.0 - 0.25 * (textureLod(uSilver, u + d.xxz, lod).r + textureLod(uSilver, u + d.xyz, lod).r + textureLod(uSilver, u + d.yxz, lod).r + textureLod(uSilver, u + d.yyz, lod).r);
 }
 vec2 through(int k, vec4 at) {
-  float lod = clamp(log2(at.z * uReach[k].x * at.w * (uBits.w == 1 ? 40.0 : 80.0) + 1e-4), 0.0, 8.0), back = 0.05 + 0.95 * pow(1.0 - uLight.z / at.w, 5.0);
+  float lod = clamp(log2(at.z * uReach[k].x * at.w * (UNCUT ? 40.0 : 80.0) + 1e-4), 0.0, 8.0), back = 0.05 + 0.95 * pow(1.0 - uLight.z / at.w, 5.0);
   // its two faces send some of the light back, and nearly all where it only grazes them
   vec2 pass = uSun.zw * (1.0 - back) * (1.0 - back), lets = pass * clear(k, at.xy, lod);
-  if (uPly[k].x > 0.5) lets *= pass * clear(k, vec2(-at.x, at.y), lod) * uPly[k].y;
+  if (!UNCUT && uPly[k].x > 0.5) lets *= pass * clear(k, vec2(-at.x, at.y), lod) * uPly[k].y;
   float lifted = clamp(at.z / 0.7, 0.0, 1.0); return lets * mix(1.0, lifted * (1.5 - 0.5 * lifted * lifted), LOOSE);
 }
 // Two parts of one sheet, the one over the other or beside it: what they hide together (as one box,
@@ -308,31 +352,31 @@ float merged(int k, inout vec4 b, vec4 at, vec4 b2, vec4 at2, out vec2 lets) {
   vec2 lets2 = through(k, at2); float both = c > 0.0 ? min(shared(b, b2), min(c, c2)) : 0.0, all = c + c2 - both;
   lets = ((c - both) * lets + (c2 - both) * lets2 + both * lets * lets2) / all; b = c > 0.0 ? vec4(min(b.x, b2.x), max(b.y, b2.y), min(b.z, b2.z), max(b.w, b2.w)) : b2; return all;
 }
-${place !== "paper" ? strips : ""}${place !== "table" ? `// Leaves of one brochure that go over together stand a hair apart, edge on to the light: which of
+${place !== "paper" ? strips : ""}${place === "paper" || place === "room" ? `// Leaves of one brochure that go over together stand a hair apart, edge on to the light: which of
 // them is on this side of the paper is told by the same place on both (sheetOver).
 ${place === "paper" ? "centroid in vec3 vAt, vOver0, vOver1;" : "in vec3 vOver0, vOver1;"}
 float over(int k, int self) { return mix(1.0, smoothstep(0.0, 0.004, k < 3 ? vOver0[k] : vOver1[k - 3]), min(uPly[k].z, uPly[self].z) * uPly[k].x * uPly[self].x); }
 ` : ""}// from: the sheets that may stand in between, a bit each; self, mine: the sheet and the piece of it
-// that p is on.
-vec2 ${place === "paper" ? "sharp" : "keyLight"}(vec3 p, int from, int self, int mine) {
-  if (from == 0 && uWires == 0) return vec2(1.0);
-  vec2 q = p.xy - uSun.xy * p.z; Sum sum = none(); int up = -1;
-  for (; from != 0; from &= from - 1) {
-    int k = lowest(from); float alike = fract(uGrain[k].w) * 2.0; if (int(uGrain[k].w) != up) sum.last = 0.0; up = k;
+// that p is on.${place === "paper" ? " (zw: what the staples alone leave of it.)" : ""}
+${place === "paper" ? "vec4 sharp" : "vec2 keyLight"}(vec3 p, int from, int self, int mine) {
+${place !== "paper" ? `  if (from == 0) return vec2(1.0);
+  inStrips(from, ${place === "room" ? "vQ" : "p"});
+` : ""}  vec2 q = p.xy - uSun.xy * p.z; Sum sum = none(); int up = -1;
+  ${each(place)} float alike = fract(uGrain[k].w) * 2.0; if (int(uGrain[k].w) != up) sum.last = 0.0; up = k;
 ${place === "paper" ? "    if (uTop[k >> 2][k & 3] < p.z) { sum.last = 0.0; continue; }\n" : ""}    vec4 at = vec4(0.0), at2 = at, b = at, b2 = at; vec2 lets = vec2(0.0); float c = 0.0;
-    ${place !== "paper" ? "float f = uPly[k].z; if (f < 1.0) {" : "{"}
+    ${place === "paper" ? "{" : place === "whole" ? "const float f = 1.0; if (false) {" : "float f = uPly[k].z; if (f < 1.0) {"}
       if (k != self || mine == 1) b = inFront(2 * k, p, q, at);
       if ((uBits.x >> 2 * k + 1 & 1) == 1 && (k != self || mine == 0)) b2 = inFront(2 * k + 1, p, q, at2);
-      c = merged(k, b, at, b2, at2, lets)${place !== "table" ? " * over(k, self)" : ""};
+      c = merged(k, b, at, b2, at2, lets)${place === "paper" || place === "room" ? " * over(k, self)" : ""};
     }
 ${place !== "paper" ? `    // from the one way of taking it to the other without a step
     if (f > 0.0) {
-      vec4 d; vec2 lets2; float c2 = ${place === "room" ? "inStrips(k, vQ, vQ.xy - uSun.xy * vQ.z, d, lets2) * over(k, self)" : "inStrips(k, p, q, d, lets2)"}, all = mix(c, c2, f);
-      lets = (c * (1.0 - f) * lets + c2 * f * lets2) / max(all, 1e-5); b = c <= 0.0 ? d : c2 <= 0.0 ? b : mix(b, d, f); c = all;
+      vec4 took = stripLets[k], d = box(stripLies[k] / max(stripMany[k], 1e-6), took.z); vec2 lets2 = took.xy / max(took.w, 1e-5); float c2 = took.z${place === "room" ? " * over(k, self)" : ""}, all = mix(c, c2, f);
+      lets = (c * (1.0 - f) * lets + c2 * f * lets2) / max(all, 1e-5); b = mix(mix(mix(b, d, f), b, bvec4(c2 <= 0.0)), d, bvec4(c <= 0.0)); c = all;
     }
 ` : ""}    if (c > 0.0) add(sum, b, min(c, 1.0), lets, alike); else sum.last = 0.0;
   }
-  vec2 light = sum.light;
+${place === "paper" ? `  vec4 light = vec4(sum.light, 1.0, 1.0);
   // the staples: a crown and two legs each
   if (uWires > 0 && q.x > uPin.x && q.y > uPin.y && q.x < uPin.z && q.y < uPin.w) for (int i = 0; i < uWires; i += 2) {
     vec3 a = uWire[i].xyz - p, b = uWire[i + 1].xyz - p; vec2 qa = a.xy - uSun.xy * a.z, qb = b.xy - uSun.xy * b.z, t = qb - qa; float l = length(t); if (l < 1e-5) continue; t /= l;
@@ -340,7 +384,7 @@ ${place !== "paper" ? `    // from the one way of taking it to the other without
     float r = 0.24 * h, x = qa.x * t.y - qa.y * t.x; vec4 d = part(vec4(x + uWire[i].w, x - uWire[i].w, y0 + l, y0) / r);
     light *= 1.0 - (d.x - d.y) * (d.z - d.w) * smoothstep(0.0005, 0.002, h);
   }
-  return light;
+  return light;` : "  return sum.light;"}
 }
 `
 /* ---------- the room ---------- */
@@ -348,12 +392,12 @@ ${place !== "paper" ? `    // from the one way of taking it to the other without
 // the column a sheet's post stands on (from the sixth on: of a folded one)
 const LINE = `int line(int i) { return int(uLines[i >> 2][i & 3] + 0.5); }
 `
-const ROOM = `
+const ROOM = (place) => `
 // How much of what it stands in front of a sheet takes away, on its dark side and on its lit one,
 // which gives nearly as much light back.
 const vec2 DARK = vec2(0.7, 0.1);
 ${LINE}// What gets through a sheet on the whole, for light that comes from all round.
-vec2 mean(int k) { vec2 lets = uSun.zw * 0.85 * (1.0 - textureLod(uSilver, vec3(0.5, 0.5, float(uBits.w == 1 ? ${SEVENTH} : k)), 8.0).r); return uPly[k].x > 0.5 ? lets * lets * uPly[k].y : lets; }
+vec2 mean(int k) { vec2 lets = uSun.zw * 0.85 * (1.0 - textureLod(uSilver, vec3(0.5, 0.5, float(UNCUT ? ${SEVENTH} : k)), 8.0).r); return !UNCUT && uPly[k].x > 0.5 ? lets * lets * uPly[k].y : lets; }
 // The most sheet k can take up of the room from there (c: its middle, from p; n: the way p faces),
 // by how large it is, how far off its nearest part, how high over the paper and how much edge on;
 // and by how low over the horizon it stays.
@@ -364,17 +408,15 @@ float most(int k, vec3 c, vec3 n) {
 }
 // The share of the room that is seen from p, which faces n: every sheet as posts with flat
 // paper between them (one strip if it is flat, else four or six), each strip for the angle it
-// takes up. self, mine: as for keyLight, but here it is its own other half that is asked; v: how
-// far up the sheet p is (less than none: it is on the table).
-vec2 roomLight(vec3 p, vec3 n, int from, int self, int mine, float v) {
-  if (from == 0) return vec2(1.0);
-  Sum sum = none(); int up = -1;
-  for (; from != 0; from &= from - 1) {
-    int k = lowest(from); float alike = fract(uGrain[k].w) * 2.0; if (int(uGrain[k].w) != up) sum.last = 0.0; up = k;
+// takes up. self, mine: as for keyLight, but here it is its own other half that is asked, after all
+// the others and by itself (self less than none: it is not); v: how far up the sheet p is.
+vec2 roomLight(vec3 p, vec3 n, int from${place === "room" ? ", int self, int mine, float v" : ""}) {
+${place === "whole" ? "  if (from == 0) return vec2(1.0);\n" : ""}  Sum sum = none(); int up = -1;${place === "room" ? " bool own = self >= 0; vec2 others = vec2(1.0);" : ""}
+  ${place === "room" ? "for (; any(bvec2(from != 0, own)); from &= from - 1) {\n    bool its = from == 0; int k = its ? self : lowest(from); if (its) { own = false; others = sum.light; sum = none(); up = -1; }" : each(place)} float alike = fract(uGrain[k].w) * 2.0; if (int(uGrain[k].w) != up) sum.last = 0.0; up = k;
     float full = most(k, uBall[k].xyz - p, n); if (full <= 0.008) { sum.last = 0.0; continue; }
     vec3 g = uGrain[k].xyz, t = normalize(g - n * dot(g, n) + 1e-5 * uLight), a = cross(t, n);
     vec2 take = vec2(0.0), was = vec2(0.0); vec4 b = vec4(1.0, 0.0, 0.0, 0.0), ends = vec4(0.0); float all = 0.0;
-    int first = k == self && mine == 0 ? 2 : 0, last = k == self && mine == 1 ? 2 : (uBits.y >> k & 1) == 1 ? 1 : uPly[k].x > 0.5 ? 6 : 4;
+    int first = ${place === "room" ? "its && mine == 0 ? 2 : 0" : "0"}, last = ${place === "room" ? "its && mine == 1 ? 2 : " : ""}${place === "whole" ? "4" : "(uBits.y >> k & 1) == 1 ? 1 : uPly[k].x > 0.5 ? 6 : 4"};
     for (int i = first; i <= last; i++) {
       // the post, in the plane across it (x, and how high it stands where it is nearest) and its two ends (y, height)
       vec3 e0 = uPost[k * 14 + i * 2].xyz - p, e1 = uPost[k * 14 + i * 2 + 1].xyz - p;
@@ -382,8 +424,8 @@ vec2 roomLight(vec3 p, vec3 n, int from, int self, int mine, float v) {
       vec2 now = mix(vec2(dot(e0, a), end.z), vec2(dot(e1, a), end.w), clamp(-end.x / max(end.y - end.x, 1e-4), 0.0, 1.0));
       // Its own other half is as near as a hair, and so are the pages of the brochure, which curl as
       // they are turned: those are looked up where they really lie at that height.
-      if (k == self || (uBits.z == 1 && v >= 0.0)) { int c = line((uPly[k].x > 0.5 ? 5 : 0) + i); float r = v * ${ROWS}.0, r0 = min(floor(r), ${ROWS - 1}.0); vec3 m = mix(texelFetch(uNet, ivec2(c * 2, k * ${TALL} + int(r0)), 0).xyz, texelFetch(uNet, ivec2(c * 2, k * ${TALL} + int(r0) + 1), 0).xyz, r - r0) - p; now = vec2(dot(m, a), dot(m, n) - 0.001); }
-      if (i > first && (now.y > 0.0 || was.y > 0.0)) {
+${place === "room" ? `      if (its || uBits.z == 1) { int c = line((uPly[k].x > 0.5 ? 5 : 0) + i); float r = v * ${ROWS}.0, r0 = min(floor(r), ${ROWS - 1}.0); vec3 m = mix(texelFetch(uNet, ivec2(c * 2, k * ${TALL} + int(r0)), 0).xyz, texelFetch(uNet, ivec2(c * 2, k * ${TALL} + int(r0) + 1), 0).xyz, r - r0) - p; now = vec2(dot(m, a), dot(m, n) - 0.001); }
+` : ""}      if (i > first && (now.y > 0.0 || was.y > 0.0)) {
         // the strip up to here: from angle to angle (what lies lower than the paper itself is cut off),
         // and in the middle between them how far it reaches to both ends
         vec2 d = now - was; float cut = sign(was.x + d.x * was.y / (was.y - now.y + 1e-9));
@@ -401,7 +443,7 @@ vec2 roomLight(vec3 p, vec3 n, int from, int self, int mine, float v) {
     b.zw /= max(all, 1e-6); float takes = max(take.x, take.y) * smoothstep(0.008, 0.02, full);
     if (takes > 1e-4) add(sum, b, min(takes, 1.0), mean(k) * mix(1.0, smoothstep(0.03, 0.3, dot(uBall[k].xyz - p, n)), LOOSE), alike); else sum.last = 0.0;
   }
-  return sum.light;
+  return ${place === "room" ? "others * " : ""}sum.light;
 }
 `
 // The room's light on every sheet, a tile of 64 × 128 for each half of it and each side one can
@@ -430,13 +472,12 @@ void main() {
   }
   vN = vec3(a.w, b.xy) * (t.z == 0 ? 1.0 : -1.0); vV = b.w; vTile = t; gl_Position = vec4((vec2(float(i & 7) * 64.0, float(i >> 3) * 128.0) + at) / vec2(256.0, 192.0) - 1.0, 0.0, 1.0);
 }`
-const ROOMF = `${HEAD}
+// (Two programs, for the compiler's sake: the one for the room, the other for the soft box, which is drawn only
+// where a page asks for it. boxes: that one.)
+const ROOMF = (boxes) => `${HEAD}
 in vec3 vP, vQ, vT, vN; in float vV; flat in ivec4 vTile; uniform int uOver[6], uAsks[6]; uniform vec3 uLight; out vec4 o;
-${key("room")}${ROOM}
-void main() {
-  vec3 n = normalize(vN); vec2 room = roomLight(vP, n, uOver[vTile.x], -1, 0, vV);
-  if (vTile.w == 1) room *= roomLight(vP, n, 1 << vTile.x, vTile.x, vTile.y, vV); // on the inside its own other half
-  o = vec4(room, uAsks[vTile.x] == 0 ? vec2(1.0) : keyLight(vT, uAsks[vTile.x], vTile.x, -1));
+${key("room")}${ROOM("room")}
+void main() { ${boxes ? "o = vec4(1.0, 1.0, keyLight(vT, uAsks[vTile.x], vTile.x, -1));" : "o = vec4(roomLight(vP, normalize(vN), uOver[vTile.x], vTile.w == 1 ? vTile.x : -1, vTile.y, vV), 1.0, 1.0); // (on the inside its own other half too)"}
 }`
 
 /* ---------- on the paper, and on the table ---------- */
@@ -494,30 +535,30 @@ vec2 roomHere(vec2 s, bool front, float closed) { if (!front && closed >= 1.0) s
 // small picture (then without the staples, which are too fine for it). vS: the place on the print,
 // as the program that takes this in calls it.
 vec2 keyLight(vec3 p, int from, int self, int mine) {
-  float much = uSmall[uSelf >> 2][uSelf & 3]; if (much <= 0.0) return sharp(p, from, self, mine);
-  vec2 soft = small(uSelf * 4 + (vS.x < 0.0 ? 0 : 2), vS).zw * sharp(p, 0, self, mine); return much < 1.0 ? mix(sharp(p, from, self, mine), soft, much) : soft;
+  float much = uSmall[uSelf >> 2][uSelf & 3]; vec4 light = sharp(p, much < 1.0 ? from : 0, self, mine); if (much <= 0.0) return light.xy;
+  vec2 soft = small(uSelf * 4 + (vS.x < 0.0 ? 0 : 2), vS).zw * light.zw; return much < 1.0 ? mix(light.xy, soft, much) : soft;
 }
 `
 // The table: patches of the picture (aCell: which one, the sheets that count there for the
 // soft box, for the room), each a net of 4 × 4, laid down where the table is seen through it.
-const TABLEV = `${HEAD}
+const TABLEV = (place) => `${HEAD}
 layout(location=3) in vec4 aCell; uniform mat4 uVP; uniform vec3 uLight;
 out vec3 vP; out vec2 vRoom; flat out ivec2 vFrom;
-${key("table")}${ROOM}
+${key(place)}${ROOM(place)}
 const float DEEP = ${FLOOR_Z};
 void main() {
   vec2 s = (aCell.xy + vec2(float(gl_VertexID % 5), float(gl_VertexID / 5)) * 0.25) / vec2(${ACROSS}.0, ${DOWN}.0) * 2.0 - 1.0; mat4 m = uVP;
   vec2 a = vec2(m[0][0], m[1][0]) - s.x * vec2(m[0][3], m[1][3]), b = vec2(m[0][1], m[1][1]) - s.y * vec2(m[0][3], m[1][3]), e = vec2((s.x * m[2][3] - m[2][0]) * DEEP + s.x * m[3][3] - m[3][0], (s.y * m[2][3] - m[2][1]) * DEEP + s.y * m[3][3] - m[3][1]);
   vP = vec3(vec2(e.x * b.y - a.y * e.y, a.x * e.y - e.x * b.x) / (a.x * b.y - a.y * b.x), DEEP); gl_Position = uVP * vec4(vP, 1.0); gl_Position.z = gl_Position.w;
-  ivec2 from = ivec2(aCell.zw + 0.5); bool near = from.y >= 64; from.y &= 63; vRoom = near ? vec2(1.0) : roomLight(vP, vec3(0.0, 0.0, 1.0), from.y, -1, 0, -1.0); vFrom = ivec2(from.x, near ? from.y : 0);
+  ivec2 from = ivec2(aCell.zw + 0.5); bool near = from.y >= 64; from.y &= 63; vRoom = near ? vec2(1.0) : roomLight(vP, vec3(0.0, 0.0, 1.0), from.y); vFrom = ivec2(from.x, near ? from.y : 0);
 }`
 // The light lost there darkens the page's own ground (uGround), and red that comes through the film
 // is laid over it.
-const TABLEF = `${HEAD}
+const TABLEF = (place) => `${HEAD}
 in vec3 vP; in vec2 vRoom; flat in ivec2 vFrom; out vec4 o; uniform vec3 uLight; uniform float uDense, uAmbient, uGround;
-${COLOR}${key("table")}${ROOM}
+${COLOR}${key(place)}${ROOM(place)}
 void main() {
-  vec2 lost = (1.0 - uAmbient) * (1.0 - keyLight(vP, vFrom.x, -1, 0)) + uAmbient * (1.0 - vRoom * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, -1.0));
+  vec2 lost = (1.0 - uAmbient) * (1.0 - keyLight(vP, vFrom.x, -1, 0)) + uAmbient * (1.0 - vRoom * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y));
   vec3 lit = mix(vec3(1.0), srgb(1.0 - max(lost - 0.004, 0.0).xyy), uDense);
   // A long soft edge would show the levels as rings, and as rings in turn pink and grey where red
   // comes through. So it is reckoned in the levels the page itself will show (drop: how many darker,
@@ -530,7 +571,7 @@ void main() {
   // black that takes at least as many off the page, and what of them is given back
   float cover = max(ceil((max(drop.x, drop.y) - 0.5) * 255.0 / page), 0.0); o = vec4(floor(page * cover / 255.0 + 0.5) - drop.xyy, cover) / 255.0;
 }`
-export const lightPrograms = { cast: [CASTV, CASTF], cover: [COVERV, COVERF], rooms: [ROOMV, ROOMF], table: [TABLEV, TABLEF] }
+export const lightPrograms = { cast: [CASTV, CASTF], cover: [COVERV, COVERF], rooms: [ROOMV, ROOMF(false)], boxes: [ROOMV, ROOMF(true)], table: [TABLEV("table"), TABLEF("table")], whole: [TABLEV("whole"), TABLEF("whole")] }
 const UNITS = { uL: 0, uR: 1, uEdges: 2, uWhere: 3, uRises: 4, uSilver: 5, uNet: 6, uRoom: 7 }
 
 /* ---------- measuring the sheets ---------- */
@@ -793,8 +834,8 @@ export class FoldLight {
 
   // For print-fold-renderer.js, prime: draws once with one of its own programs, as it will be used.
   prime(name) {
-    const gl = this.gl, net = { cast: this.tileNet, rooms: this.halfNet, table: this.patchNet }[name]; if (!net) return name === "cover"
-    if (name !== "table") gl.bindFramebuffer(gl.FRAMEBUFFER, name === "cast" ? this.casts : this.rooms)
+    const gl = this.gl, net = { cast: this.tileNet, rooms: this.halfNet, boxes: this.halfNet, table: this.patchNet, whole: this.patchNet }[name]; if (!net) return name === "cover"
+    if (net !== this.patchNet) gl.bindFramebuffer(gl.FRAMEBUFFER, name === "cast" ? this.casts : this.rooms)
     gl.bindVertexArray(net.vao); gl.drawElementsInstanced(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0, 1); gl.bindVertexArray(null); return true
   }
 
@@ -824,17 +865,23 @@ export class FoldLight {
     // which sheets come between the soft box and each; and is that to be taken from the small picture?
     const seenBy = (m, bits) => bits & (~hidden | m.beside)
     const asks = this.asks = kin.map((m, k) => (whole ? 0 : seenBy(m, over(kin, k, L, true)))), one = !whole && bound(sheets), small = asks.map((from) => (one ? kin.reduce((most, m, k) => (from >> k & 1 ? Math.max(most, m.edgeOn) : most), 0) : 0))
-    let pieces = 0, flat = 0; at.uFrom.fill(0); at.uSmall.set(small)
+    let pieces = 0, flat = 0, posts = 0; at.uFrom.fill(0); at.uSmall.set(small)
     kin.forEach((m, k) => {
       if (!m) return
       if (m.flat) flat |= 1 << k
       m.pieces.forEach((q, j) => { const i = 2 * k + j; pieces |= 1 << i; at.uRows.set(q.rows ?? [0, ROWS, 0, 0], i * 4); if (!one || m.edgeOn < 1) at.uFrom.set([...q.from, low - 0.05, 1 / (high - low + 0.1)], i * 4); at.uTile.set(q.tile, i * 4); at.uPlane.set(q.plane, i * 4); at.uEnds.set(q.ends, i * 4) })
       at.uAxes.set(m.axes, k * 4); at.uReach.set(m.reach, k * 4); at.uBall.set([...m.mid, m.round], k * 4); at.uGrain.set([...m.grain, m.up + 0.49 * m.alike], k * 4); at.uFace.set([...m.face, m.flat ? m.bent : m.round], k * 4); at.uSize.set(m.size, k * 4); at.uPost.set(m.posts, k * 56)
-      const strip = m.edgeOn > 0 ? m.strip || stripped(m.v, m.shut, sheets[k].stands) : null; at.uPly.set([m.shut ? 1 : 0, m.more, m.edgeOn, strip ? strip.length / 12 : 0], k * 4)
+      const strip = m.edgeOn > 0 ? m.strip || stripped(m.v, m.shut, sheets[k].stands) : null; at.uPly.set([m.shut ? 1 : 0, m.more, m.edgeOn, 0], k * 4)
       if (strip) {
         const [ax, ay, tx, ty] = m.axes, near = [1e9, -1e9, 1e9, -1e9]
         for (let i = 0; i < strip.length; i += 4) { if (i % 12 === 8 && !strip[i + 3]) continue; const h = strip[i + 2], x = strip[i] - slope[0] * h, y = strip[i + 1] - slope[1] * h; [[x * ax + y * ay, m.reach[0], 0], [x * tx + y * ty, m.reach[2], 2]].forEach(([d, reach, o]) => { const soft = Math.max(reach * (h - low), 0.045); near[o] = Math.min(near[o], d - soft); near[o + 1] = Math.max(near[o + 1], d + soft) }) }
-        at.uStrip.set(strip, k * 144); if (whole) { at.uTurned.set(m.turned); at.uMeets.set(m.meets) } at.uNear.set(near, k * 4)
+        // (One that curls: its lower and its upper half a row each, from post to post in the middle.)
+        const many = strip.length / 12, curls = strip[11] > 0
+        for (let half = 0; half < (curls ? 2 : 1); half++) for (let j = 0; j < many; j++, posts++) {
+          const o = j * 12, a = curls && half ? o + 8 : o, b = curls && !half ? o + 8 : o + 4
+          at.uStrip.set([strip[a], strip[a + 1], strip[a + 2], strip[o + 3], strip[b], strip[b + 1], strip[b + 2], strip[o + 7]], posts * 8); at.uRow.set([k, j, many - 1 - j, curls ? half / 2 : -1], posts * 4)
+        }
+        if (whole) { at.uTurned.set(m.turned); at.uMeets.set(m.meets) } at.uNear.set(near, k * 4)
       }
     })
     if (whole) { at.uHeld.set(kin[0].held); at.uBend.set(kin[0].curl) }
@@ -844,7 +891,7 @@ export class FoldLight {
       at.uWire.set([x, y - h, z, wide, x, y + h, z, wide, x, y - h, z, wide, foot[0], y - h, foot[1], wide, x, y + h, z, wide, foot[0], y + h, foot[1], wide], i * 24)
     })
     const pin = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < Math.min(4, staples.length) * 24; i += 4) { const z = at.uWire[i + 2], x = at.uWire[i] - slope[0] * z, y = at.uWire[i + 1] - slope[1] * z, soft = 0.24 * (z - low) + at.uWire[i + 3]; pin[0] = Math.min(pin[0], x - soft); pin[1] = Math.min(pin[1], y - soft); pin[2] = Math.max(pin[2], x + soft); pin[3] = Math.max(pin[3], y + soft) }
-    at.uLines.set([...POSTS.open, ...columns(sheets[0].v, POSTS, true)]); at.uPin.set(pin); sheets.forEach((s, k) => { at.uTop[k] = s.box[5] }); this.wires = Math.min(4, staples.length) * 6; bits.set([pieces, flat, one ? 1 : 0, whole ? 1 : 0])
+    at.uLines.set([...POSTS.open, ...columns(sheets[0].v, POSTS, true)]); at.uPin.set(pin); sheets.forEach((s, k) => { at.uTop[k] = s.box[5] }); at.uList[0] = posts; this.wires = Math.min(4, staples.length) * 6; bits.set([pieces, flat, one ? 1 : 0, whole ? 1 : 0])
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.block); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.data)
     if (whole) return
 
@@ -856,9 +903,11 @@ export class FoldLight {
     // The room, on both sides of a sheet while it is being folded, else on the one that is seen.
     const eye = camera.eye, seen = [], both = ({ shut, flat }) => !shut && !flat, above = kin.map((m, k) => seenBy(m, over(kin, k, eye.map((v, i) => v - m.mid[i])) | (both(m) ? over(kin, k, eye.map((v, i) => m.mid[i] - v)) : 0)))
     kin.forEach((m, k) => { for (let i = 0; i < 4; i++) if (both(m) || !(i & 1)) seen.push(k, i >> 1, i & 1, both(m) && i & 1 ? 1 : 0) })
-    const { p, u } = programs.rooms; gl.useProgram(p); gl.uniform4iv(u.uTiles, seen); gl.uniform1iv(u.uOver, above); gl.uniform1iv(u.uAsks, asks.map((from, k) => (small[k] > 0 ? from : 0))); gl.uniform3fv(u.uLight, L)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.rooms); gl.viewport(0, 0, 512, 384); gl.disable(gl.DEPTH_TEST)
-    gl.bindVertexArray(this.halfNet.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.halfNet.count, gl.UNSIGNED_SHORT, 0, seen.length / 4)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.rooms); gl.viewport(0, 0, 512, 384); gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(this.halfNet.vao)
+    const fill = ({ p, u }, tiles) => { gl.useProgram(p); gl.uniform4iv(u.uTiles, tiles); gl.uniform1iv(u.uOver, above); gl.uniform1iv(u.uAsks, asks); gl.uniform3fv(u.uLight, L); gl.drawElementsInstanced(gl.TRIANGLES, this.halfNet.count, gl.UNSIGNED_SHORT, 0, tiles.length / 4) }
+    fill(programs.rooms, seen)
+    // and beside it the soft box's, of those that ask for it
+    const asked = seen.filter((_, i) => { const k = seen[i & ~3]; return small[k] > 0 && asks[k] }); if (asked.length) { gl.colorMask(false, false, true, true); fill(programs.boxes, asked); gl.colorMask(true, true, true, true) }
     gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
   // Where the programs look for all this.
@@ -882,8 +931,8 @@ export class FoldLight {
   get shut() { const [x, , z] = this.kin[0].mid; return smooth((Math.atan2(z - 0.03, x) - Math.atan2(this.L[2], this.L[0])) / 0.42 + 0.5) }
 
   // The table's shadows, after the paper and only where there is none: it lies behind everything.
-  table({ p, u }, vp, dense) {
-    const gl = this.gl, n = reached(this.kin, this.hidden, vp, this.slope); if (!n) return
+  table(programs, vp, dense) {
+    const gl = this.gl, { p, u } = this.bits[3] ? programs.whole : programs.table, n = reached(this.kin, this.hidden, vp, this.slope); if (!n) return
     gl.useProgram(p); gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform3fv(u.uLight, this.L); gl.uniform1f(u.uAmbient, this.ambient); gl.uniform1f(u.uGround, this.ground); gl.uniform1f(u.uDense, dense)
     gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.bindVertexArray(this.patchNet.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.patches); gl.bufferSubData(gl.ARRAY_BUFFER, 0, patches, 0, n); gl.drawElementsInstanced(gl.TRIANGLES, this.patchNet.count, gl.UNSIGNED_SHORT, 0, n / 4)

@@ -167,6 +167,8 @@ const projects = [
     navHash: "ongoing",
     alsoIn: ["game"],
     image: "assets/framer-live/youtube-pjbu-hq.jpg",
+    // 4:3. Shown whole, as every picture is up to 700px, it had bars at its sides (Red, 30 Dec 2026).
+    narrowImageFit: "cover",
     webglEmbed: "curtain-play/",
   },
   {
@@ -2734,6 +2736,7 @@ function mediaStyle(project) {
   return [
     "--media-aspect: 16 / 9",
     `--image-fit: ${project.imageFit || "cover"}`,
+    ...(project.narrowImageFit ? [`--narrow-image-fit: ${project.narrowImageFit}`] : []),
     `--image-position: ${project.imagePosition || "center center"}`,
     // A booklet has no ground to keep a distance to: its cover is as high as the
     // frame, like every picture beside it (Red, 2026-12-29). Contain plus a scale

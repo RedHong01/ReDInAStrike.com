@@ -2919,7 +2919,8 @@ html[data-side-strip] .about-resume-band {
 
 .resume-word {
   position: absolute;
-  left: calc(-1 * var(--content-edge-pad) - 16px);
+  /* The R begins under the logo. Further out the window's edge cut its foot (Red, 30 Dec 2026). */
+  left: calc(var(--header-pad) - var(--content-edge-pad));
   top: calc(var(--resume-band-y) - var(--resume-word-lift));
   z-index: 6;
   margin: 0;
@@ -3987,7 +3988,7 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   }
 
   .project-media img {
-    object-fit: contain;
+    object-fit: var(--narrow-image-fit, contain);
   }
 
   .project-meta {

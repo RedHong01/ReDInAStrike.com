@@ -938,6 +938,8 @@ const checks = {
   // The window takes another width. Up to 700px a picture is shown whole and above that
   // it fills its card, and there are widths on both sides with as many cells: then only
   // how the picture stands tells that its dots are old.
+  // (Curtain was the one picture bent enough to tell by. It fills its card at every width
+  // since 30 December 2026, --narrow-image-fit in main.js, so here it is shown whole again.)
   async widths({ page, width, height, fail }) {
     const to = async (width) => {
       await page.setViewportSize({ width, height })
@@ -956,6 +958,7 @@ const checks = {
     }
     const ready = async () => {
       await load(page, "/")
+      await page.addStyleTag({ content: "@media (max-width: 700px) { .project-card:not(.is-project-preview) .project-media > img { object-fit: contain !important } }" })
       await chooseCategory(page)
       await page.waitForFunction(() => window.__odd() && window.__fresh(window.__odd()))
     }

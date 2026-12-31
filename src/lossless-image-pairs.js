@@ -39,5 +39,45 @@ export const losslessImagePairs = [
   [
     "assets/serial-deminer/14-ouluH8FSt.png",
     "assets/serial-deminer/14-ouluH8FSt.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/cover.png",
+    "assets/case-study/dropline/cover.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/poster-zh.png",
+    "assets/case-study/dropline/poster-zh.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/poster-en.png",
+    "assets/case-study/dropline/poster-en.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/panel-ok.png",
+    "assets/case-study/dropline/panel-ok.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/panel-lost.png",
+    "assets/case-study/dropline/panel-lost.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/repair-1.png",
+    "assets/case-study/dropline/repair-1.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/repair-2.png",
+    "assets/case-study/dropline/repair-2.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/repair-3.png",
+    "assets/case-study/dropline/repair-3.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/levels.png",
+    "assets/case-study/dropline/levels.lossless.webp"
+  ],
+  [
+    "assets/case-study/dropline/screenshot.png",
+    "assets/case-study/dropline/screenshot.lossless.webp"
   ]
 ]

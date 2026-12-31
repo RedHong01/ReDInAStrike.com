@@ -36,6 +36,7 @@ const routes = [
   "enlargements",
   "off-screen",
   "hohhot",
+  "dropline",
 ]
 
 function baseFor(route) {

@@ -125,7 +125,7 @@ export function projectArticleMarkup(project, page, tools) {
       </header>
       ${play}
       ${prototype ? `<section class="pa-section pa-prototype" aria-label="Interactive prototype">${row(prototype)}</section>` : ""}
-      ${page.lead ? `<section class="pa-section" aria-label="${name}, video">${blocks([page.lead])}</section>` : ""}
+      ${page.lead ? `<section class="pa-section" aria-label="${name}, ${page.lead.kind === "pictures" ? "posters" : "video"}">${blocks([page.lead])}</section>` : ""}
       ${page.sections.map((section) => `<section class="pa-section">${words(section)}${blocks(section.media)}</section>`).join("")}
     </article>`
 }

@@ -88,5 +88,95 @@
     "width": 1080,
     "height": 780,
     "pixelSha256": "f21f602d73db51d07f568b1b788274e562a09cec0f602f1f65abf08d6208761e"
+  },
+  {
+    "source": "assets/case-study/dropline/cover.png",
+    "optimized": "assets/case-study/dropline/cover.lossless.webp",
+    "before": 38046,
+    "after": 15214,
+    "width": 1280,
+    "height": 720,
+    "pixelSha256": "3ddb0f9043200202cd1ecfb4bd4f3e46510289f51759121c66ef10b96a4526f6"
+  },
+  {
+    "source": "assets/case-study/dropline/poster-zh.png",
+    "optimized": "assets/case-study/dropline/poster-zh.lossless.webp",
+    "before": 315825,
+    "after": 103108,
+    "width": 1600,
+    "height": 2400,
+    "pixelSha256": "1b1628fe773bfdf51674428532572aea2cba256b9e8bcd57b0f8a5fdfebf104e"
+  },
+  {
+    "source": "assets/case-study/dropline/poster-en.png",
+    "optimized": "assets/case-study/dropline/poster-en.lossless.webp",
+    "before": 317052,
+    "after": 98316,
+    "width": 1600,
+    "height": 2400,
+    "pixelSha256": "e091661b9d35fb595bbc24fdac05207cc791e533ba16eccb94a91ed13e5f3336"
+  },
+  {
+    "source": "assets/case-study/dropline/panel-ok.png",
+    "optimized": "assets/case-study/dropline/panel-ok.lossless.webp",
+    "before": 227299,
+    "after": 70804,
+    "width": 2304,
+    "height": 1344,
+    "pixelSha256": "3f2897c2b812bb54156a05d9f4d273033079d9144a1b84c0e0f47a49b9282ce4"
+  },
+  {
+    "source": "assets/case-study/dropline/panel-lost.png",
+    "optimized": "assets/case-study/dropline/panel-lost.lossless.webp",
+    "before": 380647,
+    "after": 114262,
+    "width": 2304,
+    "height": 1932,
+    "pixelSha256": "6f4141684d338b9bcc83b048259e74f5edd7124ee985c2328b9fb0ecd5def081"
+  },
+  {
+    "source": "assets/case-study/dropline/repair-1.png",
+    "optimized": "assets/case-study/dropline/repair-1.lossless.webp",
+    "before": 46211,
+    "after": 20738,
+    "width": 1248,
+    "height": 828,
+    "pixelSha256": "ddefec182f42955d924696bf110004551faa51ea0f454ef0944ff9884afbb6d0"
+  },
+  {
+    "source": "assets/case-study/dropline/repair-2.png",
+    "optimized": "assets/case-study/dropline/repair-2.lossless.webp",
+    "before": 5014,
+    "after": 116,
+    "width": 1248,
+    "height": 828,
+    "pixelSha256": "4a0cb8d3ee4b19f50ec4a0858d395662f040945d8c471669b567630664cdd425"
+  },
+  {
+    "source": "assets/case-study/dropline/repair-3.png",
+    "optimized": "assets/case-study/dropline/repair-3.lossless.webp",
+    "before": 46374,
+    "after": 18080,
+    "width": 1248,
+    "height": 828,
+    "pixelSha256": "1103f3bfa818b7f8d88c1e145a00d7a17e70e86b030b17e186841ca01ab7c6b8"
+  },
+  {
+    "source": "assets/case-study/dropline/levels.png",
+    "optimized": "assets/case-study/dropline/levels.lossless.webp",
+    "before": 53342,
+    "after": 8166,
+    "width": 2560,
+    "height": 962,
+    "pixelSha256": "ffc342c48add227b2fcc266b51928917b618340ff6da002c8e10887fb084891f"
+  },
+  {
+    "source": "assets/case-study/dropline/screenshot.png",
+    "optimized": "assets/case-study/dropline/screenshot.lossless.webp",
+    "before": 20208,
+    "after": 5412,
+    "width": 2560,
+    "height": 1082,
+    "pixelSha256": "079f7eef77eab5145cd9490a13769662c6f90f583ffff67ef3f9b799ab0944d5"
   }
 ]

@@ -56,6 +56,7 @@ const instrument = shot("instrument/screens", "png")
 const fridge = (name, alt, caption) => ({ image: `assets/myfridge/app/${name}.jpg`, alt, caption, span: 2, screen: true })
 const hub = shot("case-study/assets-hub", "png")
 const hubClose = shot("case-study/assets-hub", "jpg")
+const dropline = shot("case-study/dropline", "png")
 
 export const projectPages = {
   "/serialdeminer": {
@@ -731,6 +732,63 @@ export const projectPages = {
             { image: "assets/case-study/type3/hohhot-badge-back.jpg", span: 3, offset: "74px", rotate: 0, alt: "Badge, back, 6 by 9 inches" },
           ] },
         ],
+      },
+    ],
+  },
+  "/dropline": {
+    summary: "A tray app for an Apple Studio Display XDR.",
+    intro: pair(
+      "Dropline is a tray app for Windows\u00a011. It makes an external Apple Studio Display\u00a0XDR work well with a laptop.",
+      "悬线是 Windows 11 上的托盘小工具，让外接的 Apple Studio Display XDR 和笔记本好好配合。",
+    ),
+    facts: [["For", "Apple Studio Display XDR"], ["System", "Windows 11, so far tested on one computer"], ["Price", "Free and open source, MIT License"], ["Download", "Coming soon on GitHub"]],
+    lead: { kind: "pictures", items: [
+      dropline("poster-zh", "The poster in Chinese", null, 6),
+      dropline("poster-en", "The poster in English", null, 6),
+    ] },
+    sections: [
+      {
+        title: pair("The break shows what to fix", "断在哪里，就修哪里"),
+        text: pair(
+          "One line hangs from the computer, passes the cable, the picture, HDR and the keys, and turns into the brightness slider of the external display.",
+          "一根线从电脑挂下来，经过连接线、画面、HDR 和按键，拐个弯，就是外屏的亮度滑块。",
+        ),
+        media: [{ kind: "pictures", items: [
+          dropline("panel-ok", "The panel when all is well, in Chinese and in English", null, 6),
+          dropline("panel-lost", "The panel when HDR is gone: the line is broken at that row", null, 6),
+        ] }],
+      },
+      {
+        title: pair("It comes back by itself", "自己找回来"),
+        text: pair(
+          "Plug in the display or wake the computer, and 5K60 and HDR come back by themselves. During the repair the screen is black for a while.",
+          "插上显示器，或者电脑醒来以后，5K60 和 HDR 自动找回来。修的时候，屏幕会黑一会儿。",
+        ),
+        media: [{ kind: "pictures", rows: true, items: [
+          dropline("repair-1", "The external display: the row HDR has slipped", pair("HDR drops out", "HDR 掉了")),
+          dropline("repair-2", "The external display is black", pair("Black for a while", "黑一会儿")),
+          dropline("repair-3", "The external display: 5K60 and HDR stand in line", pair("Back again", "回来了")),
+        ] }],
+      },
+      {
+        title: pair("Each screen has its own level", "两块屏，各管各的"),
+        text: pair(
+          "With only the external display on, the brightness keys set it, 5% a press. The laptop screen keeps its own brightness.",
+          "只亮外屏时，亮度键直接调外屏，每按一下 5%。内屏有自己的亮度，互不影响。",
+        ),
+        media: [{ kind: "pictures", items: [
+          dropline("levels", "Four presses: the external display goes from 52% to 72%, the laptop screen stays at 70%", pair("Left, the external display; right, the laptop screen, off", "左边是外屏，右边是没亮着的内屏"), 12),
+        ] }],
+      },
+      {
+        title: pair("Screenshots look like the screen", "截图和屏幕上一样"),
+        text: pair(
+          "With HDR on, screenshots keep the right brightness and color.",
+          "HDR 开着，截图的亮度和颜色也是对的。",
+        ),
+        media: [{ kind: "pictures", items: [
+          dropline("screenshot", "A piece taken out of the external display has the colors it has there", null, 12),
+        ], note: pair("Studio Display XDR is an Apple product. This tool is not affiliated with Apple.", "Studio Display XDR 是 Apple 的产品，本工具与 Apple 无关。") }],
       },
     ],
   },

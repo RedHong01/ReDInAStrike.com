@@ -346,6 +346,19 @@ const projects = [
   },
   // Enlargements, OFF SCREEN and Hohhot (Type 3, Fall 2026): src/type3-cases.js.
   ...type3Projects,
+  // Last, because the places of the others in this list decide their sides.
+  {
+    pageTitle: "Dropline",
+    displayTitle: "Windows Tray App",
+    date: "12/31/2026",
+    path: "/dropline",
+    navHash: "interaction",
+    image: "assets/case-study/dropline/cover.png",
+    titleLogo: "assets/case-study/title-logos/dropline.svg",
+    // The name stands alone on its strip of the cover: the bar takes all of it.
+    pictureName: [60 / 1280, 463 / 720, 769.7 / 1280, 211.6 / 720],
+    mediaBackground: "#f8f7f5",
+  },
 ]
 
 const routeMap = new Map(projects.map((project) => [project.path, project]))

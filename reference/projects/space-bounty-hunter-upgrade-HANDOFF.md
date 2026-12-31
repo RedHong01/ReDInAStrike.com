@@ -20,7 +20,7 @@
   - 原稿是页面 `841:964`。网站已经不嵌它了，但它是四月的原稿，照旧不要动。
   - **网站现在嵌的是升级页 `2551:1242`，从 `2562:1243`（101）开始播。改这一页，线上立刻跟着变。**
   - 升级稿是页面「Project 2 · Upgrade」，`2551:1242`。
-  - 版本记录里的存档：动手前「SBH · before the Project 2 upgrade (2026-12-30)」，画面做完「SBH · Project 2 upgrade, finished (2026-12-30)」，动效做完「SBH · Project 2 upgrade, with motion (2026-12-30)」，换速写之前「SBH · before the hunter replaces the sketch on 505 (2026-12-30)」，换六样新图和修毛病之前「SBH · before the six new drawings and the motion repairs (2026-12-30)」。
+  - 版本记录里的存档：动手前「SBH · before the Project 2 upgrade (2026-12-30)」，画面做完「SBH · Project 2 upgrade, finished (2026-12-30)」，动效做完「SBH · Project 2 upgrade, with motion (2026-12-30)」，换速写之前「SBH · before the hunter replaces the sketch on 505 (2026-12-30)」，换六样新图和修毛病之前「SBH · before the six new drawings and the motion repairs (2026-12-30)」，修商店标签栏之前「SBH · before the store's tabs are repaired (2026-12-30)」。
 - 动效清单和录屏脚本：`reference/projects/space-bounty-hunter/motion/`。
 - 数值算法：`reference/projects/space-bounty-hunter/upgrade-numbers.py`，`python3` 直接跑，每个数都有公式。
 
@@ -66,6 +66,8 @@ Figma 播放器的脾气，都是实测的：
 - 两屏里结构不同的同名层会互相溶解，看着像重影。要用同一份图的复制件。
 - 时间轴设成 3600 秒，不然会循环。
 
+商店页头里，亮着的标签是单独一块底板 `Tab lit`，盖在细体字上面，自己带着一份粗体字 `Lit words` 和粗线 `Tab line`，滑到哪儿，哪儿的字就是粗的；粗体字的横坐标要正好抵消底板的横坐标，字才不会跟着跑；`Tabs ground` 是标签的白底，`Store sentence` 走在它下面，在 602、603 停在左边画面外；底栏的 `Status box` 在 603 停在下边画面外。这几层在三屏里要同名。
+
 层名的意思：`Set ·` 是一起动的一组，`Leaving ·` 是上一屏正在离开的东西，平时看不见；带锁的层停在画面外等着进场。删了，动效就断。
 
 `motion/motion.json` 写着每一屏动什么、什么时候动。改动效：改它，再把它当 `args`，在 `2551:1242` 这一页上跑 `motion-in-figma.js`。每次跑会先拆掉旧的再装新的。选种族、星图这类共用一个地方的画面，要整组一起跑。`links.json` 是 333 条连线，最后一项写着切换方式，按键是一键一条。
@@ -80,6 +82,7 @@ Figma 播放器的脾气，都是实测的：
 4. **屏幕上印的按键大多按了没用。** 一条跳转上写了两个以上的键，播放器一个都不认。现在一键一条。
 5. **214 印的 C 会弹出 Figma 的登录框。** C 是播放器自己的键，换成了 V。播放器自己占的还有 F（全屏）、N（下一屏）、R（重来）、Z（缩放）。
 6. **换了六样新图。** 首页塔尖（像付费水晶）、鼻子（像相面图）、势力区的旗（像别家的标志）、蜂巢的毒气（像药片）、无头怪物的断骨（像眼睛）、商店的盔甲和奖杯。
+7. **商店四屏的标签栏**（傍晚修的）。C.A.T. 和 OTHER 之间的竖线回来了，升级时「C.A.T」补了一个点，按钮变宽，盖住了它。战斗通行证亮自己的标签，买水晶一个都不亮；四月原稿四屏都亮 WEAPON SKINS。602 上没亮的五个标签原来是粗体，改成和另外三屏一样的细体。「Everything here changes looks only」那行字从标签底下穿过去，不再压在标签上。603 的底色和 601、602 一样了，切换时不闪白。602 的底栏往下挪了半个像素，底边那条细线没了；页头放到了卡片区下面，不然播放器会把它单独贴图，页头底边的线就发虚。
 
 换图只换主组件就行，画面外等着的副本都是实例，会跟着换。但有四个副本自带颜色，主组件的层一换就丢：405、406 的斗篷是白的，601 的盔甲和奖杯是 34% 的黑，不接颜色变量。
 
@@ -100,9 +103,10 @@ Figma 播放器的脾气，都是实测的：
 - `public/assets/sbh/screens/`：15 张新图，1920×1080。`src/media-sizes.js` 里的尺寸一起改了。
 - `public/assets/framer-live/service-game-ui-2026-b.png` 和 `.webp`：卡片封面，换成新的标题画面。两个文件像素完全一样。
 - `public/assets/videos/space-bounty-hunters.mp4` 和 `public/assets/sbh/recording-poster.jpg`：新录屏，主线走一遍，两分钟，1080p，没有声音。旧录屏 4 分半，有声音，在 git 历史里。
+- `src/project-article.css`：全屏玩原型时，下面那排字固定用浅色。原来跟着项目的深色走，在黑底上看不见，三个带原型的项目都是。
 - `public/fonts/`：中文字体补了新文字里的「坊、算、缺、青、遍」。
 
-只改了几屏时不用整段重录：录变了的那一小段，逐帧和原来的帧对齐，两头完全一样的地方就是接缝，换掉中间的帧再编码。12 月 30 日的六段就是这样换的。
+只改了几屏时不用整段重录：录变了的那一小段，逐帧和原来的帧对齐，两头完全一样的地方就是接缝，换掉中间的帧再编码。12 月 30 日下午的六段，和傍晚从进商店到结尾的那一段，都是这样换的。
 
 重录：`record-prototype.mjs 输出文件夹 起点 "步骤" 30 1.5`，步骤在 `recording-steps.txt`，分两段录，再用 ffmpeg 拼。它接管播放器的时钟，一帧一帧推进，机器再忙也不卡。
 

@@ -106,7 +106,8 @@ if (wanted("book")) {
     for (const [name, z] of [["a little", { s: 1.08 }], ["half way", { s: 1.6 }], ["enlarged", { s: 2.4 }], ["at its left", { s: 2.4, x: 1.4 }], ["at its right", { s: 2.4, x: -1.4 }], ["as large as it gets", { s: 3, x: 0.5, y: 0.4 }]]) { await zoom(z); await sleep(260); await look(`book ${name}`) }
     await page.evaluate(() => { document.querySelector("[data-print-mockup]").printMockup.test.pose({ direction: 1, theta: 1.1 }) }); await sleep(120); await look("book enlarged, a page half way over")
     await page.evaluate(() => { const { test } = document.querySelector("[data-print-mockup]").printMockup; test.clear(); test.zoom({ s: 1 }) }); await sleep(300); await look("book at rest again")
-    await apart(page, look, [0.25, 0.5, 0.75])
+    // (In a narrow window it is laid open first, two pages wide: src/print-loose-model.js, FOLDS_BACK.)
+    await apart(page, look, [0.08, 0.16, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 0.93])
   }
   const pictures = new Map(), { page, errors, close } = await open("pitchfork")
   await states(page, async (name) => { await reaches(page, ".pm-canvas", name); await whole(page, name); pictures.set(name, await seen(page, name)) })
@@ -118,11 +119,6 @@ if (wanted("book")) {
   const plain = await open("pitchfork", { column: false })
   // (Loose, or with a page in the air, it is on its way: no two pictures of that are the same.)
   await states(plain.page, async (name) => { if (!/apart|a page half way/.test(name)) samePage(pictures.get(name), await seen(plain.page, `${name}, without`, PAGE), name) }); await plain.close()
-  // As it is taken apart and bound on trial (src/trials/sheets.js; the public site does not know the word): in a
-  // narrow window it is laid open first, two pages wide.
-  const trial = await open("pitchfork?closes=fold"); await bring(trial.page, ".pm-stage"); await ready(trial.page); await sleep(700)
-  await apart(trial.page, async (name) => { await reaches(trial.page, ".pm-canvas", `${name}, on trial`); await whole(trial.page, `${name}, on trial`) }, [0.08, 0.16, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 0.93])
-  assert.deepEqual(trial.errors, [], "no errors"); await trial.close()
   pass("book: at rest, enlarged, with a page in the air and taken apart it goes on to the screen's edge, and stands where it stood")
 }
 if (wanted("hang")) {

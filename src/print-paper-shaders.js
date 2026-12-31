@@ -256,7 +256,7 @@ uniform float uJoin[9];
 uniform vec4 uOverPage, uOverSheet, uOverGap;
 // How much of what is on a sheet's back, or on the other half of a folded one, is still to be
 // seen through it: 1 in the book, 0 on a page alone (print-loose-model.js).
-uniform float uShows, uFades; // (uFades: 1, and what is seen through rice paper goes as softly, on trial: print-loose-model.js, FOLDS_BACK)
+uniform float uShows;
 ${paperEdges}${shadowMask}
 ${color}
 // Where a place on the page lies in its picture: never beyond the page's own edge
@@ -574,7 +574,7 @@ void main() {
     // their own the thin places are darker and the strands whiter; over a
     // light page the two nearly cancel, so the sheet's own share is pushed
     // past that, most for the strands, to keep them and its clouds in sight.
-    float pass = clamp(uSeeThrough * cloud * (1.0 - ink) * (1.0 - reverseInk * mix(1.0, uShows, uFades)), 0.0, 0.95);
+    float pass = clamp(uSeeThrough * cloud * (1.0 - ink) * (1.0 - reverseInk * uShows), 0.0, 0.95);
     float touch = exp(-max(vWorld.z - uRest - (uSaddle.x > 0.0 ? saddle(vWorld.x) : 0.0), 0.0) / 0.008) * (vWorld.x < 0.0 ? uUnder.x : uUnder.y);
     // What comes back through the sheet without a page to show: lifted off
     // it, that page's light spread into a glow; on the bare table (whatever
@@ -668,9 +668,9 @@ uniform vec3 uEye, uRoll;
 uniform vec2 uGround;
 uniform int uSheets;
 uniform vec4 uSheet[${FAN_SHEETS}];
-// A book in the air (looseKept): how high the table is under it, and how much higher for every
-// page width up; how much of its shadow is worked out so (the rest is the bound book's).
-uniform vec2 uLooseGround;
+// A book in the air (looseKept): how high the table is under it; how much of its shadow is worked
+// out so (the rest is the bound book's).
+uniform float uLooseGround;
 uniform float uLooseShare;
 uniform vec2 uSheetHigh[${FAN_SHEETS}];
 ${shadowMask}
@@ -811,9 +811,7 @@ void main() {
   vec3 lost = max(vec3(key), leaf * (1.0 - uThrough)) * uKeyShare;
   lost += max(room, keptRoom(p) * (p.x < 0.0 ? uRoom.x : uRoom.y)) * (1.0 - uKeyShare);
   if (uLooseSheets > 0) {
-    // (The table lies lower under a folded book: the place on it that is seen here.)
-    vec2 low = vec2(min(uLooseGround.x + TABLE, 0.0), uLooseGround.y), t = uEye.xy + (p - uEye.xy) * (uEye.z - low.x - low.y * uEye.y) / (uEye.z + low.y * (p.y - uEye.y));
-    vec3 kept = looseKept(vec3(t, uLooseGround.x + uLooseGround.y * t.y), 1.0);
+    vec3 kept = looseKept(vec3(p, uLooseGround), 1.0);
     lost = mix(lost, (kept.x - kept.z * uThrough) * uKeyShare + kept.y * (1.0 - uKeyShare), uLooseShare);
   }
   // What is less than a level of grey ends here: a canvas may end sooner (a card's).

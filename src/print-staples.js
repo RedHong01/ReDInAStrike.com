@@ -15,7 +15,7 @@ export const STAPLE_LIES = 0.0022
 // through the paper.) up: how much of a leg has come through; flat: how far it is bent down. The answer for each leg: a
 // matrix that lays the wire of stapleMesh along it.
 export const STITCHES = [0.5, -0.5], CROWN_MM = 12.7, LEG_MM = 5.5
-export function legsAt({ y, x = 0, z, up = 1, flat = 1, pageWidthMm }) {
+export function legsAt({ y, x = 0, z, up = 1, flat = 1, pageWidthMm = 215.9 }) {
   const half = CROWN_MM / 2 / pageWidthMm, long = LEG_MM / pageWidthMm * up, a = flat * Math.PI / 2, s = Math.sin(a), c = Math.cos(a), k = long / STAPLE_LENGTH
   return up <= 0 ? [] : [1, -1].map((end) => [1, 0, 0, 0, 0, -end * s * k, c * k, 0, 0, end * c, s, 0, x, y + end * half - end * s * long / 2, z + c * long / 2 + STAPLE_LIES * s - 0.008 * (1 - up), 1])
 }

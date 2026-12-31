@@ -376,12 +376,13 @@ if (wanted("words")) {
     // they lie with that word chosen and nothing else done.
     {
       await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded"); await sleep(1500)
-      await to(fold + 100, 900); await choose("interaction"); await typed("interaction"); await sleep(1500)
-      const there = (await lie()).words, off = []
-      for (const wait of [120, 300]) {
-        await choose("graphic"); await typed("graphic"); await sleep(900); await choose("interaction"); await typed("interaction"); await sleep(wait)
-        await page.evaluate((top) => new Promise((done) => { const from = scrollY, start = performance.now(), step = () => { const share = Math.min(1, (performance.now() - start) / 250); scrollTo({ top: from + (top - from) * share, behavior: "instant" }); share < 1 ? requestAnimationFrame(step) : done() }; requestAnimationFrame(step) }), fold + (wait === 120 ? 320 : 100)); await sleep(1500)
-        off.push(...(await lie()).words.map((word, i) => Math.hypot(word[0] - there[i][0], word[1] - there[i][1])))
+      await to(fold + 100, 900)
+      const there = {}, off = []
+      for (const name of ["graphic", "interaction"]) { await choose(name); await typed(name); await sleep(1500); there[name] = (await lie()).words }
+      for (const [first, second, wait] of [["game", "graphic", 250], ["graphic", "interaction", 600]]) {
+        await choose(first); await typed(first); await sleep(1200); await choose(second); await sleep(wait)
+        await page.evaluate((by) => new Promise((done) => { const from = scrollY, start = performance.now(), step = () => { const share = Math.min(1, (performance.now() - start) / 250); scrollTo({ top: from + by * share, behavior: "instant" }); share < 1 ? requestAnimationFrame(step) : done() }; requestAnimationFrame(step) }), 220); await typed(second); await sleep(1500)
+        off.push(...(await lie()).words.map((word, i) => Math.hypot(word[0] - there[second][i][0], word[1] - there[second][i][1])))
       }
       assert(Math.max(...off) < 0.5, `${engine} ${size.join("x")}, a word chosen in the small header and the page pulled on: the words rest ${Math.max(...off).toFixed(1)} px beside their places`)
     }

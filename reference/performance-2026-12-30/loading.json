@@ -1,0 +1,190 @@
+{
+ "method": "Chromium with the built site; the line is calculated (one shared rate, the round trip, slow start, the priorities of the requests), so the network of the moment plays no part. Medians of three alternating runs. Counted until the opening is over: the two full Chinese fonts (454 KB) and the worker with its list (16 KB) come after that. How much the old site sends again at a return visit is tossed for (by the first bit of a hash of each file's address); see returnVisitsMeasured for real ones. 'before' of the return visit starts from an empty browser, 'after' is the second, fourth and sixth visit in one browser.",
+ "rows": [
+  {
+   "line": "20 Mbit/s, 60 ms",
+   "visit": "first visit",
+   "version": "before",
+   "runs": 3,
+   "requests": 62,
+   "KB": 3881,
+   "firstContentMs": 596,
+   "firstPictureMs": 1044,
+   "secondPictureMs": 1079,
+   "openingOverMs": 2279,
+   "allLoadedMs": 1876
+  },
+  {
+   "line": "20 Mbit/s, 60 ms",
+   "visit": "first visit",
+   "version": "after",
+   "runs": 3,
+   "requests": 63,
+   "KB": 3186,
+   "firstContentMs": 540,
+   "firstPictureMs": 713,
+   "secondPictureMs": 748,
+   "openingOverMs": 1940,
+   "allLoadedMs": 1526
+  },
+  {
+   "line": "20 Mbit/s, 60 ms",
+   "visit": "back after more than ten minutes (as long as GitHub Pages lets a browser keep a file), nothing changed in between",
+   "version": "before",
+   "runs": 3,
+   "requests": 62,
+   "KB": 2838,
+   "firstContentMs": 572,
+   "firstPictureMs": 827,
+   "secondPictureMs": 862,
+   "openingOverMs": 1874,
+   "allLoadedMs": 942
+  },
+  {
+   "line": "20 Mbit/s, 60 ms",
+   "visit": "back after more than ten minutes (as long as GitHub Pages lets a browser keep a file), nothing changed in between",
+   "version": "after",
+   "runs": 3,
+   "requests": 1,
+   "KB": 2,
+   "firstContentMs": 328,
+   "firstPictureMs": 369,
+   "secondPictureMs": 369,
+   "openingOverMs": 1389,
+   "allLoadedMs": 437
+  },
+  {
+   "line": "100 Mbit/s, 25 ms",
+   "visit": "first visit",
+   "version": "before",
+   "runs": 3,
+   "requests": 62,
+   "KB": 3881,
+   "firstContentMs": 312,
+   "firstPictureMs": 423,
+   "secondPictureMs": 430,
+   "openingOverMs": 1376,
+   "allLoadedMs": 592
+  },
+  {
+   "line": "100 Mbit/s, 25 ms",
+   "visit": "first visit",
+   "version": "after",
+   "runs": 3,
+   "requests": 63,
+   "KB": 3186,
+   "firstContentMs": 268,
+   "firstPictureMs": 330,
+   "secondPictureMs": 348,
+   "openingOverMs": 1266,
+   "allLoadedMs": 459
+  },
+  {
+   "line": "10 Mbit/s, 80 ms, 390x844",
+   "visit": "first visit",
+   "version": "before",
+   "runs": 3,
+   "requests": 61,
+   "KB": 3780,
+   "firstContentMs": 844,
+   "firstPictureMs": 1433,
+   "secondPictureMs": 1502,
+   "openingOverMs": 3716,
+   "allLoadedMs": 3237
+  },
+  {
+   "line": "10 Mbit/s, 80 ms, 390x844",
+   "visit": "first visit",
+   "version": "after",
+   "runs": 3,
+   "requests": 62,
+   "KB": 3309,
+   "firstContentMs": 656,
+   "firstPictureMs": 1018,
+   "secondPictureMs": 1088,
+   "openingOverMs": 3267,
+   "allLoadedMs": 2784
+  }
+ ],
+ "wholeFirstVisit": {
+  "method": "both builds from disk in Chromium, the worker blocked, everything that has come 12 s after loading; the worker and its list would add 16 KB",
+  "rows": [
+   {
+    "window": "2560x1300 at 2x",
+    "before": {
+     "requests": 62,
+     "KB": 3881
+    },
+    "after": {
+     "requests": 65,
+     "KB": 3639
+    }
+   },
+   {
+    "window": "1440x900 at 1x",
+    "before": {
+     "requests": 69,
+     "KB": 4898
+    },
+    "after": {
+     "requests": 72,
+     "KB": 4656
+    }
+   },
+   {
+    "window": "390x844 at 3x",
+    "before": {
+     "requests": 61,
+     "KB": 3823
+    },
+    "after": {
+     "requests": 64,
+     "KB": 3807
+    }
+   }
+  ]
+ },
+ "returnVisitsMeasured": {
+  "method": "the public site before the speed work, a real browser with a kept profile, more than ten minutes after the first visit, nothing pushed in between",
+  "rows": [
+   {
+    "engine": "Chromium",
+    "window": "2560x1300",
+    "requests": 62,
+    "answeredUnchanged": 32,
+    "KBsentAgain": 2150
+   },
+   {
+    "engine": "Chromium",
+    "window": "390x844",
+    "requests": 60,
+    "answeredUnchanged": 26,
+    "KBsentAgain": 2399
+   },
+   {
+    "engine": "WebKit",
+    "window": "1512x860",
+    "requests": 57,
+    "answeredUnchanged": 34,
+    "KBsentAgain": 903
+   }
+  ]
+ },
+ "keptOnAPhone": {
+  "method": "the public site in Playwright's WebKit at 390 x 844, three pixels to one: what the worker keeps",
+  "rows": [
+   {
+    "after": "the front page opened",
+    "MB": 3.1
+   },
+   {
+    "after": "the front page seen to its end",
+    "MB": 5.9
+   },
+   {
+    "after": "six projects and their articles as well",
+    "MB": 21.1
+   }
+  ]
+ }
+}

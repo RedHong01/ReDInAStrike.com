@@ -2519,7 +2519,7 @@ function cardMediaMutation(mutation) {
 function askForPictures(targetCatalog) {
   const { activeFilter } = targetCatalog.dataset
   for (const card of activeFilter ? allCards(targetCatalog) : []) {
-    if (card.dataset.section !== activeFilter) continue
+    if (!card.dataset.section?.split(" ").includes(activeFilter)) continue
     const img = card.querySelector(".project-media img")
     if (img && !img.complete) img.loading = "eager"
   }

@@ -32,6 +32,9 @@ const FINGER = "(hover: none) and (pointer: coarse)"
 const PIECES = 24
 // No scroll for so long: the page lies still.
 const AT_REST_MS = 120
+// So long a word takes to another way, and most of it in the first quarter (as with a
+// mouse: GOING_OVER in header-nav-fold.js).
+const GOES_OVER = { duration: 416, easing: "cubic-bezier(0.16, 1, 0.3, 1)", composite: "accumulate" }
 const ENLARGES_PAINTINGS = typeof GestureEvent !== "undefined"
 
 const linear = (from, to) => (at) => from + (to - from) * at
@@ -50,13 +53,14 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   const ways = new Map()
   // The detail lines' ways. At rest a line is the spacing guard's (nav-spacing-guard.js).
   let lines = []
+  // The words that go over from one way to another.
+  const going = new Map()
   let distance = 0
   let finger = matchMedia(FINGER).matches
   let closer = false
   let on = false
   let small = false
   let progress = 0
-  let frame = 0
   let resting = 0
 
   const inner = () => document.querySelector(".header-inner")
@@ -86,8 +90,9 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // to that layout, with its hover, its detail line and the room that takes. That is
   // said beside the styles: an attribute that restyled the words in the middle of a
   // pull made Safari show them for two frames where they had been before.
+  const onTheWay = () => (small ? progress < 1 : progress > 0)
   function mark() {
-    const folding = small ? progress < 1 : progress > 0
+    const folding = onTheWay()
     if (list()) list().isFolding = folding
     for (const [detail, moves, cuts] of lines) {
       if (!folding) drop(detail)
@@ -96,6 +101,32 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
         send(detail, cuts, "cut")
       }
     }
+  }
+
+  // A word chosen or a line typed part-way gives the words other ways. They go over to them
+  // from where they are seen, and not in one frame. `off`: so far a word is from its new one.
+  // That is added up with its way, move with move and size with size, and not said as a
+  // `translate`: at both ends the words glide by that themselves (nav-spacing-guard.js), and
+  // no browser begins to while a script has it. A word chosen right after such a pull went
+  // 54 px in one frame.
+  function goOver(item, off) {
+    const before = going.get(item)
+    const left = before ? 1 - (before.move.effect.getComputedTiming().progress ?? 1) : 0
+    const x = off.x + left * (before?.x || 0)
+    const y = off.y + left * (before?.y || 0)
+    const scale = off.scale * (1 + left * ((before?.scale || 1) - 1))
+    before?.move.cancel()
+    going.delete(item)
+    if (Math.hypot(x, y) < 0.3) return
+    going.set(item, { x, y, scale, move: item.animate([
+      { transform: `translate(${px(x)}, ${px(y)}) scale(${(1 + off.grown * (scale - 1)).toFixed(5)})` },
+      { transform: "translate(0px, 0px) scale(1)" },
+    ], GOES_OVER) })
+  }
+
+  function stand() {
+    for (const { move } of going.values()) move.cancel()
+    going.clear()
   }
 
   // The ways, seen from the layout in effect.
@@ -114,13 +145,14 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     send(inner(), [0, 1].map((at) => ({ transform: `translateY(${px((lies.height - height(at)) / 2)})` })))
     send(brand(), [0, 1].map((at) => ({ transform: `scale(${(logo(at) / lies.logo).toFixed(5)})` })))
 
-    const words = nav.way(small, PIECES, (at) => ({ height: height(at), logo: logo(at) })) || []
+    const words = nav.way(small, PIECES, (at) => ({ height: height(at), logo: logo(at) }), progress) || []
     const kept = new Set([inner(), brand(), ...words.flatMap(({ item, detail, line }) => (line ? [item, detail] : [item]))])
     for (const element of [...ways.keys()]) if (!kept.has(element)) drop(element)
     lines = []
-    for (const { item, detail, origin, frames, line } of words) {
+    for (const { item, detail, origin, frames, line, off } of words) {
       item.style.transformOrigin = origin
       send(item, frames.map(({ x, y, scale }) => ({ transform: `translate(${px(x)}, ${px(y)}) scale(${scale.toFixed(5)})` })))
+      if (off && onTheWay()) goOver(item, off)
       if (line) lines.push([detail, line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`, scale: scale.toFixed(5) })), line.map(({ cut }) => ({ clipPath: cut }))])
     }
     // One that is on its way has the new one at once.
@@ -152,10 +184,10 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
 
   function leave() {
     on = false
-    cancelAnimationFrame(frame)
     clearTimeout(resting)
-    frame = resting = 0
+    resting = 0
     clear()
+    stand()
     lines = []
     for (const item of list()?.querySelectorAll(".nav-item") || []) item.style.removeProperty("transform-origin")
     if (list()) list().isFolding = false
@@ -206,21 +238,22 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
       clearTimeout(resting)
       resting = setTimeout(rest, AT_REST_MS)
     },
-    /** Something in the menu is not what the ways were made for. */
+    /**
+     * Something in the menu is not what the ways were made for. They are made anew at
+     * once: a line of which the first letter has been typed was seen for a frame in the
+     * size its layout gives it. (The header may have other heights by now, too: a phone
+     * that has been turned.)
+     */
     again() {
-      if (!on || frame) return
-      frame = requestAnimationFrame(() => {
-        frame = 0
-        // (The header may have other heights by now, too: a phone that has been turned.)
-        if (on) lay(small)
-      })
+      if (on) lay(small)
     },
     /** Run `task` with the words where their layout has them. */
     bare(task) {
       const held = [...ways]
         .filter(([element]) => element !== inner() && element !== brand())
-        .flatMap(([, own]) => Object.values(own))
-        .map(({ animation }) => [animation, animation.effect])
+        .flatMap(([, own]) => Object.values(own).map(({ animation }) => animation))
+        .concat([...going.values()].map(({ move }) => move))
+        .map((animation) => [animation, animation.effect])
       for (const [animation] of held) animation.effect = null
       try {
         return task()

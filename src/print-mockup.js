@@ -901,9 +901,9 @@ export function mountPrintMockup(host, publication, options = {}) {
   function setOut() {
     // (Beside a page alone nobody sees the book: it lies at once where it will be bound.)
     if (loose.goal === 1) { if (sheet !== pageAt(spread)) { sheet = pageAt(spread); announce() } } else seatPlace()
-    // (Which way the sheets go is still on trial, on the local server only: src/trials/sheets.js.)
+    // (How it is bound, and which way the sheets go, are still on trial, on the local server only: src/trials/sheets.js.)
     const trial = globalThis.__RED_TRIALS__?.state
-    const { pictures } = Object.assign(loose, { pictures: new Map(), v: 0, manner: trial && { manner: trial.sheets, pace: Number(trial.pace) || 1 } }), faces = new Set(facesOf(spread).concat(sheet))
+    const { pictures } = Object.assign(loose, { pictures: new Map(), v: 0, manner: trial && { manner: trial.sheets, bind: trial.bind } }), faces = new Set(facesOf(spread).concat(sheet))
     for (const index of faces) {
       const page = pages[index], picture = !page?.src || renderer.has(page) ? page : [smallPage(page)].find((small) => small && renderer.has(small))
       if (picture) pictures.set(index, picture)
@@ -915,7 +915,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   const knowBacks = () => pages.forEach((page, index) => { if (renderer.has(page)) loose.backs.add(index) })
   function plan() {
-    loose.way = planLoose({ layout, spread, page: sheet, there: (index) => loose.pictures.has(index), fan: layout.fold ? fanNow(sceneFor(spread).stacks) : null, ...loose.manner })
+    loose.way = planLoose({ layout, spread, page: sheet, there: (index) => loose.pictures.has(index), fan: layout.fold ? fanNow(sceneFor(spread).stacks) : null, staples: Boolean(publication.staples), ...loose.manner })
   }
   // How far it is from the middle of the page alone to where no sheet is seen any more, in
   // page widths. Sideways that is the edge of the canvas, which is the window's. Up and down it is

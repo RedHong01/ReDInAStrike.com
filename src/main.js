@@ -22,7 +22,7 @@ import { createScrollFold } from "./scroll-fold.js"
 import { whenPictureIsThere } from "./binary-surface-core.js?v=20260905-perf1"
 import { createHeaderNavFold } from "./header-nav-fold.js"
 import { createHeaderTouchFold } from "./header-touch-fold.js"
-import { layProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
+import { barGroundParts, layProjectBarGround, nudgeProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
 import { carrySideBar, pastPinnedBar, shareSideBar, syncSideStrip } from "./side-strip.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
@@ -141,6 +141,8 @@ const projects = [
     path: "/myfridge",
     navHash: "interaction",
     image: "assets/framer-live/my-fridge.png",
+    // Its picture is half black, half green, and either might have been taken for its ground.
+    mediaBackground: "#1ed860",
     titleLogo: "assets/case-study/title-logos/my-fridge.svg",
     imageFit: "contain",
     imageScale: 0.86,
@@ -163,6 +165,7 @@ const projects = [
     path: "/curtain",
     typeSystem: "curtain",
     navHash: "ongoing",
+    alsoIn: ["game"],
     image: "assets/framer-live/youtube-pjbu-hq.jpg",
     webglEmbed: "curtain-play/",
   },
@@ -172,6 +175,7 @@ const projects = [
     date: "10/2/2026-Present",
     path: "/frontrooms-3d",
     navHash: "ongoing",
+    alsoIn: ["game"],
     // The game's own vector lockup (Frontrooms3D Assets/Brand), so the logo
     // relay below lands on exactly what the static picture draws. The picture
     // copies widen its viewBox (-248.5 -49.5 1462 291) so the lockup is drawn
@@ -216,6 +220,7 @@ const projects = [
     date: "11/4/2025-Present",
     path: "/alt-controller-2025-a",
     navHash: "ongoing",
+    alsoIn: ["game"],
     image: "assets/framer-live/alt-controller-2025-a.png",
     titleLogo: "assets/case-study/title-logos/super99.png",
   },
@@ -226,6 +231,7 @@ const projects = [
     path: "/shroom-pot-showdown",
     typeSystem: "shroom-pot",
     navHash: "ongoing",
+    alsoIn: ["game"],
     image: "assets/case-study/shroom-gameplay.png",
     imagePosition: "center center",
   },
@@ -310,6 +316,7 @@ const projects = [
     path: "/ongoing-game-project",
     typeSystem: "dad",
     navHash: "ongoing",
+    alsoIn: ["game"],
     image: "assets/framer-live/ongoing-game-project.png",
     titleLogo: "assets/case-study/title-logos/dad.svg",
     imageFit: "contain",
@@ -344,14 +351,17 @@ const catalogEntryDateOrder = (a, b) => {
   return dateDelta || a.originalIndex - b.originalIndex
 }
 const catalogProjectEntriesNewestFirst = [...catalogProjectEntries].sort(catalogEntryDateOrder)
+// A project can stand in more than one category: an ongoing game is a game too.
+const projectCategories = (project) => [project.navHash, ...(project.alsoIn || [])]
 const catalogProjectEntriesByCategory = new Map()
 catalogProjectEntriesNewestFirst.forEach((entry) => {
-  const category = entry.project.navHash
-  const entries = catalogProjectEntriesByCategory.get(category) || []
-  entries.push(entry)
-  catalogProjectEntriesByCategory.set(category, entries)
+  for (const category of projectCategories(entry.project)) {
+    const entries = catalogProjectEntriesByCategory.get(category) || []
+    entries.push(entry)
+    catalogProjectEntriesByCategory.set(category, entries)
+  }
 })
-const filterableProjectHashes = new Set(projects.map((project) => project.navHash))
+const filterableProjectHashes = new Set(projects.flatMap(projectCategories))
 const CATALOG_FILTER_EXIT_MS = 430
 const CATALOG_FILTER_ENTER_MS = 560
 const CATALOG_FILTER_STAGGER_MS = 28
@@ -460,7 +470,7 @@ function getCatalogProjectEntries(category = null) {
   const matching = (catalogProjectEntriesByCategory.get(normalizedCategory) || [])
     .map((entry) => ({ ...entry, muted: false }))
   const muted = catalogProjectEntriesNewestFirst
-    .filter(({ project }) => project.navHash !== normalizedCategory)
+    .filter(({ project }) => !projectCategories(project).includes(normalizedCategory))
     .map((entry) => ({ ...entry, muted: true }))
 
   return [...matching, ...muted]
@@ -2810,7 +2820,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
     : ""
 
   return `
-    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(project.navHash)}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${booklet ? ` data-booklet="${escapeHtml(booklet)}"` : ""}${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}${cover}"${mutedAttributes}>
+    <a class="project-card${mutedClass}" href="${hrefFor(project.path)}" data-project-card data-card-side="${cardSide}" data-section="${escapeHtml(projectCategories(project).join(" "))}" data-index="${index}" data-media-bg-mode="${mediaBackgroundMode}"${booklet ? ` data-booklet="${escapeHtml(booklet)}"` : ""}${projectIdentityAttributes(project)} aria-label="${escapeHtml(`${project.displayTitle}, ${project.pageTitle}, ${project.date}`)}" aria-expanded="false" style="${mediaStyle(project)}${cover}"${mutedAttributes}>
       ${shadow}<figure class="project-media${mediaBackgroundClass}"${videoAttributes}>
         <img
           ${imageSourceAttrs(project.image)}
@@ -2837,6 +2847,7 @@ function projectCard(project, index, loadingIndex = index, options = {}) {
         </div>
         <p class="project-preview-summary" data-typewriter-skip>${escapeHtml(projectPages[project.path].summary)}</p>
       </div>
+      <i class="project-bar-over" aria-hidden="true"></i>
     </a>`
 }
 
@@ -4016,7 +4027,10 @@ const headerTouchFold = createHeaderTouchFold({
   setLayout: (small) => setHeaderNavLayout(small),
   setStyle: setRootStyleProperty,
   resync: () => {
-    if (!isHomeReturnTransitionActive()) applyHeaderProgress(siteState.visualProgress)
+    if (isHomeReturnTransitionActive()) return
+    // Where the scroll stands, and not where a mouse had left the header on its way there.
+    siteState.targetProgress = siteState.visualProgress = currentRouteCompactProgress()
+    applyHeaderProgress(siteState.visualProgress)
   },
 })
 
@@ -4157,6 +4171,7 @@ function requestProjectDetailHeaderUpdate() {
     siteState.detailHeaderLiveBottomDirty = false
   }
   if (liveHeaderBottom > 0) pinProjectBar(liveHeaderBottom)
+  if (!drawerState.motion) keepProjectBarOffTheFoot(drawerState)
   // Measure the travel from the same edge the card is pinned to. The sticky
   // top written just above is the header's live painted bottom, while
   // headerVisualBottom is the height the header animation last intended; while
@@ -4262,10 +4277,16 @@ function requestProjectDetailHeaderUpdate() {
   // open a paper gap above the article now that the flow footprint no longer
   // tracks the animated height. The bar's inside is a different matter: it
   // follows the edge a beat behind (project-bar-fold.js).
-  if (drawerRect) groundProjectBar(card, { progress, openHeight, top: drawerRect.top + scrollY - openHeight, end: drawerRect.bottom + scrollY })
   // (Under a finger the rule below belongs to the article, and a bar that is part of a
   // pixel too long lies over it.)
-  writeProjectBarEdge(card, barHasGround() ? clamp(folded / headerTravel, 0, 1) : progress, openHeight, compactHeight)
+  const edge = barHasGround() ? clamp(folded / headerTravel, 0, 1) : progress
+  if (drawerRect) {
+    // While the article comes out, bar and sheet are carried to their places, and this with
+    // them (playDrawerOpening): it is laid where they are going.
+    const top = drawerState.motion ? card.__detailHeaderStart : drawerRect.top + scrollY - openHeight
+    groundProjectBar(card, { progress, edge, openHeight, top, end: top + openHeight + drawerRect.height, article: drawerState.element })
+  }
+  writeProjectBarEdge(card, edge, openHeight, compactHeight)
   foldProjectBar(card, { progress, openHeight, compactHeight })
   if (!closing) {
     const seam = syncProjectDetailHeaderPush(drawerState, drawerRect, headerHeight)
@@ -4273,12 +4294,19 @@ function requestProjectDetailHeaderUpdate() {
   }
 }
 
+// While the article comes out the bar is carried up from where it was, and is there.
+function keepProjectBarOffTheFoot({ card, element, motion }) {
+  if (!FOOT_TAKES_COLOURS || !card.__detailHeaderOpenHeight) return
+  const bottom = motion ? card.getClientRects()[0]?.bottom : element.getClientRects()[0]?.top
+  if (Number.isFinite(bottom)) loosenProjectBar(card, bottom - card.__detailHeaderOpenHeight, bottom)
+}
+
 // A finger's scroll is seen before the bar has been given its height for it: its
 // slot in the page, `top` px down, keeps its colour (project-bar-ground.js). At
 // `end` the page carries the bar off.
 // Also with a mouse where it goes on beside the page (side-strip.js).
 const barHasGround = () => headerTouchFold.finger || pastPinnedBar() > 0
-function groundProjectBar(card, { progress, top, openHeight, end }) {
+function groundProjectBar(card, { progress, edge = progress, top, openHeight, end, article }) {
   if (!barHasGround()) {
     takeProjectBarGround()
     return
@@ -4292,13 +4320,14 @@ function groundProjectBar(card, { progress, top, openHeight, end }) {
     headerFull: fullHeight,
     end,
     progress,
-    plain: !isStackedProjectBar(),
+    edge,
+    article,
   })
 }
 
 // There the lower rule is the first row of what is under the bar, not the last of
 // the bar, and so it is where a bar on its way in or out has it.
-const ruleUnderBar = () => (barHasGround() && isStackedProjectBar() ? 1 : 0)
+const ruleUnderBar = () => (barHasGround() ? 1 : 0)
 
 function groundProjectPreview(card, progress, openHeight, travel) {
   const catalog = card.closest(".catalog")
@@ -4410,7 +4439,30 @@ function projectPreviewPinElement(card) {
   const row = card?.closest(".project-row")
   if (!row) return null
   const pin = isStackedProjectBar() ? card : row
-  return getComputedStyle(pin).position === "sticky" ? pin : null
+  return pin.hasAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE) || getComputedStyle(pin).position === "sticky" ? pin : null
+}
+
+// Safari fills the foot of a phone's screen, round its address bar, with the colour of
+// whatever is pinned and has touched the window's lower edge, and goes on with that for as
+// long as it is a pinned thing, wherever it has gone since: with a project open the page
+// ended above the address bar. So a bar that does not stand clear of that edge yet is not
+// pinned yet either. It has that far to go to the header, and one that has not is pinned
+// from the start. `top` and `bottom`: where it is, in the window.
+const PROJECT_BAR_LOOSE_ATTRIBUTE = "data-project-bar-loose"
+const LOOSE_FOOT_PX = 32
+const LOOSE_TRAVEL_PX = 48
+const LOOK_AGAIN_MS = 80
+const FOOT_TAKES_COLOURS = typeof GestureEvent !== "undefined"
+function loosenProjectBar(card, top, bottom) {
+  if (!FOOT_TAKES_COLOURS) return
+  const loose = headerTouchFold.finger && isStackedProjectBar() && bottom > window.innerHeight - LOOSE_FOOT_PX &&
+    top > readHeaderMetrics().compactHeight + LOOSE_TRAVEL_PX
+  if (card.hasAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE) === loose) return
+  card.toggleAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE, loose)
+  // It looks what is pinned there after a layout, and not again after the one that has let
+  // the bar loose.
+  clearTimeout(siteState.projectBarLooseTimer)
+  siteState.projectBarLooseTimer = setTimeout(nudgeProjectBarGround, LOOK_AGAIN_MS)
 }
 
 /**
@@ -4583,6 +4635,8 @@ function foldProjectPreviewLead({ settled = false } = {}) {
   const openHeight = state.rest?.openHeight || 0
   const compactHeight = projectBarCompactHeight(openHeight)
   const travel = openHeight - compactHeight
+  const flowTop = projectPreviewLeadFlowTop(card)
+  loosenProjectBar(card, flowTop, flowTop + openHeight)
   syncProjectPreviewRunway(card, travel)
   const held = projectPreviewLeadHeld(card)
   if (!(travel > 1) || !Number.isFinite(held)) {
@@ -4668,6 +4722,7 @@ function releaseProjectPreviewLead({ keepState = false } = {}) {
   }
   row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
   if (keepState) return
+  card?.removeAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE)
   takeProjectBarGround()
   if (state.columnFrame) cancelAnimationFrame(state.columnFrame)
   state.column?.disconnect()
@@ -7470,7 +7525,8 @@ function setupHeader() {
     // How far the masthead is folded is a matter of the scroll and of its
     // height at this width: the share it had at the old width would leave it
     // too high or too low, and take the edge from the browser.
-    if (document.documentElement.dataset.headerEdge === "scroll") {
+    // (Where the script draws the edge as well, no scroll may follow that would tell it.)
+    if (document.documentElement.dataset.headerEdge === "scroll" || headerTouchFold.late) {
       siteState.targetProgress = clamp(windowScrollTop() / readHeaderMetrics().distance, 0, 1)
       siteState.visualProgress = siteState.targetProgress
     }
@@ -9464,6 +9520,7 @@ function projectDetailMotionTiming(drawer) {
 function followCardsWhileTheyMove(state) {
   let seenAt = window.scrollY || window.pageYOffset || 0
   const frame = () => {
+    if (state.motion) keepProjectBarOffTheFoot(state)
     letOutMovingSheet(state)
     const scrollY = window.scrollY || window.pageYOffset || 0
     // Going back, the sheet takes in what was let out, and more rows come up.
@@ -9471,8 +9528,6 @@ function followCardsWhileTheyMove(state) {
       seenAt = scrollY
       state.motion?.follow?.()
     }
-    // The bar's end beside the page (side-strip.js) goes where the bar does.
-    if (state.motion && pastPinnedBar()) requestProjectDetailHeaderUpdate()
     window.__RED_REVEAL_MOTION__?.refreshViewport?.()
     if (state.motion && siteState.projectDetailDrawer === state) requestAnimationFrame(frame)
     else window.__RED_SCROLL_FRAME__?.request?.()
@@ -9567,7 +9622,7 @@ function openProjectDetailSheet(state, scene) {
   state.sheetScrollY = window.scrollY || window.pageYOffset || 0
   state.scrolledFirst = !unfolding
   state.motionWidth = window.innerWidth
-  state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, ...projectDetailMotionTiming(drawer) })
+  state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, along: barGroundParts(), ...projectDetailMotionTiming(drawer) })
   if (unfolding) scrollBarToHeader(state)
   followCardsWhileTheyMove(state)
   const { motion } = state
@@ -9891,7 +9946,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     state.row?.style.removeProperty("--project-detail-sticky-tail")
     if (card?.isConnected) {
       holdProjectBarStill(card)
-      for (const attribute of ["data-project-detail-open", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", "aria-controls"]) card.removeAttribute(attribute)
+      for (const attribute of ["data-project-detail-open", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", PROJECT_BAR_LOOSE_ATTRIBUTE, "aria-controls"]) card.removeAttribute(attribute)
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
       delete card.__detailHeaderRestWidth

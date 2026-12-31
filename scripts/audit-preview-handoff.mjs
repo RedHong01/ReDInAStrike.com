@@ -1142,7 +1142,7 @@ async function checkStackedFold(width, height, slug) {
     // The header has its folded height from here on.
     await go(Math.max(0, scrollY + box(element).y - header().h + 40))
     await frames(20)
-    const seam = () => parseFloat(document.documentElement.style.getPropertyValue("--project-preview-sticky-top")) || header().y + header().h
+    const seam = () => parseFloat(getComputedStyle(document.body).getPropertyValue("--project-preview-sticky-top")) || header().y + header().h
     await go(scrollY + box(element).y - seam() - 40)
     const pin = scrollY + box(element).y - seam()
     const rest = read()

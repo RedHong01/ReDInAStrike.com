@@ -277,7 +277,7 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
         line.hangsUnder = row.flatMap((word, other) => (other > index && word.left < end + pushed && word.right > start ? [other] : []))
         if (line.hangsUnder.length || pushed) line.typed = lettersOf(lineOf(items(nav)[index]))
       })
-      return { key: key(nav), large, small: row, mark }
+      return { key: key(nav), width: window.innerWidth, large, small: row, mark }
     }))
     if (folding) nav.setAttribute("data-nav-folding", "")
     nav.isFolding = onTheWay
@@ -409,25 +409,30 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
   /**
    * The whole way at once, for a browser that goes it by itself: every word's moves at
    * `pieces` + 1 even places from the column (0) to the row (1), from where the layout in
-   * effect (`small`) has it. `inside(fold)`: the header's `height` and `logo` there.
+   * effect (`small`) has it. `inside(fold)`: the header's `height` and `logo` there. A word
+   * that had another way until now is `off` its new one by so much where the scroll stands
+   * (`now`).
    */
-  function way(small, pieces, inside) {
+  function way(small, pieces, inside, now) {
     const nav = list()
     if (!nav) return null
     watch(nav)
-    if (plan?.key !== key(nav)) plan = measure(nav, small) || plan
+    const at = (fold) => {
+      const { height, logo } = inside(fold)
+      return places(plan, fold, height, logo)
+    }
+    const another = plan?.key !== key(nav)
+    const were = another && plan?.width === window.innerWidth && !still?.matches ? at(now) : null
+    if (another) plan = measure(nav, small) || plan
     if (!plan) return null
+    const are = were && at(now)
     // The room a chosen word's line takes, for the layout that is in effect now.
     const folding = nav.isFolding
     nav.isFolding = false
     touch().bare(() => atOnce(nav, () => window.__RED_NAV_SPACING__?.settle()))
     nav.isFolding = folding
     const base = small ? plan.small : plan.large
-    const stops = Array.from({ length: pieces + 1 }, (_, index) => {
-      const fold = index / pieces
-      const { height, logo } = inside(fold)
-      return places(plan, fold, height, logo)
-    })
+    const stops = Array.from({ length: pieces + 1 }, (_, index) => at(index / pieces))
     return items(nav).flatMap((item, index) => {
       const lies = base[index]
       if (!lies || !stops[0][index]) return []
@@ -448,7 +453,9 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
           cut: `inset(-4px ${((1 - shown) * 100).toFixed(2)}% -4px ${shown ? "-4px" : "0px"})`,
         }
       })
-      return [{ item, detail: item.querySelector(".nav-detail"), origin: lies.origin, frames, line }]
+      const [was, is] = [were?.[index], are?.[index]]
+      const off = was && is && { x: (was.right - is.right) / lies.scale, y: (was.top - is.top) / lies.scale, scale: was.size / is.size, grown: is.size / lies.size }
+      return [{ item, detail: item.querySelector(".nav-detail"), origin: lies.origin, frames, line, off }]
     })
   }
 

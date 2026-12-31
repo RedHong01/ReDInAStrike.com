@@ -31,7 +31,6 @@ const ROOT_MODE_ATTRIBUTE = "data-red-published-dither"
 const ACTIVE_COLOR_MOTION_ATTRIBUTE = "data-active-color-motion"
 const ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE = "data-active-color-restore-ready"
 const CATEGORY_ENTER_DITHER_ATTRIBUTE = "data-dither-category-enter-reveal"
-const ONGOING_GAME_PROJECT_PATH = "/ongoing-game-project"
 const PRIORITY_MARGIN = 760
 const REVEAL_MARGIN = 920
 const TOUCH_PRIORITY_VIEWPORTS = 1.45
@@ -332,23 +331,6 @@ function categoryPreloadMargin(catalog) {
     ? TOUCH_CATEGORY_PRELOAD_VIEWPORTS
     : DESKTOP_CATEGORY_PRELOAD_VIEWPORTS
   return Math.max(priorityMargin(catalog), Math.round(viewportHeight() * factor))
-}
-
-function applyCategoryAliases(catalog) {
-  if (!catalog || catalog.dataset.activeFilter !== "game") return
-  const ongoingGameLink = [...catalog.querySelectorAll("a.project-card[href]")]
-    .find((link) => {
-      try {
-        const pathname = new URL(link.href, window.location.href).pathname.replace(/\/+$/, "")
-        return pathname.endsWith(ONGOING_GAME_PROJECT_PATH)
-      } catch {
-        return String(link.getAttribute("href") || "").includes("ongoing-game-project")
-      }
-    })
-  const card = ongoingGameLink?.closest(".project-card")
-  if (!card) return
-  card.dataset.categoryAlias = "game"
-  card.classList.remove("is-filter-muted", "is-muted-restore-intent", "is-muted-restore-return")
 }
 
 function isMutedByActiveFilter(card, catalog) {
@@ -999,7 +981,6 @@ function renderPublishedDither() {
 
   const catalog = activeCatalog()
   if (!catalog) return
-  applyCategoryAliases(catalog)
   if (!publishedIsGenerated()) return
 
   syncResizeTargets(catalog)
@@ -1199,10 +1180,6 @@ function bindCatalogObserver() {
     mutations.forEach((mutation) => {
       if (motionAttributeChanged(mutation) && activeColorOwnsCard(mutation.target)) releaseUnlessHeld(mutation.target)
     })
-    if (mutations.some((mutation) =>
-      mutation.type === "childList" ||
-      (mutation.type === "attributes" && mutation.target === catalog && mutation.attributeName === "data-active-filter"),
-    )) applyCategoryAliases(catalog)
 
     let shouldRender = false
     const motionCards = new Set()

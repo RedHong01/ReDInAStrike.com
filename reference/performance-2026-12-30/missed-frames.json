@@ -1,0 +1,914 @@
+{
+ "method": "The system's own WebKit 27.0.1 (the engine of the installed Safari) in a window outside every screen, in real time on a quiet machine (load 5 to 10 on 16 cores), the built site from disk. The click or the scroll comes about 7 s after the visit began, on a fresh page: always the first or second card, or the category Graphic, from the top. A gap between two frames counts as many missed frames as it is long in steps of 16.7 ms, rounded, less one; so from 25 ms on. pageProcessMedianMs and graphicsProcessMedianMs cover the whole visit from 0.9 s on, the waiting included. before = the build of commit 0d450d6 (online until 14:21 on 30 December 2026), after = the build of 12:02, which differs from the published 5fb7bb6 only in the booklet cards.",
+ "rows": [
+  {
+   "scenario": "category",
+   "what": "a category is chosen",
+   "window": "2560x1300 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    18,
+    23,
+    23
+   ],
+   "missedMedian": 23,
+   "longestGapMs": [
+    89,
+    103,
+    90
+   ],
+   "longestGapMedianMs": 90,
+   "pageProcessMedianMs": 1578,
+   "graphicsProcessMedianMs": 664
+  },
+  {
+   "scenario": "category",
+   "what": "a category is chosen",
+   "window": "2560x1300 at 2x",
+   "version": "after",
+   "visits": 2,
+   "missedFrames": [
+    3,
+    6
+   ],
+   "missedMedian": 4.5,
+   "longestGapMs": [
+    58,
+    64
+   ],
+   "longestGapMedianMs": 61.0,
+   "pageProcessMedianMs": 1089,
+   "graphicsProcessMedianMs": 710
+  },
+  {
+   "scenario": "open",
+   "what": "a project is opened and closed",
+   "window": "2560x1300 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    12,
+    11,
+    11
+   ],
+   "missedMedian": 11,
+   "longestGapMs": [
+    68,
+    60,
+    61
+   ],
+   "longestGapMedianMs": 61,
+   "pageProcessMedianMs": 840,
+   "graphicsProcessMedianMs": 336
+  },
+  {
+   "scenario": "open",
+   "what": "a project is opened and closed",
+   "window": "2560x1300 at 2x",
+   "version": "after",
+   "visits": 3,
+   "missedFrames": [
+    4,
+    6,
+    5
+   ],
+   "missedMedian": 5,
+   "longestGapMs": [
+    46,
+    48,
+    45
+   ],
+   "longestGapMedianMs": 46,
+   "pageProcessMedianMs": 845,
+   "graphicsProcessMedianMs": 355
+  },
+  {
+   "scenario": "category",
+   "what": "a category is chosen",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 8,
+   "missedFrames": [
+    18,
+    12,
+    12,
+    11,
+    11,
+    10,
+    10,
+    12
+   ],
+   "missedMedian": 11.5,
+   "longestGapMs": [
+    81,
+    59,
+    66,
+    73,
+    72,
+    59,
+    59,
+    62
+   ],
+   "longestGapMedianMs": 64.0,
+   "pageProcessMedianMs": 1224,
+   "graphicsProcessMedianMs": 526
+  },
+  {
+   "scenario": "category",
+   "what": "a category is chosen",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 9,
+   "missedFrames": [
+    5,
+    4,
+    4,
+    5,
+    3,
+    3,
+    3,
+    4,
+    3
+   ],
+   "missedMedian": 4,
+   "longestGapMs": [
+    60,
+    50,
+    50,
+    63,
+    57,
+    57,
+    56,
+    74,
+    55
+   ],
+   "longestGapMedianMs": 57,
+   "pageProcessMedianMs": 912,
+   "graphicsProcessMedianMs": 530
+  },
+  {
+   "scenario": "open",
+   "what": "a project is opened and closed",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 4,
+   "missedFrames": [
+    9,
+    8,
+    9,
+    9
+   ],
+   "missedMedian": 9.0,
+   "longestGapMs": [
+    67,
+    50,
+    61,
+    51
+   ],
+   "longestGapMedianMs": 56.0,
+   "pageProcessMedianMs": 807,
+   "graphicsProcessMedianMs": 298
+  },
+  {
+   "scenario": "open",
+   "what": "a project is opened and closed",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 4,
+   "missedFrames": [
+    4,
+    3,
+    5,
+    4
+   ],
+   "missedMedian": 4.0,
+   "longestGapMs": [
+    46,
+    41,
+    45,
+    43
+   ],
+   "longestGapMedianMs": 44.0,
+   "pageProcessMedianMs": 746,
+   "graphicsProcessMedianMs": 294
+  },
+  {
+   "scenario": "openfold",
+   "what": "the header folds and unfolds with a project open",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    1,
+    4,
+    5
+   ],
+   "missedMedian": 4,
+   "longestGapMs": [
+    37,
+    27,
+    36
+   ],
+   "longestGapMedianMs": 36,
+   "pageProcessMedianMs": 2581,
+   "graphicsProcessMedianMs": 942
+  },
+  {
+   "scenario": "openfold",
+   "what": "the header folds and unfolds with a project open",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 3,
+   "missedFrames": [
+    0,
+    0,
+    0
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    21,
+    22,
+    25
+   ],
+   "longestGapMedianMs": 22,
+   "pageProcessMedianMs": 1868,
+   "graphicsProcessMedianMs": 908
+  },
+  {
+   "scenario": "fold",
+   "what": "the header folds and unfolds on the home page",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    0,
+    8,
+    0
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    23,
+    33,
+    22
+   ],
+   "longestGapMedianMs": 23,
+   "pageProcessMedianMs": 1101,
+   "graphicsProcessMedianMs": 630
+  },
+  {
+   "scenario": "fold",
+   "what": "the header folds and unfolds on the home page",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 2,
+   "missedFrames": [
+    2,
+    0
+   ],
+   "missedMedian": 1.0,
+   "longestGapMs": [
+    37,
+    21
+   ],
+   "longestGapMedianMs": 29.0,
+   "pageProcessMedianMs": 884,
+   "graphicsProcessMedianMs": 620
+  },
+  {
+   "scenario": "scroll",
+   "what": "the home page is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    0,
+    0,
+    0
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    25,
+    22,
+    24
+   ],
+   "longestGapMedianMs": 24,
+   "pageProcessMedianMs": 465,
+   "graphicsProcessMedianMs": 182
+  },
+  {
+   "scenario": "scroll",
+   "what": "the home page is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 3,
+   "missedFrames": [
+    2,
+    0,
+    0
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    32,
+    23,
+    24
+   ],
+   "longestGapMedianMs": 24,
+   "pageProcessMedianMs": 660,
+   "graphicsProcessMedianMs": 228
+  },
+  {
+   "scenario": "article:hohhot",
+   "what": "the Hohhot article is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    18,
+    10,
+    9
+   ],
+   "missedMedian": 10,
+   "longestGapMs": [
+    165,
+    85,
+    89
+   ],
+   "longestGapMedianMs": 89,
+   "pageProcessMedianMs": 2247,
+   "graphicsProcessMedianMs": 996
+  },
+  {
+   "scenario": "article:hohhot",
+   "what": "the Hohhot article is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 7,
+   "missedFrames": [
+    4,
+    4,
+    3,
+    5,
+    4,
+    4,
+    4
+   ],
+   "missedMedian": 4,
+   "longestGapMs": [
+    32,
+    51,
+    50,
+    46,
+    32,
+    46,
+    47
+   ],
+   "longestGapMedianMs": 46,
+   "pageProcessMedianMs": 2199,
+   "graphicsProcessMedianMs": 1002
+  },
+  {
+   "scenario": "article:off-screen",
+   "what": "the OFF SCREEN article is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    0,
+    1,
+    0
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    23,
+    28,
+    25
+   ],
+   "longestGapMedianMs": 25,
+   "pageProcessMedianMs": 2891,
+   "graphicsProcessMedianMs": 1097
+  },
+  {
+   "scenario": "article:off-screen",
+   "what": "the OFF SCREEN article is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 3,
+   "missedFrames": [
+    1,
+    1,
+    2
+   ],
+   "missedMedian": 1,
+   "longestGapMs": [
+    34,
+    26,
+    41
+   ],
+   "longestGapMedianMs": 34,
+   "pageProcessMedianMs": 2750,
+   "graphicsProcessMedianMs": 1125
+  },
+  {
+   "scenario": "article:pitchfork",
+   "what": "the Pitchfork article is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "before",
+   "visits": 3,
+   "missedFrames": [
+    0,
+    0,
+    195
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    21,
+    24,
+    148
+   ],
+   "longestGapMedianMs": 24,
+   "pageProcessMedianMs": 2041,
+   "graphicsProcessMedianMs": 1059
+  },
+  {
+   "scenario": "article:pitchfork",
+   "what": "the Pitchfork article is scrolled",
+   "window": "1512x860 at 2x",
+   "version": "after",
+   "visits": 3,
+   "missedFrames": [
+    0,
+    210,
+    0
+   ],
+   "missedMedian": 0,
+   "longestGapMs": [
+    21,
+    149,
+    24
+   ],
+   "longestGapMedianMs": 24,
+   "pageProcessMedianMs": 2067,
+   "graphicsProcessMedianMs": 1077
+  }
+ ],
+ "afterOffScreen": {
+  "note": "Page loads one after the other in one browser. The first article with a page map that is loaded after OFF SCREEN often scrolls badly. In the rows above the two bad Pitchfork visits (195 missed frames before, 210 after) are the first Pitchfork visits after OFF SCREEN as well, so the old build has the fault too.",
+  "rows": [
+   {
+    "scenario": "article:off-screen",
+    "what": "the OFF SCREEN article is scrolled, in turn OFF SCREEN, Hohhot, Pitchfork, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after",
+    "visits": 4,
+    "missedFrames": [
+     1,
+     0,
+     1,
+     0
+    ],
+    "missedMedian": 0.5,
+    "longestGapMs": [
+     27,
+     25,
+     27,
+     23
+    ],
+    "longestGapMedianMs": 26.0,
+    "pageProcessMedianMs": 2733,
+    "graphicsProcessMedianMs": 1102
+   },
+   {
+    "scenario": "article:hohhot",
+    "what": "the Hohhot article is scrolled, in turn OFF SCREEN, Hohhot, Pitchfork, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after",
+    "visits": 4,
+    "missedFrames": [
+     4,
+     296,
+     305,
+     4
+    ],
+    "missedMedian": 150.0,
+    "longestGapMs": [
+     40,
+     193,
+     213,
+     51
+    ],
+    "longestGapMedianMs": 122.0,
+    "pageProcessMedianMs": 2183,
+    "graphicsProcessMedianMs": 4044
+   },
+   {
+    "scenario": "article:pitchfork",
+    "what": "the Pitchfork article is scrolled, in turn OFF SCREEN, Hohhot, Pitchfork, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after",
+    "visits": 4,
+    "missedFrames": [
+     1,
+     0,
+     0,
+     0
+    ],
+    "missedMedian": 0.0,
+    "longestGapMs": [
+     27,
+     24,
+     25,
+     23
+    ],
+    "longestGapMedianMs": 24.5,
+    "pageProcessMedianMs": 2060,
+    "graphicsProcessMedianMs": 1111
+   },
+   {
+    "scenario": "article:off-screen",
+    "what": "the OFF SCREEN article is scrolled, in turn OFF SCREEN, Hohhot, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after",
+    "visits": 6,
+    "missedFrames": [
+     0,
+     3,
+     1,
+     2,
+     1,
+     2
+    ],
+    "missedMedian": 1.5,
+    "longestGapMs": [
+     24,
+     43,
+     35,
+     28,
+     27,
+     47
+    ],
+    "longestGapMedianMs": 31.5,
+    "pageProcessMedianMs": 2756,
+    "graphicsProcessMedianMs": 1126
+   },
+   {
+    "scenario": "article:hohhot",
+    "what": "the Hohhot article is scrolled, in turn OFF SCREEN, Hohhot, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after",
+    "visits": 6,
+    "missedFrames": [
+     285,
+     282,
+     277,
+     284,
+     300,
+     4
+    ],
+    "missedMedian": 283.0,
+    "longestGapMs": [
+     190,
+     195,
+     190,
+     192,
+     193,
+     34
+    ],
+    "longestGapMedianMs": 191.0,
+    "pageProcessMedianMs": 2196,
+    "graphicsProcessMedianMs": 6565
+   },
+   {
+    "scenario": "article:off-screen",
+    "what": "the OFF SCREEN article is scrolled, in turn OFF SCREEN, Hohhot, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after, with the dashed line as a bitmap (not in 5fb7bb6)",
+    "visits": 6,
+    "missedFrames": [
+     1,
+     1,
+     1,
+     0,
+     2,
+     1
+    ],
+    "missedMedian": 1.0,
+    "longestGapMs": [
+     30,
+     35,
+     39,
+     24,
+     30,
+     27
+    ],
+    "longestGapMedianMs": 30.0,
+    "pageProcessMedianMs": 2772,
+    "graphicsProcessMedianMs": 1113
+   },
+   {
+    "scenario": "article:hohhot",
+    "what": "the Hohhot article is scrolled, in turn OFF SCREEN, Hohhot, OFF SCREEN and so on",
+    "window": "1512x860 at 2x",
+    "version": "after, with the dashed line as a bitmap (not in 5fb7bb6)",
+    "visits": 6,
+    "missedFrames": [
+     5,
+     4,
+     4,
+     5,
+     4,
+     3
+    ],
+    "missedMedian": 4.0,
+    "longestGapMs": [
+     46,
+     52,
+     48,
+     53,
+     45,
+     55
+    ],
+    "longestGapMedianMs": 50.0,
+    "pageProcessMedianMs": 2182,
+    "graphicsProcessMedianMs": 1078
+   }
+  ]
+ },
+ "secondSeries": {
+  "method": "2560 x 1300 at 2x, real time on a quiet machine (load 6 to 21), unbundled sources, 5 s of rest before the click. missed = the frames that are missing overall between the click and the end of the motion, a slightly milder count than above. before = that night's working tree without the speed work (it already held the touch and booklet work of others); for Chromium the site as it was at 02:16.",
+  "rows": [
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "category",
+    "what": "a category is chosen",
+    "version": "before",
+    "visits": 3,
+    "missedFrames": [
+     19,
+     17,
+     18
+    ],
+    "longestGapMs": [
+     73,
+     75,
+     71
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "category",
+    "what": "a category is chosen",
+    "version": "after",
+    "visits": 6,
+    "missedFrames": [
+     4,
+     4,
+     4,
+     4,
+     3,
+     4
+    ],
+    "longestGapMs": [
+     49,
+     48,
+     50,
+     51,
+     50,
+     50
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "middle",
+    "what": "another category is chosen from the middle of a filtered page",
+    "version": "before",
+    "visits": 3,
+    "missedFrames": [
+     6,
+     6,
+     6
+    ],
+    "longestGapMs": [
+     146,
+     144,
+     139
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "middle",
+    "what": "another category is chosen from the middle of a filtered page",
+    "version": "after",
+    "visits": 6,
+    "missedFrames": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     1
+    ],
+    "longestGapMs": [
+     40,
+     40,
+     45,
+     47,
+     44,
+     37
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "open",
+    "what": "a project is opened",
+    "version": "before",
+    "visits": 3,
+    "missedFrames": [
+     11,
+     10,
+     10
+    ],
+    "longestGapMs": [
+     104,
+     73,
+     75
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "open",
+    "what": "a project is opened",
+    "version": "after",
+    "visits": 6,
+    "missedFrames": [
+     1,
+     2,
+     2,
+     1,
+     1,
+     2
+    ],
+    "longestGapMs": [
+     53,
+     53,
+     56,
+     54,
+     55,
+     55
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "switch",
+    "what": "another project is chosen while one is open",
+    "version": "before",
+    "visits": 3,
+    "missedFrames": [
+     5,
+     6,
+     7
+    ],
+    "longestGapMs": [
+     50,
+     49,
+     49
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "switch",
+    "what": "another project is chosen while one is open",
+    "version": "after",
+    "visits": 3,
+    "missedFrames": [
+     0,
+     3,
+     1
+    ],
+    "longestGapMs": [
+     29,
+     31,
+     31
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "article",
+    "what": "an article is opened",
+    "version": "before",
+    "visits": 3,
+    "missedFrames": [
+     7,
+     7,
+     6
+    ],
+    "longestGapMs": [
+     38,
+     37,
+     46
+    ]
+   },
+   {
+    "engine": "Playwright's WebKit 26.5",
+    "scenario": "article",
+    "what": "an article is opened",
+    "version": "after",
+    "visits": 3,
+    "missedFrames": [
+     1,
+     1,
+     1
+    ],
+    "longestGapMs": [
+     33,
+     32,
+     32
+    ]
+   },
+   {
+    "engine": "Chromium",
+    "scenario": "category",
+    "what": "a category is chosen",
+    "version": "before",
+    "visits": 5,
+    "missedFrames": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "longestGapMs": [
+     28,
+     30,
+     30,
+     31,
+     31
+    ]
+   },
+   {
+    "engine": "Chromium",
+    "scenario": "category",
+    "what": "a category is chosen",
+    "version": "after (an unfinished state of the same work)",
+    "visits": 5,
+    "missedFrames": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "longestGapMs": [
+     25,
+     24,
+     19,
+     19,
+     18
+    ]
+   },
+   {
+    "engine": "Chromium",
+    "scenario": "open",
+    "what": "a project is opened",
+    "version": "before",
+    "visits": 5,
+    "missedFrames": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "longestGapMs": [
+     24,
+     26,
+     24,
+     25,
+     25
+    ]
+   },
+   {
+    "engine": "Chromium",
+    "scenario": "open",
+    "what": "a project is opened",
+    "version": "after (an unfinished state of the same work)",
+    "visits": 5,
+    "missedFrames": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "longestGapMs": [
+     12,
+     14,
+     13,
+     15,
+     14
+    ]
+   }
+  ]
+ }
+}

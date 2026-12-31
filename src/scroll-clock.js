@@ -7,13 +7,15 @@
 // whose clock is the scroll, is gone on the thread that moves the page: what goes it is
 // where the finger has it in every frame, however busy the script is.
 //
-// Chrome and the browsers made from it can do this since 115, Firefox since 159, and
-// Safari since 26.4: its earlier scroll clock ran in the script's own time. It has to be a
-// matter of moving, scaling or fading; everything else is late like a script.
+// Chrome and the browsers made from it can do this since 115, and Safari since 26.4: its
+// earlier scroll clock ran in the script's own time. Firefox has had one for years that must
+// be switched on, but it cannot be told from where to where (`rangeStart`): it took the
+// whole page for the way, and the header stood wrong all along it. It has to be a matter of
+// moving, scaling or fading; everything else is late like a script.
 
 const root = document.documentElement
 // GestureEvent is Safari's alone, and grid lanes came with the same version of it.
-const BESIDE_SCRIPT = typeof ScrollTimeline === "function" &&
+const BESIDE_SCRIPT = typeof ScrollTimeline === "function" && "rangeStart" in Animation.prototype &&
   (typeof GestureEvent === "undefined" || CSS.supports("display", "grid-lanes"))
 
 /** Whether there is such a clock here. */
@@ -60,7 +62,8 @@ function lengthChanged() {
 
 // (The others go by the page's length as it is, and a way set anew in the middle of a pull
 // is seen where the script last had it.)
-if (BESIDE_SCRIPT && typeof GestureEvent !== "undefined") {
+const SAFARI = typeof GestureEvent !== "undefined"
+if (BESIDE_SCRIPT && SAFARI) {
   new ResizeObserver(lengthChanged).observe(document.body)
   addEventListener("resize", lengthChanged, { passive: true })
   addEventListener("scroll", () => {
@@ -105,6 +108,12 @@ function framesOf(stops) {
  * `pseudo`: its "::before" or "::after" instead.
  */
 export function scrollWay(element, stops, pseudo) {
+  const of = pseudo ? { pseudoElement: pseudo } : {}
+  let held = null
+  const letGo = () => {
+    held?.cancel()
+    held = null
+  }
   const way = {
     length: 0,
     points: [],
@@ -114,20 +123,30 @@ export function scrollWay(element, stops, pseudo) {
       way.points = next.map(([at]) => at).filter((at) => at > 0 && at < REACH_PX)
       way.length = pageLength()
       way.animation?.effect.setKeyframes(way.frames)
+      held?.effect.setKeyframes(way.frames)
     },
     drop() {
       ways.delete(way)
+      letGo()
       way.animation.cancel()
     },
   }
   way.set(stops)
   way.animation = element.animate(way.frames, {
-    ...(pseudo ? { pseudoElement: pseudo } : {}),
+    ...of,
     timeline: clock,
     rangeStart: "0px",
     rangeEnd: `${REACH_PX}px`,
     fill: "both",
   })
+  // In the frame it is made in Safari shows nothing of a way yet. So long the element is
+  // held where the scroll has it: at that point of the same way.
+  if (SAFARI) {
+    held = element.animate(way.frames, { ...of, duration: REACH_PX, fill: "both" })
+    held.pause()
+    held.currentTime = Math.min(REACH_PX, Math.max(0, scrollY))
+    way.animation.ready.then(letGo, letGo)
+  }
   ways.add(way)
   return way
 }

@@ -219,6 +219,20 @@
 .page-map-wire.is-lines { background: none; }
 .is-lines > .page-map-half { display: grid; place-items: center; background: none; font-size: calc(var(--pa-small, 14px) / var(--map-k, 1)); line-height: 1; }
 .page-map-wire.is-lines::after { background: repeating-linear-gradient(to bottom, currentColor 0 calc(5px / var(--map-k, 1)), transparent 0 calc(10px / var(--map-k, 1))); opacity: 0.55; }
+/* In some visits, above all from one booklet to the next, Safari works out the colour of every stop of a gradient
+   anew whenever it paints it, and it unrolls a repeating one into some 1000 stops for a map and 450 for a strip:
+   110 to 155 ms in every frame that paints it, while the page scrolls by or the book turns a page. So where nothing
+   is scaled (a map at rest, and the strip) the line is a bitmap of one dash there, 1 by 10, in the site's black,
+   repeated: the same pixels. (An SVG or a small gradient as the tile costs frames as well.) Most phones have three
+   pixels to one, and there the dashes begin between two of them: they keep the gradient. */
+@supports (font: -apple-system-body) and (-webkit-appearance: none) {
+  @media (max-resolution: 2dppx) {
+    :is(page-strip, .page-map:not([data-map-state])) .page-map-wire.is-lines::after {
+      background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAKCAYAAAB10jRKAAAAEUlEQVR42mNgEFT6z4CVwAEA2K4F+0RRBWUAAAAASUVORK5CYII=") 0 0 / 100% 10px repeat-y;
+      image-rendering: pixelated;
+    }
+  }
+}
 
 /* ---------- The strip under the live book ---------- */
 

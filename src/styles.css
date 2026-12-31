@@ -674,6 +674,16 @@ html[data-header-edge="scroll"][data-header-fold="touch"] body:not([data-home-re
   pointer-events: none;
 }
 
+/* Its words are laid out in one place and painted in another. While the one layout takes
+   the other's place they stand far outside the window for a moment, and Safari went on
+   taking the page for that wide: a finger could push it to the side. (Not said of the
+   header itself: its rule was painted a pixel too high then.) */
+@media (hover: none) and (pointer: coarse) {
+  .header-inner {
+    overflow-x: clip;
+  }
+}
+
 html[data-header-fold="touch"] .brand {
   transform-origin: 0 50%;
 }
@@ -2436,9 +2446,7 @@ body[data-layout-transition="true"] .about-section {
   top: 0;
 }
 
-.project-bar-ground[data-at-header]::before,
-html[data-project-bar-ground="plain"] .project-bar-ground::before,
-html[data-project-bar-ground="plain"] .project-bar-ground::after {
+.project-bar-ground[data-at-header]::before {
   content: none;
 }
 
@@ -2446,11 +2454,25 @@ html[data-project-bar-ground="plain"] .project-bar-ground::after {
   top: 100%;
 }
 
-html[data-project-bar-ground="plain"] .project-detail-drawer::before {
-  content: none;
+/* The upper edge of what is under the bar once more, in a bar that is still too long. Without
+   its way it is nowhere in the bar. */
+.project-bar-over {
+  position: absolute;
+  z-index: 21;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: none;
+  border-top: var(--rule-weight) solid currentColor;
+  pointer-events: none;
+  translate: 0 -200vh;
 }
 
-html[data-project-bar-ground="ruled"] .project-detail-drawer::before {
+html[data-project-bar-ground]:not([data-project-bar-unclocked]) .project-card.is-project-preview > .project-bar-over {
+  display: block;
+}
+
+html[data-project-bar-ground] .project-detail-drawer::before {
   z-index: 1;
   top: 0;
   right: calc(-1 * var(--side-past, 0px));
@@ -2462,18 +2484,32 @@ html[data-project-bar-ground="ruled"] .project-detail-drawer::before {
 /* The rule there is the first row of what is under the bar. Where the edge between
    them falls within a row of pixels, the bar took that row and the rule was gone:
    it ends one row of the screen's own pixels higher, on its ground. */
-html[data-project-bar-ground="ruled"] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] {
+html[data-project-bar-ground] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] {
   clip-path: inset(-1px 0 var(--device-pixel, 0.5px)) !important;
 }
 
-html[data-project-bar-ground="ruled"] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after {
-  bottom: var(--device-pixel, 0.5px) !important;
+/* Small, it has its own rule and nothing to leave free, nor when an article's last rule
+   carries it off: that row was a light line between the two. */
+html[data-project-bar-ground][data-project-bar-small] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side],
+html[data-project-bar-ground] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-detail-header-pushed] {
+  clip-path: inset(-1px 0 0) !important;
 }
 
 /* On an enlarged page the scroll's clock tells another place (enlarged-view.js), and some
    browsers have none: there the bar showed its own rule before it was small, right above
    the one under it. */
-html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground="ruled"]:not([data-project-bar-small]) .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after {
+html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground]:not([data-project-bar-small]) .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after {
+  visibility: hidden;
+}
+
+/* Not all of it on the screen yet, it is not pinned yet (main.js, loosenProjectBar). It goes
+   with the page then, and so does its lower edge. */
+.catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-bar-loose] {
+  position: relative !important;
+  top: auto !important;
+}
+
+.project-card[data-project-bar-loose] > .project-bar-over {
   visibility: hidden;
 }
 
@@ -2547,7 +2583,7 @@ html[data-side-strip] .site-header::before {
 
 /* They are held by the scroll's clock, and that tells another place on an enlarged page
    (enlarged-view.js). */
-html[data-enlarged] :is(.side-strip--head, .side-strip--bar),
+html[data-enlarged] :is(.side-strip--head, .side-strip--bar, .project-bar-over),
 /* A picture that lies over the page has the whole window. */
 body:has(> .project-lightbox.is-open) .side-strip {
   visibility: hidden;
@@ -2555,24 +2591,54 @@ body:has(> .project-lightbox.is-open) .side-strip {
 
 .side-strip--bar {
   z-index: 18;
+}
+
+.side-strip--bar > b {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
   clip-path: inset(0 0 var(--device-pixel, 0.5px));
 }
 
-.side-strip--bar > i {
+/* As the bar itself, it reaches one row further up under the header: the two can be painted
+   a row of the screen's pixels apart. */
+.side-strip--bar[data-header-seam] > b {
+  clip-path: inset(-1px 0 var(--device-pixel, 0.5px));
+}
+
+html[data-project-bar-small] .side-strip--bar > b {
+  clip-path: inset(-1px 0 0);
+}
+
+.side-strip--bar[data-header-seam] > b::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 100%;
+  background: inherit;
+}
+
+.side-strip--bar i {
   position: absolute;
   right: 0;
-  bottom: var(--device-pixel, 0.5px);
+  bottom: 0;
   left: 0;
   height: var(--rule-weight);
 }
 
-.side-strip--bar > i[data-rule="upper"] {
+.side-strip--bar i[data-rule="upper"] {
   top: 0;
   bottom: auto;
 }
 
-.side-strip--bar[data-header-seam] > i[data-rule="upper"],
-.side-strip--bar[data-about-seam] > i[data-rule="lower"] {
+.side-strip--bar i[data-rule="over"] {
+  top: 0;
+  bottom: auto;
+  border-top: var(--rule-weight) solid currentColor;
+}
+
+.side-strip--bar[data-header-seam] i[data-rule="upper"],
+.side-strip--bar[data-about-seam] i[data-rule="lower"] {
   visibility: hidden;
 }
 
@@ -5081,7 +5147,8 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     top: calc(var(--project-rule-card-gap) - var(--project-slot-picture-slack));
     bottom: auto;
     width: calc(100% - var(--content-edge-pad) - var(--project-card-column-gap) / 2);
-    height: calc(100% - (var(--project-rule-card-gap) - var(--project-slot-picture-slack)) * 2 - var(--project-caption-step) * 3);
+    /* As high as at rest, whatever room the row has under it. */
+    height: calc(var(--project-slot-media) + var(--project-slot-picture-slack) * 2);
     object-fit: contain;
   }
   .catalog .project-card.is-project-preview[data-project-detail-open="true"][data-card-side="left"] .project-media > img { left: var(--content-edge-pad); }
@@ -5653,7 +5720,8 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   /* The longest caption takes three lines in the narrowest of these columns, and a row
      is as high as the bar that opens in it. */
   @media (max-width: 706px) {
-    html:root {
+    html:root,
+    html:root body {
       --project-slot-height: round(up, calc(var(--project-slot-media) + var(--project-caption-step) * 6 + 17px), 1px);
     }
   }
@@ -5662,8 +5730,9 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     width: var(--content-width);
   }
 
-  /* (Below that About stands on the header's margins already.) */
-  @media (min-width: 701px) {
+  /* (Up to 700px About stands on the header's margins already. A phone may well be
+     700.95px wide.) */
+  @media (min-width: 700.02px) {
     .about-section {
       width: var(--content-width);
     }
@@ -5679,5 +5748,17 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
      column does. */
   .catalog .project-row > .project-card.is-project-preview[data-card-side="left"] .project-preview-copy {
     padding-left: calc(var(--project-card-column-gap) / 2);
+  }
+
+  /* The small bar has one line for the name and one for the subtitle, and moves them as
+     they are set here (paired-project-bar.js): neither breaks in the narrowest column. */
+  @container project-preview-copy (max-width: 320px) {
+    .project-card.is-project-preview .project-preview-head h2 {
+      font-size: min(var(--type-preview-title-small-size), calc(100cqw / (var(--title-length, 12) * 0.52)));
+    }
+  }
+
+  .project-card.is-project-preview .project-preview-meta-subtitle {
+    white-space: nowrap;
   }
 }

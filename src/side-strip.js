@@ -69,7 +69,7 @@ function drop(name) {
 function hold(found, from, to) {
   const stops = heldBetween(Math.max(0, from), to)
   if (found.way) found.way.set(stops)
-  else found.way = scrollWay(found.element, stops)
+  else found.way = scrollWay(found.held || found.element, stops)
 }
 
 // A pull that begins on somebody else's page in a frame (a film) may still move the page to
@@ -133,32 +133,42 @@ export function shareSideBar(header, about) {
 /**
  * The end of a pinned bar, `top` px down the page: held in the window between `from` and
  * `to` px of its scroll. `rules`: when it has its "upper" and its "lower" one, as the bar.
+ * `over`: what comes up in the bar, as it `rise`s there (project-bar-ground.js).
+ *
+ * When its article opens, the bar is carried up to the header, and its end beside the page
+ * with it (sideBar()). That is the outer one of two elements, and the inner one is held by the
+ * scroll's clock: one that had both, Safari moved a frame late, up to 13 pt behind the bar.
  */
-export function laySideBar({ top, from, to, rules, ground, rule }) {
+export function laySideBar({ top, from, to, rules, ground, rule, over: { rise, height, color, backgroundColor } }) {
   if (!on) return
   const bar = part("bar")
+  bar.held ||= bar.element.appendChild(document.createElement("b"))
   shareSideBar(...shared)
   bar.element.style.top = `${top}px`
-  bar.element.style.background = ground
+  bar.held.style.background = ground
   hold(bar, from, Math.max(from, to))
-  for (const [name, stops] of Object.entries(rules)) {
+  for (const [name, stops] of Object.entries({ ...rules, over: rise })) {
     let own = bar.rules?.[name]
     if (!own) {
       const element = document.createElement("i")
       element.dataset.rule = name
-      bar.element.append(element)
+      bar.held.append(element)
       own = { element, way: scrollWay(element, stops) }
       bar.rules = { ...bar.rules, [name]: own }
     } else own.way.set(stops)
-    own.element.style.background = rule
+    if (name === "over") Object.assign(own.element.style, { height: `${height}px`, color, backgroundColor })
+    else own.element.style.background = rule
   }
 }
 
 /** It is as high as the bar itself, from the same frame on. */
 export function sizeSideBar(height) {
   const bar = parts.get("bar")
-  if (bar) bar.element.style.height = `${height}px`
+  if (bar) bar.held.style.height = `${height}px`
 }
+
+/** It itself, to be carried with the bar. */
+export const sideBar = () => parts.get("bar")?.element
 
 export const takeSideBar = () => drop("bar")
 

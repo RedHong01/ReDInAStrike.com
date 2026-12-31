@@ -214,9 +214,9 @@ export function driveDrawerMotion(motion, step) {
 /**
  * Pull the sheet out. The page already stands in its final arrangement, with
  * the drawer bounded to `sheet` px; everything on screen starts where `scene`
- * saw it.
+ * saw it. `along`: what goes with the bar.
  */
-export function playDrawerOpening({ card, drawer, inner, scene, sheet, duration, easing }) {
+export function playDrawerOpening({ card, drawer, inner, scene, sheet, along = [], duration, easing }) {
   const movers = []
   // Every final place is read before the first transform is written.
   const slot = rectOf(drawer).top
@@ -228,8 +228,7 @@ export function playDrawerOpening({ card, drawer, inner, scene, sheet, duration,
       const from = top - (rectOf(element)?.top ?? top)
       if (Math.abs(from) >= 1) movers.push({ element, from, to: 0 })
     }
-    movers.push({ element: card, from: rise, to: 0 })
-    movers.push({ element: drawer, from: rise, to: 0 })
+    for (const element of [card, drawer, ...along]) movers.push({ element, from: rise, to: 0 })
   }
   const below = scene.below.map(({ element, top }) => ({ element, from: top - (rectOf(element)?.top ?? top), to: 0 }))
   // What stands under the bar moves as one with the sheet's edge. Where a part

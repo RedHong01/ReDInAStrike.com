@@ -94,7 +94,6 @@ async function previewSnapshot(card) {
     return {
       width: innerWidth, left: rect.left, right: rect.right,
       top: rect.top, bottom: rect.bottom, padding: getComputedStyle(element).paddingTop,
-      ruledGround: document.documentElement.dataset.projectBarGround === "ruled", devicePixel: `${1 / devicePixelRatio}px`,
       background: getComputedStyle(element).backgroundColor,
       single: matchMedia("(max-width: 980px), (orientation: portrait)").matches,
       rowPosition: getComputedStyle(row).position,
@@ -148,9 +147,7 @@ function checkPreview(snapshot, label) {
     assert.equal(rule.display, "block", `${label}: rule ${index} display`)
     assert(Math.abs(rule.width - snapshot.width) < 1, `${label}: rule ${index} width`)
     assert.equal(rule.height, 1, `${label}: rule ${index} thickness`)
-    // On a touch screen the lower rule is the first row of what is under the bar, and the
-    // bar's own lies on it, one of the screen's pixels up (src/project-bar-ground.js).
-    assert.equal(index ? rule.bottom : rule.top, index && snapshot.ruledGround ? snapshot.devicePixel : "0px", `${label}: rule ${index} edge`)
+    assert.equal(index ? rule.bottom : rule.top, "0px", `${label}: rule ${index} edge`)
     const white = contrast("rgb(255, 255, 255)", snapshot.background)
     // The dark rule is the site's rich black (`--rich-black`).
     const dark = contrast("rgb(0, 17, 34)", snapshot.background)
@@ -178,8 +175,10 @@ function checkPreview(snapshot, label) {
     // A folding bar paints its type away from where it is laid out.
     if (!snapshot.folded) assert(!text.overflow && !text.outside, `${label}: text overflow: ${text.text.trim()}`)
     if (text.tag === "H2") {
-      // One line at any width where cards stack, so the size follows the name.
-      if (snapshot.single) assert(text.size > 18 && text.size <= 44, `${label}: title scale (${text.size})`)
+      // One line at any width where cards stack, so the size follows the name. Hohhot's is the
+      // word in its own typeface, in the two sizes that put its edges on whole pixels.
+      if (snapshot.typeSystem === "hohhot") assert([48, 72].includes(text.size), `${label}: title scale (${text.size})`)
+      else if (snapshot.single) assert(text.size > 18 && text.size <= 44, `${label}: title scale (${text.size})`)
       else assert([34, 42, 48].includes(text.size), `${label}: title scale`)
       // A project with its own typefaces sets its name in them
       // (project-type-systems.css).

@@ -19,6 +19,7 @@ import { readFile } from "node:fs/promises"
 import { build } from "esbuild"
 import { bookLayout, heightOf, leafLoose, leafPose, leafPoint, restingBend, lightRays, shadowField, softBox, studioLight, CAST_START, GUTTER, KEY_RAYS, ROOM_RAYS } from "../src/print-paper-model.js"
 import { paperStocks, printPublications } from "../src/print-mockup-data.js"
+import { graphicsCard } from "./graphics-card.mjs"
 import { poses, view } from "./shadow-reference/poses.mjs"
 
 /* ---------------- the rays ---------------- */
@@ -61,7 +62,7 @@ const inline = async (path, type) => `data:${type};base64,${(await readFile(path
 const [book, hang, css, hangCss] = await Promise.all([bundle("src/print-mockup.js", "PrintMockup"), bundle("src/print-hang.js", "PrintHang"), readFile("src/print-mockup.css", "utf8"), readFile("src/print-hang.css", "utf8")])
 const truth = Object.fromEntries(await Promise.all(poses.map(async ({ name }) => [name, await inline(new URL(`./shadow-reference/${name}.png`, import.meta.url), "image/png")])))
 const html = `<!doctype html><meta charset="utf-8"><style>${css}${hangCss}body{margin:0;background:#fff}#lead{padding:0 32px;margin-top:300px;--pm-lead-height:${view.stage[1]}px}#wall{position:relative;width:700px;height:640px;margin:900px auto 200px}</style><section id="lead"><div id="host"></div></section><div id="wall"></div><script>${book.replaceAll("</script", "<\\/script")}</script><script>${hang.replaceAll("</script", "<\\/script")}</script>`
-const browser = await playwright.chromium.launch(process.env.AUDIT_GPU ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {})
+const browser = await playwright.chromium.launch(process.env.AUDIT_GPU ? { args: graphicsCard } : {})
 try {
   const page = await browser.newPage({ viewport: { width: view.stage[0] + 64, height: 1200 } }), errors = []
   page.on("pageerror", (error) => errors.push(error.message))

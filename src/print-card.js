@@ -674,11 +674,13 @@ async function closedBook(book, { width, height, room = 0, fine = 1, back = fals
   const stacks = sceneOf(book, back ? book.last : 0).stacks.map((stack) => ({ ...stack, page: face(stack.page), reverse: face(stack.reverse), under: bare ? null : face(stack.under) }))
   // Print on print, as a card shows it (centerOf).
   const camera = bookCamera({ stageWidth: width, stageHeight: height, aspect: book.aspect, center: (0.5 - book.lost) * (back ? -1 : 1), ...restingLens(book), overscan: { left: room / width, right: room / width, top: room / height, bottom: room / height } })
-  for (let i = 0; i < 400; i++) {
+  let drawn = false
+  for (let i = 0; i < 1000; i++) { // (half a minute: Direct3D takes long over the programs)
     const ready = renderer.render({ camera, aspect: book.aspect, stacks, leaf: null, leafPose: null, leafFold: null, fold: false, single: false, loupe: false, leafKey: "", mech: book.layout.inner, settings: { ...book.settings, quality: "high" }, stock: book.stock, light, lighting: light, detail: null, preload: [], shadowOnly, reach: RESTING.above * book.aspect })
-    if (ready && !renderer.getStats().pendingTextures) break
+    if (ready && !renderer.getStats().pendingTextures) { drawn = true; break }
     await new Promise((resolve) => setTimeout(resolve, 30))
   }
+  if (!drawn) throw new Error("the closed booklet was not drawn") // never an empty picture without a word
   const context = Object.assign(document.createElement("canvas"), { width: W, height: H }).getContext("2d", { willReadFrequently: true })
   context.drawImage(canvas, 0, 0, W, H)
   renderer.destroy()

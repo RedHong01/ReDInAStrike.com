@@ -256,7 +256,9 @@ export function mountPrintScene(host, config) {
   const onWheel = (e) => {
     if (!(e.ctrlKey || e.metaKey)) return
     e.preventDefault()
-    goal.dist *= Math.exp(e.deltaY * 0.01)
+    // A pinch on a trackpad comes in small steps, a mouse wheel in notches of 100 and more (as in print-mockup.js).
+    const stepped = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 40
+    goal.dist *= Math.exp(stepped ? Math.sign(e.deltaY) * 0.42 : e.deltaY * 0.01)
     keepIn()
     wake()
   }

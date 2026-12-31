@@ -17,6 +17,7 @@ import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { paperStocks, printPublications } from "../src/print-mockup-data.js"
 import { wrapperFaces } from "../src/print-paper-model.js"
+import { graphicsCard } from "./graphics-card.mjs"
 import { headsStamp } from "./page-heads.mjs"
 
 const require = createRequire(import.meta.url)
@@ -31,7 +32,7 @@ const HEIGHT = 1040, QUALITY = 0.82
 const folder = new URL("../public/assets/booklets/card/", import.meta.url)
 await mkdir(folder, { recursive: true })
 await mkdir(new URL("../public/assets/booklets/fan/", import.meta.url), { recursive: true })
-const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", ...graphicsCard] })
 try {
   const page = await browser.newPage()
   await page.goto(base, { waitUntil: "domcontentloaded" })

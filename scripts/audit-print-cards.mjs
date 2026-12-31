@@ -18,6 +18,7 @@ import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { printPublications } from "../src/print-mockup-data.js"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -116,7 +117,7 @@ const helpers = () => {
 }
 const together = async (page) => assert.deepEqual(await page.evaluate(() => window.__shaded()), [], "the shade along a spine comes and goes with its cover")
 async function open(engine, hash, { width = 1512, height = 860, dpr = 1, ...context } = {}) {
-  const browser = await playwright[engine].launch(engine === "chromium" ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {})
+  const browser = await playwright[engine].launch(engine === "chromium" ? { args: graphicsCard } : {})
   const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...context })).newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()) })

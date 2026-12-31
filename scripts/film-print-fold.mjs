@@ -15,6 +15,7 @@ import { createRequire } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const args = process.argv.slice(2), option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const size = option("size", "1536x960@2"), [WH, dpr = "2"] = size.split("@"), [W, H] = WH.split("x").map(Number), F = Number(option("fps", "60")), phone = W < 700
@@ -40,7 +41,7 @@ if (!part) {
   const require = createRequire(import.meta.url), out = args[0], [begin, stop] = part.split("-").map(Number)
   let playwright
   try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
-  const browser = await playwright.chromium.launch({ args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal", "--force-color-profile=srgb", `--force-device-scale-factor=${dpr}`] })
+  const browser = await playwright.chromium.launch({ args: [...graphicsCard, "--force-color-profile=srgb", `--force-device-scale-factor=${dpr}`] })
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: Number(dpr), ...(phone ? { hasTouch: true, isMobile: true } : {}) }), page = await context.newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   await page.goto(`${base}/off-screen`); await page.waitForFunction(() => document.querySelector("[data-print-fold]")?.dataset.state === "live", null, { timeout: 60000 })

@@ -16,6 +16,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -25,7 +26,7 @@ try { playwright = require("playwright") } catch {
 const what = process.argv[2], base = process.env.BASE || "http://127.0.0.1:5173"
 const root = new URL("../public/assets/", import.meta.url), folder = new URL("print-fold/", root)
 await mkdir(folder, { recursive: true })
-const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", ...graphicsCard] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 914 }, deviceScaleFactor: 2 })
 // A picture, changed point by point if asked, as WebP.
 const webp = (data, type, { width, height, quality, silver }) => page.evaluate(async ([data, type, width, height, quality, silver]) => {

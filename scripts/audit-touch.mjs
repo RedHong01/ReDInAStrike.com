@@ -146,6 +146,18 @@ const pass = (text) => console.log(`PASS ${text}`)
 const CLOCKED = { firefoxUserPrefs: { "layout.css.scroll-driven-animations.enabled": true } }
 const browsers = {}
 const launch = async (engine) => (browsers[engine] ||= await playwright[engine.split("+")[0]].launch(engine.endsWith("+clock") ? CLOCKED : {}))
+// A finger that pulls the page, and two that enlarge it. On Windows the finger that Chromium makes up only comes down and
+// goes up again, and the page stays where it is. There it is told step by step (and held a moment, so that nothing is
+// flung), and the page is enlarged as on a trackpad.
+const WINDOWS = process.platform === "win32"
+const drag = async (cdp, { x, y, yDistance, speed }) => {
+  if (!WINDOWS) return cdp.send("Input.synthesizeScrollGesture", { x, y, yDistance, speed, gestureSourceType: "touch", preventFling: true })
+  const tell = (type, share) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: y + yDistance * share }] })
+  await tell("touchStart", 0)
+  for (let start = performance.now(), share = 0; share < 1; await sleep(4)) { share = Math.min(1, (performance.now() - start) * speed / 1000 / Math.abs(yDistance)); await tell("touchMove", share) }
+  await sleep(120); await tell("touchMove", 1); await tell("touchEnd")
+}
+const enlarge = (cdp, { x, y, scaleFactor }) => cdp.send("Input.synthesizePinchGesture", { x, y, scaleFactor, relativeSpeed: 800, gestureSourceType: WINDOWS ? "mouse" : "touch" })
 async function open(engine, [width, height], options = {}) {
   // held: what is asked for by such an address comes only once `free()` is called.
   const { touch = true, before, held, ...rest } = options
@@ -462,12 +474,13 @@ if (wanted("pull")) {
     cdp.on("Page.screencastFrame", ({ data, sessionId }) => { frames.push(data); cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {}) })
     await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 })
     const { width, height } = page.viewportSize()
-    for (const [yDistance, speed] of list) { await cdp.send("Input.synthesizeScrollGesture", { x: Math.round(width * 0.4), y: Math.round(height * (yDistance < 0 ? 0.85 : 0.4)), yDistance, speed, gestureSourceType: "touch", preventFling: true }); await sleep(450) }
+    for (const [yDistance, speed] of list) { await drag(cdp, { x: Math.round(width * 0.4), y: Math.round(height * (yDistance < 0 ? 0.85 : 0.4)), yDistance, speed }); await sleep(450) }
     await cdp.send("Page.stopScreencast"); return frames
   }
   for (const size of looked([[412, 780], [360, 640]], (size) => size)) {
     const { page, context } = await open("chromium", size, { userAgent: PHONE, deviceScaleFactor: 2 })
-    const seen = await measure(paper, await pulls(page, [[-420, 2600], [420, 2600], [-420, 1200], [420, 1200]]), size[0])
+    // (A finger told step by step is seen in fewer frames: it pulls twice more.)
+    const seen = await measure(paper, await pulls(page, [[-420, 2600], [420, 2600], [-420, 1200], [420, 1200], ...(WINDOWS ? [[-420, 1200], [420, 1200]] : [])]), size[0])
     const rest = seen.find((frame) => frame.rule && Math.abs(frame.rule - 185.5) < 1.5 && frame.logo), high = rest.logo[1] - rest.logo[0], middle = (rest.logo[0] + rest.logo[1]) / 2 - rest.rule / 2
     let moving = 0, most = 0
     const least = Math.min(...[rest, seen.findLast((frame) => frame.rule && frame.rule < 86)].map((frame) => frame.menu)) * 0.4
@@ -562,7 +575,7 @@ if (wanted("carried")) {
     await to(await page.evaluate(() => parseFloat(document.querySelector(".project-bar-ground").style.top) - 84 - 270), 900)
     const cdp = await context.newCDPSession(page)
     seen = film(page, 2600); await tapBar(page); await sleep(60)
-    await cdp.send("Input.synthesizeScrollGesture", { x: 165, y: 690, yDistance: -230, speed: 3000, gestureSourceType: "touch", preventFling: true })
+    await drag(cdp, { x: 165, y: 690, yDistance: -230, speed: 3000 })
     await tapBar(page); seen = await seen
     const back = still(seen).filter(({ state, over }) => state === "closing" && over !== null), off = back.filter(({ bottom, over }) => over < bottom - 2)
     assert(back.length > 5, `enough frames of an article called back (${back.length})`)
@@ -997,12 +1010,12 @@ if (wanted("pinch")) {
     await openArticle(page, 206)
     const look = () => page.evaluate(() => ({ words: document.querySelector(".project-detail-drawer p").getBoundingClientRect().top + scrollY, y: scrollY, bar: document.querySelector(".project-card.is-project-preview").getBoundingClientRect().height, scale: visualViewport.scale, resizes: window.__resizes }))
     const before = await look()
-    await cdp.send("Input.synthesizePinchGesture", { x: 206, y: 580, scaleFactor: 2, relativeSpeed: 800, gestureSourceType: "touch" }); await sleep(1500)
+    await enlarge(cdp, { x: 206, y: 580, scaleFactor: 2 }); await sleep(1500)
     const near = await look()
     assert(near.scale > 1.8, `the pinch enlarges (${near.scale})`)
     assert.equal(near.resizes, before.resizes, "no resize comes of it")
     assert(Math.abs(near.y - before.y) < 1 && Math.abs(near.words - before.words) < 1 && Math.abs(near.bar - before.bar) < 1, `the page stays where it is: ${JSON.stringify([before, near])}`)
-    await cdp.send("Input.synthesizePinchGesture", { x: 103, y: 180, scaleFactor: 0.4, relativeSpeed: 800, gestureSourceType: "touch" }); await sleep(1500)
+    await enlarge(cdp, { x: 103, y: 180, scaleFactor: 0.4 }); await sleep(1500)
     const back = await look()
     assert.equal(back.scale, 1, "and is never smaller than the screen")
     assert(Math.abs(back.words - before.words) < 1, "nothing on it has another place")

@@ -24,13 +24,17 @@ export function prepareShaders(pairs, attributes = []) {
     return program
   })
   return new Promise((resolve) => {
-    const until = performance.now() + 4000
+    // Metal is done in a moment, Direct3D (Windows) may take ten seconds and more. The
+    // context is given up only when the compiler is through with it: before that, giving it
+    // up waits for the compiler, and the page stands still for as long.
+    const until = performance.now() + 30000
     const look = () => {
-      const done = gl.isContextLost() || performance.now() > until ||
+      const done = gl.isContextLost() ||
         programs.every((program) => gl.getProgramParameter(program, compiler.COMPLETION_STATUS_KHR))
-      if (!done) { setTimeout(look, 40); return }
-      release()
-      resolve()
+      if (done) release()
+      const late = performance.now() > until
+      if (done || late) resolve()
+      if (!done) setTimeout(look, late ? 1000 : 40)
     }
     setTimeout(look, 40)
   })

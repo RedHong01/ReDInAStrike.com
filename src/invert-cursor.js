@@ -180,6 +180,20 @@
           cursor: auto !important;
         }
       }
+
+      /* A contrast theme (Windows) gives the drawn cursor and the caret the
+         colour of the page, black on black. There the system's own is shown. */
+      @media (forced-colors: active) {
+        html:root,
+        html:root * {
+          cursor: revert !important;
+        }
+
+        .${CURSOR_CLASS},
+        [data-paragraph-hover-caret] {
+          display: none !important;
+        }
+      }
     `
     document.head.appendChild(style)
   }

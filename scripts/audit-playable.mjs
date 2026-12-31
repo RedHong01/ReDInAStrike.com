@@ -3,6 +3,7 @@ import { createRequire } from "node:module"
 import { mkdir, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let chromium
@@ -19,7 +20,7 @@ const cases = [
 ].filter(item => !process.env.AUDIT_PROJECT || item.name === process.env.AUDIT_PROJECT)
 // The games fill the page's width. Drawn without the graphics card they are too
 // slow to answer in time, and the audit reports what no reader sees.
-const browser = await chromium.launch({ headless: true, channel: "chromium", args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] })
+const browser = await chromium.launch({ headless: true, channel: "chromium", args: graphicsCard })
   .catch(() => chromium.launch({ headless: true }))
 const results = []
 async function assertBounds(page, scope) {

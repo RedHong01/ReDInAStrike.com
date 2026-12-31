@@ -11,6 +11,7 @@ import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -34,7 +35,7 @@ const kinds = {
   open: { window: { width: 1920, height: 1080 }, scale: 2, side: 1.36, above: 0.12, below: 0.36, across: 2.24, quality: 0.9 },
   folded: { window: { width: 430, height: 932 }, scale: 3, side: 0.72, above: 0.22, below: 0.18, across: 1.2, quality: 0.84 },
 }
-const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", ...graphicsCard] })
 const stills = { ...printStills }
 for (const [kind, box] of Object.entries(kinds)) {
   if (process.argv[4] && process.argv[4] !== kind) continue

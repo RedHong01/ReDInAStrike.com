@@ -13,6 +13,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -31,7 +32,7 @@ const state = (page) => page.evaluate((slips) => ({ ...window.__RED_OPENING__, l
 const over = (page, ms = 15000) => page.waitForFunction(() => window.__RED_OPENING__?.state === "set", null, { timeout: ms }).then(() => true, () => false)
 
 for (const engine of engines) {
-  const browser = await playwright[engine].launch(engine === "chromium" ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {})
+  const browser = await playwright[engine].launch(engine === "chromium" ? { args: graphicsCard } : {})
   const visit = async ({ visitor = true, ...options } = {}) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options }), page = await context.newPage()
     page.setDefaultTimeout(15000)

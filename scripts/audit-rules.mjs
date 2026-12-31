@@ -17,6 +17,7 @@ import { readdir, readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}`))?.split("=")[1]
 const has = (name) => process.argv.includes(`--${name}`)
@@ -95,7 +96,7 @@ const measure = () => {
   return { token: getComputedStyle(document.documentElement).getPropertyValue("--rule-weight").trim(), lines }
 }
 
-const browser = await playwright.chromium.launch({ headless: true, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ headless: true, args: graphicsCard })
 const failures = []
 let seen = 0
 try {

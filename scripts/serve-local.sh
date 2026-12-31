@@ -12,6 +12,11 @@
 
 set -uo pipefail
 
+if [ "$(uname -s)" != Darwin ]; then
+  printf '%s\n' "This script is for the Mac. Here: node server.mjs, then http://127.0.0.1:5173/ (README.md, On Windows)" >&2
+  exit 2
+fi
+
 PORT="${REDINASTRIKE_PORT:-5173}"
 URL="http://127.0.0.1:${PORT}/"
 HEALTH="http://127.0.0.1:${PORT}/__redinastrike_health"

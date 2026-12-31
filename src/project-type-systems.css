@@ -62,6 +62,12 @@
 @font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-Regular"), local("Avenir Next"); font-weight: 400; size-adjust: 92%; }
 @font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-DemiBold"), local("Avenir Next Demi Bold"); font-weight: 500 600; size-adjust: 92%; }
 @font-face { font-family: "Red Avenir Next"; src: local("AvenirNext-Bold"), local("Avenir Next Bold"); font-weight: 700; size-adjust: 92%; }
+/* Windows has neither Hiragino nor Avenir Next: the face it has instead, at the size of the one it
+   stands for. In the lists they come after everything a Mac, an iPhone or an iPad has. */
+@font-face { font-family: "Red Arial"; src: local("Arial"), local("ArialMT"); size-adjust: 88%; }
+@font-face { font-family: "Red Segoe UI"; src: local("Segoe UI"); font-weight: 400; size-adjust: 92%; }
+@font-face { font-family: "Red Segoe UI"; src: local("Segoe UI Semibold"); font-weight: 500 600; size-adjust: 92%; }
+@font-face { font-family: "Red Segoe UI"; src: local("Segoe UI Bold"); font-weight: 700; size-adjust: 92%; }
 /* Untitled Sans (Klim) is a commercial face, and the copies at hand carry no
    licence: no file of it is served, and none may be put into this repository,
    which is public. It shows where it is installed (never in Safari, which hides
@@ -146,7 +152,7 @@
    interface and dialogue are Hiragino Sans GB in both languages. */
 [data-type-system="curtain"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Red Arrows", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Red Arrows", "Helvetica Neue", "Red Arial", Arial, var(--zh-sans);
   --type-system-display: "Red Bayon", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 400;
   --type-system-display-case: uppercase;
@@ -240,7 +246,7 @@
    its interface falls back to, until Baloo 2 is added. */
 [data-type-system="shroom-pot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Red Arrows", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Red Arrows", "Helvetica Neue", "Red Arial", Arial, var(--zh-sans);
   --type-system-display: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
   --type-system-figure: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
   --type-system-label: "Red Baloo", "Red Arrows", "Arial Rounded MT Bold", var(--zh-sans);
@@ -260,7 +266,7 @@
    in PingFang. */
 [data-type-system="build-and-shoot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: "PingFang SC", var(--zh-sans);
-  --type-system-text: "Red Avenir Next", "Red Arrows", "Avenir Next", Avenir, "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
+  --type-system-text: "Red Avenir Next", "Red Arrows", "Avenir Next", Avenir, "Red Segoe UI", "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
   --type-system-display-weight: 700;
 }
 
@@ -277,7 +283,7 @@
 /* Assets Hub (a macOS app) and SushiGo (visionOS): SF Pro, the system's face. */
 [data-type-system="apple-system"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: "PingFang SC", var(--zh-sans);
-  --type-system-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Red Arrows", "Segoe UI", "PingFang SC", var(--zh-sans);
+  --type-system-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Red Arrows", "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
   --type-system-display-weight: 600;
   font-size-adjust: 0.46;
 }

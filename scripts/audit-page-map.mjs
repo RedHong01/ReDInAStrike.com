@@ -25,6 +25,7 @@ import { bookletFolios } from "../src/booklet-folios.js"
 import { mapBook } from "../src/page-map-data.js"
 import { pageWires } from "../src/page-map-wires.js"
 import { projectPages } from "../src/project-pages.js"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -55,7 +56,7 @@ for (const { book } of books) {
   assert(counted[0][0] <= 1 && counted.some(([folio, i]) => folio === 1 && i % 2 === 0), `${book}: page 1 is a right-hand page inside`)
 }
 
-const browser = await playwright[engine].launch(engine === "chromium" ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {})
+const browser = await playwright[engine].launch(engine === "chromium" ? { args: graphicsCard } : {})
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const wait = async (page, what, until, given, timeout = 45000) => {
   try { await page.waitForFunction(until, given, { timeout }) } catch {

@@ -7,11 +7,12 @@ import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { COLUMNS, ROWS } from "../../src/print-fold-model.js"
+import { graphicsCard } from "../graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
 try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
-const browser = await playwright.chromium.launch({ args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] }), page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const browser = await playwright.chromium.launch({ args: graphicsCard }), page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 await page.goto(`${process.env.BASE || "http://127.0.0.1:5173"}/off-screen`); await page.waitForFunction(() => document.querySelector("[data-print-fold]")?.dataset.state === "live", null, { timeout: 60000 })
 // every folded page, cut across at five heights, at a hundred moments
 const FOLD = COLUMNS / 2, cuts = await page.evaluate(async ([COLUMNS, ROWS]) => {

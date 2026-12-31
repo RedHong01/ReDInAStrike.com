@@ -40,6 +40,24 @@ Nothing else has to be installed to look at the site. Write `npm.cmd` instead of
 `npm` in PowerShell, which does not run npm's script by default. `serve-local.sh`
 and `make-mac-app.sh` are for the Mac only.
 
+The checks (`npm.cmd run audit:…`) and the scripts that make pictures draw on the
+graphics card there as well, through Direct3D (`scripts/graphics-card.mjs`; a new
+script takes its switches from there). Direct3D needs ten seconds and more for shaders
+that Metal has in a moment: a check that waits for one may run out of time while the
+computer is busy. What a check does in Safari's engine is better run on the Mac:
+Playwright's WebKit is not installed on the PC, and the one for Windows is not Safari
+either (`--engines=chromium` leaves it out where a check knows the switch). The font
+scripts need `uv`, the films `ffmpeg`. Pictures made on Windows differ a little from
+the Mac's, by a few levels or a trace of softness: make those of one set on one machine.
+
+### On two machines
+
+**A name that ends in a space and one or two digits never reaches Git:** `Frame 1.png`,
+`Slide 12.png`, a folder `Alt Control 2`, also `Screenshot 2026-12-30 at 1.23.45 PM.png`.
+`.gitignore` takes it for a copy that iCloud has made. The picture is seen on the
+machine it lies on, and is missing on the other one and on the public site. Give it
+another name before it goes into `public/`: `frame-1.png`.
+
 ## Build
 
 ```bash

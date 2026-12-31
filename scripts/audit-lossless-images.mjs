@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 const require = createRequire(import.meta.url)
 const { chromium, webkit } = require(join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'))
 const origin = process.argv[2] || 'http://127.0.0.1:4174'
-const output = process.argv[3] || '/tmp/red-browser-image-parity.json'
+const output = process.argv[3] || join(tmpdir(), 'red-browser-image-parity.json')
 const pairs = JSON.parse(await readFile('reference/lossless-image-verification.json', 'utf8'))
 const results = []
 for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {

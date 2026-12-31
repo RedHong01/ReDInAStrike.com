@@ -27,13 +27,14 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { COLUMNS, ROWS } from "../src/print-fold-model.js"
 import { softBox, studioLight } from "../src/print-paper-model.js"
+import { graphicsCard } from "./graphics-card.mjs"
 import { free, trace } from "./shadow-reference/rays.mjs"
 
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",") || null, base = process.env.BASE || "http://127.0.0.1:5173", root = new URL("..", import.meta.url)
 const require = createRequire(import.meta.url)
 let playwright
 try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
-const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", ...graphicsCard] })
 
 // The same programs, made to draw the light alone: red, how much of the soft box is seen; green, of
 // the room; blue, what one looks at (nothing: the table). bare: as the ray tracer has it, with

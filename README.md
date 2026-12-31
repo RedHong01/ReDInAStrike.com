@@ -130,10 +130,11 @@ everything anew at once: ⌥⌘R in Safari, ⇧⌘R in Chrome.
 `scripts/service-worker.js`; delete neither. From 30 December 2026 a script of that
 name kept the site's files in its visitors' browsers, until Red took it back. The one
 that is there now deletes those files and then removes itself. A browser that still
-has the old script gets the new one at its next visit. If `sw.js` were missing, or if
-GitHub sent visitors on to a domain of the site's own, such a browser would keep the
-old script and its files, and could show the site as it was then when there is no
-connection.
+has the old script gets the new one at its next visit, and it goes to work as soon as
+that visitor has left the site: in the middle of a visit it cut off pictures that were
+still loading. If `sw.js` were missing, or if GitHub sent visitors on to a domain of
+the site's own, such a browser would keep the old script and its files, and could show
+the site as it was then when there is no connection.
 
 The front page loads small cuts of the fonts (`scripts/cut-fonts.py`): run it again
 after new Chinese in About, or after `scripts/subset-chinese-font.py`.

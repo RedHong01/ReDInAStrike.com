@@ -34,6 +34,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -58,7 +59,7 @@ const LEAST_ROOM = 11.5
 const PAGES = 4
 
 // On the real graphics card: painted in software this takes five times as long.
-const browser = await playwright.chromium.launch({ headless: true, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ headless: true, args: graphicsCard })
 const failures = []
 const say = (good, line) => {
   if (!good) failures.push(line)

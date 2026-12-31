@@ -284,7 +284,7 @@ iPhone 390×844、430×932、375×667，横着拿 844×390、667×375；iPad min
 - 菜单在缩放途中的检查脚本不在仓库里，在 `~/Downloads/preview-bar-handoff/tools-2026-12-22/`：`navfold2.mjs`（选着每个词来回滚一遍，找碰在一起的和跳的）、`navrest.mjs`（停在缩小途中指、选、再滚 1px）、`headshots.mjs`（拍照）。用法写在每个文件的第一行，加 `FIXED=1` 让每一帧都算六十分之一秒，机器忙的时候结果才可比。
 - `audit:dots`（点阵卡片的规则：`--only=scroll,return,moving,leave,bar,article,switch,close,hand,focus,booklet,category,faces,plates`、`--sizes=`、`--engines=`、`--trace=卡片名` 看它经过什么、`--self-test`）。改了卡片、header、项目条或小册子之后跑。
 - 其他审计脚本：`audit:preview-handoff`（十三组，可用 `--only=`：lines, edges, seams, category, place, hover, push, switch, stack, close, drawer, snapshot, late；两三组可以同时跑）、`audit:responsive`（`--widths=`、`--details-only`、`--rules-only`、`--resize-only`，可并行）、`audit:playable`、`audit:print-*`。
-- 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（`--enable-gpu --ignore-gpu-blocklist --use-angle=metal`），软件渲染会假性卡 2 秒。
+- 用无头 Playwright 测，不要依赖隐藏的浏览器窗格。测打印项目要开真实显卡（参数用 `scripts/graphics-card.mjs` 里的：Mac 是 Metal，Windows 是 Direct3D 11；写死 `metal`，Windows 会不声不响地改用软件渲染），软件渲染会假性卡 2 秒。
 - 钉住的元素用 `getClientRects()[0]` 读位置，不要用被缓存的 `getBoundingClientRect`。
 - 改了作品图、纸张、灯光、相机或起始页后，重新运行 `scripts/capture-print-stills.mjs`。
 - 给文章增加或替换图片、视频，或者换了卡片自己的图后，重新运行 `scripts/measure-article-media.mjs`。卡片图的比例也从这里来（12-23 起），没有它，慢网速下条会先量矮。

@@ -5,6 +5,12 @@
       "name": "redinastrike-dev",
       "url": "http://127.0.0.1:5173",
       "port": 5173
+    },
+    {
+      "name": "redinastrike-windows",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server.mjs"],
+      "port": 5173
     }
   ]
 }

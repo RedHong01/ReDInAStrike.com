@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 const require = createRequire(import.meta.url)
 let playwright
@@ -13,7 +13,7 @@ try { playwright = require('playwright') } catch {
 }
 const baseline = process.argv[2] || 'http://127.0.0.1:5175'
 const candidate = process.argv[3] || 'http://127.0.0.1:4174'
-const output = process.argv[4] || '/tmp/red-route-parity.json'
+const output = process.argv[4] || join(tmpdir(), 'red-route-parity.json')
 const build = await readFile('scripts/build.mjs', 'utf8')
 const routes = [...build.match(/const routes = \[([\s\S]*?)\]/)[1].matchAll(/"([^"]*)"/g)].map(match => match[1])
 const results = []

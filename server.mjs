@@ -76,7 +76,7 @@ function faviconLinks(base) {
 
 function renderHtml(html, base) {
   return html
-    .replace(/    <!-- LOCAL_FAVICON_START -->[\s\S]*?<!-- LOCAL_FAVICON_END -->\n/, "")
+    .replace(/    <!-- LOCAL_FAVICON_START -->[\s\S]*?<!-- LOCAL_FAVICON_END -->\r?\n/, "")
     .replace("<!-- BUILD_FAVICONS -->", faviconLinks(base))
     .replaceAll("%BASE%", base)
 }

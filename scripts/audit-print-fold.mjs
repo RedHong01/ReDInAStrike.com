@@ -35,6 +35,7 @@ import { CLOSING, HANDS, LANDED, SCREENS, at } from "../src/print-fold-play.js"
 import { COLUMNS, ROWS, sheetIndices } from "../src/print-fold-model.js"
 import { STAPLES, STAPLE_LENGTH } from "../src/print-staples.js"
 import { landing, printFolds } from "../src/print-fold.js"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",") || null
 const base = process.env.BASE || "http://127.0.0.1:5173", wait = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -45,7 +46,7 @@ try { playwright = require("playwright") } catch {
 }
 let browser = null
 async function open(width, height, { dpr = 1, without = null, ...options } = {}, before = null) {
-  browser ||= playwright.chromium.launch({ args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+  browser ||= playwright.chromium.launch({ args: graphicsCard })
   const context = await (await browser).newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...options }), page = await context.newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   if (before) await page.addInitScript(before)

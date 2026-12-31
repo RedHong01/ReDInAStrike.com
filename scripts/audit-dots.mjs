@@ -24,6 +24,7 @@
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -1096,7 +1097,7 @@ async function run(browser, engine, [width, height], names, sabotage) {
 
 let failed = 0
 for (const engine of engines) {
-  const browser = await playwright[engine].launch({ args: engine === "chromium" ? ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] : [] })
+  const browser = await playwright[engine].launch({ args: engine === "chromium" ? graphicsCard : [] })
   try {
     if (selfTest) {
       for (const [what, sabotage] of Object.entries(sabotages)) {

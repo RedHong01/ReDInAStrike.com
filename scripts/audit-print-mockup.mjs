@@ -3,6 +3,7 @@ import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { readFile } from "node:fs/promises"
+import { graphicsCard } from "./graphics-card.mjs"
 import { createPrintFixture } from "./print-mockup-fixture.mjs"
 
 const require = createRequire(import.meta.url)
@@ -16,7 +17,7 @@ const output = process.env.AUDIT_OUTPUT_DIR || "/tmp/red-print-mockup"
 // AUDIT_PARTS runs some of it (a width, or "rest": what comes after the
 // widths), so that the parts can run side by side.
 const parts = (process.env.AUDIT_PARTS || "1440,390,320,rest").split(",")
-const gpu = process.env.AUDIT_GPU ? { args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {}
+const gpu = process.env.AUDIT_GPU ? { args: graphicsCard } : {}
 const file = await createPrintFixture(join(output, "preview.html"))
 const html = await readFile(file,"utf8")
 // An isolated served response exercises ordinary browser origin semantics

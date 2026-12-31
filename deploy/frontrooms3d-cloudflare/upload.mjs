@@ -57,6 +57,12 @@ if (!files.some((f) => relative(packageDir, f) === "index.html")) {
 }
 const ordered = [...files.filter((f) => relative(packageDir, f) !== "index.html"), join(packageDir, "index.html")]
 
+// On Windows npx is npx.cmd, which Node starts only through the shell. The shell takes
+// one line of text, so there every argument is quoted: content types have spaces in them.
+const npx = (args) => process.platform === "win32"
+  ? spawnSync(["npx", ...args.map((a) => `"${a}"`)].join(" "), { cwd: here, stdio: "inherit", shell: true })
+  : spawnSync("npx", args, { cwd: here, stdio: "inherit" })
+
 let total = 0
 for (const file of ordered) {
   const rel = relative(packageDir, file).split(sep).join("/")
@@ -76,7 +82,7 @@ for (const file of ordered) {
   }
   console.log(`${dryRun ? "[dry run] " : ""}${rel}  ${(size / 1e6).toFixed(1)} MB  ${cmd.slice(6).join(" ").replace(file, "<file>")}`)
   if (dryRun) continue
-  const r = spawnSync("npx", cmd, { cwd: here, stdio: "inherit" })
+  const r = npx(cmd)
   if (r.status !== 0) {
     console.error(`Upload failed at ${rel}. Nothing after it was uploaded; index.html is uploaded last, so the live page is unchanged.`)
     process.exit(r.status || 1)

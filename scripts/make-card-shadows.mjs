@@ -17,6 +17,7 @@ import { join } from "node:path"
 import { mkdir, writeFile } from "node:fs/promises"
 import { printPublications } from "../src/print-mockup-data.js"
 import { cardSpines } from "../src/card-spines.js"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -30,7 +31,7 @@ const only = process.argv[3]?.split(",")
 const HEIGHT = 1040, REACH = 0.12
 const folder = new URL("../public/assets/booklets/card/", import.meta.url)
 await mkdir(folder, { recursive: true })
-const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] })
+const browser = await playwright.chromium.launch({ args: ["--force-color-profile=srgb", ...graphicsCard] })
 try {
   const page = await browser.newPage()
   await page.goto(base, { waitUntil: "domcontentloaded" })

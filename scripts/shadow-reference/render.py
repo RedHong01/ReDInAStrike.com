@@ -15,10 +15,17 @@ data = json.load(open(source))
 PAPER, AMBIENT, KEY = 0.85, 0.45, 0.55  # how much the paper gives back; the light of studioLight()
 
 prefs = bpy.context.preferences.addons["cycles"].preferences
-prefs.compute_device_type = "METAL"
-prefs.get_devices()
+# The first kind of graphics card that is there: Metal on a Mac, OptiX or another on Windows, whose Blender does not know Metal.
+for kind in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+    try:
+        prefs.compute_device_type = kind
+    except TypeError:
+        continue
+    prefs.get_devices()
+    if any(device.type == kind for device in prefs.devices):
+        break
 for device in prefs.devices:
-    device.use = device.type == "METAL"
+    device.use = device.type == kind
 
 for pose in data["scenes"]:
     bpy.ops.wm.read_factory_settings(use_empty=True)

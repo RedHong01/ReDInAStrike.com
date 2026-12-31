@@ -37,6 +37,7 @@ import { ALONE, lookAt, looseAt, MANNERS, planLoose, smallPage, staplesAt } from
 import { paperStocks, printPublications } from "../src/print-mockup-data.js"
 import { LOOSE_SHEETS } from "../src/print-paper-shaders.js"
 import { STAPLES, STAPLE_X } from "../src/print-staples.js"
+import { graphicsCard } from "./graphics-card.mjs"
 import { trace } from "./shadow-reference/rays.mjs"
 
 const require = createRequire(import.meta.url), root = new URL("..", import.meta.url)
@@ -506,7 +507,7 @@ if (parts.includes("paper")) await said("paper", paper)
 // The ray tracer and the clock need one engine only.
 for (const engine of engines) {
   const left = parts.filter((part) => audits[part] && (engine === "chromium" || !["light", "speed"].includes(part))); if (!left.length) continue
-  const browser = await playwright[engine].launch(engine === "chromium" ? { args: ["--force-color-profile=srgb", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] } : {})
+  const browser = await playwright[engine].launch(engine === "chromium" ? { args: ["--force-color-profile=srgb", ...graphicsCard] } : {})
   const work = async () => { for (let part = left.shift(); part; part = left.shift()) await said(`${engine} ${part}`, () => audits[part](browser)) }
   await Promise.all([work(), work()]); await browser.close()
 }

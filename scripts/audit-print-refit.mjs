@@ -12,6 +12,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { graphicsCard } from "./graphics-card.mjs"
 
 const require = createRequire(import.meta.url)
 let playwright
@@ -267,7 +268,7 @@ const audits = {
 
 let failed = 0
 await Promise.all(engines.map(async (engine) => {
-  const browser = engine === "webkit" ? await playwright.webkit.launch() : await playwright.chromium.launch({ args: ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=metal"] }), left = [...parts]
+  const browser = engine === "webkit" ? await playwright.webkit.launch() : await playwright.chromium.launch({ args: graphicsCard }), left = [...parts]
   const work = async () => {
     for (let part = left.shift(); part; part = left.shift()) {
       const started = Date.now()

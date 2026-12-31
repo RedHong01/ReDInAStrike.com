@@ -61,7 +61,7 @@ const chineseFonts = `<script>
 
 function renderTemplate(base) {
   return template
-    .replace(/    <!-- LOCAL_FAVICON_START -->[\s\S]*?<!-- LOCAL_FAVICON_END -->\n/, "")
+    .replace(/    <!-- LOCAL_FAVICON_START -->[\s\S]*?<!-- LOCAL_FAVICON_END -->\r?\n/, "")
     .replace("<!-- BUILD_FAVICONS -->", faviconLinks(base))
     .replace("</body>", `  ${chineseFonts}\n  </body>`)
     .replaceAll("%BASE%", base)
@@ -69,7 +69,7 @@ function renderTemplate(base) {
 
 // The trials and their panel are for the local server only (src/trials/).
 const page = (await readFile(join(root, "index.html"), "utf8"))
-  .replace(/    <!-- LOCAL_TRIALS_START -->[\s\S]*?<!-- LOCAL_TRIALS_END -->\n/, "")
+  .replace(/    <!-- LOCAL_TRIALS_START -->[\s\S]*?<!-- LOCAL_TRIALS_END -->\r?\n/, "")
 const production = await productionAssets(root, page)
 const template = production.template
 

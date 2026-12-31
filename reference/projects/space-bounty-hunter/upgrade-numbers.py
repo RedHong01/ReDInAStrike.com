@@ -5,7 +5,7 @@ Values marked ASSUMED are design targets, not measurements: they have to be test
 
 Run:  python3 reference/projects/space-bounty-hunter/upgrade-numbers.py
 """
-import math, itertools, json, sys
+import math, itertools, json, os, sys
 
 out = {}
 def head(t): print("\n== " + t)
@@ -155,4 +155,4 @@ def cr(a, b): x, y = sorted((lum(a), lum(b)), reverse=True); return (x+.05)/(y+.
 INK, FIELD, PAPER, STEEL, MID, THREAT, NEED, MONEY = "#0B0B0C", "#D5D5D5", "#FFFFFF", "#5A5A5E", "#A6A6A8", "#E3170A", "#00E0FF", "#E6FF00"
 for a, b, w in ((PAPER, FIELD, "April: white HP on the grey field"), ("#5C5C5C", FIELD, "April: locked label, dark grey"), (INK, FIELD, "ink on field"), (PAPER, INK, "paper on ink"), (STEEL, FIELD, "quiet text on field"), (STEEL, PAPER, "quiet text on paper"), (MID, INK, "quiet text on ink"), (THREAT, PAPER, "threat on paper"), (THREAT, FIELD, "threat on field"), (THREAT, INK, "threat on ink"), (PAPER, THREAT, "paper on threat"), (NEED, INK, "need on ink"), (INK, NEED, "ink on need"), (NEED, THREAT, "need ring on the beast"), (MONEY, INK, "money on ink"), (NEED, FIELD, "need on field (never used alone)")):
     print(f"  {w:36s} {cr(a, b):5.2f}:1")
-json.dump(out, open("numbers.json", "w") if len(sys.argv) > 1 else open("/dev/null", "w"))
+json.dump(out, open("numbers.json", "w") if len(sys.argv) > 1 else open(os.devnull, "w"))

@@ -95,7 +95,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   const onTheWay = () => (small ? progress < 1 : progress > 0)
   function mark() {
     const folding = between = onTheWay()
-    if (list()) list().isFolding = folding
+    if (list()) Object.assign(list(), { isFolding: folding, glide })
     for (const [detail, moves, cuts] of lines) {
       if (!folding) drop(detail)
       else if (!ways.has(detail)) {
@@ -120,8 +120,9 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     before?.move.cancel()
     going.delete(item)
     if (Math.hypot(x, y) < 0.3 && Math.abs(scale - 1) < 0.002) return
-    going.set(item, { x, y, scale, move: item.animate([
-      { transform: `translate(${px(x)}, ${px(y)}) scale(${(1 + off.grown * (scale - 1)).toFixed(5)})` },
+    const grown = off.grown * (scale - 1)
+    going.set(item, { x, y, scale, grown, move: item.animate([
+      { transform: `translate(${px(x)}, ${px(y)}) scale(${(1 + grown).toFixed(5)})` },
       { transform: "translate(0px, 0px) scale(1)" },
     ], GOES_OVER) })
   }
@@ -129,6 +130,14 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   function stand() {
     for (const { move } of going.values()) move.cancel()
     going.clear()
+  }
+
+  // How far to the right one of them still is of its place, and how many times as large. The
+  // room for a line is worked out from where the words are painted (nav-spacing-guard.js).
+  const glide = (item) => {
+    const { x = 0, grown = 0, move } = going.get(item) || {}
+    const left = move?.effect ? 1 - (move.effect.getComputedTiming().progress ?? 1) : 0
+    return [x * left, 1 + grown * left]
   }
 
   // Where words that are to have other ways set out from, if they have lain still until now:
@@ -240,8 +249,9 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
         lay(progress >= 1)
       } else if (small && progress < 1 && ENLARGES_PAINTINGS) lay(false)
       else if (distance !== readMetrics().distance || !ways.has(inner())) lay(progress >= 1)
-      // A word chosen or a line typed just before the pull.
-      else if (nav.stale()) draw()
+      // A word chosen or a line typed just before the pull. (While the header stays at one
+      // end the words are their layout's, and glide by that.)
+      else if ((between || onTheWay()) && nav.stale()) draw()
       else mark()
       clearTimeout(resting)
       resting = setTimeout(rest, AT_REST_MS)

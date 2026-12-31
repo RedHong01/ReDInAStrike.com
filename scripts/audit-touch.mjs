@@ -74,6 +74,7 @@ const BREAKS = {
   "the page is wider than the window after a jump": { part: "header", says: /px wide/, windows: "382x580", css: ".header-inner { overflow-x: visible !important }" },
   "the words are at their new places at once": { part: "words", says: /in one frame/, windows: "390x844", script: () => { const animate = Element.prototype.animate; Element.prototype.animate = function (frames, options) { return animate.call(this, frames, options?.composite ? { ...options, duration: 0 } : options) } } },
   "a pull right after a choice begins where the words were before it": { part: "words", says: /right before a pull/, windows: "390x844", source: ["header-touch-fold.js", "between || !nav.stale() ? null : nav.rested(small)", "null"] },
+  "the room for a line is worked out while the words still glide": { part: "words", says: /rest/, windows: "390x844", source: ["nav-spacing-guard.js", "nav.glide?.(item) || [0, 1]", "[0, 1]"], also: ["header-touch-fold.js", "(between || onTheWay()) && nav.stale()", "nav.stale()"] },
   "a word's size is changed in one frame": { part: "words", says: /letters grow/, windows: "390x844", source: ["header-touch-fold.js", "if (Math.hypot(x, y) < 0.3 && Math.abs(scale - 1) < 0.002) return", "if (Math.hypot(x, y) < 0.3) return"] },
   "the chosen word's line lies beside its place part-way": { part: "header", says: /the detail line/, windows: "412x780", source: ["header-touch-fold.js", "line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`", "line.map(({ x, y, scale }, k) => ({ translate: `${px(x + (k > 3 && k < 21 ? 20 : 0))} ${px(y)}`"] },
   "the menu cannot be seen while the page moves": { part: "pull", says: /the menu is seen/, windows: "360x640", css: 'html[data-header-motion="moving"] .nav-list { visibility: hidden !important }' },
@@ -125,10 +126,10 @@ async function open(engine, [width, height], options = {}) {
   page.on("pageerror", (error) => errors.push(error.message))
   if (before) await page.addInitScript(before)
   if (broken?.script) await page.addInitScript(broken.script)
-  if (broken?.source) await page.route(new RegExp(`/src/${broken.source[0].replace(".", "\\.")}`), async (route) => {
+  if (broken?.source) await page.route(new RegExp(`/src/(${[broken.source, broken.also].filter(Boolean).map(([name]) => name.replace(".", "\\.")).join("|")})`), async (route) => {
     const answer = await route.fetch()
     let text = await answer.text()
-    for (const [, from, to] of [broken.source, broken.also].filter(Boolean)) { if (!text.includes(from)) throw new Error(`nothing to break: ${from}`); text = text.replace(from, to) }
+    for (const [name, from, to] of [broken.source, broken.also].filter(Boolean)) if (route.request().url().includes(`/${name}`)) { if (!text.includes(from)) throw new Error(`nothing to break: ${from}`); text = text.replace(from, to) }
     await route.fulfill({ response: answer, body: text })
   })
   if (broken?.css) await page.addInitScript((css) => addEventListener("DOMContentLoaded", () => { const style = document.createElement("style"); style.textContent = css; document.head.append(style) }), broken.css)
@@ -371,6 +372,19 @@ if (wanted("words")) {
     }
     for (const [when, step] of Object.entries(steps)) assert(step < 20, `${engine} ${size.join("x")}, a word chosen ${when}: another goes ${step.toFixed(0)} px in one frame`)
     for (const [when, grown] of Object.entries(sizes)) assert(grown < 0.05, `${engine} ${size.join("x")}, a word chosen ${when}: another's letters grow by ${(grown * 100).toFixed(0)} % in one frame`)
+    // Chosen in the small header, and the page pulled on there: where they come to rest is where
+    // they lie with that word chosen and nothing else done.
+    {
+      await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded"); await sleep(1500)
+      await to(fold + 100, 900); await choose("interaction"); await typed("interaction"); await sleep(1500)
+      const there = (await lie()).words, off = []
+      for (const wait of [120, 300]) {
+        await choose("graphic"); await typed("graphic"); await sleep(900); await choose("interaction"); await typed("interaction"); await sleep(wait)
+        await page.evaluate((top) => new Promise((done) => { const from = scrollY, start = performance.now(), step = () => { const share = Math.min(1, (performance.now() - start) / 250); scrollTo({ top: from + (top - from) * share, behavior: "instant" }); share < 1 ? requestAnimationFrame(step) : done() }; requestAnimationFrame(step) }), fold + (wait === 120 ? 320 : 100)); await sleep(1500)
+        off.push(...(await lie()).words.map((word, i) => Math.hypot(word[0] - there[i][0], word[1] - there[i][1])))
+      }
+      assert(Math.max(...off) < 0.5, `${engine} ${size.join("x")}, a word chosen in the small header and the page pulled on: the words rest ${Math.max(...off).toFixed(1)} px beside their places`)
+    }
     assert.deepEqual(errors, [], "no errors"); await context.close()
     pass(`words ${engine} ${size.join("x")}: they go over to their new places, ${Object.entries(steps).map(([when, step]) => `${when} by ${step.toFixed(0)} px a frame`).join(", ")} at most`)
   }
@@ -482,7 +496,7 @@ if (wanted("carried")) {
       const card = document.querySelector(".project-card.is-project-preview"), ground = document.querySelector(".project-bar-ground"), over = card?.querySelector(":scope > .project-bar-over")
       if (!card || !ground) return
       const bar = card.getBoundingClientRect(), under = ground.getBoundingClientRect(), edge = over?.getBoundingClientRect()
-      seen.push({ y: scrollY, top: bar.top, bottom: bar.bottom, ground: under.top, foot: under.bottom, over: edge?.height && getComputedStyle(over).visibility === "visible" ? edge.top : null, state: document.querySelector(".project-detail-drawer")?.dataset.drawerState || "" })
+      seen.push({ turning: document.body.hasAttribute("data-layout-transition"), y: scrollY, top: bar.top, bottom: bar.bottom, ground: under.top, foot: under.bottom, over: edge?.height && getComputedStyle(over).visibility === "visible" ? edge.top : null, state: document.querySelector(".project-detail-drawer")?.dataset.drawerState || "" })
     }
     const step = () => { after.port2.postMessage(0); if (performance.now() - start < ms) requestAnimationFrame(step); else done(seen) }
     requestAnimationFrame(step)
@@ -518,9 +532,12 @@ if (wanted("carried")) {
     await openCard(page, 3)
     const half = await page.evaluate(() => { const { style } = document.querySelector(".project-bar-ground"); return parseFloat(style.top) - 84 + (parseFloat(style.height) - 84) / 2 }); await to(half, 900)
     let seen = film(page, 1600); await sleep(60); await page.setViewportSize({ width: 412, height: 915 }); seen = await seen
-    const shown = seen.filter(({ over }) => over !== null), off = shown.filter(({ bottom, over }) => over < bottom - 1.5)
-    assert(seen.length > 20, `enough frames of a phone that is turned (${seen.length})`)
-    assert.equal(off.length, 0, `turned with half a bar, the edge of what is under it is where that is: ${off.length} of ${seen.length} frames, up to ${Math.max(0, ...off.map(({ bottom, over }) => bottom - over)).toFixed(0)} px beside it`)
+    // A script has the page meanwhile, and Chrome shows what goes by the scroll's clock a frame
+    // behind that: two rules, 2 to 5 px apart. (Only a film of it shows that. So nothing may
+    // come up in the bar before the page lies still again.)
+    const turning = seen.filter((frame) => frame.turning), shown = turning.filter(({ over }) => over !== null)
+    assert(turning.length > 10 && seen.some(({ over, turning }) => over !== null && !turning), `enough frames of a phone that is turned (${turning.length} of ${seen.length}), and the edge is there otherwise`)
+    assert.equal(shown.length, 0, `turned with half a bar, nothing comes up in it by the scroll's clock: ${shown.length} of ${turning.length} frames`)
     assert.deepEqual(errors, [], "no errors"); await context.close()
   }
   pass("carried: the bar's ground and the edge of what is under it go with the bar, with late faces, called back and turned")

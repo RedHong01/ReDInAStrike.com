@@ -197,10 +197,20 @@
     const scale = renderedScale(nav, navRect)
     const gap = spacingGap(nav, scale)
 
+    // At one end of the fold the words may still glide over from another way, about their
+    // upper right corner (header-touch-fold.js). Taken for their place, the last of that
+    // stayed in it, 1 px.
+    const withoutGlide = (item, rect) => {
+      const [aside, larger] = nav.glide?.(item) || [0, 1]
+      const right = rect.right - aside * scale
+      const width = rect.width / larger
+      return { left: right - width, right, width }
+    }
+
     const nativeRects = items.map((item) => {
       const title = item.querySelector(".nav-title")
-      const rect = title?.getBoundingClientRect()
-      if (!rect) return null
+      if (!title) return null
+      const rect = withoutGlide(item, title.getBoundingClientRect())
       const typewriterPush = readPx(item, "--nav-typewriter-push-x")
       const renderedShift = paintedShift(item) * scale
       return {
@@ -211,7 +221,7 @@
       }
     })
 
-    const detailRect = activeDetail.getBoundingClientRect()
+    const detailRect = withoutGlide(activeItem, activeDetail.getBoundingClientRect())
     const detailCurrentOffset = getDetailOffset(activeDetail)
     const detailNative = {
       left: detailRect.left - detailCurrentOffset * scale,
@@ -334,6 +344,7 @@
     // Re-check until the hard geometry constraints and the soft motion both settle.
     const editing = activeDetail.classList.contains("is-typewriter-editing")
     if (changed || editing || document.documentElement.dataset.headerMotion === "moving") schedule()
+    return changed
   }
 
   function schedule() {
@@ -394,7 +405,9 @@
   window.__RED_NAV_SPACING__ = {
     settle() {
       if (frame) cancelAnimationFrame(frame)
-      measure()
+      // Looked at once more from where the first look has put them, the words may have to go
+      // further: up to 15 px, now and then. The way to the row ended that much beside it.
+      for (let look = 0; look < 4 && measure(); look += 1);
     },
     shift: getCorrection,
     lineShift: getDetailOffset,

@@ -51,6 +51,9 @@ function faviconLinks(base) {
     `<link rel="apple-touch-icon" sizes="180x180" href="${base}apple-touch-icon.png?v=${faviconVersion}" />`,
     `<link rel="apple-touch-icon-precomposed" sizes="180x180" href="${base}apple-touch-icon-precomposed.png?v=${faviconVersion}" />`,
     `<link rel="mask-icon" href="${base}favicon.svg?v=${faviconVersion}" color="#454545" />`,
+    // A project's address is traded for home (claimEntryRouteAsDrawer, main.js), and "../" read from there leads out of
+    // the site: the tab had no icon. So the icons get their whole addresses while the page is still at its own.
+    `<script>for (const icon of document.querySelectorAll('link[rel*="icon"]')) icon.href = icon.href</script>`,
   ].join("\n    ")
 }
 

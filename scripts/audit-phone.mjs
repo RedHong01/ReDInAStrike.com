@@ -25,10 +25,13 @@
 //             a word alone or breaks a name.
 //   enlarge   a picture tapped twice is enlarged once, and tapped twice beside it goes back without
 //             anything else happening; the next one is chosen without a flash, with a mouse too.
+//   desk      with a mouse on a computer: a chosen card goes up on one line to the middle of the window,
+//             the project that closes comes home as dots, an article ends as empty as a section, its
+//             facts break well, and its pictures come in the order they are read.
 //   type      captions take the room there is and stand on one line with their date; the small bar's
 //             line is 12px; the header's rule has the ink of the bar's.
 //
-//   node scripts/audit-phone.mjs [origin] [--only=taps,says,finger,room,switch,reading,pictures,article,enlarge,type]
+//   node scripts/audit-phone.mjs [origin] [--only=taps,says,finger,room,switch,reading,pictures,article,enlarge,desk,type]
 //                                [--self-test]   breaks the site on purpose, in one place after
 //                                                another, and has to find each of them
 import assert from "node:assert/strict"
@@ -71,8 +74,16 @@ const BREAKS = {
   "the paper vanishes as the next picture is chosen": { part: "enlarge", says: /in one frame as the next picture/, source: ["project-lightbox.js", "finishClose(null, activeSourceImage); root.hidden = false }", "finishClose(null, activeSourceImage) }"] },
   "a bar that comes in takes the dots of the next card": { part: "room", says: /loses its dots/, source: ["viewport-boundary-core.js", 'if (expandedCard?.hasAttribute("data-project-bar-seams")', 'if (false && expandedCard?.hasAttribute("data-project-bar-seams")'] },
   "a rule goes with the page and leaves its bar": { part: "room", says: /goes .* with the page/, source: ["main.js", "const pinned = FINGER.matches ?", "const pinned = false ?"] },
-  "the chosen card goes up and down again": { part: "switch", says: /turns round/, source: ["main.js", "    waits.stay = true\n    return\n", ""] },
-  "the closed project comes home in its colours": { part: "switch", says: /in its colours/, source: ["main.js", "  if (headerTouchFold.finger) bringHomeAsDots(current)\n", ""] },
+  "the chosen card goes up and down again": { part: "switch", says: /turns round/, source: ["main.js", "const past = rest - (projectPreviewCardCenterTargetY(towards) - now)", "const past = 0"] },
+  "the closed project comes home in its colours": { part: "switch", says: /in its colours/, source: ["main.js", "  bringHomeAsDots(current)\n", ""] },
+  "a bar jumps as it sets out": { part: "switch", says: /as its bar goes/, source: ["main.js", "PROJECT_BAR_REST_EPSILON) ? held : 0,", "PROJECT_BAR_REST_EPSILON) ? 0 : 0,"] },
+  "with a mouse a card goes past the middle and comes back": { part: "desk", says: /turns round/, source: ["main.js", "const past = rest - (projectPreviewCardCenterTargetY(towards) - now)", "const past = 0"] },
+  "a card before the article sends the page to its top": { part: "desk", says: /above an open article/, source: ["main.js", "if (!towards?.isConnected || !(state.element.compareDocumentPosition(towards) & Node.DOCUMENT_POSITION_FOLLOWING)) return", "if (!towards?.isConnected) return"] },
+  "called off, the header is said to go on moving": { part: "desk", says: /called off/, source: ["main.js", "    takePageBack(state, 1)\n    publishHeaderMotionState()\n", "    takePageBack(state, 1)\n"] },
+  "a card chosen late goes past the middle": { part: "desk", says: /goes back already/, source: ["main.js", "      aimPageBack(state, towards, state.goes * (1 - state.motion.progress()))\n", ""] },
+  "a card is not heard while the article goes back": { part: "desk", says: /is not heard/, source: ["styles.css", ".project-detail-drawer[data-drawer-state=\"closing\"] {\n  pointer-events: none;\n}\n", ".project-detail-drawer[data-drawer-state=\"closing\"] {\n}\n"] },
+  "with a mouse an article ends in a large empty area": { part: "desk", says: /empty sheet/, css: ".project-article { padding-bottom: 150px !important }" },
+  "with a mouse pictures are left to the browser": { part: "desk", says: /pictures/, source: ["main.js", "  state.pictures = askForPictures(article)\n", ""] },
   "the sheet lies there empty first": { part: "reading", says: /first letter/, source: ["main.js", "const DRAWER_PRINT_FROM = 0.94", "const DRAWER_PRINT_FROM = 2"] },
   "a flick finds headings without words": { part: "reading", says: /without a word/, source: ["typewriter.js", "const FAST = 1200", "const FAST = 1e9"] },
   "a calm pull passes for a flick": { part: "reading", says: /calmly/, source: ["typewriter.js", "const FAST = 1200", "const FAST = 250"] },
@@ -131,9 +142,10 @@ async function open(engine, [width, height], { touch = true, path = "/", before,
   const page = await context.newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   if (broken?.source) await page.route(new RegExp(`/src/${broken.source[0].replace(".", "\\.")}`), async (route) => {
-    const answer = await route.fetch(), text = await answer.text()
-    if (!text.includes(broken.source[1])) throw new Error(`nothing to break: ${broken.source[1]}`)
-    await route.fulfill({ response: answer, body: text.replace(broken.source[1], broken.source[2]) })
+    const answer = await route.fetch(); let text = await answer.text()
+    // (`also`: another place in the same file.)
+    for (const [, from, to] of [broken.source, broken.also].filter(Boolean)) { if (!text.includes(from)) throw new Error(`nothing to break: ${from}`); text = text.replace(from, () => to) }
+    await route.fulfill({ response: answer, body: text })
   })
   if (broken?.css) await page.addInitScript((css) => addEventListener("DOMContentLoaded", () => { const style = document.createElement("style"); style.textContent = css; document.head.append(style) }), broken.css)
   if (before) await page.addInitScript(before)
@@ -147,7 +159,9 @@ const CARD = `(name) => [...document.querySelectorAll("[data-project-card]")].fi
 const bring = async (page, slug, at = 260) => { await page.evaluate(`{ const card = (${CARD})("${slug}"); scrollTo({ top: Math.max(0, card.getClientRects()[0].top + scrollY - ${at}), behavior: "instant" }) }`); await sleep(600) }
 const place = (page, slug) => page.evaluate(`(() => { const { left, top, width, height } = (${CARD})("${slug}").getClientRects()[0]; return { x: left + width / 2, y: Math.min(innerHeight - 40, Math.max(top + Math.min(height / 2, 90), 100)) } })()`)
 const ready = async (page, wait = 1200) => { await page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition && !document.documentElement.dataset.projectPreviewScrollMotion, null, { timeout: 60000 }); await sleep(wait) }
-async function openBar(page, slug, at) { await bring(page, slug, at); const { x, y } = await place(page, slug); await page.touchscreen.tap(x, y); await sleep(120); await ready(page) }
+async function openBar(page, slug, at) { await bring(page, slug, at); const { x, y } = await place(page, slug); await page.touchscreen.tap(x, y); await sleep(120)
+  // (The one before it may have an article to put away first.)
+  await page.waitForFunction((slug) => (document.querySelector(".project-card.is-project-preview")?.getAttribute("href") || "").includes(slug), slug, { timeout: 20000 }); await ready(page) }
 async function openArticle(page, slug, wait = 900) {
   if (slug) await openBar(page, slug)
   const { x, y } = await page.evaluate(() => { const { left, top, width, height } = document.querySelector(".project-card.is-project-preview").getClientRects()[0]; return { x: left + width / 2, y: top + Math.min(height / 2, 70) } })
@@ -155,7 +169,7 @@ async function openArticle(page, slug, wait = 900) {
   await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(wait)
 }
 const hand = async (page) => { const cdp = await page.context().newCDPSession(page); return (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" || type === "touchCancel" ? [] : [{ x, y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] }) }
-async function pull(page, by, ms, from = 520) { const touch = await hand(page); await touch("touchStart", 190, from); for (let i = 1; i <= 8; i += 1) { await sleep(ms / 8); await touch("touchMove", 190, from - (by * i) / 8) } await touch("touchEnd") }
+async function pull(page, by, ms, from = 520, rests = 0) { const touch = await hand(page); await touch("touchStart", 190, from); await sleep(rests); for (let i = 1; i <= 8; i += 1) { await sleep(ms / 8); await touch("touchMove", 190, from - (by * i) / 8) } await touch("touchEnd") }
 // The hand of somebody who reads: soft at both ends.
 async function softPull(page, by, ms, from = 480) { const touch = await hand(page), start = performance.now(); await touch("touchStart", 190, from); for (let t = 0; t < 1;) { await sleep(6); t = Math.min(1, (performance.now() - start) / ms); await touch("touchMove", 190, from - by * t * t * (3 - 2 * t)) } await sleep(60); await touch("touchEnd") }
 
@@ -246,7 +260,8 @@ await part("finger", async () => {
   await touch("touchStart", x, y); await sleep(700); const under = await lit(); await touch("touchCancel"); await sleep(1100)
   assert.deepEqual(under, ["analog-game"], "the card under a resting finger shows its colours, and no other"); assert.deepEqual(await lit(), [], "the finger gone, it is dots again")
   await page.evaluate(() => { window.__lit = 0; const look = () => { if (document.querySelector(".catalog .is-muted-restore-intent")) window.__lit += 1; requestAnimationFrame(look) }; look() })
-  for (const by of [160, -160, 200, -200]) { await pull(page, by, 110, by > 0 ? 520 : 300); await sleep(500) }
+  // (Begun on a card, and as a hand begins it: it lies there for a moment first.)
+  for (const by of [160, -160, 200, -200]) { await pull(page, by, 110, (await place(page, "analog-game")).y, 70); await sleep(500); await bring(page, "analog-game", 260) }
   assert.equal(await page.evaluate(() => window.__lit), 0, "a pull lights no card")
   await bring(page, "analog-game", 260); const tapped = await place(page, "analog-game"); await page.touchscreen.tap(tapped.x, tapped.y); await sleep(90)
   assert.deepEqual(await lit(), ["analog-game"], "a card that has been tapped shows its colours until it is the bar"); await ready(page); assert.deepEqual(await lit(), [], "and nothing stays lit behind it"); await close()
@@ -361,10 +376,10 @@ await part("switch", async () => {
       await page.evaluate(() => { const end = document.querySelector(".project-detail-drawer").getClientRects()[0].bottom + scrollY; scrollTo({ top: end - 84 - 76 - 100, behavior: "instant" }) }); await sleep(1300)
     } else await openBar(page, "serialdeminer")
     await page.evaluate(`{
-      const find = ${CARD}, chosen = find("pitchfork"), closed = find("serialdeminer"), log = window.__log = { turn: 0, top: 1e9, coloured: 0, frames: 0 }
+      const find = ${CARD}, chosen = find("pitchfork"), closed = find("serialdeminer"), log = window.__log = { turn: 0, top: 1e9, low: -1e9, fell: 0, rose: 0, coloured: 0, frames: 0 }
       const look = () => {
         const card = chosen.querySelector(".project-media").getClientRects()[0], home = closed.querySelector(".project-media").getClientRects()[0], picture = closed.querySelector(".project-media > img"), open = closed.classList.contains("is-project-preview")
-        if (!chosen.classList.contains("is-project-preview")) { log.top = Math.min(log.top, card.top); log.turn = Math.max(log.turn, card.top - log.top) }
+        if (!chosen.classList.contains("is-project-preview")) { log.top = Math.min(log.top, card.top); log.low = Math.max(log.low, card.top); log.fell = Math.max(log.fell, card.top - log.top); log.rose = Math.max(log.rose, log.low - card.top); log.turn = Math.min(log.fell, log.rose) }
         if (!open && home && home.bottom > 86 && home.top < innerHeight && home.right > 0 && home.left < innerWidth) { log.frames += 1; const style = getComputedStyle(picture); if (style.visibility !== "hidden" && Number(style.opacity) > 0.01) log.coloured += 1 }
         if (!chosen.hasAttribute("data-project-preview-ready")) requestAnimationFrame(look)
       }
@@ -379,6 +394,17 @@ await part("switch", async () => {
     if (!article) assert(frames > 3, `${name}: the closed card has to be seen for this (${frames} frames)`)
     pass(`switch ${name}: the chosen card goes one way${frames ? `, and the closed one is dots in all of ${frames} frames` : ""}`); await close()
   }
+  // A bar that sets out begins where it lay. (Opened at the header the page stands up to a pixel past its place.)
+  const { page, close } = await open("chromium", DUO, { deviceScaleFactor: 3 }), jumps = []
+  for (const slug of ["analog-game", "curtain", "myfridge", "bns_gdd"]) {
+    await openBar(page, slug)
+    const rest = await page.evaluate(() => { const bar = document.querySelector(".project-card.is-project-preview"), over = bar.querySelector(":scope > .project-bar-over"); return over && getComputedStyle(over).display !== "none" ? over.getBoundingClientRect().top : document.querySelector(".project-bar-ground").getBoundingClientRect().bottom })
+    await page.evaluate(() => { window.__out = null; const look = () => { const bar = document.querySelector(".project-preview-exit-ghost"), line = document.querySelector('.project-bar-seams [data-seam="bar-lower"]'); if (bar && line && !window.__out) { const box = bar.getBoundingClientRect(), clip = getComputedStyle(bar).clipPath.match(/inset\(([^)]*)\)/)?.[1].split(" ").map(parseFloat) || [0]; window.__out = { end: box.bottom - (clip[2] ?? clip[0]), line: line.getBoundingClientRect().top } } else if (!window.__out) requestAnimationFrame(look) }; requestAnimationFrame(look) })
+    await page.keyboard.press("Escape"); await sleep(1500); const out = await page.evaluate(() => window.__out)
+    jumps.push([slug, out.end - rest, out.line - rest, out.line - out.end])
+  }
+  for (const [slug, colour, rule, pale] of jumps) assert(Math.abs(colour) < 0.5 && Math.abs(rule) < 0.5 && pale < 0.2, `${slug}: as its bar goes, the colour's edge jumps by ${colour.toFixed(2)} px, the rule by ${rule.toFixed(2)}, and ${Math.max(0, pale).toFixed(2)} px between them are pale`)
+  pass("switch: a bar that goes sets out from where it lay"); await close()
 })
 
 // ---------- reading ----------
@@ -485,7 +511,7 @@ await part("article", async () => {
     for (const { words, fits, lines } of facts) assert(lines === (fits ? 1 : 2), `${engine}, curtain: “${words}” ${fits ? "has room on one line and takes" : "takes"} ${lines}`)
     await close()
   }
-  const mouse = await open("chromium", [1280, 800], { touch: false, path: "/serialdeminer/" }); await sleep(2500); assert.equal(await mouse.page.locator(".pa-watch, .pa-part, [data-ground]").count(), 0, "with a mouse the article is as it was"); await mouse.close()
+  const mouse = await open("chromium", [1280, 800], { touch: false, path: "/serialdeminer/" }); await sleep(2500); assert.equal(await mouse.page.locator(".pa-watch, .pa-film").count(), 0, "with a mouse a film has the browser's own controls, and no words on its cover"); await mouse.close()
   pass("article: films say so, rows are whole, the end is as empty as a section's, facts break well")
 })
 
@@ -514,6 +540,74 @@ await part("enlarge", async () => {
     assert(drop < 0.3, `the paper over the page loses ${(drop * 100).toFixed(0)} % in one frame as the next picture is chosen`); await close()
   }
   pass("enlarge: a picture tapped twice is enlarged once, tapped twice beside it goes back and touches nothing, and the next one is chosen without a flash")
+})
+
+// ---------- desk ----------
+// Six of the points hold with a mouse on a computer, too (Red, 「电脑上也改」).
+await part("desk", async () => {
+  const click = async (page, slug) => { const { x, y } = await page.evaluate(`(() => { const { left, width, top } = (${CARD})("${slug}").querySelector(".project-media").getClientRects()[0]; return { x: left + width / 2, y: Math.min(innerHeight - 24, Math.max(110, top + 60)) } })()`); await page.mouse.click(x, y) }
+  const article = async (page) => { const { x, y } = await page.evaluate(() => { const { left, width, top } = document.querySelector(".project-card.is-project-preview").getClientRects()[0]; return { x: left + width / 2, y: top + 60 } }); await page.mouse.click(x, y); await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(700) }
+  // Another card, at an article's end and with only the bar open: up on one line to the middle of the window
+  // (Red, 15 September 2026: 「滚动到这一个卡片内容居中之后，再展开」), and the one that closes comes home as dots.
+  // (Or one that stands before the open article: that is not drawn up, and the page has no way back to go.)
+  for (const [size, from, slug, how] of [[[1512, 850], "serialdeminer", "analog-game", "at the end of an article"], [[834, 1112], "serialdeminer", "pitchfork", "at the end of an article"], [[834, 1112], "serialdeminer", "pitchfork", "with only the bar open"], [[1512, 850], "assethub", "analog-game", "above an open article"], [[1512, 850], "serialdeminer", "analog-game", "at the end of an article that goes back already"]]) {
+    const { page, close } = await open("chromium", size, { touch: false, deviceScaleFactor: 1 }), name = `a mouse at ${size.join("x")}, ${how}`
+    await bring(page, from, 300); await click(page, from); await sleep(200); await ready(page, 500)
+    if (how !== "with only the bar open") await article(page)
+    if (how.startsWith("at the end")) for (let i = 0; i < 12; i += 1) { await page.evaluate(() => scrollBy({ top: 700, behavior: "instant" })); await sleep(90) }
+    await page.evaluate(`{ const card = (${CARD})("${slug}"); scrollBy({ top: card.querySelector(".project-media").getClientRects()[0].top - innerHeight * ${how.startsWith("above") ? 0.14 : 0.62}, behavior: "instant" }) }`); await sleep(1200)
+    await page.evaluate(`{
+      const find = ${CARD}, chosen = find("${slug}"), closed = find("${from}"), log = window.__log = { turn: 0, top: 1e9, low: -1e9, fell: 0, rose: 0, coloured: 0, frames: 0 }
+      const look = () => {
+        const card = chosen.querySelector(".project-media").getClientRects()[0], home = closed.querySelector(".project-media").getClientRects()[0], picture = closed.querySelector(".project-media > img")
+        if (!chosen.classList.contains("is-project-preview")) { const { top, height } = chosen.getClientRects()[0]; log.mid = top + height / 2; log.top = Math.min(log.top, card.top); log.low = Math.max(log.low, card.top); log.fell = Math.max(log.fell, card.top - log.top); log.rose = Math.max(log.rose, log.low - card.top); log.turn = Math.min(log.fell, log.rose) }
+        if (!closed.classList.contains("is-project-preview") && home?.bottom > 86 && home.top < innerHeight && home.right > 0 && home.left < innerWidth) { log.frames += 1; const style = getComputedStyle(picture); if (style.visibility !== "hidden" && Number(style.opacity) > 0.01) log.coloured += 1 }
+        if (!chosen.matches('.is-project-preview[data-project-preview-ready="true"]')) requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    }`)
+    if (how.endsWith("already")) { await page.keyboard.press("Escape"); await sleep(140) }
+    await click(page, slug); await page.waitForFunction(`(${CARD})("${slug}").matches('.is-project-preview[data-project-preview-ready="true"]')`, null, { timeout: 30000 }); await sleep(300)
+    const { turn, coloured, frames, off } = await page.evaluate(() => { const header = document.querySelector("[data-site-header]").getClientRects()[0].bottom; return { ...window.__log, off: window.__log.mid - (header + (innerHeight - header) / 2) } })
+    assert(turn <= 1.5, `${name}: the chosen card turns round and goes back by ${turn.toFixed(0)} px`)
+    assert(Math.abs(off) < 3, `${name}: the card is ${off.toFixed(0)} px off the middle of the window as it opens`)
+    assert((frames > 3 || how.startsWith("above")) && coloured === 0, `${name}: the project that closes comes home in its colours in ${coloured} of ${frames} frames`)
+    await close()
+  }
+  // Called off while the article goes back: nothing goes on moving, and the page does not say that it does.
+  const off = await open("chromium", [1512, 850], { touch: false, deviceScaleFactor: 1 })
+  await bring(off.page, "serialdeminer", 300); await click(off.page, "serialdeminer"); await sleep(200); await ready(off.page, 500); await article(off.page)
+  for (let i = 0; i < 12; i += 1) { await off.page.evaluate(() => scrollBy({ top: 700, behavior: "instant" })); await sleep(90) }
+  await off.page.evaluate(`{ const card = (${CARD})("analog-game"); scrollBy({ top: card.querySelector(".project-media").getClientRects()[0].top - innerHeight * 0.62, behavior: "instant" }) }`); await sleep(900)
+  await click(off.page, "analog-game"); await sleep(260); await off.page.keyboard.press("Escape"); await sleep(1600)
+  assert.equal(await off.page.evaluate(() => `${document.documentElement.dataset.headerMotion}, ${document.querySelectorAll(".project-detail-drawer, .project-card.is-project-preview").length} open`), "settled, 0 open", "a mouse: a choice called off while the article goes back leaves the header 'moving', or a project open"); await off.close()
+  // An article ends with as much room as lies between two of its sections, and its facts break well.
+  for (const [size, slug] of [[[1512, 850], "myfridge"], [[834, 1112], "serialdeminer"], [[834, 1112], "myfridge"]]) {
+    const { page, close } = await open("chromium", size, { touch: false, path: `/${slug}/`, deviceScaleFactor: 1 })
+    await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(1500)
+    const { end, space, facts } = await page.evaluate(() => {
+      const drawer = document.querySelector(".project-detail-drawer"), range = document.createRange(), last = Math.max(...[...drawer.querySelectorAll("img, video, iframe, p, figcaption, canvas, h2, .pm-stage")].map((e) => e.getClientRects()[0]).filter((r) => r?.height > 2).map((r) => r.bottom))
+      const lines = (e) => { const out = []; let top = null; const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (walk.nextNode()) for (const { 0: word, index } of walk.currentNode.nodeValue.matchAll(/\S+/g)) { range.setStart(walk.currentNode, index); range.setEnd(walk.currentNode, index + word.length); const box = range.getClientRects()[0]; if (!box) continue; if (top === null || box.top - top > 4) out.push([word]); else out.at(-1).push(word); top = box.top } return out }
+      return { end: drawer.getClientRects()[0].bottom - last, space: parseFloat(getComputedStyle(drawer.querySelector(".pa-section + .pa-section")).marginTop), facts: [...drawer.querySelectorAll(".pa-facts dd")].map(lines) }
+    })
+    assert(Math.abs(end - space) < 4, `a mouse at ${size.join("x")}, ${slug}: the article ends in ${end.toFixed(0)} px of empty sheet, between two sections there are ${space}`)
+    const bad = facts.filter((l) => l.length > 1 && l.at(-1).length === 1 && l.at(-2).length > 1 && !l.at(-2).at(-1).endsWith(",")); assert.equal(bad.length, 0, `a mouse at ${size.join("x")}, ${slug}: a fact ends on a word alone (${bad.map((l) => l.map((w) => w.join(" ")).join(" / ")).join("; ")})`)
+    await close()
+  }
+  // On a slow line the pictures come in the order they are read, and one that comes while it is looked at is printed.
+  const slow = await open("chromium", [1512, 850], { touch: false, deviceScaleFactor: 1, before: () => { window.__slips = 0; new MutationObserver((records) => { for (const { addedNodes } of records) for (const node of addedNodes) if (node.className === "pa-slip") window.__slips += 1 }).observe(document, { subtree: true, childList: true }) } }), asked = []
+  slow.page.on("request", (request) => { if (/serial-deminer\//.test(request.url())) asked.push(request.url().split("/").pop().split(".")[0]) })
+  await slow.page.route(/serial-deminer\//, async (route) => { await sleep(900); await route.continue().catch(() => {}) })
+  await click(slow.page, "serialdeminer"); await sleep(200); await ready(slow.page, 100); await article(slow.page); await slow.page.evaluate(() => document.querySelector(".pa-media--rows").scrollIntoView({ block: "center", behavior: "instant" })); await sleep(5200)
+  const order = await slow.page.evaluate(() => [...document.querySelectorAll(".project-article .pa-figure > img")].map((img) => ({ name: (img.currentSrc || img.src).split("/").pop().split(".")[0], there: img.complete && img.naturalWidth > 0 }))), at = order.map(({ name }) => asked.indexOf(name))
+  assert(order.length >= 8 && order.every(({ there }) => there), `a mouse: all pictures of an open article are there (${order.filter(({ there }) => there).length} of ${order.length})`)
+  assert.equal(at.filter((n, i) => at.slice(0, i).some((before) => before > n + 3)).length, 0, `a mouse: pictures are fetched in the order they are read (${asked.join(", ")})`)
+  assert(await slow.page.evaluate(() => window.__slips) >= 2 && await slow.page.locator(".pa-slip").count() === 0, "a mouse: a picture that comes while it is looked at is printed on its ground, and nothing is left over it")
+  // And while that article goes back, the cards that come up in its place can be chosen.
+  await slow.page.evaluate(`{ const card = (${CARD})("analog-game"); scrollBy({ top: card.querySelector(".project-media").getClientRects()[0].top - innerHeight * 0.62, behavior: "instant" }) }`); await sleep(700); await slow.page.keyboard.press("Escape")
+  const heard = await slow.page.evaluate(`(async () => { const card = (${CARD})("analog-game"), slot = document.querySelector(".project-detail-drawer"), seen = []; for (;;) { await new Promise(requestAnimationFrame); if (!slot.isConnected || slot.dataset.drawerState !== "closing") return seen; const { left, width, top } = card.querySelector(".project-media").getClientRects()[0]; if (top + 40 < slot.getClientRects()[0].bottom) seen.push(document.elementFromPoint(left + width / 2, top + 40)?.closest("[data-project-card]") === card) } })()`)
+  assert(heard.length > 3 && heard.every(Boolean), `a mouse: a card that comes up in the place of an article that goes back is not heard in ${heard.filter((yes) => !yes).length} of ${heard.length} frames`); await slow.close()
+  pass("desk: with a mouse a chosen card goes one way to the middle, the closed one is dots, an article ends in time, its facts break well and its pictures come in order")
 })
 
 // ---------- type ----------

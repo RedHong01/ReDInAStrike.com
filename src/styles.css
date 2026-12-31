@@ -5221,6 +5221,12 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   pointer-events: auto;
 }
 
+/* Going back, the slot is as tall as before, and over the cards that come up in it: a card chosen there was
+   not heard. */
+.catalog .project-row.has-project-preview[data-project-detail-open="true"] > .project-detail-drawer[data-drawer-state="closing"] {
+  pointer-events: none;
+}
+
 .catalog .project-card.is-project-preview[data-project-detail-header-pushed]::after {
   opacity: 0 !important;
 }

@@ -35,8 +35,9 @@ if (shots) mkdirSync(shots, { recursive: true })
 const browser = await webkit.launch()
 // column: false, the same page on a phone that is no wider than it. high: the screen's height.
 // fold: it opens on the unfolded screen, and the phone will be folded.
-async function open(path, { column = true, size = [PAGE, HIGH], high = size[1] + 98, fold = false } = {}) {
-  const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, screen: { width: column ? SEEN : size[0], height: high }, deviceScaleFactor: DOTS, hasTouch: true, isMobile: true })
+// mouse: a computer. still: the reader wants no motion.
+async function open(path, { column = true, size = [PAGE, HIGH], high = size[1] + 98, fold = false, mouse = false, still = false } = {}) {
+  const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, screen: { width: column ? SEEN : size[0], height: high }, deviceScaleFactor: DOTS, hasTouch: !mouse, isMobile: !mouse, reducedMotion: still ? "reduce" : "no-preference" })
   const page = await context.newPage(), errors = []; page.on("pageerror", (error) => errors.push(error.message))
   // (With another viewport the screen takes its size here. The phone's window is as wide as its screen.)
   // And folded, the page has its new width at once, and the window says so 0.7 s later.
@@ -190,8 +191,9 @@ if (wanted("picture")) {
     const { page, errors, close } = await open("myfridge", { column: false, size: [951, 585], fold: true })
     await page.evaluate(() => { const picture = [...document.querySelectorAll(".project-detail-drawer img")].filter((image) => image.dataset.lightboxDisabled !== "true" && !image.closest("a, button, .page-map-sheet") && image.getBoundingClientRect().width > 60)[3]; picture.scrollIntoView({ block: "center", behavior: "instant" }); picture.click() }); await sleep(1500)
     // (In every frame, as it is painted: the page is moved some 25 px in half a second, and a ground that hears of
-    // that by the scroll comes a frame later.)
-    await page.evaluate((wide) => { const { port1, port2 } = new MessageChannel(), step = () => { port2.postMessage(0); requestAnimationFrame(step) }; window.__ground = []; port1.onmessage = () => { if (document.documentElement.clientWidth !== wide) return; const at = document.querySelector(".project-lightbox").getBoundingClientRect(), picture = document.querySelector(".project-lightbox__image").getBoundingClientRect(); __ground.push([scrollY, at.top, at.bottom, at.right, (picture.left + picture.right) / 2]) }; step() }, PAGE)
+    // that by the scroll comes a frame later. A size that changes between two frames is not painted yet: only frames
+    // that began with the new one count.)
+    await page.evaluate((wide) => { const { port1, port2 } = new MessageChannel(), step = () => { port2.postMessage(document.documentElement.clientWidth); requestAnimationFrame(step) }; window.__ground = []; port1.onmessage = ({ data }) => { if (data !== wide) return; const at = document.querySelector(".project-lightbox").getBoundingClientRect(), picture = document.querySelector(".project-lightbox__image").getBoundingClientRect(); __ground.push([scrollY, at.top, at.bottom, at.right, (picture.left + picture.right) / 2]) }; step() }, PAGE)
     await page.setViewportSize({ width: PAGE, height: HIGH }); await sleep(2600)
     const ground = await page.evaluate(() => __ground), moved = new Set(ground.map(([y]) => Math.round(y))).size, short = ground.filter(([, top, bottom, right, middle]) => Math.abs(top) > 0.6 || bottom < HIGH - 0.6 || right < SEEN - 0.5 || Math.abs(middle - PAGE / 2) > 1)
     assert(ground.length > 20 && moved > 3, `folded with a picture open: the page was seen on its way (${ground.length} frames, ${moved} places)`)
@@ -210,8 +212,8 @@ if (wanted("picture")) {
   {
     // Two presses beside an opened picture: the second one lands on the bar, which lies there again. (The project was
     // closed.) And two on the picture itself, before the first has laid it over the page. (That was held for good.)
-    for (const size of [[PAGE, HIGH], [1280, 800]]) {
-      const { page, errors, close } = await open("myfridge", { column: false, size })
+    for (const [size, mouse, still] of [[[PAGE, HIGH], false], [[1280, 800], false], [[1280, 800], true], [[1280, 800], true, true]]) {
+      const { page, errors, close } = await open("myfridge", { column: false, size, mouse, still })
       const press = (at) => page.evaluate(([x, y]) => { document.elementFromPoint(x, y).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 })) }, at)
       const [picture, bar] = await page.evaluate(async () => { const picture = [...document.querySelectorAll(".project-detail-drawer img")].filter((image) => image.dataset.lightboxDisabled !== "true" && !image.closest("a, button, .page-map-sheet") && image.getBoundingClientRect().width > 60)[3]; picture.id = "to-open"; picture.scrollIntoView({ block: "center", behavior: "instant" }); await new Promise((done) => setTimeout(done, 900)); const a = picture.getBoundingClientRect(), b = document.querySelector(".project-card.is-project-preview").getBoundingClientRect(); return [[a.left + a.width / 2, a.top + a.height / 2], [b.right - 24, (Math.max(b.top, 0) + b.bottom) / 2]] })
       await press(picture); await sleep(900); assert(await page.evaluate(() => document.querySelector(".project-lightbox.is-open")), "the picture is open")
@@ -221,6 +223,12 @@ if (wanted("picture")) {
       await page.evaluate(() => { const picture = document.querySelector("#to-open"); picture.click(); picture.click() }); await sleep(900); await page.keyboard.press("Escape"); await sleep(700)
       const [held, gone] = await page.evaluate(() => [getComputedStyle(document.documentElement).overflowY, document.querySelector("#to-open").style.opacity])
       assert(held !== "hidden" && gone !== "0", `${size}: two presses on a picture at once, and the page is free again and has it (${held}, ${gone || "shown"})`)
+      if (mouse) {
+        // So quick that the second goes down on the page and is let go on the paper over it.
+        await page.mouse.move(...picture); await page.mouse.down(); await page.mouse.up(); await page.mouse.down(); await sleep(60); await page.mouse.up(); await sleep(900)
+        const [state, open] = await page.evaluate(() => [document.querySelector(".project-detail-drawer")?.dataset.drawerState, Boolean(document.querySelector(".project-lightbox.is-open"))])
+        assert(state === "settled" && open, `two very quick presses on a picture open it, and leave its project open${still ? ", without motion" : ""}: ${state || "closed"}, the picture ${open ? "open" : "not open"}`)
+      }
       assert.deepEqual(errors, [], "no errors"); await close()
     }
     // On a page enlarged with two fingers the picture's ground ends with the page (Safari holds nothing there that

@@ -10,8 +10,8 @@ import { GUTTER, TABLE, KEY_RAYS, ROOM_RAYS, CAST_START, CAST_FULL, FAN_SHEETS }
 // stands in front of is a box, in shares of the light: from x to y across it, from z to w
 // along it; and what two of them hide that lie one over the other, or one beside the other,
 // is counted once (as in print-fold-light.js, for the six sheets of OFF SCREEN): each is asked
-// what it shares with the two before it in the list.
-export const LOOSE_SHEETS = 12
+// what it shares with the two before it in the list. (Ten sheets at most, and a half that stands is four pieces.)
+export const LOOSE_SHEETS = 14
 const looseSheets = `
 uniform int uLooseSheets; // how many of them lie over this place; 0: the book is bound
 // Four vectors for each of them: print-loose-model.js, "how the light sees them".

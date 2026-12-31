@@ -32,7 +32,9 @@
   --body-latin-font: var(--serif);
   --type-subtitle-font: var(--body-latin-font);
 
-  padding: clamp(56px, 6.4vw, 104px) 0 clamp(96px, 10vw, 160px);
+  /* No more room under the last thing than between two sections. The sheet has
+     some of it already (.project-detail-drawer-inner, styles.css). */
+  padding: clamp(56px, 6.4vw, 104px) 0 calc(var(--pa-space) - clamp(48px, 7vw, 112px));
   color: var(--case-ink);
   font-family: var(--body-latin-font);
   font-size: var(--pa-text);
@@ -112,6 +114,9 @@
 .project-article .pa-facts { margin-top: clamp(34px, 3.2vw, 54px); }
 .pa-facts > div { grid-column: span 3; padding-right: 1.4em; }
 .pa-facts dt { color: var(--case-muted); }
+/* The parts of a fact stay whole (project-article.js, factWords). Not with `balance` as well:
+   Safari 18 then broke "Design, code" beside free room, and gave others a line too many. */
+.pa-part { display: inline-block; }
 
 .pa-caption,
 .pa-label {
@@ -397,14 +402,6 @@
   .pa-facts a::before { inset: -14px -16px; }
   .pa-caption > a::before,
   .project-article .case-study-prototype-actions :is(a, button)::before { inset: -10px -8px -15px; }
-
-  /* The parts of a fact stay whole (project-article.js, factWords). Not with `balance` as well:
-     Safari 18 then broke "Design, code" beside free room, and gave others a line too many. */
-  .pa-part { display: inline-block; }
-
-  /* No more room under the last thing than between two sections. The sheet has
-     some of it already (.project-detail-drawer-inner, styles.css). */
-  .project-article { padding-bottom: calc(var(--pa-space) - clamp(48px, 7vw, 112px)); }
 
   /* YouTube's picture of a film, and its player, have a black line down both sides, one
      pixel of 1280. Both stand 2px past their frame, in 16 : 9, and are cut off there. */

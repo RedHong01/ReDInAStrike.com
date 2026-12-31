@@ -19,6 +19,7 @@ const LIGHTBOX_CLOSE_MS = 360
 // A finger often taps twice where a mouse clicks once: the second one within this distance is not meant.
 const FINGER = window.matchMedia("(hover: none) and (pointer: coarse)")
 const TAP_TWICE_PX = 40
+const PRESS_TWICE_MS = 500 // as long as a double click may take
 const LIGHTBOX_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
 
 let overlay = null
@@ -32,7 +33,7 @@ let previousBodyOverflow = ""
 let previousSourceOpacity = ""
 let closeTimer = 0
 let openedBy = null // the tap that opened it: where and when
-let pressedAt = null // where the tap was that closed it
+let pressedAt = null // where the press was that closed it, and when
 let fittedWidth = 0
 let animationFrame = 0
 let isClosing = false
@@ -181,7 +182,7 @@ function ensureOverlay() {
     // The second tap of two meets the paper beside the picture, which is on its way to the middle by then.
     if (FINGER.matches && openedBy && performance.now() - openedBy[2] < LIGHTBOX_OPEN_MS && Math.hypot(event.clientX - openedBy[0], event.clientY - openedBy[1]) <= TAP_TWICE_PX) return
     closeLightbox()
-    pressedAt = isClosing && FINGER.matches ? [event.clientX, event.clientY] : null
+    pressedAt = [event.clientX, event.clientY, performance.now()]
   })
 
   previewImage.addEventListener("click", (event) => {
@@ -277,6 +278,7 @@ function openLightbox(sourceImage) {
   // that picture, was taken for how it had been, and it was held for good.
   // (Not hidden for that: the paper turns round from where it is.)
   if (isClosing) { finishClose(null, activeSourceImage); root.hidden = false }
+  pressedAt = null
   clearTimeout(closeTimer)
   cancelAnimationFrame(animationFrame)
 
@@ -343,7 +345,6 @@ function finishClose(focusTarget, sourceImage) {
   activeTargetRect = null
   previousFocus = null
   isClosing = false
-  pressedAt = null
 
   if (focusTarget instanceof HTMLElement && focusTarget.isConnected) {
     focusTarget.focus({ preventScroll: true })
@@ -408,10 +409,21 @@ document.addEventListener("click", (event) => {
 })
 
 // On its way back a picture lets a press through, so that the next one can be opened. But the second
-// tap of two beside it is not meant for what lies there: on the bar, that closed the whole project.
+// press of two beside it is not meant for what lies there: on the bar, that closed the whole project,
+// with a mouse as well. (With that a picture that lies there opens, as it always did.)
 // (On the window, before the site's own links hear of it: main.js, handleRouteLinkClick.)
+// The picture may be gone by then, without motion at once: the second press comes all the same.
+//
+// And of two on a picture the second may go down before there is paper over the page, and be let go on
+// that (within 30ms, in Safari). The browser gives such a click to the page, and one beside the project
+// closes it.
 window.addEventListener("click", (event) => {
-  if (!isClosing || !pressedAt || Math.hypot(event.clientX - pressedAt[0], event.clientY - pressedAt[1]) > TAP_TWICE_PX) return
+  const { target, clientX, clientY } = event
+  const again = pressedAt && (isClosing || performance.now() - pressedAt[2] < PRESS_TWICE_MS) &&
+    Math.hypot(clientX - pressedAt[0], clientY - pressedAt[1]) <= TAP_TWICE_PX &&
+    (FINGER.matches || !(target instanceof Element && isEligibleProjectImage(target.closest("img"))))
+  const astray = event.detail > 0 && overlay && !overlay.hidden && !isClosing && !overlay.contains(target)
+  if (!again && !astray) return
   event.preventDefault()
   event.stopPropagation()
 }, { capture: true })

@@ -205,8 +205,12 @@ export function driveDrawerMotion(motion, step) {
   const { animations } = motion
   motion.driven = true
   const { duration } = animations[0].effect.getTiming()
-  let at = 0
-  let last = null
+  // On its way already, it goes on from where it is. (Paused only, it ran on until the next frame, and was
+  // set back in the one after.)
+  const going = animations[0].playState === "running"
+  let at = Number(animations[0].currentTime) || 0
+  let last = going ? document.timeline.currentTime : null
+  if (going) animations.forEach((animation) => { animation.pause(); animation.currentTime = at })
   const frame = (time) => {
     if (animations[0].playState !== "paused") return
     // The clock runs on painted frames; a stalled one does not skip the rest.
@@ -222,7 +226,7 @@ export function driveDrawerMotion(motion, step) {
     step(motion.progress())
     requestAnimationFrame(frame)
   }
-  requestAnimationFrame(() => requestAnimationFrame(frame))
+  requestAnimationFrame(going ? frame : () => requestAnimationFrame(frame))
 }
 
 /**

@@ -499,6 +499,30 @@ console.log("PASS native-pixel framebuffer within budget (no fractional resample
   console.log(`PASS folded book: ${sheets} sheets behind the pages of five booklets, none stretched (${stretch.toExponential(1)}), each round the one inside it, at least ${(least * 100).toFixed(0)} % of a page showing above the head and nothing at the foot, seen no further down than ${deepest.toFixed(3)} of their ${FAN_STRIP.head}; wraps and unwraps hand over without a step; the page twice the size on a phone`)
 }
 
+/* A page in the hand, a finger's or a mouse's (Red's films of a phone, 30 December 2026; 「电脑上也改」): it is where the
+   hand is. Pulled quickly it stood up as a board first, shot past the hand and came back, by up to a third of its width. */
+{
+  const at3 = [0, 0, 0]
+  let back = 0, late = 0
+  for (const book of Object.values(printPublications)) for (const fold of [true, false]) for (const hz of [60, 30]) for (const spread of book.wrapper ? [0, 3] : [3]) {
+    const version = book.versions?.[0], stock = paperStocks[version?.stock || book.stock], pages = wrapperFaces(version?.pages || book.pages, book.wrapper, book.wrapper && paperStocks[book.wrapper.stock])
+    const layout = bookLayout({ ...book, pages }, stock, stock, { fold }), { leaf } = layout.scene(spread, { direction: 1 }), own = layout.mechanicsFor(leaf.leafIndex), A = book.aspect
+    for (const grip of [[0.95, -0.45 * A], [0.9, -0.3 * A], [0.7, 0.2 * A]]) for (const [way, time] of [[0.53, 0.12], [0.28, 0.15], [0.84, 0.5]]) {
+      const t = { theta: 0, thetaVel: 0, bend: 0, bendVel: 0, tilt: foldTilt(grip, A, own, 0), tiltVel: 0, grip, target: 0 }, x = []
+      for (let i = 1; i <= hz * (time + 0.8); i++) {
+        const hand = grip[0] - way * smoothstep(0, 1, Math.min(1, i / hz / time)), drag = [hand, grip[1]]
+        stepLeaf(t, { goal: solveGrip(leaf, layout, grip, foldTilt(grip, A, own, t.theta, drag), leaf.side * hand), omega: own.omegaFollow, held: true, hand: true, drag }, own, A, 1 / hz)
+        leafPoint(leafPose({ ...t, aspect: A, mech: own, side: leaf.side, rise0: leaf.rise0, rise1: leaf.rise1, base0: leaf.base0, base1: leaf.base1, lies0: leaf.lies0, lies1: leaf.lies1 }), ...grip, at3); x.push(leaf.side * at3[0])
+      }
+      let low = Infinity
+      for (const [i, v] of x.entries()) { low = Math.min(low, v); back = Math.max(back, v - low); if ((i + 1) / hz > time + 0.25) late = Math.max(late, Math.abs(v - x.at(-1))) }
+    }
+  }
+  assert(back < 0.04, `A page in the hand does not swing back from it (${back.toFixed(3)} page widths)`)
+  assert(late < 0.01, `A page in the hand lies still when the hand does (${late.toFixed(3)} page widths off 0.25 s later)`)
+  console.log(`PASS a page in the hand is where the hand is: pulled over in 0.12 s it swings back by ${back.toFixed(3)} page widths at most, and lies still when the hand does`)
+}
+
 {
   const book = printPublications.pitchfork, A = book.aspect, m = paperMechanics(paperStocks.coated)
   const grid = createGrid(64, 26), start = performance.now()

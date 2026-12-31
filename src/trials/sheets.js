@@ -4,24 +4,28 @@
 // server only. It comes with the first press of Book or Sheet (gate.js), and whatever is chosen on it is shown at once
 // by the booklet above.
 //
-// What the new way is is in print-loose-model.js (BINDS, FOLDS_BACK); print-mockup.js asks for the choice as it sets out.
+// And how far one steps back meanwhile (Red, 31 Dec 2026: 「探索少一些放大缩小的过程的方式……太多运镜会导致用户比较晕」): not at
+// all, a little, or so far that all the sheets are in the window, as it was.
+//
+// What the new way is is in print-loose-model.js (BINDS, FOLDS_BACK, EYES); print-mockup.js asks for the choice as it sets out.
 // Once Red has said yes, it becomes the only one, and this file, its lines in gate.js and in trials.css go.
 // (Which way the sheets go and the pace are chosen: 「用左右」, PACE.)
 const trials = window.__RED_TRIALS__
-const WAYS = { now: "原来", fold: "新的" }
+const ROWS = { closes: ["怎样合上", { now: "原来", fold: "新的" }], eye: ["镜头", { still: "不动", less: "退一小步", far: "退到全景" }] }
 
 const strip = document.createElement("aside")
 strip.className = "trial-sheets"
 strip.setAttribute("aria-label", "试：怎样合上")
-strip.innerHTML = `<div><span>怎样合上</span>${Object.entries(WAYS).map(([name, label]) => `<button type="button" data-closes="${name}">${label}</button>`).join("")}<button type="button" data-do="close" aria-label="收起">收起</button></div>`
+strip.innerHTML = Object.entries(ROWS).map(([row, [title, ways]]) => `<div><span>${title}</span>${Object.entries(ways).map(([name, label]) => `<button type="button" data-${row}="${name}">${label}</button>`).join("")}${row === "eye" ? `<button type="button" data-do="close" aria-label="收起">收起</button>` : ""}</div>`).join("")
 
 const book = () => document.querySelector("[data-print-mockup]")?.printMockup
 let open = false
 function show() {
-  const { closes } = trials.state
+  const { state } = trials
   strip.toggleAttribute("data-open", open)
   strip.inert = !open
-  strip.querySelectorAll("[data-closes]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.closes === closes)))
+  // (The old way has no choice of how one looks at it.)
+  for (const row of Object.keys(ROWS)) strip.querySelectorAll(`[data-${row}]`).forEach((button) => button.setAttribute("aria-pressed", String(button.dataset[row] === state[row] && (row === "closes" || state.closes !== "now"))))
 }
 // What has been chosen is played: from the book to the page, or from the page to the book. While
 // something still goes on there it is played after that.
@@ -37,9 +41,9 @@ strip.addEventListener("click", (event) => {
   // A click beside an open project closes it; the strip is not beside it.
   event.stopPropagation()
   const button = event.target.closest("button"); if (!button) return
-  const { closes, do: what } = button.dataset
+  const { closes, eye, do: what } = button.dataset
   if (what === "close") { cancelAnimationFrame(next); open = false; show(); return }
-  trials.set({ closes })
+  trials.set(eye ? { eye, closes: "fold" } : { closes })
   play()
 })
 for (const type of ["pointerdown", "pointerup", "wheel", "touchmove"]) strip.addEventListener(type, (event) => event.stopPropagation(), { passive: true })

@@ -85,7 +85,7 @@ export function projectArticleMarkup(project, page, tools) {
   }).join("")}</div>`
 
   const newTab = (href, label) => `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(label)} ↗</a>`
-  // On a touch screen the columns of the facts are narrow. A fact is broken after a comma, never
+  // The columns of the facts are narrow. A fact is broken after a comma, never
   // inside a name (`names`: those of more than one word), and its last word does not stand alone,
   // unless a name would have to be broken for that: each part is a box of its own, which still
   // breaks inside where it is wider than the line.
@@ -98,7 +98,7 @@ export function projectArticleMarkup(project, page, tools) {
     if (parts.length > 2 && !parts.at(-1).includes(" ")) parts.push(parts.splice(-2).join(", "))
     return parts.map((words, i) => part(i < parts.length - 1 ? `${words},` : words)).join(" ")
   }
-  const facts = page.facts.map(([label, value, href]) => `<div><dt>${escapeHtml(label)}</dt><dd>${href ? newTab(href, value) : touch ? factWords(value) : escapeHtml(value)}</dd></div>`).join("")
+  const facts = page.facts.map(([label, value, href]) => `<div><dt>${escapeHtml(label)}</dt><dd>${href ? newTab(href, value) : factWords(value)}</dd></div>`).join("")
 
   const game = project.webglEmbed ? asset(project.webglEmbed) : ""
   const play = game

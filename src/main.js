@@ -3045,6 +3045,12 @@ function applyDominantMediaBackground(card) {
   // cannot be inherited. Publish it only into the active detail scope so one
   // catalog cover cannot tint every other project's accents.
   publishCaseAccent(card, result.background)
+  // On a slow line a bar may stand open while its picture is still coming. Then what lies
+  // under it, and its end beside the page, have the colour it had until now.
+  if (card.classList.contains("is-project-preview")) {
+    paintProjectBarGround()
+    requestProjectDetailHeaderUpdate()
+  }
   return true
 }
 
@@ -8235,6 +8241,9 @@ function createProjectPreviewExitGhost(card) {
   return {
     ghost, sourceRect, siblingsStay, stacked, follower, followerTop, footprint: null,
     held, rides,
+    // Up to a pixel past its pin a bar is not folded (foldProjectPreviewLead). It reaches as much further down
+    // than its place then, over what is seen there at rest: the rule, and what is under that.
+    over: rides && lead && !(lead.progress > PROJECT_BAR_REST_EPSILON) ? held : 0,
     // Where the bar's place ends on the page, folded or not.
     flowBottom: rides ? sourceRect.bottom : sourceRect.top - held + (lead?.rest?.openHeight || sourceRect.height),
   }
@@ -8957,6 +8966,10 @@ function runProjectPreviewExitGhost(
   // How much taller than its card the bar was: its lower edge brings the cards
   // below up with it (or down, if it was the lower one of the two).
   const taller = -(exitMotion.footprint?.drift || 0)
+  // Until it goes its ground ends on the row of pixels where the rule under it begins, not within the one before:
+  // that was pale.
+  const { over = 0 } = exitMotion, end = (sourceRect.bottom - over) * window.devicePixelRatio
+  const short = Math.max(0, Math.round(end) - end) / window.devicePixelRatio
   let gone = 0
   let shift = 0
   const seat = seatProjectPreviewExit(exitMotion, targetCard)
@@ -9030,7 +9043,7 @@ function runProjectPreviewExitGhost(
       left: box.left,
       right: box.right + pastPinnedBar(),
       top: box.top,
-      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
+      bottom: Math.max(box.bottom, slab?.bottom ?? box.bottom) - over - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
     })
   }
   // While the site header unfolds, the column and the row in it change after
@@ -9071,7 +9084,7 @@ function runProjectPreviewExitGhost(
     paint(at) {
       print.leave(at)
       gone = curve((at - groundFrom) / groundMs)
-      ground.paint(gone, taller * gone)
+      ground.paint(gone, Math.max(0, over - short * (1 - gone)) + taller * gone)
       slabGround?.paint(gone, taller * gone)
       exitMotion.footprint?.(1 - gone)
       shift = -sign * (sourceRect.width + pastPinnedBar()) * (1 - gone)
@@ -9147,7 +9160,8 @@ function cancelProjectPreviewScrollMotion() {
 // which is the row's upper edge, or the card's own where it stands under
 // another one in its row.
 function projectPreviewSlotTop(card) {
-  const under = isStackedProjectBar() && card.previousElementSibling?.matches(".project-card")
+  // (Also when the other one's article lies between them.)
+  const under = isStackedProjectBar() && card.matches(".project-card ~ .project-card")
   return (under ? null : card.closest(".project-row")?.getClientRects()[0]?.top) ??
     card.getClientRects()[0].top - (Number.parseFloat(getComputedStyle(card).marginTop) || 0)
 }
@@ -9222,6 +9236,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
   const token = siteState.projectPreviewScrollToken
   siteState.projectPreviewScrollCard = card
   const startY = window.scrollY || window.pageYOffset || 0
+  const startTop = card.getBoundingClientRect().top
   const distance = targetY - startY
   const duration = prefersReducedMotion()
     ? 1
@@ -9263,7 +9278,10 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
     const raw = clamp((time - startedAt) / duration, 0, 1)
     const eased = smoothstep(raw)
     const liveTarget = projectPreviewCardCenterTargetY(card) ?? targetY
-    setPageScrollTop(clamp(startY + (liveTarget - startY) * eased, 0, pageMaxScrollY()))
+    // The card goes one way on the screen, from where it was to where it opens. (A bar that leaves above
+    // it draws it up meanwhile: with the page alone on its way it went up first and came down again.)
+    const now = window.scrollY || window.pageYOffset || 0, drawn = card.getBoundingClientRect().top - startTop
+    setPageScrollTop(clamp(now + drawn * (1 - eased) + (liveTarget - now) * eased, 0, pageMaxScrollY()))
     siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
     syncScrollDrivenVisuals({ publishMoving: true })
     if (raw >= 1) {
@@ -9302,8 +9320,7 @@ function holdProjectPreviewScreenTop(element, top) {
 // open that follows mutes it again; restoring colour in between would flash
 // every card), and the clicked card's picture holds still on screen while the
 // returning row changes height above it.
-// `risen`: an article has just gone back under its bar, and what stands below has come up with it.
-function retractProjectPreviewBeforeSwitch(current, card, risen = false) {
+function retractProjectPreviewBeforeSwitch(current, card, taken = false) {
   cancelProjectPreviewAnchor()
   cancelProjectPreviewScrollMotion()
   const motionId = ++siteState.projectPreviewMotionId
@@ -9317,7 +9334,7 @@ function retractProjectPreviewBeforeSwitch(current, card, risen = false) {
   if (exitMotion) document.documentElement.dataset.projectPreviewTransition = "exiting"
   // Commit the compact row under the snapshot, as a direct close does.
   commitProjectPreviewState(current, false, { refresh: false, keepMuted: true })
-  if (headerTouchFold.finger) bringHomeAsDots(current)
+  bringHomeAsDots(current)
   holdProjectPreviewFollowers(exitMotion, current)
   holdProjectPreviewScreenTop(held, heldTop)
   // The open waits on the queue: it runs once the retract has landed and the
@@ -9337,14 +9354,10 @@ function retractProjectPreviewBeforeSwitch(current, card, risen = false) {
     clearProjectPreviewMotion(current)
     refreshAfterProjectPreviewChange()
   }
-  // On a touch screen a card goes one way only: brought up by the end of the article, it is not
-  // taken back down to the middle of the window, but stays there until it is pushed out.
-  const waits = siteState.projectPreviewTransitionIntent
-  if (risen && leaves && waits && headerTouchFold.finger &&
-      current.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING &&
-      projectPreviewSlotTop(card) >= paintedHeaderBottom() - 1 &&
-      projectPreviewCardCenterTargetY(card) < (window.scrollY || window.pageYOffset || 0)) {
-    waits.stay = true
+  // The page is the reader's since then: the card opens where that stands.
+  if (taken && siteState.projectPreviewTransitionIntent) {
+    siteState.projectPreviewTransitionIntent.stay = true
+    if (!leaves) flushProjectPreviewTransitionIntent()
     return
   }
   // The page comes to rest together with the bar that leaves, not before it:
@@ -9390,13 +9403,14 @@ function handleProjectFontsLoaded() {
   requestProjectDetailHeaderUpdate()
 }
 
-function requestProjectPreviewExpansion(card, risen = false) {
+// `taken`: a reader has scrolled while the article before it went back.
+function requestProjectPreviewExpansion(card, taken = false) {
   warmProjectTypeSystem(card)
   if (activeProjectDetailDrawer() && activeProjectDetailDrawer().card !== card &&
-      leaveProjectDetail((article, drewUp) => requestProjectPreviewExpansion(card, drewUp), { asDots: headerTouchFold.finger })) return
+      leaveProjectDetail((article, taken) => requestProjectPreviewExpansion(card, taken), { asDots: true, towards: card })) return
   const current = activeProjectPreview()
   if (current && current !== card && !document.documentElement.dataset.projectPreviewTransition) {
-    retractProjectPreviewBeforeSwitch(current, card, risen)
+    retractProjectPreviewBeforeSwitch(current, card, taken)
     return
   }
   smoothScrollProjectPreviewCardToCenter(card, () => {
@@ -9652,6 +9666,34 @@ function projectDetailMotionTiming(drawer) {
   }
 }
 
+// An article goes back under its bar, and `towards`, a card after it, is to open next: in the middle of the
+// window (Red, 15 September 2026: 「滚动到这一个卡片内容居中之后，再展开」). Drawn up by all of the article it went on
+// past that, to right under the bar, and came down again. By so much the page goes back with the sheet, and
+// this bar unfolds. `rest`: how far the sheet still draws up what follows it.
+function aimPageBack(state, towards, rest) {
+  const now = window.scrollY || window.pageYOffset || 0, gone = state.motion?.progress() || 0
+  // (Too late for another way: it would be done in a jump. The glide that follows makes it good.)
+  if (gone > 0.7) return
+  state.back = 0
+  if (!towards?.isConnected || !(state.element.compareDocumentPosition(towards) & Node.DOCUMENT_POSITION_FOLLOWING)) return
+  const past = rest - (projectPreviewCardCenterTargetY(towards) - now)
+  if (!(past > 0.5)) return
+  state.back = past / (1 - gone)
+  state.backFrom = now + state.back * gone
+}
+
+// Sheet and page in one frame (driveDrawerMotion), or what stands still between the two would tremble.
+function drivePageBack(state) {
+  if (state.back > 0 && !state.motion.driven) driveDrawerMotion(state.motion, (share) => takePageBack(state, share))
+}
+
+function takePageBack(state, share) {
+  if (!(state.back > 0) || siteState.projectDetailDrawer !== state) return
+  setPageScrollTop(Math.max(0, state.backFrom - state.back * share))
+  siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
+  syncScrollDrivenVisuals({ publishMoving: true })
+}
+
 // The dithered edge of the cards below is drawn for where they are on the
 // screen and redrawn when the page scrolls. Carried by transforms they move
 // without a scroll, so it is asked for while they do, and once they have landed
@@ -9794,7 +9836,6 @@ function reverseProjectDetailSheet(state, finish) {
   drawer.dataset.drawerState = "closing"
   // What has been begun on it waits (typewriter.js).
   drawer.setAttribute("data-drawer-motion", "true")
-  state.drewUp = true
   state.reversedAt = motion.progress() || 1
   state.calledBack = () => {
     const now = window.scrollY || window.pageYOffset || 0
@@ -10050,8 +10091,10 @@ function closeProjectDetailSheet(state, finish) {
     finish(box.top < screen - 2 ? { keep: captureReadingPlace(card) } : {})
     return
   }
+  aimPageBack(state, state.towards, box.bottom - bar.bottom)
   drawer.dataset.drawerState = "closing"
   state.sheet = 0
+  state.goes = sheet
   // The bar takes its seam back before the sheet moves: the blended line would
   // turn the sheet's own edge into paper as that arrives under it.
   if (state.rule) state.rule.hidden = true
@@ -10063,27 +10106,40 @@ function closeProjectDetailSheet(state, finish) {
   updateHeaderFromScroll()
   rebaseScrollOwners()
   if (prefersReducedMotion()) { finish(); return }
+  state.backFrom = window.scrollY || window.pageYOffset || 0
   const motion = playDrawerClosing({ card, drawer, inner, from, sheet, screen, ...projectDetailMotionTiming(drawer) })
   state.motion = motion
-  state.drewUp = true
   state.motionWidth = window.innerWidth
+  drivePageBack(state)
   followCardsWhileTheyMove(state)
   motion.finished.then((done) => {
     if (!done || siteState.projectDetailDrawer !== state) return
-    // The transforms held the final places; the layout takes them over.
+    // The transforms held the final places; the layout takes them over. (Landed early, the page as well.)
+    takePageBack(state, 1)
+    publishHeaderMotionState()
     motion.clear()
     state.motion = null
     finish()
   })
 }
 
-function closeProjectDetailDrawer({ immediate = false, afterClose = null, refresh = true, keep = null } = {}) {
+function closeProjectDetailDrawer({ immediate = false, afterClose = null, refresh = true, keep = null, towards = null } = {}) {
   const state = activeProjectDetailDrawer()
   if (!state) return
   const { element, card } = state
   // What follows is the last thing asked for, also if it was asked meanwhile.
   if (afterClose || immediate) state.afterClose = afterClose
-  if (element.dataset.drawerState === "closing" && !immediate) return
+  // (What a reader has scrolled before this choice does not count against it.)
+  if (!immediate) { state.taken = false; siteState.projectScrollWheel = 0 }
+  if (!state.motion || element.dataset.drawerState === "closing") state.towards = towards
+  if (element.dataset.drawerState === "closing" && !immediate) {
+    // Chosen while it is on its way back already.
+    if (state.motion && !state.motion.reversed) {
+      aimPageBack(state, towards, state.goes * (1 - state.motion.progress()))
+      drivePageBack(state)
+    }
+    return
+  }
   const paintedTop = card?.getClientRects()[0]?.top
   // Scroll updates stop once the drawer closes; drop any JS push now so the
   // lead rides native sticky for the whole close instead of freezing raised
@@ -10148,7 +10204,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     }
     if (keep && !immediate) carryBarHome(card, paintedTop)
     if (refresh) refreshAfterProjectPreviewChange()
-    state.afterClose?.(card, Boolean(state.drewUp))
+    state.afterClose?.(card, Boolean(state.taken))
     if (!immediate) flushProjectPreviewTransitionIntent()
   }
   if (immediate) { finish({ keep }); return }
@@ -10210,7 +10266,7 @@ function leaveProjectDetail(next, options) {
   const state = activeProjectDetailDrawer()
   if (!state) return false
   if (dropPassedProjectDetail(state, options)) next()
-  else closeProjectDetailDrawer({ afterClose: next })
+  else closeProjectDetailDrawer({ afterClose: next, towards: options?.towards })
   return true
 }
 
@@ -10312,13 +10368,13 @@ function syncProjectDetailHeaderAnchor(card, drawer, measuredDrawerRect = null) 
 
 const DRAWER_PRINT_FROM = 0.94
 
-// Under a finger a browser's own lazy loading begins too late: a reader is at an article's end a
-// second or two after it has opened, and stood before holes (Red's film of 30 December 2026). So an
+// A browser's own lazy loading begins too late: a reader is at an article's end a second or two
+// after it has opened, and stood before holes (Red's film of 30 December 2026, 「电脑上也改」). So an
 // open article asks for its pictures itself, in the order they are read. Three at a time: one alone
 // leaves the line idle between two, all at once share it and the first is as late as the last.
 const PICTURES_AT_ONCE = 3
 function askForPictures(root, { most = Infinity, which = 'img[loading="lazy"]' } = {}) {
-  if (!FINGER.matches || navigator.connection?.saveData) return null
+  if (navigator.connection?.saveData) return null
   let going = 0
   let stopped = false
   const next = () => {
@@ -10385,12 +10441,12 @@ function reserveMediaRoom(drawer) {
     if (!item.style.aspectRatio) item.style.aspectRatio = `auto ${size[0]} / ${size[1]}`
     // A picture that has all but the shape its row asks for is fitted into it: cut to it, a
     // level map lost a quarter of its first and its last row of squares.
-    else if (FINGER.matches && item.matches(".pa-figure > img")) {
+    else if (item.matches(".pa-figure > img")) {
       const [w, h = 1] = item.style.aspectRatio.split("/").map(Number)
       const off = Math.abs((size[0] / size[1]) / (w / h) - 1)
       if (off > 0.001 && off < 0.05) item.style.objectFit = "fill"
     }
-    if (!FINGER.matches || !item.matches(".pa-figure > img, .page-map-plate")) return
+    if (!item.matches(".pa-figure > img, .page-map-plate")) return
     item.dataset.ground = SEE_THROUGH.test(address.startsWith(base) ? address.slice(base.length) : address) ? "clear" : ""
     item.addEventListener("load", () => printPicture(item), { once: true })
   })
@@ -10838,9 +10894,10 @@ function handleRouteLinkClick(event) {
     event.stopPropagation()
     // The last choice counts: this one replaces what was to follow.
     closeProjectDetailDrawer({
-      afterClose: (article, drewUp) => leaving.card === projectCard
+      towards: leaving.card === projectCard ? null : projectCard,
+      afterClose: (article, taken) => leaving.card === projectCard
         ? openProjectDetailDrawer(projectCard, target)
-        : requestProjectPreviewExpansion(projectCard, drewUp),
+        : requestProjectPreviewExpansion(projectCard, taken),
     })
     return
   }
@@ -11108,6 +11165,10 @@ function interruptProjectProgrammaticScroll() {
   // the user, while the mounted preview still owns its reveal/retract.
   cancelProjectPreviewAnchor()
   siteState.projectPreviewScrollFinish?.({ stay: true })
+  const leaving = activeProjectDetailDrawer()
+  if (leaving?.element.dataset.drawerState !== "closing") return
+  leaving.back = 0
+  leaving.taken = true
 }
 // A finger that clicks on a trackpad sends a pixel or two of wheel with it.
 // That is no scroll: it dropped the glide the click had just started, and the
@@ -11115,7 +11176,7 @@ function interruptProjectProgrammaticScroll() {
 // the page over once it has gone this far since the page began to move.
 const WHEEL_TAKEOVER_PX = 24
 function interruptProjectScrollByWheel(event) {
-  if (!siteState.projectPreviewScrollFinish && !document.documentElement.dataset.projectPreviewAnchor) return
+  if (!siteState.projectPreviewScrollFinish && !document.documentElement.dataset.projectPreviewAnchor && activeProjectDetailDrawer()?.element.dataset.drawerState !== "closing") return
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
   siteState.projectScrollWheel += Math.abs(event.deltaY) * unit
   if (siteState.projectScrollWheel >= WHEEL_TAKEOVER_PX) interruptProjectProgrammaticScroll()

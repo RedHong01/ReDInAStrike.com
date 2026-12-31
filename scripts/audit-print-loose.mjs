@@ -4,14 +4,17 @@
 //   npm run audit:print-loose                                  both engines, about four minutes
 //   npm run audit:print-loose -- --parts=paper,light           no page of the site is needed for the first
 //   npm run audit:print-loose -- --parts=clicks --engines=webkit      (or firefox)
+//   npm run audit:print-loose -- --parts=paper --share=1/6  every sixth way only: six of them at once are done in a sixth of the time
 //   npm run audit:print-loose -- --bind=fold               a binding that is on trial (BINDS), instead of the present one
+//   npm run audit:print-loose -- --bind=fold --eye=still   how far one steps back meanwhile (EYES: far, less, still)
 //   BASE=http://127.0.0.1:5173     the one that is always running
 //
 // paper   every booklet, open and folded, from every page: it begins as
 //         the book lies and ends as the page alone; back is the same way backwards, to the last
 //         digit; no sheet jumps, is stretched, goes through another or is still in the window at the
 //         end. And it has two scenes: between them nothing moves, and then all the sheets are in the
-//         window, each of them to be seen
+//         window, each of them to be seen. (With --bind=fold it only slows down there, and never
+//         stands still: how fast it goes on the screen is asked thirty times a second)
 // light   the shadows of the sheets against a ray tracer (scripts/shadow-reference/rays.mjs)
 // ends    as it is drawn: the first and the last frame are the book and the page at rest; and
 //         wherever something is switched on the way, the picture just before is the picture just after
@@ -44,7 +47,8 @@ let playwright
 try { playwright = require("playwright") } catch { playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright")) }
 const flag = (name, fallback) => (process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] || fallback).split(",")
 const ALL = "paper,light,ends,late,clicks,hand,window,film,calm,map,speed", parts = flag("parts", ALL), engines = flag("engines", "chromium,webkit")
-const [BIND] = flag("bind", "now"), LONGEST = BIND === "now" ? 2.6 : 3.2
+const [BIND] = flag("bind", "now"), [EYE] = flag("eye", "still"), LONGEST = BIND === "now" ? 2.6 : 2.7, SHORTEST = BIND === "now" ? 2.2 : 1.6
+const [SHARE, OF] = flag("share", "1/1")[0].split("/").map(Number)
 const base = process.env.BASE || "http://127.0.0.1:5173", sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /* ---------------- the paper, without a browser ---------------- */
@@ -57,7 +61,7 @@ const WINDOWS = { true: [{ width: 390, height: 844, stage: [354, 442.5], middle:
 // (opens: a folded one is laid open first.)
 function roomFor({ width, height, stage: [stageWidth, stageHeight], middle }, aspect, fold, opens) {
   const size = { stageWidth, stageHeight, aspect }, px = stageHeight / 2 / stageReach({ ...size, single: true }), side = width / 2 / px, more = 0.35 * height
-  return { left: side, right: side, up: (middle + more) / px, down: (height - middle + more) / px, px, book: stageHeight / 2 / stageReach({ ...size, fold: fold && !opens }), folded: stageHeight / 2 / stageReach({ ...size, fold }), wide: width, tall: stageHeight, corner: Math.hypot(width, height) }
+  return { left: side, right: side, up: (middle + more) / px, down: (height - middle + more) / px, px, book: stageHeight / 2 / stageReach({ ...size, fold: fold && !opens }), folded: stageHeight / 2 / stageReach({ ...size, fold }), rest: stageHeight / 2 / stageReach({ ...size, fold }), wide: width, tall: stageHeight, corner: Math.hypot(width, height) }
 }
 // The highest point of a net over every place of a grid laid over the table (nothing: NaN). (None
 // of its columns runs along the spine, where the two halves of a book have one edge.)
@@ -112,10 +116,11 @@ function paper() {
   // The sheets that lie under others are shown with small pictures: every page has one.
   let small = 0
   for (const book of Object.values(printPublications)) for (const face of [...book.pages, ...(book.wrapper ? [book.wrapper.front, book.wrapper.back] : []), ...(book.versions || []).flatMap((version) => version.pages || [])]) { const { src } = smallPage(face); assert.ok(existsSync(new URL(`public/${src}`, root)), `${src} is missing: run node scripts/make-card-pages.mjs`); small++ }
-  let ways = 0, nests = 0, seconds = [9, 0], fast = 0, jolt = 0, long = [9, 0], least = 9, near = 9, wires = 0, ms = 0, frames = 0, gone = 9, strip = 1, quick = 0, hangs = 0, pokes = 0, looks = 0
+  let ways = 0, nests = 0, seconds = [9, 0], fast = 0, jolt = 0, long = [9, 0], least = 9, near = 9, wires = 0, ms = 0, frames = 0, gone = 9, strip = 1, quick = 0, hangs = 0, pokes = 0, looks = 0, slow = 9, slowest = "", dead = 0, nth = 0, looked = 0
+  const faults = []
   const across = (sheet) => { const v = sheet.net.grid.vertices, box = [9, -9, 9, -9]; for (let i = 0; i < v.length; i += 8) { box[0] = Math.min(box[0], v[i]); box[1] = Math.max(box[1], v[i]); box[2] = Math.min(box[2], v[i + 1]); box[3] = Math.max(box[3], v[i + 1]) } return box }
   const one = (id, fold, layout, page, whole) => {
-    const aspect = layout.aspect, stuff = { aspect, mech: layout.inner }, spread = Math.floor((page + 1) / 2), fan = fold ? fanOf(layout, spread) : null, given = { layout, spread, page, fan, bind: BIND, staples: Boolean(printPublications[id].staples), bifolia: Boolean(printPublications[id].bifolia) }, plan = () => planLoose(given), way = plan(), { pairs } = way, all = WINDOWS[fold], room = roomFor(all[(ways >> 2) % all.length], aspect, fold, way.folds), what = `${id}, ${fold ? "folded" : "open"}, page ${page}`; ways++
+    const aspect = layout.aspect, stuff = { aspect, mech: layout.inner }, spread = Math.floor((page + 1) / 2), fan = fold ? fanOf(layout, spread) : null, given = { layout, spread, page, fan, bind: BIND, eye: EYE, staples: Boolean(printPublications[id].staples), bifolia: Boolean(printPublications[id].bifolia) }, plan = () => planLoose(given), way = plan(), { pairs } = way, all = WINDOWS[fold], room = roomFor(all[(ways >> 2) % all.length], aspect, fold, way.folds), what = `${id}, ${fold ? "folded" : "open"}, page ${page}`; ways++
     seconds = [Math.min(seconds[0], way.seconds), Math.max(seconds[1], way.seconds)]
     // It begins as the book lies: every pile whole, the page on its own, the sheets behind rolled up as they are.
     const first = looseAt(way, 1e-7, room), stacks = layout.scene(spread).stacks.filter((s) => !(s.fold > 0)), read = first.sheets.at(-1)
@@ -135,36 +140,41 @@ function paper() {
     for (const sheet of rest(last)) {
       if (sheet.leaf === pairs?.hinge?.leaf) continue
       const [x0, x1, y0, y1] = across(sheet), left = Math.max(x0 - cx - room.right, cx - room.left - x1, y0 - room.up, -room.down - y1); gone = Math.min(gone, left); assert.ok(left > 0.2, `${what}: leaf ${sheet.leaf ?? sheet.leafIndex} is still in the window at the end (${left.toFixed(2)})`) }
-    // The two scenes. Between them nothing moves for a while, and nothing has left; all of them lie in the
-    // window, as one looks at them then, and of each a good strip is seen.
-    const at = (s) => s / way.length, still = looseAt(way, at(way.t.leave - way.t.beat + 0.005), room), nets = [...still.sheets, ...still.behind.filter((s) => s.net)], kept = nets.map((s) => Float64Array.from(s.net.grid.vertices)), later = looseAt(way, at(way.t.leave - 0.055), room)
-    ;[...later.sheets, ...later.behind.filter((s) => s.net)].forEach((s, i) => assert.ok(off(s.net.grid.vertices, kept[i]) < 1e-6, `${what}: it does not lie still between the two scenes`))
+    // The two scenes. Between them nothing has left; all of them lie in the window, as one looks at them then, and of each a
+    // good strip is seen. They lie still for a while there; put together by a plan they only go slowly (flows, below).
+    const at = (s) => s / way.length, early = way.plan ? 0.02 : 0.295, still = looseAt(way, at(way.t.leave - early), room), nets = [...still.sheets, ...still.behind.filter((s) => s.net)]
+    // (looseAt goes on using the same nets: so what they were has to be kept, and they are reckoned once more afterwards.)
+    if (!way.plan) { const kept = nets.map((s) => Float64Array.from(s.net.grid.vertices)), later = looseAt(way, at(way.t.leave - 0.055), room); [...later.sheets, ...later.behind.filter((s) => s.net)].forEach((s, i) => assert.ok(off(s.net.grid.vertices, kept[i]) < 1e-6, `${what}: it does not lie still between the two scenes`)); looseAt(way, at(way.t.leave - early), room) }
     // (Of folded sheets every leaf, but for the one that is shut under the page that is read.)
     assert.equal(nets.length, 1 + (pairs ? way.lowest.filter((thing) => !thing.keeps || thing.hinge).length : way.before.length + way.after.length), `${what}: all the sheets lie there`)
     const ends = [{ center: fold ? (spread < layout.maxSpread ? 0.5 : -0.5) : spread === 0 ? 0.5 : spread === layout.maxSpread ? -0.5 : 0, rise: 0, reach: room.tall / 2 / room.folded }, { center: cx, rise: 0, reach: room.tall / 2 / room.px }], eyeAt = (x) => { const eye = lookAt(way, x, room, ...ends); return { ...eye, size: room.tall / 2 / eye.reach } }
     const { center, rise, size } = eyeAt(at(way.t.leave - 0.1))
-    for (const s of nets) { const [x0, x1, y0, y1] = across(s); assert.ok((Math.max(x1 - center, center - x0) * size) <= room.wide / 2 && Math.max(y1 - rise, rise - y0) * size <= room.tall / 2 + 1, `${what}: leaf ${s.leaf ?? s.leafIndex} does not lie in the window`) }
+    for (const s of nets) { const [x0, x1, y0, y1] = across(s), whole = way.back === 1 || !way.folds || s.side > 0; assert.ok((Math.max(x1 - center, whole ? center - x0 : 0) * size) <= room.wide / 2 + (way.back === 1 ? 0 : 1) && Math.max(y1 - rise, rise - y0) * size <= room.tall / 2 + 1, `${what}: leaf ${s.leaf ?? s.leafIndex} does not lie in the window`) }
     {
-      const maps = [...still.behind.filter((s) => s.net).reverse(), ...still.sheets].map((s) => heights(s.net.grid, WIDE)), own = maps.map((z) => z.reduce((n, v) => n + (v === v ? 1 : 0), 0)), seen = maps.map(() => 0)
-      for (let k = 0; k < WIDE.NX * WIDE.NY; k++) { let top = -1, z = -9; maps.forEach((m, i) => { if (m[k] > z) { z = m[k]; top = i } }); if (top >= 0) seen[top]++ }
+      // (Looked at along the middle, five hundred places to a page.)
+      const line = (s) => { const { vertices: v, columns, rows } = s.net.grid, r = rows >> 1, out = []; for (let c = 0; c <= columns; c++) { const i = (r * (columns + 1) + c) * 8; out.push([v[i], v[i + 2]]) } return { x0: Math.min(...out.map(([x]) => x)), x1: Math.max(...out.map(([x]) => x)), z: Math.max(...out.map(([, z]) => z)) } }
+      const maps = [...still.behind.filter((s) => s.net).reverse(), ...still.sheets].map(line), own = maps.map(({ x0, x1 }) => Math.round((x1 - x0) / 0.002)), seen = maps.map(() => 0)
+      for (let x = -9.999; x < 9; x += 0.002) { let top = -1, z = -9; maps.forEach((m, i) => { if (x > m.x0 && x < m.x1 && m.z > z) { z = m.z; top = i } }); if (top >= 0) seen[top]++ }
       // (Of a sheet of four pages it is enough to see the half that says where it goes.)
       const hidden = pairs ? new Set(way.lowest.filter((thing) => thing.lead).map((thing) => thing.leaf)) : new Set(), names = [...still.behind.filter((s) => s.net).reverse(), ...still.sheets].map((s) => s.leaf ?? s.leafIndex)
-      seen.forEach((n, i) => { if (hidden.has(names[i])) return; strip = Math.min(strip, n / own[i]); assert.ok(n / own[i] > 0.035, `${what}: of the ${i + 1}th sheet from below only ${(n / own[i] * 100).toFixed(1)} % is seen`) })
+      seen.forEach((n, i) => { if (hidden.has(names[i]) || (way.back < 1 && way.folds && nets.find((s) => (s.leaf ?? s.leafIndex) === names[i])?.side < 0)) return; strip = Math.min(strip, n / own[i]); assert.ok(n / own[i] > (way.back === 1 ? 0.035 : 0.005), `${what}: of the ${i + 1}th sheet from below only ${(n / own[i] * 100).toFixed(1)} % is seen`) })
     }
     // (And on their way there they stay in it. But a left page of a folded book comes from beside it.)
-    if (!way.round) for (let s = way.t.apart - 0.2; s < way.t.leave; s += 0.05) {
+    if (!way.round) for (let s = Math.min(...Object.values(way.t.parts)) - 0.2; s < way.t.leave; s += 0.05) {
       const is = looseAt(way, at(s), room), eye = eyeAt(at(s))
-      for (const sheet of [...is.sheets, ...is.behind.filter((b) => b.net)]) { const [x0, x1] = across(sheet), out = Math.max(x1 - eye.center, eye.center - x0) * eye.size - room.wide / 2; hangs = Math.max(hangs, out); assert.ok(out < 8, `${what}: leaf ${sheet.leaf ?? sheet.leafIndex} hangs ${out.toFixed(0)} px out of the window as they come apart`) }
+      for (const sheet of [...is.sheets, ...is.behind.filter((b) => b.net)]) { const [x0, x1] = across(sheet), out = Math.max(x1 - eye.center, way.back === 1 || !way.folds || sheet.side > 0 ? eye.center - x0 : 0) * eye.size - room.wide / 2; hangs = Math.max(hangs, out); assert.ok(out < 8, `${what}: leaf ${sheet.leaf ?? sheet.leafIndex} hangs ${out.toFixed(0)} px out of the window as they come apart`) }
     }
     // The page that is read lies over all the others wherever it is, from the moment they are bound until they have come
     // apart; and none lies under the table. (Every frame: a sheet that came through it for two of them was found that way.)
     // The same on a slow line, when only the pictures that the book waits for are there.
-    if (way.plan) for (const one of [way, planLoose({ ...given, there: (index) => [page, spread * 2, spread * 2 - 1].includes(index) })]) for (let s = one.t.apart - 0.1; s < one.t.apart + 0.5; s += 1 / 60) {
-      const is = looseAt(one, s / one.length, room), own = is.sheets.at(-1); if (!own?.read) continue
+    if (way.plan) for (const one of [way, planLoose({ ...given, there: (index) => [page, spread * 2, spread * 2 - 1].includes(index) })]) for (let s = Math.min(...Object.values(one.t.parts)) - 0.1; s < one.t.apart + 0.5; s += 1 / 60) {
+      const is = looseAt(one, s / one.length, room), own = is.sheets.at(-1); assert.ok(is.lights.length <= LOOSE_SHEETS, `${what}: ${is.lights.length} sheets for the light`); if (!own?.read) continue
       const top = heights(own.net.grid), others = [...is.sheets.slice(0, -1), ...is.behind.filter((b) => b.net)]
       for (const other of others) {
         // (Of folded sheets one that is shut on the other side lies higher, and may lap over its edge at the spine.)
         if (other.level > own.level && other.side !== own.side) continue
+        // (One whose picture has not come yet is not drawn before it has gone round.)
+        if (other.known === false && !(other.fold > 0.5)) continue
         const z = heights(other.net.grid); looks++
         for (let k = 0; k < z.length; k++) if (z[k] > top[k]) assert.fail(`${what}: leaf ${other.leaf ?? other.leafIndex} lies ${(z[k] - top[k]).toFixed(4)} over the page that is read, ${(one.plan.length - s).toFixed(2)} s after they lie together`)
         if (s > one.t.apart) { const v = other.net.grid.vertices; for (let i = 2; i < v.length; i += 8) if (v[i] < is.ground[0] - 1e-6) assert.fail(`${what}: leaf ${other.leaf ?? other.leafIndex} lies ${(is.ground[0] - v[i]).toFixed(4)} under the table`) }
@@ -172,7 +182,7 @@ function paper() {
     }
     // While it is folded no paper goes through other paper at the spine, either; and a staple lies on the cover from the
     // moment it is in. At the end there are four of them, if the book lies closed, and none if it does not.
-    if (way.plan && !fold) for (let q = way.plan.square[1]; q < way.plan.length; q += 1 / 45) {
+    if (way.plan && !fold) for (let q = way.plan.meets[1] + 0.001; q < way.plan.length; q += 1 / 45) {
       const is = looseAt(way, at(way.plan.length - q), room)
       for (const on of [-1, 1]) {
         const own = [...(is.piles[on] ? [fillLeaf(createGrid(32, 8), stackPose({ ...is.piles[on], side: on, ...stuff }))] : []), ...is.sheets.filter((sheet) => sheet.side === on).map((sheet) => sheet.net.grid)].map((net) => closeBy(net, on))
@@ -186,7 +196,7 @@ function paper() {
     }
     // Folded back on itself the left-hand pages go round one after the other, and none goes through the one round it: it
     // lies between what that has over it and what it has under it, and within its bend.
-    if (way.plan && way.fan) for (let q = way.plan.square[1]; q < way.plan.length; q += 1 / 45) {
+    if (way.plan && way.fan) for (let q = way.plan.meets[0] + 0.001; q < way.plan.length; q += 1 / 45) {
       const rolls = looseAt(way, at(way.plan.length - q), room).behind.filter((sheet) => sheet.net)
       for (let i = 1; i < rolls.length; i++) for (const line of [0.05, 0.5, 0.95]) {
         const [inner, outer] = [rolls[i - 1], rolls[i]].map((sheet) => rowOf(sheet.net.grid, (line - 0.5) * aspect)), d = outer.length > 1 ? through(inner, outer) : 0; nests++; pokes = Math.max(pokes, d)
@@ -198,6 +208,13 @@ function paper() {
     const other = plan(), some = [0.83, 0.12, 0.45].map((x) => looseAt(other, x, room))[2], here = looseAt(way, 0.45, room)
     assert.equal(some.sheets.length, here.sheets.length); some.sheets.forEach((sheet, i) => assert.equal(off(sheet.net.grid.vertices, here.sheets[i].net.grid.vertices), 0, `${what}: another way there is another picture`))
     if (!whole) return
+    // Put together by a plan it never stops on the way: something always goes on, on the screen, and nothing waits for the next
+    // thing to begin (Red, 30 Dec 2026: 「我认为这种顿挫感是最不自然的地方」). The mean of all places in the window, thirty frames a second.
+    if (way.plan) {
+      const n = Math.round(way.seconds * 30), places = (x) => { const is = looseAt(way, x, room), eye = eyeAt(x), out = new Map(); for (const sheet of [...is.sheets, ...is.behind.filter((s) => s.net)]) { const { vertices: v, columns, rows } = sheet.net.grid; for (let r = 0; r <= 3; r++) for (let c = 0; c <= 4; c++) { const i = (Math.round(r / 3 * rows) * (columns + 1) + Math.round(c / 4 * columns)) * 8; out.set(`${sheet.net.grid.columns} ${sheet.leaf ?? sheet.leafIndex} ${r} ${c}`, [(v[i] - eye.center) * eye.size, (v[i + 1] - eye.rise) * eye.size]) } } if (way.plan.staples) staplesAt(way, x, room, is).forEach(({ at: [a, b] }, j) => { for (let k = 0; k < 20; k++) out.set(`staple ${j} ${k}`, [(a - eye.center) * eye.size, (b - eye.rise) * eye.size]) }); return out }
+      let was = null, still = 0
+      for (let k = 0; k <= n; k++) { const here = places(Math.min(1 - 1e-7, Math.max(1e-7, 1 - k / n))); if (was && k > 4 && k < n - 6) { let sum = 0, m = 0, far = 0; for (const [key, [a, b]] of here) { const old = was.get(key); if (old && Math.abs(a) < room.wide / 2 && Math.abs(old[0]) < room.wide / 2) { const d = Math.hypot(a - old[0], b - old[1]); sum += d; far = Math.max(far, d); m++ } } if (m && sum / m < slow && way.back === 1) { slow = sum / m; slowest = `${what}, frame ${k} of ${n}` } if (m && way.back < 1) { still = far < 1 ? still + 1 : 0; if (still > dead) { dead = still; slowest = `${what}, frame ${k} of ${n}` } } } was = here }
+    }
     // Sixty frames a second: how far a place of a sheet goes in one of them, on the paper and as one sees
     // it (as a share of the window from corner to corner), and how much that changes, as long as any of it
     // is in the window.
@@ -208,6 +225,7 @@ function paper() {
       // (The columns of the half that is rolled in gather where it bends: only its corners are the same places all the time.)
       const eye = eyeAt(i / steps), { size } = eye, onScreen = ([x, y]) => [(x - eye.center) * size, (y - eye.rise) * size]
       for (const sheet of [...is.sheets, ...is.behind.filter((s) => s.net)]) {
+        if (sheet.out < 0.06) { was.delete(sheet.net); continue } // (it has gone behind the page that is read: nobody sees it)
         const v = sheet.net.grid.vertices, { columns, rows } = sheet.net.grid, key = sheet.net, places = [0, columns, (columns + 1) * rows, (columns + 1) * (rows + 1) - 1, ...(sheet.leaf === pairs?.hinge?.leaf ? [] : [(columns + 1) * Math.floor(rows / 2) + (columns >> 1)])].map((p) => [v[p * 8], v[p * 8 + 1], v[p * 8 + 2]])
         const spots = places.map(onScreen), inside = spots.map(([a, b]) => Math.abs(a) < room.wide / 2 && b < room.up * room.px && b > -room.down * room.px), seen = inside.includes(true)
         const before = seen && was.get(key), went = before && places.map((p, k) => p.map((a, d) => a - before.places[k][d])); if (went) { for (const w of went) fast = Math.max(fast, Math.hypot(...w)); spots.forEach((p, k) => { if (inside[k]) quick = Math.max(quick, Math.hypot(p[0] - before.spots[k][0], p[1] - before.spots[k][1]) / room.corner) }) } if (before?.went) went.forEach((w, k) => { const d = Math.hypot(...w.map((a, n) => a - before.went[k][n])); if (d > jolt) jolt = d })
@@ -224,14 +242,18 @@ function paper() {
   }
   for (const id of Object.keys(printPublications)) for (const fold of [false, true]) {
     const { layout, pages } = layoutOf(id, fold), middle = 2 * Math.floor(layout.leafCount / 2), all = [0, middle, middle - 1, middle - 2, pages.length - 1]
-    pages.forEach((face, page) => { if (!face.blank) one(id, fold, layout, page, all.includes(page)) })
+    pages.forEach((face, page) => { if (face.blank) return; if (nth++ % OF === SHARE - 1) { looked++; ways = nth - 1; try { one(id, fold, layout, page, all.includes(page)) } catch (error) { if (!process.env.EVERY_FAULT) throw error; faults.push(error.message.split("\n")[0]) } } })
   }
-  assert.ok(seconds[0] > 2.2 && seconds[1] < LONGEST, `between ${seconds.map((s) => s.toFixed(2)).join(" and ")} s`)
+  if (faults.length) assert.fail(`${faults.length} of ${looked} ways:\n${faults.join("\n")}`)
+  assert.ok(seconds[0] > SHORTEST && seconds[1] < LONGEST, `between ${seconds.map((s) => s.toFixed(2)).join(" and ")} s`)
   assert.ok(quick < 0.066, `a sheet goes ${(quick * 100).toFixed(1)} % of the window in one frame: nobody can follow that`); assert.ok(fast < 0.36, `a sheet goes ${fast.toFixed(3)} page widths in one frame`); assert.ok(jolt < 0.06, `and changes its pace by ${jolt.toFixed(3)} from one to the next`)
   assert.ok(long[0] > 0.98 && long[1] < 1.02, `paper is not stretched (${long.map((l) => l.toFixed(3)).join(" to ")} of its size)`)
   assert.ok(least < 0.1, "nothing was looked at from above")
+  // (If one does not step back so far, or not at all, there are only the margins to look at. Then there it must not stand still
+  // for longer than a tenth of a second: as when what comes in has come to rest, and the half is just being lifted.)
+  assert.ok(BIND === "now" || (EYE === "far" ? slow > 0.2 : dead <= 3), `it stands still on the way (${EYE === "far" ? `${slow.toFixed(2)} px a frame` : `for ${dead} frames`}: ${slowest})`)
   assert.ok(ms / frames < 5, `${(ms / frames).toFixed(1)} ms to reckon a frame`)
-  return `${ways} ways of ${seconds.map((s) => s.toFixed(2)).join(" to ")} s: the book at one end, the page alone at the other (${gone.toFixed(2)} page widths clear of the window); between the two scenes nothing moves, all sheets are in the window and at least ${(strip * 100).toFixed(0)} % of each is seen; at most ${fast.toFixed(2)} page widths a frame, ${(quick * 100).toFixed(1)} % of the window; ${long.map((l) => l.toFixed(2)).join(" to ")} of its size, ${least.toFixed(4)} between two sheets${near < 9 ? ` (${near.toFixed(4)} at the spine as it is folded; ${wires} looks at a staple that is in)` : ""}${nests ? `, ${nests} looks at a page inside another on their way round (through it by ${pokes.toFixed(4)} at most)` : ""}${looks ? `, ${looks} looks at whether one lies over the page that is read` : ""}, ${(ms / frames).toFixed(2)} ms a frame; ${small} pages have their small picture`
+  return `${looked}${OF > 1 ? ` of ${nth}` : ""} ways of ${seconds.map((s) => s.toFixed(2)).join(" to ")} s: the book at one end, the page alone at the other (${gone.toFixed(2)} page widths clear of the window); between the two scenes ${BIND === "now" ? "nothing moves" : `it goes slowly, and never stops (${EYE === "far" ? `${slow.toFixed(2)} px a frame at least` : `for more than ${dead} of 30 frames a second`})`}, all sheets are in the window and at least ${(strip * 100).toFixed(0)} % of each is seen; at most ${fast.toFixed(2)} page widths a frame, ${(quick * 100).toFixed(1)} % of the window; ${long.map((l) => l.toFixed(2)).join(" to ")} of its size, ${least.toFixed(4)} between two sheets${near < 9 ? ` (${near.toFixed(4)} at the spine as it is folded; ${wires} looks at a staple that is in)` : ""}${nests ? `, ${nests} looks at a page inside another on their way round (through it by ${pokes.toFixed(4)} at most)` : ""}${looks ? `, ${looks} looks at whether one lies over the page that is read` : ""}, ${(ms / frames).toFixed(2)} ms a frame; ${small} pages have their small picture`
 }
 
 /* ---------------- the site ---------------- */
@@ -264,13 +286,14 @@ const helpers = () => {
     return pen.getImageData(0, 0, W, H).data
   }
   // How far two of those are apart: on the whole, how many places by more than six levels, and the furthest.
-  window.__apart = (a, b) => { let sum = 0, far = 0, most = 0; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); sum += d; if (d > 6) far++; most = Math.max(most, d) } return { mean: sum / (a.length / 4), far, most } }
+  // (from, to: between which columns they lie, if one says how wide the picture is.)
+  window.__apart = (a, b, wide = 0) => { let sum = 0, far = 0, most = 0, from = Infinity, to = -Infinity; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); sum += d; if (d > 6) { far++; if (wide) { const x = (i / 4) % wide; from = Math.min(from, x); to = Math.max(to, x) } } most = Math.max(most, d) } return { mean: sum / (a.length / 4), far, most, from, to } }
 }
 async function open(browser, book, { width = 1440, height = 900, below = book === "off-screen" ? 80 : 150, swap = null, before = null, late = false, ...context } = {}) {
   const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, ...context })).newPage()
   page.errors = []
   page.on("pageerror", (error) => page.errors.push(error.message))
-  await page.addInitScript(helpers); await page.addInitScript((trial) => { try { sessionStorage.setItem("red-trials", JSON.stringify(trial)) } catch {} }, { closes: BIND }); if (before) await page.addInitScript(before)
+  await page.addInitScript(helpers); await page.addInitScript((trial) => { try { sessionStorage.setItem("red-trials", JSON.stringify(trial)) } catch {} }, { closes: BIND, eye: EYE }); if (before) await page.addInitScript(before)
   if (swap) for (const [name, body] of Object.entries(swap)) await page.route(new RegExp(`/src/${name.replace(".", "\\.")}(\\?|$)`), (route) => route.fulfill({ contentType: "text/javascript; charset=utf-8", body }))
   if (late) await page.route(/assets\/booklets\/card\//, (route) => route.abort())
   await page.goto(`${base}/${book}/`, { waitUntil: "load" })
@@ -311,10 +334,16 @@ const audits = {
     const COLUMNS = 32, ROWS = 14, light = studioLight({ light: -0.52, lightElevation: 55 }, [1, 1, 1]).direction, out = []
     // As they come apart, as they lie there, and as they leave. The levels of 255 they may be apart, as a
     // root mean square: the table's soft box and its room, the sheets'.
-    // (And while a half is folded over: bent round, pressed, held, and as it falls open. What the two halves keep of the
+    // (And while a half is folded over: bent round, pressed, and as it falls open. What the two halves keep of the
     // room from each other is not reckoned: the tracer's sheets are black, and white ones, lit by the lamp, give it back.)
-    const folded = BIND === "now" ? [] : [0.23, 0.17, 0.12, 0.07].map((x) => [x, 9, 9, 9, 40])
-    await Promise.all([[1440, 900, [...folded, [0.3, 5, 4, 3, 3], [0.55, 5, 4, 3, 3], [0.77, 9, 6, 5, 6], [0.83, 9, 6, 5, 6]]], [390, 844, [[0.55, 5, 4, 3, 3], [0.4, 5, 4, 3, 3], [0.77, 9, 6, 5, 6]]]].map(async ([width, height, moments]) => {
+    // (By a plan these moments are asked of its own timetable.)
+    const moments_ = (fold) => {
+      if (BIND === "now") return fold ? [[0.55, 5, 4, 3, 3], [0.4, 5, 4, 3, 3], [0.77, 9, 6, 5, 6]] : [[0.3, 5, 4, 3, 3], [0.55, 5, 4, 3, 3], [0.77, 9, 6, 5, 6], [0.83, 9, 6, 5, 6]]
+      const { layout } = layoutOf("pitchfork", fold), { plan, t, length } = planLoose({ layout, spread: 5, page: 10, fan: fold ? fanOf(layout, 5) : null, bind: BIND, eye: EYE }), at = (q) => (plan.length - q) / length, after = (s) => (t.leave + s) / length
+      const loose = [[after(-0.05), 5, 4, 3, 3], [after(0.4), 9, 6, 5, 6], ...(fold ? [] : [[after(0.6), 9, 6, 5, 6]])]
+      return fold ? (EYE === "far" ? [[at(-0.3), 5, 4, 3, 3], ...loose] : loose) : [...[0.2, 0.42, 0.56, 0.72].map((q) => [at(q), 9, 9, 9, 40]), [at(-0.35), 5, 4, 3, 3], ...loose]
+    }
+    await Promise.all([[1440, 900, moments_(false)], [390, 844, moments_(true)]].map(async ([width, height, moments]) => {
       const page = await open(browser, "pitchfork", { width, height, swap: { "print-paper-shaders.js": shaders } }), book = printPublications.pitchfork, { layout } = layoutOf("pitchfork", width < 640)
       await page.evaluate(async () => { await window.__go(5); await window.__under() })
       for (const [x, ...most] of moments) {
@@ -349,18 +378,19 @@ const audits = {
     const work = async () => {
       for (let job = left.shift(); job; job = left.shift()) {
         const [book, width, height, spread, face] = job, page = await open(browser, book, { width, height, late }), what = `${book} at ${width} px, ${face === undefined ? `spread ${spread}` : `page ${face}`}`
-        const seen = await page.evaluate(async ({ spread, face, staples }) => {
+        const seen = await page.evaluate(async ({ spread, face, staples, moves }) => {
           const book = window.__book(), { test } = book
           await window.__go(spread); await window.__under()
           if (face !== undefined) { book.setView("sheet"); while (book.getState().page - 1 !== face) book.getState().page - 1 < face ? book.next() : book.previous(); await window.__quiet(); test.loose(0); await window.__under(); test.loose(1); await window.__under() }
           const at = (x) => { test.loose(x); return window.__draw() }, bound = at(0), first = at(0.0002), alone = at(1), last = at(0.9998), again = at(0)
           const seen = { first: window.__apart(bound, first), last: window.__apart(alone, last), again: window.__apart(bound, again), way: window.__apart(bound, at(0.5)), jumps: [], switches: 0 }
           const { HEADS, switches } = await import("/src/print-loose-model.js"), way = test.way(), heads = way.plan ? -1 : HEADS / way.length, all = [...new Set([...switches(way), 0.5, 0.55])].filter((x) => x > 0.001 && x < 0.999)
-          for (const x of all) { const before = at(x - 4e-7), { far, most } = window.__apart(before, at(x + 4e-7)); seen.switches++; if (far > (Math.abs(x - heads) < 1e-6 ? 200 : staples ? 90 : 30) && (far > 250 || most > 12)) seen.jumps.push(`${x.toFixed(3)}: ${far} places, up to ${most} levels`) }
+          for (const x of all) { const before = at(x - 4e-7), { far, most, from, to } = window.__apart(before, at(x + 4e-7), Math.round(test.stage().width + 60)); seen.switches++; if (moves && to - from <= 2) continue; if (far > (Math.abs(x - heads) < 1e-6 ? 200 : staples ? 90 : 30) && (far > 250 || most > 12)) seen.jumps.push(`${x.toFixed(3)}: ${far} places, up to ${most} levels`) }
           return seen
         // (A wire has no soft edge: a few of its pixels come and go wherever it moves. And an upright edge that stands exactly
-        // between two pixels is drawn in the one or in the other by the last digit: a faint line, nobody sees it.)
-        }, { spread, face, staples: book === "off-screen" })
+        // between two pixels is drawn in the one or in the other by the last digit: a faint line, nobody sees it. As the eye moves
+        // the spine passes over one after the other: there the two pages of an open book meet, and the line is not so faint.)
+        }, { spread, face, staples: book === "off-screen", moves: BIND !== "now" && EYE !== "still" })
         // (Where the legs of a staple go down into the fold a handful of places are a little more or less of steel.)
         for (const [name, { mean, far, most }] of [["the first frame is the book", seen.first], ["the last is the page alone", seen.last], ["and it is the same book again", seen.again]]) assert.ok(mean < 0.35 && far < 160 && most < (far < 20 ? 60 : 40), `${what}: ${name}: ${mean.toFixed(2)} levels off, ${far} places, one by ${most}`)
         assert.ok(seen.way.mean > 1, `${what}: nothing is seen half way`); assert.deepEqual(seen.jumps, [], `${what}: it changes in one frame`); out.push(`${book} ${width} ${Math.max(seen.first.mean, seen.last.mean).toFixed(2)} (${seen.switches})`)
@@ -386,7 +416,7 @@ const audits = {
       even(there, `${what}, there`); even(back, `${what}, back`)
       for (let i = 1; i < there.length; i++) assert.ok(there[i].loose >= there[i - 1].loose, `${what}: it goes back on its way`)
       for (let i = 1; i < back.length; i++) assert.ok(back[i].loose <= back[i - 1].loose, `${what}: it goes back on its way back`)
-      const [a, b] = [lasts(there), lasts(back)]; assert.ok(a > 2.2 && a < 3.4 && Math.abs(a - b) < 0.2, `${what}: ${a.toFixed(2)} s there and ${b.toFixed(2)} s back`)
+      const [a, b] = [lasts(there), lasts(back)]; assert.ok(a > SHORTEST && a < 3.4 && Math.abs(a - b) < 0.2, `${what}: ${a.toFixed(2)} s there and ${b.toFixed(2)} s back`)
       // Turned round half way.
       await film(page); await page.evaluate(() => { window.__press("sheet"); return window.__when((x) => x > 0.45, () => window.__press("book")) })
       await rests(page, "book", `${what}: turned round`); const round = await stop(page); even(round, `${what}, turned round`); assert.ok(Math.max(...round.map((f) => f.loose)) < 1, `${what}: it goes to the end first`)
@@ -542,7 +572,7 @@ const audits = {
 }
 
 let failed = 0
-const said = async (name, run) => { const started = Date.now(); try { console.log(`PASS ${name}: ${await run()} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failed++; console.log(`FAIL ${name}: ${String(error.stack || error.message).slice(0, 900)}`) } }
+const said = async (name, run) => { const started = Date.now(); try { console.log(`PASS ${name}: ${await run()} (${Math.round((Date.now() - started) / 1000)} s)`) } catch (error) { failed++; console.log(`FAIL ${name}: ${String(error.stack || error.message).slice(0, 9000)}`) } }
 if (parts.includes("paper")) await said("paper", paper)
 // The ray tracer and the clock need one engine only.
 for (const engine of engines) {

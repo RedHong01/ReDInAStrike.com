@@ -89,6 +89,7 @@ const BREAKS = {
   "landed, the bar has its upper rule for a frame": { part: "carried", says: /no upper rule of its own/, source: ["project-bar-ground.js", "(!landing || ", "(true || "] },
   "off the header again, the bar's end stands where it was pulled to": { part: "carried", says: /stands where the bar does/, source: ["project-bar-ground.js", "  alignSideBar(bar - slot || 0)", "  if (away > 0) alignSideBar(bar - slot)"] },
   "the ground is still asked for once a wheel has taken it": { part: "carried", says: /never lands/, source: ["project-bar-ground.js", "  if (!of) return\n  const [bar, slot]", "  const [bar, slot]"] },
+  "a picture that comes late colours the bar alone": { part: "carried", says: /comes late gives/, source: ["main.js", "    paintProjectBarGround()\n    requestProjectDetailHeaderUpdate()\n  }\n  return true", "  }\n  return true"] },
   "a tall bar is pinned for a frame as its article comes out": { part: "foot", says: /comes out/, source: ["main.js", "  state.from = scene.bar.bottom\n", ""] },
   "what is held in the window is told Safari once": { part: "column", says: /in every frame/, source: ["scroll-clock.js", "if (!enlarged()) handOver(!moving)", "if (!enlarged() && !moving) handOver(true)"] },
   "the header is gone in some frames": { part: "pull", says: /the header is there|the logo is there/, windows: "360x640", css: '@keyframes gone { 0%, 49% { opacity: 0 } 50%, 100% { opacity: 1 } } html[data-header-motion="moving"] .site-header { animation: gone 100ms steps(1) infinite }' },
@@ -146,7 +147,8 @@ const CLOCKED = { firefoxUserPrefs: { "layout.css.scroll-driven-animations.enabl
 const browsers = {}
 const launch = async (engine) => (browsers[engine] ||= await playwright[engine.split("+")[0]].launch(engine.endsWith("+clock") ? CLOCKED : {}))
 async function open(engine, [width, height], options = {}) {
-  const { touch = true, before, ...rest } = options
+  // held: what is asked for by such an address comes only once `free()` is called.
+  const { touch = true, before, held, ...rest } = options
   const context = await (await launch(engine)).newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch && !engine.startsWith("firefox"), ...rest })
   const page = await context.newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
@@ -159,10 +161,12 @@ async function open(engine, [width, height], options = {}) {
     await route.fulfill({ response: answer, body: text })
   })
   if (broken?.css) await page.addInitScript((css) => addEventListener("DOMContentLoaded", () => { const style = document.createElement("style"); style.textContent = css; document.head.append(style) }), broken.css)
-  await page.goto(`${origin}/`, { waitUntil: "load", timeout: 60000 })
+  let free = null
+  if (held) { const gate = new Promise((done) => { free = done }); await page.route(held, async (route) => { await gate; await route.continue().catch(() => {}) }) }
+  await page.goto(`${origin}/`, { waitUntil: held ? "commit" : "load", timeout: 60000 })
   await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded")
   await sleep(1500)
-  return { context, page, errors, to: async (y, wait = 450) => { await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y); await sleep(wait) } }
+  return { context, page, errors, free, to: async (y, wait = 450) => { await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y); await sleep(wait) } }
 }
 
 // The first project's bar, and its article, open and lying still, however long a busy
@@ -619,6 +623,20 @@ if (wanted("carried")) {
     }
   }
   {
+    // A slow line: the bar is opened while its picture is half there, its size known and its colour not. When all of it
+    // has come, the bar, what lies under it and its end beside the page have one colour, and so have their rules.
+    const { page, context, errors, free } = await open("webkit", [382, 580], { screen: { width: 466, height: 678 }, deviceScaleFactor: 2, held: /\/assets\/.*\.(webp|png|jpe?g|avif)/ })
+    await page.evaluate(() => { for (const image of document.querySelectorAll("[data-project-card] .project-media > img")) Object.defineProperty(image, "naturalWidth", { configurable: true, get: () => 1024 }) })
+    await openCard(page, 12)
+    const colours = () => page.evaluate(() => { const card = document.querySelector(".project-card.is-project-preview"), ground = document.querySelector(".project-bar-ground"), end = document.querySelector(".side-strip--bar > b"), of = (element, pseudo) => getComputedStyle(element, pseudo).backgroundColor; return { there: card.querySelector(".project-media > img").complete, all: [of(card), of(ground), of(end)], rules: [of(card, "::after"), of(ground, "::after"), of(end.querySelector('[data-rule="lower"]'))] } })
+    const before = await colours(); assert(!before.there, "the bar stands before its picture is there")
+    await page.evaluate(() => { for (const image of document.querySelectorAll("[data-project-card] .project-media > img")) delete image.naturalWidth }); free()
+    await page.waitForFunction(() => document.querySelector(".project-card.is-project-preview .project-media > img").complete, null, { timeout: 60000 }); await sleep(1500)
+    const after = await colours(); assert(after.all[0] !== before.all[0], `the picture has given the bar its colour (${after.all[0]})`)
+    assert(new Set(after.all).size === 1 && new Set(after.rules).size === 1, `a picture that comes late gives the bar, its ground and its end beside the page one colour: ${after.all.join(" / ")}, rules ${after.rules.join(" / ")}`)
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  {
     // A screen for both: touched once, then a wheel turned, and the bar pressed before it is at the header. (Its ground
     // was gone by then, and the article never landed.)
     const { page, context, errors } = await open("chromium", [1180, 760], { isMobile: false })
@@ -631,7 +649,7 @@ if (wanted("carried")) {
     await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 8000 }).catch(() => assert.fail(`a wheel turned after a touch, and the article never lands: ${errors[0] || "no error"}`))
     await page.keyboard.press("Escape"); await quiet(page); assert.deepEqual(errors, [], "no errors"); await context.close()
   }
-  pass("carried: the bar's ground and the edge of what is under it go with the bar, with late faces, called back, turned, pulled on and after a wheel")
+  pass("carried: the bar's ground and the edge of what is under it go with the bar, with late faces, called back, turned, pulled on, after a wheel and with a late picture")
 }
 
 // ---------- seam ----------

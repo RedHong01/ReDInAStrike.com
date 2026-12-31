@@ -133,7 +133,9 @@ async function checkAboutSeam(width) {
     const last = await page.locator("[data-project-card]").last().getAttribute("data-index")
     const card = await openPreviewFully(page, last)
     // A bar runs from rule to rule at every width, so the last one meets the
-    // About section and leaves it the seam, as in the two-column catalogue.
+    // About section and leaves it the seam, as in the two-column catalogue. (In the frame after the one it
+    // has landed in: refreshAfterProjectPreviewChange, main.js. Looked at in between, it was not there yet.)
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     const shared = await seamSnapshot(card)
     assert(Math.abs(shared.aboutGap) <= 2, `${width}: the last bar meets About (${shared.aboutGap})`)
     assert.equal(shared.aboutShared, true, `${width}: About owns the shared seam`)

@@ -9118,7 +9118,6 @@ function runProjectPreviewExitGhost(
       print.leave(at)
       gone = curve((at - groundFrom) / groundMs)
       ground.paint(gone, Math.max(0, over - short * (1 - gone)) + taller * gone)
-      slabGround?.paint(gone, taller * gone + (hangs || 0) * (1 - gone))
       exitMotion.footprint?.(1 - gone)
       shift = -sign * (sourceRect.width + pastPinnedBar()) * (1 - gone)
       pulled?.style.setProperty("transform", `translate3d(${shift.toFixed(2)}px, 0, 0)`, "important")
@@ -9128,6 +9127,8 @@ function runProjectPreviewExitGhost(
         kept.paint({ window: at(keptTo.window), bitmap: at(keptTo.bitmap) }, gone)
       }
       seatBar()
+      // (After that: it has measured by how much the place hangs out under the bar.)
+      slabGround?.paint(gone, taller * gone + hangs * (1 - gone))
       // The cards that come back with it are seen through the same edges as at
       // rest from their first frame on.
       window.__RED_REVEAL_MOTION__?.refreshViewport?.()

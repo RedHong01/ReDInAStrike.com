@@ -256,6 +256,7 @@ const projects = [
     path: "/alt-controller-2025-b",
     typeSystem: "apple-system",
     navHash: "ongoing",
+    alsoIn: ["game"],
     image: "assets/framer-live/alt-controller-2025-b.png",
     // The game's logo in one line, in the version for small sizes, where the fish
     // is not cut, with a dark outline (Red, 30 December 2026). The curtains on the
@@ -270,6 +271,7 @@ const projects = [
     date: "3/10/2026-Present",
     path: "/game-prototype",
     navHash: "ongoing",
+    alsoIn: ["game"],
     image: "assets/framer-live/game-prototype-2026.png",
     titleLogo: "assets/case-study/title-logos/slow-em-down.svg",
     webglEmbed: "innovative-game-mechanic-redw/",

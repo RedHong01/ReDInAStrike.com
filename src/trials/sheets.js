@@ -42,7 +42,7 @@ strip.addEventListener("click", (event) => {
   event.stopPropagation()
   const button = event.target.closest("button"); if (!button) return
   const { manner, bind, do: what } = button.dataset
-  if (what === "close") { open = false; show(); return }
+  if (what === "close") { cancelAnimationFrame(next); open = false; show(); return }
   trials.set(manner ? { sheets: manner } : { bind })
   play()
 })

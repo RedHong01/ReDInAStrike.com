@@ -1,7 +1,6 @@
 import { mkdir, readFile, rm, cp, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { productionAssets } from "./production-assets.mjs"
-import { listLink, siteFiles, starter } from "./site-files.mjs"
 
 const root = resolve(".")
 // Published from here by .github/workflows/publish.yml, on every push to main.
@@ -54,11 +53,17 @@ function faviconLinks(base) {
   ].join("\n    ")
 }
 
-function renderTemplate(base, list) {
+// The full Chinese fonts are for the articles; the front page has small cuts of its own (styles.css). They are asked for 1.5 s
+// after the page has loaded, so that an article opened by a click after that finds them there.
+const chineseFonts = `<script>
+      addEventListener("load", () => setTimeout(() => { for (const weight of [400, 600]) document.fonts.load(weight + ' 16px "Red Noto Serif SC"', "\\u2e80") }, 1500))
+    </script>`
+
+function renderTemplate(base) {
   return template
     .replace(/    <!-- LOCAL_FAVICON_START -->[\s\S]*?<!-- LOCAL_FAVICON_END -->\n/, "")
-    .replace("<!-- BUILD_FAVICONS -->", `${faviconLinks(base)}\n    ${listLink(list)}`)
-    .replace("</body>", `  ${starter}\n  </body>`)
+    .replace("<!-- BUILD_FAVICONS -->", faviconLinks(base))
+    .replace("</body>", `  ${chineseFonts}\n  </body>`)
     .replaceAll("%BASE%", base)
 }
 
@@ -74,17 +79,17 @@ async function writeSite(outRoot, { clean = false } = {}) {
   await cp(join(root, "public"), outRoot, { recursive: true })
   await cp(join(root, "src"), join(outRoot, "src"), { recursive: true, filter: (from) => from !== join(root, "src", "trials") })
   await production.write(outRoot)
-  const { name: list, count } = await siteFiles(root, outRoot)
+  // For browsers that still have the script of 30 December 2026. It has to stay: the file says why.
+  await cp(join(root, "scripts", "service-worker.js"), join(outRoot, "sw.js"))
 
   for (const route of routes) {
-    const html = renderTemplate(baseFor(route), list)
+    const html = renderTemplate(baseFor(route))
     const outDir = route ? join(outRoot, route) : outRoot
     await mkdir(outDir, { recursive: true })
     await writeFile(join(outDir, "index.html"), html)
   }
 
-  await writeFile(join(outRoot, "404.html"), renderTemplate("./", list))
-  console.log(`${count} files in ${list}`)
+  await writeFile(join(outRoot, "404.html"), renderTemplate("./"))
 }
 
 await writeSite(dist, { clean: true })

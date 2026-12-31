@@ -80,7 +80,7 @@
 }
 
 /* The front page's own Chinese, all of it in About: cut from the same two files, 31 KB instead of 450. The whole files come
-   a little later (site-files.mjs), so that an article never waits for them. "Rest" are those files once more, for a
+   a little later (scripts/build.mjs), so that an article does not wait for them. "Rest" are those files once more, for a
    character that is new in About and not yet in the cut. An article is set in the one family, as ever. */
 @font-face {
   font-family: "Red Noto Serif SC Front";
@@ -272,7 +272,7 @@
   --zh-serif: "Red Noto Serif SC", var(--zh-serif-after);
   --zh-serif-after: "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", YuMincho, "Yu Mincho", "Noto Serif CJK SC", "Noto Serif CJK TC", "Noto Serif TC", "STSong", "STFangsong", "FangSong", SimSun, "PMingLiU", serif;
   --body-latin-font: var(--serif);
-  --mono: "Red Courier Prime", "Courier Prime", "Courier New", monospace;
+  --mono: "Red Courier Prime", "Red Arrows", "Courier Prime", "Courier New", monospace;
   --type-subtitle-font: var(--mono);
   --name-serif: "Red Noto Serif TC", "Red Noto Serif SC", var(--name-serif-after);
   --name-serif-after: "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Noto Serif TC", YuMincho, "Yu Mincho", "STSong", "STFangsong", serif;
@@ -2509,8 +2509,23 @@ html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground]:
   top: auto !important;
 }
 
-.project-card[data-project-bar-loose] > .project-bar-over {
+/* While the page is turned or unfolded a script has the whole of it, and nothing comes up in
+   the bar before that knows. The header it is measured from is still on its way, too. */
+.project-card[data-project-bar-loose] > .project-bar-over,
+body[data-layout-transition] :is(.project-bar-over, .side-strip--bar i[data-rule="over"]) {
   visibility: hidden;
+}
+
+/* The scroll's clock takes the bar's own rule away for the next one, and gives it back. What
+   a script says of it is a frame late: the bar had none for that long. */
+html[data-project-bar-ground]:not([data-project-bar-unclocked], [data-enlarged]) .catalog .project-card.is-project-preview[data-project-detail-open="true"]:is([data-project-detail-header-pushed], [data-project-preview-about-seam="true"])::after {
+  opacity: 1 !important;
+}
+
+/* The row that a bar leaves free above the rule has its ground behind it. With the colour of
+   the sheet that comes out it was a light line. */
+html[data-project-bar-ground] .project-detail-drawer[data-drawer-motion] {
+  box-shadow: none;
 }
 
 /* What passes behind the header is a bar's plain ground then, not a page. */
@@ -2637,8 +2652,7 @@ html[data-project-bar-small] .side-strip--bar > b {
   border-top: var(--rule-weight) solid currentColor;
 }
 
-.side-strip--bar[data-header-seam] i[data-rule="upper"],
-.side-strip--bar[data-about-seam] i[data-rule="lower"] {
+.side-strip--bar[data-header-seam] i[data-rule="upper"] {
   visibility: hidden;
 }
 

@@ -231,6 +231,18 @@
       background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAKCAYAAAB10jRKAAAAEUlEQVR42mNgEFT6z4CVwAEA2K4F+0RRBWUAAAAASUVORK5CYII=") 0 0 / 100% 10px repeat-y;
       image-rendering: pixelated;
     }
+    /* Open or on its way the sheets are scaled and the dashes are not. So the line is made as long as it is seen and
+       scaled back: the bitmap stands one to one there too. It is one long one, and it begins outside the line on every
+       side: tiles, and an edge of the bitmap on the edge of the line, make the line paler than the gradient does. With the
+       gradient a click on a spread lost 42 to 57 of 60 frames. */
+    .page-map[data-map-state] .page-map-wire.is-lines::after {
+      bottom: auto;
+      height: calc(100% * var(--map-k, 1));
+      transform: scaleY(calc(1 / var(--map-k, 1)));
+      transform-origin: 0 0;
+      background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAA+gAQMAAAAB0+RoAAAABlBMVEUAESIAAADy3GBIAAAAAnRSTlP/AOW3MEoAAAAuSURBVHja7cgxAQAADMIwpE/6PkyQ9kvSrjPGGGOMMcYYY4wxxhhjjDHGGGNj9inX6C43w3ijAAAAAElFTkSuQmCC") -10px -10px / 40px 4000px repeat-y;
+      image-rendering: pixelated;
+    }
   }
 }
 

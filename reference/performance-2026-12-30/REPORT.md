@@ -1,6 +1,6 @@
 # Performance — 2026-12-30
 
-Baseline: `0d450d6`, online until 14:21 on 30 December 2026. The speed work is part of `5fb7bb6`, published at 14:21. What was finished afterwards is marked **after `5fb7bb6`**: the dashed line of the page maps, and a worker that can sign off by itself.
+Baseline: `0d450d6`, online until 14:21 on 30 December 2026. The speed work is part of `5fb7bb6`, published at 14:21. What came afterwards is marked: the dashed line of the page maps (`c73ea72`, 16:33, and a second part), and the taking back of the script that kept files in the visitor's browser.
 
 Red asked why every visit felt a little sluggish, and set one condition: 「我希望你的优化是不牺牲画面效果本身的」. So nothing here draws fewer dots, shortens a motion or lowers a resolution. What can be seen all the same is listed under [What can be seen](#what-can-be-seen). People who had no part in the work checked this report afterwards; their corrections are in it.
 
@@ -9,8 +9,8 @@ Red asked why every visit felt a little sluggish, and set one condition: 「我�
 - **卡顿主要出在 Safari**，第一次点开项目、换分类时会丢帧。旧代码在 Chrome 内核里没有丢（大窗口，各量 5 次）。那天夜里这台 Mac 负载很高，你感到的卡顿可能有一部分来自那里。
 - **5K 屏的窗口，Safari 内核：** 换分类丢帧从 17 到 23 帧降到 3 到 6 帧，点开项目从 10 到 12 帧降到 1 到 6 帧。每次点开项目、换分类，中间仍有一下约 45 到 65 毫秒的停顿，旧版是 60 到 100 毫秒。
 - **第一次打开：** 开场结束前少传 0.7 MB，头两张图约早 0.33 秒（按 20 Mbit 网速推算）。完整的中文字体随后照样下载，整次算下来只少约 0.2 MB；手机上只看首页则没有变化。
-- **隔十分钟以上再来：** 以前 62 个文件都要重新问一遍，约一半重新下载，推送过就全部重新下载；现在没有新推送时，只问首页和一个小脚本。这靠一个留在访客浏览器里的脚本，见 [The worker](#the-worker)。
-- **还没好的一处：** 在同一个 Safari 里先打开 OFF SCREEN，接着打开 Hohhot 或 Pitchfork，滚动常常很卡，旧版也这样。修正已做好，等下一次推送。
+- **隔十分钟以上再来：** 和旧版一样，62 个文件都要重新问一遍，约一半重新下载，推送过就全部重新下载。原来有一个留在访客浏览器里的脚本能省掉这些，上线前没有问过你，你在 12 月 30 日让撤掉了（「撤掉」），见 [The script that was taken back](#the-script-that-was-taken-back)。
+- **页面地图，Safari：** 先看 OFF SCREEN，再打开 Hohhot 或 Pitchfork，滚动常常很卡，旧版也这样；线上 16:33 起已修好。点开地图里的一页会掉一大半帧，也是同一个原因：约 60 帧掉 42 到 62 帧，修正后掉 2 到 4 帧（量的时候机器还有别的活）。
 - 真 iPhone、触控板、120 Hz 屏和真正的 Safari 窗口都还没试过。
 
 ## Measured changes
@@ -63,12 +63,12 @@ In Chromium the old code missed no frame when a category was chosen or a project
 | First visit, 20 Mbit/s | 62 → 63 | 3881 → 3186 KB | 596 → 540 ms | 1044, 1079 → 713, 748 ms | 2279 → 1940 ms |
 | First visit, 100 Mbit/s | 62 → 63 | 3881 → 3186 KB | 312 → 268 ms | 423, 430 → 330, 348 ms | 1376 → 1266 ms |
 | First visit, phone, 10 Mbit/s | 61 → 62 | 3780 → 3309 KB | 844 → 656 ms | 1433, 1502 → 1018, 1088 ms | 3716 → 3267 ms |
-| Back after more than ten minutes, nothing pushed, 20 Mbit/s | 62 → 1 | about half → 2 KB | 572 → 328 ms | 827, 862 → 369, 369 ms | 1874 → 1389 ms |
+| Back after more than ten minutes, nothing pushed, 20 Mbit/s, **with the script that was taken back** | 62 → 1 | about half → 2 KB | 572 → 328 ms | 827, 862 → 369, 369 ms | 1874 → 1389 ms |
 
-- After the opening the two full Chinese fonts still come (454 KB, 1.5 s after loading), and the worker with its list (16 KB). A whole first visit is 3881 → 3655 KB in the large window and unchanged on a phone (3823 KB) as long as no project is opened. 49 KB of the difference is a smaller picture by somebody else.
+- After the opening the two full Chinese fonts still come (454 KB, 1.5 s after loading). A whole first visit is 3881 → 3639 KB in the large window and about the same on a phone (3823 → 3807 KB) as long as no project is opened. 49 KB of the difference is a smaller picture by somebody else.
 - An article opened by its own address on a first visit asks for the Chinese fonts itself: its Chinese is blank for the first 0.25 s (20 Mbit/s) to 0.47 s (phone, 10 Mbit/s) while the sheet slides out, and there before it has landed. This concerns 11 of 22 articles.
-- "About half" is what three real return visits to the old site took: 0.9, 2.2 and 2.4 MB. After a push it was everything. Not counted in the last row: the browser's own check of the worker's script (under 2 KB, at every visit), and 18 scripts (221 KB) fetched six seconds into the second visit, later only those a push has changed.
-- Within ten minutes of the last visit the old site asked for nothing, and did not show a push either. Now the page is asked for every time: a push is seen at once, and the page is there one round trip later.
+- "About half" is what three real return visits to the old site took: 0.9, 2.2 and 2.4 MB. After a push it was everything. Without the script a return visit is like that again.
+- Within ten minutes of the last visit the site asks for nothing, and does not show a push either. Whoever has just pushed gets the new page with a reload; a picture or film replaced under its old name can stay the old one until the ten minutes are over.
 
 ## Implementation
 
@@ -79,36 +79,36 @@ In Chromium the old code missed no frame when a category was chosen or a project
 - **The header's fold** (`performance-prelude.js`, `performance.css`, `styles.css`). What it changes is written on the body and stops at closed cards, articles and About's cards. While an article opens, a frame restyles 235 elements instead of 603 (Chromium, one run each).
 - **Idle time for Safari** (`performance-prelude.js`). Safari has no `requestIdleCallback`; bare timers ran in the middle of the motion. The render kernel now provides it.
 - **OFF SCREEN's fold** (`print-fold-*.js`). A sheet that does not move is neither worked out nor sent again. The geometry alone costs less than half (1.2 to 1.5 → 0.5 to 0.7 ms a picture, worked out in node). In real time it makes no difference: none to one missed frame before and after.
-- **Hohhot's scenes and the bus shelter** (`print-hang*.js`, `print-scene-renderer.js`, `print-paper-renderer.js`). Hohhot's paper fibre comes from the worker that already made it for the book; the shaders of both are compiled without waiting for them.
-- **The dashed line of the page maps** (`page-map.css`, **after `5fb7bb6`**). In some visits Safari works out the colour of every stop of a repeating gradient anew: about 110 to 155 ms, at worst 213, in each frame that paints it. The first article with a page map that is loaded after OFF SCREEN in the same browser is where it was seen: Hohhot missed 277 to 305 frames in 7 of 10 visits, Pitchfork 210 in its one visit, and 195 with `0d450d6`. With the line as a bitmap of one dash: 3 to 5 in all 6 visits. The bitmap stands in the strip and in a map at rest, in Safari's engine and on screens with up to two pixels to one. A map that is open or on its way keeps the gradient, because the line is scaled there.
+- **Hohhot's scenes and the bus shelter** (`print-hang*.js`, `print-scene-renderer.js`, `print-paper-renderer.js`). Hohhot's paper fibre comes from the background thread that already made it for the book; the shaders of both are compiled without waiting for them.
+- **The dashed line of the page maps** (`page-map.css`, after `5fb7bb6`). In some visits Safari works out the colour of every stop of a repeating gradient anew: about 110 to 155 ms, at worst 213, in each frame that paints it. The first article with a page map that is loaded after OFF SCREEN in the same browser is where it was seen: Hohhot missed 277 to 305 frames in 7 of 10 visits, Pitchfork 210 in its one visit, and 195 with `0d450d6`. With the line as a bitmap: 3 to 5 in all 6 visits. That part, for the strip and for a map at rest, has been online since `c73ea72` (16:33). The second part is for a map that is open or on its way. Its sheets are scaled there and its dashes are not, so the line is made as long as it is seen and scaled back; one click on a spread missed 42 to 62 frames in a second, with gaps of up to 216 ms, and now misses 2 to 4, putting it back 30 to 59 and now 1 to 4 (two visits, on a busy machine; a trial with the same kind of bitmap on a quieter one: 0 or 1). Both only in Safari's engine and on screens with up to two pixels to one.
 - **Fonts and chunks** (`styles.css`, `project-type-systems.css`, `index.html`, `scripts/production-assets.mjs`, `scripts/cut-fonts.py`). The front page asks for cuts of the fonts, 116 instead of 774 KB. The Latin faces ask for the full file only when a character is missing; the two full Chinese files always follow. The shared script chunks, Courier Prime and the logo are named in the page.
 - **Smaller things.** Three observers skip a drawing that is redrawn (`performance-prelude.js`, `typewriter.js`, `native-halftone-bypass.js`). The lines between projects get their timing for a scroll themselves, not through the whole catalogue (`styles.css`). The seams of a bar read everything before they write, and cards are counted once at a click on a category (`main.js`).
 
 The rules that follow from this are in `MOTION_SYSTEM_SPEC.md`, section 7.
 
-## The worker
+## The script that was taken back
 
-GitHub Pages lets a browser keep a file for ten minutes, and every push gives all files a new mark. So the site brings a small script along that stays in the visitor's browser and keeps the site's files there (`scripts/service-worker.js`, `scripts/site-files.mjs`, `scripts/build.mjs`). It always asks for the page first and fetches only what has changed. Games and films are not touched. Red had not been asked before it went online.
+GitHub Pages lets a browser keep a file for ten minutes, and every push gives all files a new mark. Against that the site brought a script along from 14:21 on 30 December 2026 (`sw.js`), which stayed in the visitor's browser and kept the site's files there. Red had not been asked before it went online, and took it back the same day: 「撤掉」.
 
-- **What one may notice.** From the second visit on the site is there almost at once, and a push shows as soon as the page is opened again. Without a line, or while GitHub fails, somebody who has been there at least twice sees the site as it was last time.
-- **What it keeps.** On a phone 3 MB after the front page, 6 MB once it has been seen to its end, 21 MB after six projects and their articles. Safari throws it away when the site has not been touched for seven days.
-- **How it is taken back.** Take `listLink(list)` and `starter` out of `scripts/build.mjs` and push. The worker then throws away what it has kept and signs off the next time somebody opens the site; whoever still has the version of 14:21 needs two visits. `sw.js` has to stay published: a browser that is told it is gone keeps the one it has. (With `5fb7bb6` itself this does not work yet: there the worker would stay, with all its files.)
-- **After `5fb7bb6`:** it signs off by itself; an address GitHub does not know shows the newest state too; it is not started in a frame of somebody else's page; a page or a list that is refused once is asked for once more; a kept page goes when its files go; nothing waits longer than three seconds for the browser's storage.
+- **What goes with it.** Coming back after more than ten minutes costs what it always did: every file is asked for again, about half are loaded again, after a push all of them. Nothing else in this report depends on it: the first visit, categories, projects and scrolling keep their gain.
+- **How it leaves the browsers that have it.** `sw.js` is still published, but all it does now is to throw away what the old one kept and to sign off. A browser takes it at its next visit, however late that is. **The file has to stay on the site**: a browser that is told there is none keeps the old script. The build no longer makes a list of files, and no page asks for the script (`scripts/build.mjs`; `scripts/site-files.mjs` and `scripts/audit-visits.mjs` are gone).
+- **While it was online** three pushes went past it (16:32, 16:33, 17:05). At the last one a returning visitor was watched in Chromium and WebKit: six files that had changed under their old names all came new, and there was no error. The front page itself came once more in its old state in Chromium.
 
 ## What can be seen
 
-Red has seen 1 and 2 and keeps both (30 December 2026: 「都留着」). The worker is still to be decided.
+Red has seen 1 and 2 and keeps both (30 December 2026: 「都留着」).
 
 1. **On a first visit the cards of a chosen category come in together,** because their pictures are asked for at the click. They used to drip in. To take it back: delete the line `askForPictures(targetCatalog)` in `handleCatalogPhase()` (`active-color-snow.js`). It costs no speed.
 2. **When another project is chosen directly, the card that was hidden beside the first comes back in the dots it keeps.** It used to come back in 240 columns whatever the window (the others have 336 at 2560 px, 228 to 248 at 1512) and was printed anew about 0.45 s later. Only its lower edge is in sight under the header. When the header folds in that very switch, the first one from the page's top, all cards are still printed anew once, as before. To take it back: take `widthOfTheOthers(media) ||` out of `mediaCssWidth()` (`binary-surface-core.js`). One more card is then worked out while the bar moves.
 3. **What had to wait for work now comes when it was meant to,** in Safari: the row under the first opened project of a visit begins to turn into dots about 0.1 s sooner, the lines and captions of the first category come 0.1 to 0.25 s sooner (two visits), the cards of a category leave in even steps, and the snow is drawn in nearly every frame. In Chrome it is about one frame. No motion got another length. This is the speed-up itself and cannot be taken back alone.
 4. **Dots and ground colours of cards far outside the window** wait until a bar has landed. In a quick flick nothing of it was seen.
+5. **The dashed folds of a page map that is open or on its way,** in Safari: the end of a single dash may lie one pixel higher or lower than before. It cannot be made out by eye; it stands here because not every pixel is the same.
 
 One fault went with the work. In Safari's engine, at 390 px, six of seven visits straight to the category Ongoing had one card that stayed an empty sheet (6 of 105 cards). Afterwards 0 of 75. In Graphic there was none before or after. The machine was overloaded then, so how often it happened elsewhere is not known.
 
 ## A fault that came with it
 
-In the same commit the touch work gave the rows of an unfolded phone (640 to 706 px wide) 17 px more, for a caption of three lines. The rule named only `html:root`, and since the speed work the body has a value of its own, so the rule never took effect online. Nothing there is lower than before 14:21, but a bar that opens in a row with a three-line caption is 16 px lower than that row. Mended in the working tree with the touch work, not yet published. No other rule in the style sheets has this fault.
+In the same commit the touch work gave the rows of an unfolded phone (640 to 706 px wide) 17 px more, for a caption of three lines. The rule named only `html:root`, and since the speed work the body has a value of its own, so the rule had no effect until `c73ea72` (16:33), where the touch work mended it. In between a bar that opened in a row with a three-line caption was 16 px lower than that row. No other rule in the style sheets has this fault.
 
 ## Verification
 
@@ -117,12 +117,12 @@ In the same commit the touch work gave the rows of an unfolded phone (640 to 706
 - **Dots made beforehand:** all 22 pictures at five widths, 12 million cells, equal in both engines.
 - **OFF SCREEN's fold:** 167,586,473 numbers at 2,444 moments, none differs. **Hohhot's scenes and the bus shelter:** 15 pictures in each engine, none differs.
 - **Whole pages:** old and new on one stopped clock, compared frame by frame: at one pixel to one 390, 1512 and 2560 px in both engines and 820 px in Chromium; at two to one a phone's width in both engines, larger windows in Chromium only (three scenes). Apart from what is listed above the frames are the same, but for faint resampling that the old site also shows against itself.
-- **The sharpness of the covers** cannot be seen by that comparison, because it had every picture decoded beforehand, and Safari then scales old and new alike in another way. So they were compared once more in WebKit with nothing touched. At rest they are the same: the first screen at 1440, 1512 and 2560 px, also after a scroll to the end and back and after a project was opened and closed; all 22 covers at one pixel to one; on the public site at a first, second and third visit, with and without the worker. Further down the page, at two pixels to one, 1512 and 2560 px wide, three screens each, the old build, the new one and the public site at first and second visits rest alike; only Space Bounty Hunter's cover differs, and that is a new picture. For about a second after a jump back to the top Safari's engine draws them more roughly, the old site exactly like the new one.
+- **The sharpness of the covers** cannot be seen by that comparison, because it had every picture decoded beforehand, and Safari then scales old and new alike in another way. So they were compared once more in WebKit with nothing touched. At rest they are the same: the first screen at 1440, 1512 and 2560 px, also after a scroll to the end and back and after a project was opened and closed; all 22 covers at one pixel to one; on the public site at a first, second and third visit, with and without the script that was taken back. Further down the page, at two pixels to one, 1512 and 2560 px wide, three screens each, the old build, the new one and the public site at first and second visits rest alike; only Space Bounty Hunter's cover differs, and that is a new picture. For about a second after a jump back to the top Safari's engine draws them more roughly, the old site exactly like the new one.
 - **Fonts:** at a scale of 1, single pixels on the edges of small letters differ by at most 3 of 255 levels in Chromium. Five of 22 articles were compared, on the finished build the front page and three articles.
-- **The dashed line:** with and without the rule, on one page in one state, at 15 window sizes from 375 to 2560 px, at one and two pixels to one, two or three of the five booklets at each: strips and maps are equal, pixel by pixel. At three pixels to one, as most phones have, the ends of the dashes differ (in up to 1,100 pixels, by up to 137 levels), so those screens keep the gradient. In Chromium the rule does not apply. `audit:page-map` passes with the rule in place, all 56 checks in WebKit and in Chromium.
+- **The dashed line:** with and without the rule, on one page in one state, at 15 window sizes from 375 to 2560 px, at one and two pixels to one, two or three of the five booklets at each: strips and maps are equal, pixel by pixel. At three pixels to one, as most phones have, the ends of the dashes differ (in up to 1,100 pixels, by up to 137 levels), so those screens keep the gradient. In Chromium the rule does not apply. With Safari's own zoom (⌘ +) single dashes may end one pixel higher or lower. **Open and on the way:** the opening was stopped at seven moments and the gradient compared with the rule in the same moment, five booklets in a window 1512 px wide, four at 1440 px and one pixel to one, two each at 2560 and at 600 px. The dashes stand at the same places and the sides of the lines are equal; in at most 316 of the 0.5 to 10.5 million pixels the end of a single dash lies one pixel higher or lower. `audit:page-map` passes with the rule in place, all 56 checks in WebKit and in Chromium.
 - **The site's own checks:** 21 of 22 groups passed on the merged site: visits, category raster in both engines, boundary raster, rules, touch, header fold, preview hand-over, dots in both engines, opening (Firefox too), print fold, light of the fold, inner pages, cards, hanging prints, motion at three widths.
-- **The worker:** `audit:visits` plays visits and pushes through on an imitation of GitHub on this Mac, in Chromium and WebKit. On the public site no push has followed yet; the next one is its first real one.
-- **The public site**, after 14:21 on 30 December, in Chromium and WebKit: the front page, three categories, a project opened and closed, the page scrolled to its end, a phone's width, and all 22 projects at their own addresses. No error, no missing file. The second visit takes 56 of 61 files from the worker in WebKit (2 KB over the line) and 72 of 72 in Chromium (6 KB).
+- **The taking back of the script:** browsers that had the old script met the new site, in Chromium, WebKit and Firefox, on an imitation of GitHub on this Mac. Tried were: coming back within ten minutes and later, a tab left open, an `sw.js` that is refused once, an old page from the browser's own memory, the browser ended before the push, the browser ended with a page open, and the real site of 16:33 followed by the new one. Every time the page is the newest one, script and files are gone 1 to 7 seconds after the visit, nothing comes back and nothing is missing. A first version said goodbye only once; when WebKit was ended with a page open, an empty script stayed behind. A real iPhone has not been tried.
+- **The public site**, after 14:21 on 30 December, in Chromium and WebKit: the front page, three categories, a project opened and closed, the page scrolled to its end, a phone's width, and all 22 projects at their own addresses. No error, no missing file. While the script was there, a second visit took 56 of 61 files from it in WebKit (2 KB over the line) and 72 of 72 in Chromium (6 KB).
 
 ## Known failure, unchanged
 
@@ -141,7 +141,6 @@ The first figures of the night were too high for two reasons. Every task was cou
 
 ## Known, and not from this work
 
-- **Opening a spread of a page map** loses most of its frames in Safari's engine: 53 and 57 in 1.2 s in two visits, longest gap about 150 ms, on a busy machine. The bitmap does not reach this motion. Whether the gradient is the cause is not known. Scrolling with a spread open was smooth.
 - With reduced motion, and whenever the cover comes later than the article, the article stands on plain paper for the whole visit. Quicker delivery may make that more frequent.
 - An article opened from the page's top still asks for the layout about seven times a frame. The place is delicate and was not touched.
 - In Safari whatever a script moves, the inverting cursor included, is drawn at about 60 frames a second, also on a 120 Hz screen. A native cursor would be quicker and could not invert.
@@ -151,7 +150,7 @@ The first figures of the night were too high for two reasons. Every task was cou
 
 - A real Safari window, a real iPhone, a trackpad, a 120 Hz screen.
 - Whether the dashed line is slow on phones, and the stutter when one goes from article to article inside the site.
-- A return visit in Safari after more than ten minutes, or after seven days; the back button and a reload with the worker in place.
+- A return visit in Safari after more than ten minutes.
 
 ## Evidence
 

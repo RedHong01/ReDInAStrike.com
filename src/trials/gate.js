@@ -122,9 +122,9 @@
   }
   save()
   // Once is enough: left on the address, it would outrank the panel on a reload.
-  if (asked !== null) {
+  if (asked !== null || sheets !== null || bind !== null) {
     const address = new URL(location.href)
-    address.searchParams.delete("trial")
+    for (const name of ["trial", "sheets", "bind"]) address.searchParams.delete(name)
     history.replaceState(history.state, "", address)
   }
   apply()

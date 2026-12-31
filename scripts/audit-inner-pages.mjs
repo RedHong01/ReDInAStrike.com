@@ -8,7 +8,8 @@
 // one left edge, Chinese on the middle line and on the baseline of the English
 // beside it, no last line of a word or two, whole rows of pictures, every
 // picture and every stage there, nothing wider than the window. The served
-// Chinese font has to hold every character (scripts/subset-chinese-font.py).
+// Chinese font has to hold every character (scripts/subset-chinese-font.py), and an
+// arrow is a letter of a face, never a phone's emoji.
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
@@ -70,6 +71,36 @@ const failures = []
       return characters.filter((character) => draw(character, "'PingFang SC', sans-serif") !== draw(character, "'Songti SC', serif"))
     }, { characters, file })
     if (missing.length) failures.push(`${file} lacks ${missing.length} of ${characters.length} characters, run scripts/subset-chinese-font.py: ${missing.join("")}`)
+  }
+  await page.close()
+}
+// ↗ (Red, 30 December 2026: 「确保在任何断点下这个不应该出现这个 emoji 箭头，需要使用 typography 箭头」).
+// An iPhone sets its emoji where no face named for the text has one, and so may an Android
+// phone. A Mac has always another face for it, so what is asked is who draws it: a font the
+// site serves, or San Francisco where a page is set in that.
+{
+  const page = await browser.newPage()
+  await page.goto(origin, { waitUntil: "load" })
+  const names = await page.evaluate(() => {
+    const sheets = [...document.styleSheets].flatMap((sheet) => { try { return [...sheet.cssRules] } catch { return [] } })
+    const systems = [...new Set(sheets.flatMap((rule) => [...(rule.selectorText || "").matchAll(/data-type-system="([\w-]+)"/g)].map((match) => match[1])))]
+    const line = (name, inside, style = "") => `<div ${inside}><span data-arrow="${name}" style="${style}">↗</span></div>`
+    const holder = document.createElement("div")
+    holder.innerHTML = systems.flatMap((name) => ["text", "label"].map((role) => line(`${name}, ${role}`, `class="project-detail-drawer" data-type-system="${name}"`, `font-family: var(--type-system-${role}, var(--type-system-text))`))).join("") +
+      ["--serif", "--body-latin-font", "--mono", "--type-subtitle-font"].map((name) => line(name, "", `font-family: var(${name})`)).join("")
+    document.body.append(holder)
+    return [...holder.querySelectorAll("[data-arrow]")].map((element) => element.dataset.arrow)
+  })
+  await page.evaluate(() => document.fonts.ready)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("DOM.enable")
+  await cdp.send("CSS.enable")
+  const { root } = await cdp.send("DOM.getDocument", { depth: 0 })
+  assert(names.length > 20, "every type system is asked")
+  for (const name of names) {
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-arrow="${name}"]` })
+    const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId })
+    if (!fonts.length || fonts.some((font) => !font.isCustomFont && !/^\.?SF/.test(font.familyName))) failures.push(`an arrow in "${name}" comes from ${fonts.map((font) => font.familyName).join(", ") || "nowhere"}: put "Red Arrows" behind its face (src/project-type-systems.css)`)
   }
   await page.close()
 }

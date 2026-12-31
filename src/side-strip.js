@@ -120,14 +120,12 @@ export function syncSideStrip({ fullHeight, compactHeight }) {
 /** How far the column reaches past a pinned bar; 0 where there is none. */
 export const pastPinnedBar = () => (on ? column + SHORT : 0)
 
-// Where a bar stands right under the site header, or on About, the rule between them is
-// theirs, and the bar has none of its own.
-let shared = [false, false]
-export function shareSideBar(header, about) {
-  shared = [header, about]
-  const element = parts.get("bar")?.element
-  element?.toggleAttribute("data-header-seam", header)
-  element?.toggleAttribute("data-about-seam", about)
+// Where a bar stands right under the site header the rule between them is that one's, and
+// the bar has none of its own.
+let shared = false
+export function shareSideBar(header) {
+  shared = header
+  parts.get("bar")?.element.toggleAttribute("data-header-seam", header)
 }
 
 /**
@@ -143,7 +141,7 @@ export function laySideBar({ top, from, to, rules, ground, rule, over: { rise, h
   if (!on) return
   const bar = part("bar")
   bar.held ||= bar.element.appendChild(document.createElement("b"))
-  shareSideBar(...shared)
+  shareSideBar(shared)
   bar.element.style.top = `${top}px`
   bar.held.style.background = ground
   hold(bar, from, Math.max(from, to))
@@ -165,6 +163,14 @@ export function laySideBar({ top, from, to, rules, ground, rule, over: { rise, h
 export function sizeSideBar(height) {
   const bar = parts.get("bar")
   if (bar) bar.held.style.height = `${height}px`
+}
+
+/** The bar is `by` px further up than the scroll has it, and as much longer. */
+export function raiseSideBar(by) {
+  const bar = parts.get("bar")
+  if (!bar) return
+  bar.element.style.translate = by ? `0px ${(-by).toFixed(2)}px` : ""
+  bar.rules.over.element.style.top = `${by}px`
 }
 
 /** It itself, to be carried with the bar. */

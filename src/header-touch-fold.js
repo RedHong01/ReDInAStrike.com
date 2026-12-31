@@ -61,6 +61,8 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   let on = false
   let small = false
   let progress = 0
+  // Whether the words were on their way when they were last seen.
+  let between = false
   let resting = 0
 
   const inner = () => document.querySelector(".header-inner")
@@ -92,7 +94,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // pull made Safari show them for two frames where they had been before.
   const onTheWay = () => (small ? progress < 1 : progress > 0)
   function mark() {
-    const folding = onTheWay()
+    const folding = between = onTheWay()
     if (list()) list().isFolding = folding
     for (const [detail, moves, cuts] of lines) {
       if (!folding) drop(detail)
@@ -117,7 +119,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     const scale = off.scale * (1 + left * ((before?.scale || 1) - 1))
     before?.move.cancel()
     going.delete(item)
-    if (Math.hypot(x, y) < 0.3) return
+    if (Math.hypot(x, y) < 0.3 && Math.abs(scale - 1) < 0.002) return
     going.set(item, { x, y, scale, move: item.animate([
       { transform: `translate(${px(x)}, ${px(y)}) scale(${(1 + off.grown * (scale - 1)).toFixed(5)})` },
       { transform: "translate(0px, 0px) scale(1)" },
@@ -129,8 +131,13 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     going.clear()
   }
 
+  // Where words that are to have other ways set out from, if they have lain still until now:
+  // from where the layout has them. They have made room for a new line there, or are about to.
+  // From the beginning of their old ways a pull right after a choice threw them back.
+  const look = () => (between || !nav.stale() ? null : nav.rested(small))
+
   // The ways, seen from the layout in effect.
-  function draw() {
+  function draw(rested = look()) {
     const metrics = readMetrics()
     distance = metrics.distance
     if (!ways.has(inner())) clear()
@@ -145,14 +152,14 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     send(inner(), [0, 1].map((at) => ({ transform: `translateY(${px((lies.height - height(at)) / 2)})` })))
     send(brand(), [0, 1].map((at) => ({ transform: `scale(${(logo(at) / lies.logo).toFixed(5)})` })))
 
-    const words = nav.way(small, PIECES, (at) => ({ height: height(at), logo: logo(at) }), progress) || []
+    const words = nav.way(small, PIECES, (at) => ({ height: height(at), logo: logo(at) }), progress, rested) || []
     const kept = new Set([inner(), brand(), ...words.flatMap(({ item, detail, line }) => (line ? [item, detail] : [item]))])
     for (const element of [...ways.keys()]) if (!kept.has(element)) drop(element)
     lines = []
     for (const { item, detail, origin, frames, line, off } of words) {
       item.style.transformOrigin = origin
       send(item, frames.map(({ x, y, scale }) => ({ transform: `translate(${px(x)}, ${px(y)}) scale(${scale.toFixed(5)})` })))
-      if (off && onTheWay()) goOver(item, off)
+      if (off) goOver(item, off)
       if (line) lines.push([detail, line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`, scale: scale.toFixed(5) })), line.map(({ cut }) => ({ clipPath: cut }))])
     }
     // One that is on its way has the new one at once.
@@ -164,12 +171,13 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   }
 
   function lay(next) {
+    const rested = look()
     small = next
     const metrics = readMetrics()
     setStyle("--header-interior-logo-size", `${small ? metrics.compactLogo : metrics.fullLogo}px`)
     setStyle("--header-interior-height", `${small ? metrics.compactHeight : metrics.fullHeight}px`)
     setLayout(small)
-    draw()
+    draw(rested)
   }
 
   // The layout for the end the header has come to, or is nearer to being large at. On the
@@ -183,7 +191,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   }
 
   function leave() {
-    on = false
+    on = between = false
     clearTimeout(resting)
     resting = 0
     clear()
@@ -251,7 +259,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     bare(task) {
       const held = [...ways]
         .filter(([element]) => element !== inner() && element !== brand())
-        .flatMap(([, own]) => Object.values(own).map(({ animation }) => animation))
+        .flatMap(([, own]) => Object.values(own).flatMap((way) => way.animations))
         .concat([...going.values()].map(({ move }) => move))
         .map((animation) => [animation, animation.effect])
       for (const [animation] of held) animation.effect = null

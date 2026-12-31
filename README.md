@@ -117,22 +117,29 @@ tab; **Run workflow** there publishes `main` once more.
 **Settings -> Pages -> Source** has to stay on **GitHub Actions**. Leave **Custom
 domain** empty unless you later buy and configure a domain.
 
-GitHub Pages lets every file go stale after ten minutes, which cannot be set, and
-gives all of them a new tag with every push: without help almost every visit loads
-the whole site again. So the public site brings a small script along that keeps its
-files on the reader's machine (`scripts/service-worker.js`, put there as `sw.js` by
-`scripts/site-files.mjs`; the local site does not have it). The page itself is
-always asked for first, so a push is seen at the next visit; it names a list of all
-files with a mark made from what is in them, and only files whose mark is new are
-fetched. `npm run audit:visits` plays visits and pushes through in Chromium and
-WebKit. To do without it, take the list and the starter out of `scripts/build.mjs`:
-a page that names no list is left to the network.
+GitHub Pages lets a browser keep a file for ten minutes, which cannot be changed.
+Whoever comes back later loads about half of what the front page needs once more (0.9
+to 2.4 MB in three measured visits), although nothing has changed, because GitHub's
+servers do not all give a file the same tag. After a push it is all of it. Whoever was
+there within the last ten minutes may still see the old state; that goes for you as
+well, right after a push. A reload brings the new page; a picture or film replaced
+under its old name can stay the old one until the ten minutes are over. To see
+everything anew at once: ⌥⌘R in Safari, ⇧⌘R in Chrome.
+
+**`sw.js` has to stay on the site.** `scripts/build.mjs` makes it from
+`scripts/service-worker.js`; delete neither. From 30 December 2026 a script of that
+name kept the site's files in its visitors' browsers, until Red took it back. The one
+that is there now deletes those files and then removes itself. A browser that still
+has the old script gets the new one at its next visit. If `sw.js` were missing, or if
+GitHub sent visitors on to a domain of the site's own, such a browser would keep the
+old script and its files, and could show the site as it was then when there is no
+connection.
 
 The front page loads small cuts of the fonts (`scripts/cut-fonts.py`): run it again
 after new Chinese in About, or after `scripts/subset-chinese-font.py`.
 
-Until then a build was made by hand and committed in `docs/`. That folder is gone;
-the last of it is in the history (`git show 18b3ade:docs/index.html`).
+Until 30 December 2026 a build was made by hand and committed in `docs/`. That folder
+is gone; the last of it is in the history (`git show 18b3ade:docs/index.html`).
 
 ## Preserve playable project pages
 

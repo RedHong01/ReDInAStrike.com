@@ -1142,7 +1142,8 @@ export class PaperRenderer {
       ;[...fan].reverse().forEach((sheet, back) => {
         const index = fan.length - 1 - back, inner = fan[index - 1], round = frame.rounding && back === 0, buffer = nets?.get(sheet) || this.fanMesh(index, hair ? { ...sheet, ...hair } : sheet, round ? frame : null), outline = loose && !sheet.outlined ? [0, 0, 1] : outlineOf(sheet)
         for (const [cull, face, reverse, flip, sign] of [[gl.BACK, sheet.up, sheet.down, true, 1], [gl.FRONT, sheet.down, sheet.up, false, -1]]) {
-          if (flip && back > 0 && sheet.fold === 1) continue
+          // (Rolled up one in the other one sees the outside of the outermost alone; on their way of all of them: both.)
+          if (flip && back > 0 && sheet.fold === 1 && !sheet.both) continue
           const own = face?.paper || null, there = sheet.strip || !reverse?.src || this.entry(reverse)?.state === "ready"
           const thin = there ? (own || settings).showThrough * (sheet.cover ? 0.2 : 1) * (sheet.shows ?? 1) : 0
           this.bind(p, buffer); paperCommon(own)
@@ -1150,7 +1151,7 @@ export class PaperRenderer {
           gl.uniform1f(u.Receive, round ? -1 : 1); gl.uniform1f(u.SpineShade, round ? leafSpine() : valley[-1] * (sheet.spine ?? 1)); gl.uniform1f(u.Inset, sheet.inset ?? 0)
           gl.uniform1f(u.Rest, 0); gl.uniform2f(u.Under, 0, 0)
           gl.cullFace(cull)
-          if (sheet.strip) this.stripUniforms(u, frame.fanArt, flip ? sheet.upIndex : sheet.downIndex, flip ? sheet.downIndex : sheet.upIndex, aspect)
+          if (sheet.strip && !(sheet.both && flip && back > 0)) this.stripUniforms(u, frame.fanArt, flip ? sheet.upIndex : sheet.downIndex, flip ? sheet.downIndex : sheet.upIndex, aspect)
           else this.faceUniforms(u, face, reverse, aspect)
           gl.uniform1f(u.FlipU, flip ? 1 : 0); gl.uniform1f(u.NormalSign, sign); side(flip, own)
           gl.uniform1f(u.ShowThrough, thin); gl.uniform1f(u.Transmit, own?.transmit ?? Math.min(0.5, thin * 4))
@@ -1245,7 +1246,7 @@ export class PaperRenderer {
         this.faceUniforms(u, sheet.page, sheet.reverse, aspect)
         gl.uniform1f(u.FlipU, verso ? 1 : 0); gl.uniform1f(u.NormalSign, 1); side(verso, own)
         gl.uniform1f(u.ShowThrough, sheet.reverse ? (own || settings).showThrough * (sheet.cover ? 0.2 : 1) * (stock.film && !own ? 1 : sheet.shows) : 0); gl.uniform1f(u.Shows, sheet.shows)
-        gl.uniform1f(u.SpineShade, valley[sheet.side] * sheet.spine); gl.uniform1f(u.Receive, 1); gl.uniform1f(u.Transmit, 0)
+        gl.uniform1f(u.SpineShade, mix(sheet.crease, valley[sheet.side], sheet.spine)); gl.uniform1f(u.Receive, 1); gl.uniform1f(u.Transmit, 0) // (crease: what a folded sheet has of it along its own fold)
         gl.uniform1f(u.Inset, sheet.inset ?? 0); gl.uniform1f(u.Freed, sheet.free)
         // (Rice paper shows what it lay on only as long as it lies there.)
         gl.uniform1f(u.Rest, sheet.rest); gl.uniform2f(u.Under, sheet.under, sheet.under); if (sheet.under) this.lieUniforms(u, null)
@@ -1265,7 +1266,7 @@ export class PaperRenderer {
       fan.forEach((sheet, i) => {
         if (clear(sheet.down)) return
         const buffer = nets.get(sheet) || this.fanMesh(i, sheet), outline = sheet.outlined ? outlineOf(sheet) : undefined, { free, inset } = sheet
-        hides(buffer, gl.CW, gl.FRONT, { free, inset, outline }); if (i === fan.length - 1 || sheet.fold !== 1) hides(buffer, gl.CW, gl.BACK, { free, inset, outline })
+        hides(buffer, gl.CW, gl.FRONT, { free, inset, outline }); if (i === fan.length - 1 || sheet.fold !== 1 || sheet.both) hides(buffer, gl.CW, gl.BACK, { free, inset, outline })
       })
       for (const stack of frame.stacks) if (!clear(stack.page)) hides(this.stackMesh(stack, aspect, frame.mech).top, stack.side > 0 ? gl.CCW : gl.CW, gl.BACK, { inset: stack.inset, free: 1 - bound })
       for (const sheet of loose.sheets) if (!clear(sheet.page)) hides(nets.get(sheet), sheet.side < 0 ? gl.CW : gl.CCW, gl.BACK, { inset: sheet.inset, free: sheet.free })
@@ -1347,14 +1348,16 @@ export class PaperRenderer {
       }
     }
     // (In the air each side by itself, first its pile and then what has left it, and the page that is
-    // read last: print-loose-model.js.)
-    if (loose) {
+    // read last: print-loose-model.js. Sheets of four pages lie across the spine, and one that is shut may lie over that page:
+    // these from the lowest up.)
+    if (loose && !frame.stacks.length && loose.sheets.every((sheet) => sheet.level !== undefined)) drawLoose([...loose.sheets].sort((a, b) => a.level - b.level))
+    else if (loose) {
       for (const on of [-1, 1]) { frame.stacks.filter((stack) => stack.side === on).forEach(drawStack); drawLoose(loose.sheets.filter((sheet) => sheet.side === on && !sheet.read)) }
       drawLoose(loose.sheets.filter((sheet) => sheet.read))
     } else if (!frame.shadowOnly) frame.stacks.forEach(drawStack)
     if (frame.leafPose && frame.leaf && !frame.rounding) drawLeaf()
     if (!loose && this.looseBuffers.size) { this.looseBuffers.forEach((buffer) => this.deleteBuffer(buffer)); this.looseBuffers.clear() }
-    if (frame.staples) this.drawStaples(frame)
+    if (frame.staples || frame.legs?.length || loose?.legs?.length) this.drawStaples(frame)
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); if (loose) gl.disable(gl.SCISSOR_TEST)
     if (frame.near) this.coverProgram(true)
 
@@ -1377,11 +1380,12 @@ export class PaperRenderer {
   // The staples of a book that is held by them (publication.staples), on a cover that is up:
   // lying on its side, or on its way over. frame.lastPage: the back cover's index.
   // loose.staples: where they are while the book is taken apart (print-loose-model.js, staplesAt).
-  drawStaples({ stacks, leaf, leafPose: pose, rounding, lastPage, aspect, mech, camera, light, loose }) {
-    const cover = (index) => index === 0 || index === lastPage, faces = [], wires = loose?.staples || []
+  // legs, loose.legs: what is seen of the staples of a booklet stapled through the fold (print-staples.js, legsAt).
+  drawStaples({ stacks, leaf, leafPose: pose, rounding, lastPage, aspect, mech, camera, light, loose, staples, legs: still = [] }) {
+    const cover = (index) => Boolean(staples) && (index === 0 || index === lastPage), faces = [], wires = loose?.staples || [], legs = loose ? loose.legs || [] : still
     if (!loose) for (const stack of stacks) if (cover(stack.pageIndex)) faces.push([stackPose({ side: stack.side, aspect, mech, rise: stack.rise, base: stack.base, lies: stack.lies }), 1])
     if (leaf && pose && !rounding) for (const [index, sign] of [[leaf.upIndex, 1], [leaf.downIndex, -1]]) if (cover(index)) faces.push([pose, sign])
-    if (!faces.length && !wires.length) return
+    if (!faces.length && !wires.length && !legs.length) return
     const gl = this.gl
     if (!this.staple) {
       // (Driven in, one sees the wire alone; drawn out, its legs too.)
@@ -1398,6 +1402,8 @@ export class PaperRenderer {
       gl.uniformMatrix4fv(u.At, false, [c, 0, -a, 0, 0, 1, 0, 0, a, b, c, 0, p[0] + a * STAPLE_LIES, p[1], p[2] + c * STAPLE_LIES, 1])
       this.draw(this.stapleBuffer)
     }
+    // (On white paper bare steel would be as white as that. It is as grey as in the air, and as thin.)
+    if (legs.length) { this.bind(this.staple, this.stapleBuffer); gl.uniform1f(u.Air, 0.7); for (const lies of legs) { gl.uniformMatrix4fv(u.At, false, lies); this.draw(this.stapleBuffer) } }
     for (const { at, face: [a, b, c], air, fat } of wires) {
       gl.uniform1f(u.Air, air); gl.uniform1f(u.Fat, fat)
       gl.uniformMatrix4fv(u.At, false, [c, 0, -a, 0, 0, 1, 0, 0, a, b, c, 0, at[0] + a * STAPLE_LIES, at[1], at[2] + c * STAPLE_LIES, 1]); this.draw(this.drawnStaple)

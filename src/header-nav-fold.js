@@ -411,9 +411,9 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
    * `pieces` + 1 even places from the column (0) to the row (1), from where the layout in
    * effect (`small`) has it. `inside(fold)`: the header's `height` and `logo` there. A word
    * that had another way until now is `off` its new one by so much where the scroll stands
-   * (`now`).
+   * (`now`). If it lay still until then (`rested`), it goes that way from where it lay.
    */
-  function way(small, pieces, inside, now) {
+  function way(small, pieces, inside, now, rested) {
     const nav = list()
     if (!nav) return null
     watch(nav)
@@ -422,7 +422,16 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
       return places(plan, fold, height, logo)
     }
     const another = plan?.key !== key(nav)
-    const were = another && plan?.width === window.innerWidth && !still?.matches ? at(now) : null
+    const from = rested && plan && at(rested.fold)
+    const were = another && plan?.width === window.innerWidth && !still?.matches
+      ? at(now).map((word, index) => (from && rested.words[index]
+        ? {
+          right: rested.words[index].right + word.right - from[index].right,
+          top: rested.words[index].top + word.top - from[index].top,
+          size: rested.words[index].size * word.size / from[index].size,
+        }
+        : word))
+      : null
     if (another) plan = measure(nav, small) || plan
     if (!plan) return null
     const are = were && at(now)
@@ -459,6 +468,13 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
     })
   }
 
+  /** Where the words lie at the large end or the `small` one, gliding there or at rest. */
+  function rested(small) {
+    const nav = list()
+    const words = nav && touch().bare(() => read(nav))
+    return words && { words, fold: small ? 1 : 0 }
+  }
+
   /** The words back to their layout: somebody else has them from here on. */
   function letGo() {
     const nav = list()
@@ -475,5 +491,5 @@ export function createHeaderNavFold(setLayout, touch = () => null) {
     return Boolean(nav) && plan?.key !== key(nav)
   }
 
-  return { paint, remeasure, way, stale, release: letGo }
+  return { paint, remeasure, rested, way, stale, release: letGo }
 }

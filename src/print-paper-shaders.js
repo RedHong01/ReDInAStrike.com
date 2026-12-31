@@ -30,6 +30,10 @@ float looseHigh(vec2 q, vec4 lies, vec4 size, vec4 rest) {
 // if p is on the table. There a sheet that lies throws less than half a shadow, and never a
 // hard one, as the whole book does (floorFragment, PILE); on paper what only touches it
 // throws none.
+// (lies.z at -100: a piece of a half of the book that stands, as that is lifted to be folded (print-loose-model.js,
+// standing): a plane, as steep as lies.y says. Of the light that comes in across it, it keeps what lies between its two
+// ends, each of them as high up as it is, whichever is seen further round; what is under p does not count. At -200 a
+// flat one that keeps the key light alone.)
 vec3 looseKept(vec3 p, float table) {
   vec2 l = uLight.xy / uLight.z; vec4 keyWas = vec4(0.0), roomWas = vec4(0.0), keyThen = vec4(0.0), roomThen = vec4(0.0); vec3 kept = vec3(0.0); vec2 much = vec2(0.0), most = vec2(0.0);
   for (int i = 0; i < uLooseSheets; i++) {
@@ -38,11 +42,23 @@ vec3 looseKept(vec3 p, float table) {
     // So far beside it nothing is left of its shadow.
     float near = 1.0 - smoothstep(0.8, 1.2, max(beyond.x, beyond.y)); if (near <= 0.0) continue;
     // Straight over it, and where the light comes from (it may be higher there).
-    float over = looseHigh(q, lies, size, rest) - p.z, high = looseHigh(q + to * max(over, 0.0), lies, size, rest) - p.z, off = smoothstep(0.0, 0.08, high + p.z - lies.w), counts = near * abs(rest.y);
-    float strong = counts * mix(smoothstep(${CAST_START.toFixed(4)}, ${CAST_FULL.toFixed(4)}, high), mix(0.42, 1.0, off), table), takes = counts * mix(smoothstep(0.0, ${CAST_FULL.toFixed(4)}, over), 1.0, table);
-    float blur = max(uLooseSoft * high / uLight.z, mix(0.0012, mix(0.03, 0.004, off), table));
-    vec2 k = q + to * high, lo = smoothstep(-size.zw - blur, -size.zw + blur, k), hi = smoothstep(size.zw - blur, size.zw + blur, k), e = -size.zw - q, f = size.zw - q; float up = max(over, 0.002);
+    float over = looseHigh(q, lies, size, rest) - p.z; vec2 there = q + to * max(over, 0.0); float high = looseHigh(there, lies, size, rest) - p.z, tall = over;
+    bool plane = lies.z < -50.0 && lies.z > -150.0; vec2 ups = vec2(high), out_ = vec2(-size.z, size.z) - q.x;
+    if (plane) {
+      float end = lies.y * size.x * size.z, meets = 1.0 - dot(to, size.xy) * lies.y; ups += vec2(-end, end) - dot(clamp(there, -size.zw, size.zw), size.xy) * lies.y;
+      if (min(ups.x, ups.y) < 0.0 && max(ups.x, ups.y) > 0.0) { float at_ = mix(out_.x, out_.y, ups.x / (ups.x - ups.y)); if (ups.x < 0.0) { ups.x = 0.0; out_.x = at_; } else { ups.y = 0.0; out_.y = at_; } }
+      float mean = 0.5 * (ups.x + ups.y), hit = (lies.x + dot(q, size.xy) * lies.y - p.z) / (abs(meets) < 0.0001 ? 0.0001 : meets);
+      high = mix(mean, clamp(hit, min(ups.x, ups.y), max(ups.x, ups.y)), smoothstep(0.0, 0.3, abs(meets))); over = max(ups.x, ups.y); tall = mean;
+    }
+    float off = smoothstep(0.0, 0.08, high + p.z - lies.w), counts = near * abs(rest.y);
+    float strong = counts * mix(smoothstep(${CAST_START.toFixed(4)}, ${CAST_FULL.toFixed(4)}, plane ? over : high), mix(0.42, 1.0, off), table), takes = lies.z < -150.0 ? 0.0 : counts * mix(smoothstep(0.0, ${CAST_FULL.toFixed(4)}, over), 1.0, table);
+    float least = mix(0.0012, mix(0.03, 0.004, off), table), blur = max(uLooseSoft * high / uLight.z, least);
+    vec2 k = q + to * high, lo = smoothstep(-size.zw - blur, -size.zw + blur, k), hi = smoothstep(size.zw - blur, size.zw + blur, k), e = -size.zw - q, f = size.zw - q; float up = max(tall, 0.002);
     vec4 key = vec4(hi.x, lo.x, hi.y, lo.y), room = 0.5 + 0.5 * vec4(e.x, f.x, e.y, f.y) / sqrt(vec4(e.x, f.x, e.y, f.y) * vec4(e.x, f.x, e.y, f.y) + up * up);
+    if (plane) {
+      vec2 soft = max(uLooseSoft * ups / uLight.z, least), s = smoothstep(-soft, soft, to.x * ups - out_), r = 0.5 + 0.5 * out_ / sqrt(out_ * out_ + max(ups, 0.002) * max(ups, 0.002));
+      key.xy = vec2(min(s.x, s.y), max(s.x, s.y)); room.xy = vec2(min(r.x, r.y), max(r.x, r.y));
+    }
     float more = strong * shareOf(key) - max(min(strong, much.x) * sharedBy(key, keyWas), min(strong, much.y) * sharedBy(key, keyThen));
     kept += vec3(more, takes * shareOf(room) - max(min(takes, most.x) * sharedBy(room, roomWas), min(takes, most.y) * sharedBy(room, roomThen)), more * off);
     keyThen = keyWas; roomThen = roomWas; keyWas = key; roomWas = room; much = vec2(strong, much.x); most = vec2(takes, most.x);

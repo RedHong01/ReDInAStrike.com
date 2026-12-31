@@ -9,7 +9,19 @@ export const STAPLES = [0.06, 0.353, 0.683, 0.945].map((from) => 1 - 2 * from)
 // How high the middle of the wire lies over the paper it is driven into.
 export const STAPLE_LIES = 0.0022
 
-const PI = Math.PI, WIRE = 0.0028, RING = 8, LEG = 0.05, CORNER = 0.007
+// A booklet stapled through the fold: two staples, driven in from outside, a quarter of the height from its head and
+// from its foot. All one ever sees of them, on the middle spread alone, are their legs, which come up out of the fold
+// and are bent flat along it, towards each other. (A No. 26/6 staple: 12.7 mm wide, its legs 5.5 mm long once they are
+// through the paper.) up: how much of a leg has come through; flat: how far it is bent down. The answer for each leg: a
+// matrix that lays the wire of stapleMesh along it.
+export const STITCHES = [0.5, -0.5], CROWN_MM = 12.7, LEG_MM = 5.5
+export function legsAt({ y, x = 0, z, up = 1, flat = 1, pageWidthMm }) {
+  const half = CROWN_MM / 2 / pageWidthMm, long = LEG_MM / pageWidthMm * up, a = flat * Math.PI / 2, s = Math.sin(a), c = Math.cos(a), k = long / STAPLE_LENGTH
+  return up <= 0 ? [] : [1, -1].map((end) => [1, 0, 0, 0, 0, -end * s * k, c * k, 0, 0, end * c, s, 0, x, y + end * half - end * s * long / 2, z + c * long / 2 + STAPLE_LIES * s - 0.008 * (1 - up), 1])
+}
+
+export const WIRE = 0.0028 // half as thick as the wire is
+const PI = Math.PI, RING = 8, LEG = 0.05, CORNER = 0.007
 // One staple about its own middle: a wire along y, its legs down (z). legs: false, the wire
 // alone, as one sees it driven in. Eight numbers a point: place, normal, along, round.
 export function stapleMesh({ legs = true } = {}) {

@@ -11,28 +11,33 @@
 //   header   at every stop of the fold the browser has the logo and each word where the
 //            script has them for a mouse; also with a chosen word and its line. The page is
 //            no wider than the window after a jump to the top.
-//   words    a word chosen part-way, or right after a pull: the others go over to their new
-//            places, none is there in one frame.
+//   words    a word chosen part-way, or right after a pull, or right before one: the others go
+//            over to their new places, in size too, none is there in one frame.
 //   pull     quick pulls with a real finger's scroll on a phone four times slower than this
 //            computer: in every frame shown the header is there, the logo is where its rule
-//            says, no paper lies between an open bar and what is under it, and there is one
-//            rule between the two.
+//            says, the menu is seen, no paper lies between an open bar and what is under it,
+//            and there is one rule between the two.
+//   carried  what lies at an open bar's place goes with it in every frame: when its article
+//            comes out and the last of its faces with it, when that is called back after a
+//            pull, and when the phone is turned.
 //   seam     wherever the page stops, there is one rule under the bar, and it is as thick as
 //            any other: looked at a fraction of a pixel apart where the bar gets small.
 //   foot     Safari fills the foot of a phone's screen with the colour of whatever pinned thing
 //            touches the window's lower edge, and does not stop when it has gone: an open bar
-//            is pinned only when all of it is on the screen, and then it is, in time.
+//            is pinned only when all of it is on the screen, and then it is, in time. Nor is
+//            it for a single frame when the article of a tall one comes out.
 //   column   the iPhone Duo's outer screen: the header, the bar with its rules and the sheet
 //            go on past the page's edge, row for row and in the same colours, and nothing
 //            there keeps Safari from showing it. (Whether it does is only seen on the phone
-//            or in its simulator.)
+//            or in its simulator.) What is held in the window there is told Safari anew in
+//            every frame of a scroll (src/scroll-clock.js).
 //   mouse    no cursor and no caret of the site's own before there is a mouse.
 //   pinch    a page enlarged with two fingers stays where it is, and nothing on it is set
 //            out anew. In Chromium with a real pinch; in WebKit, which takes none here, as
 //            Safari tells a page of one: innerWidth and scrollY are those of the part that
 //            is seen (src/enlarged-view.js).
 //
-//   node scripts/audit-touch.mjs [origin] [--only=columns,width,header,words,pull,seam,foot,column,mouse,pinch]
+//   node scripts/audit-touch.mjs [origin] [--only=columns,width,header,words,pull,carried,seam,foot,column,mouse,pinch]
 //                                [--windows=412x780,…]   only these, in the parts that look at several
 //                                [--self-test]           breaks the site on purpose, in one place
 //                                                        after another, and has to find each of them
@@ -58,22 +63,32 @@ const looked = (list, size = ([, value]) => value) => list.filter((entry) => !wi
 const src = new URL("../src/", import.meta.url)
 
 // ---------- the checks themselves ----------
-// One damage each, and the part that has to find it. `css` and `script` are put into the
-// page, `text` changes what `columns` reads.
+// One damage each, the part that has to find it, and what it has to say of it: another
+// complaint does not count. `css` and `script` are put into the page, `source` changes a
+// module on its way there, `text` what `columns` reads.
 const BREAKS = {
-  "one place no longer asks about unfolded phones": { part: "columns", windows: "none", text: (file, text) => (file === "styles.css" ? text.replace(/@media\s+\(min-width: 981px\) and \(orientation: landscape\),[^{]*\{/, "@media (min-width: 981px) {") : text) },
-  "rows of an unfolded phone lose the room for a third line": { part: "columns", css: "@media (max-width: 706px) { html:root body { --project-slot-height: round(up, calc(var(--project-slot-media) + var(--project-caption-step) * 6), 1px) !important } }" },
-  "the header goes by the window's width": { part: "width", script: () => Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get() { return this === document.documentElement ? innerWidth : this.offsetWidth } }) },
-  "the chosen word's line cannot be seen": { part: "header", windows: "412x780", css: 'html[data-header-fold="touch"] .nav-item .nav-detail { opacity: 0 !important }' },
-  "the page is wider than the window after a jump": { part: "header", windows: "382x580", css: ".header-inner { overflow-x: visible !important }" },
-  "the words are at their new places at once": { part: "words", windows: "390x844", script: () => { const animate = Element.prototype.animate; Element.prototype.animate = function (frames, options) { return animate.call(this, frames, options?.composite ? { ...options, duration: 0 } : options) } } },
-  "the header is gone in some frames": { part: "pull", windows: "360x640", css: '@keyframes gone { 0%, 49% { opacity: 0 } 50%, 100% { opacity: 1 } } html[data-header-motion="moving"] .site-header { animation: gone 100ms steps(1) infinite }' },
-  "a bar that is still too long covers the rule": { part: "pull", windows: "820x1106", css: ".project-bar-over { display: none !important }" },
-  "the small bar has a second line": { part: "seam", windows: "390x700", css: "html[data-project-bar-small] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::before { opacity: 1 !important; translate: none !important; top: auto !important; bottom: 4px !important }" },
-  "the small bar's rule is not at its edge": { part: "seam", windows: "390x700", css: "html[data-project-bar-small] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after { bottom: 4px !important }" },
-  "a bar is pinned at the foot of the screen": { part: "foot", css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-bar-loose] { position: sticky !important; top: 84px !important }" },
-  "a bar is not pinned at the header": { part: "foot", css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]:not([data-project-bar-loose]) { top: 40px !important }" },
-  "the column beside the page has neither colours nor rules": { part: "column", css: "html[data-side-strip] :is(.project-detail-drawer, .project-detail-drawer-inner) { box-shadow: none !important } .side-strip--bar > b { background: none !important } .side-strip--bar i { display: none !important }" },
+  "one place no longer asks about unfolded phones": { part: "columns", says: /in the same words|places/, windows: "none", text: (file, text) => (file === "styles.css" ? text.replace(/@media\s+\(min-width: 981px\) and \(orientation: landscape\),[^{]*\{/, "@media (min-width: 981px) {") : text) },
+  "rows of an unfolded phone lose the room for a third line": { part: "columns", says: /row|high/, css: "@media (max-width: 706px) { html:root body { --project-slot-height: round(up, calc(var(--project-slot-media) + var(--project-caption-step) * 6), 1px) !important } }" },
+  "the header goes by the window's width": { part: "width", says: /a phone of 390 px/, script: () => Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get() { return this === document.documentElement ? innerWidth : this.offsetWidth } }) },
+  "the chosen word's line cannot be seen": { part: "header", says: /ink|has its line/, windows: "412x780", css: 'html[data-header-fold="touch"] .nav-item .nav-detail { opacity: 0 !important }' },
+  "the page is wider than the window after a jump": { part: "header", says: /px wide/, windows: "382x580", css: ".header-inner { overflow-x: visible !important }" },
+  "the words are at their new places at once": { part: "words", says: /in one frame/, windows: "390x844", script: () => { const animate = Element.prototype.animate; Element.prototype.animate = function (frames, options) { return animate.call(this, frames, options?.composite ? { ...options, duration: 0 } : options) } } },
+  "a pull right after a choice begins where the words were before it": { part: "words", says: /right before a pull/, windows: "390x844", source: ["header-touch-fold.js", "between || !nav.stale() ? null : nav.rested(small)", "null"] },
+  "a word's size is changed in one frame": { part: "words", says: /letters grow/, windows: "390x844", source: ["header-touch-fold.js", "if (Math.hypot(x, y) < 0.3 && Math.abs(scale - 1) < 0.002) return", "if (Math.hypot(x, y) < 0.3) return"] },
+  "the chosen word's line lies beside its place part-way": { part: "header", says: /the detail line/, windows: "412x780", source: ["header-touch-fold.js", "line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`", "line.map(({ x, y, scale }, k) => ({ translate: `${px(x + (k > 3 && k < 21 ? 20 : 0))} ${px(y)}`"] },
+  "the menu cannot be seen while the page moves": { part: "pull", says: /the menu is seen/, windows: "360x640", css: 'html[data-header-motion="moving"] .nav-list { visibility: hidden !important }' },
+  "faces that arrive leave the bar's ground behind": { part: "carried", says: /comes out/, source: ["main.js", "  paintProjectBarGround()\n  requestProjectDetailHeaderUpdate()", "  takeProjectBarGround()\n  requestProjectDetailHeaderUpdate()"], also: ["main.js", "drawerState.motion?.bring?.(barGroundParts())", ""] },
+  "called back, the edge in the bar stays behind": { part: "carried", says: /called back/, source: ["main.js", "      raiseProjectBarGround(unfolded)\n", ""] },
+  "turned, the edge in the bar goes by the header to come": { part: "carried", says: /turned/, css: "body[data-layout-transition] .project-bar-over { visibility: visible !important }" },
+  "a tall bar is pinned for a frame as its article comes out": { part: "foot", says: /comes out/, source: ["main.js", "  state.from = scene.bar.bottom\n", ""] },
+  "what is held in the window is told Safari once": { part: "column", says: /in every frame/, source: ["scroll-clock.js", "if (!enlarged()) handOver(!moving)", "if (!enlarged() && !moving) handOver(true)"] },
+  "the header is gone in some frames": { part: "pull", says: /the header is there|the logo is there/, windows: "360x640", css: '@keyframes gone { 0%, 49% { opacity: 0 } 50%, 100% { opacity: 1 } } html[data-header-motion="moving"] .site-header { animation: gone 100ms steps(1) infinite }' },
+  "a bar that is still too long covers the rule": { part: "pull", says: /no rule under the bar|dark rows/, windows: "820x1106", css: ".project-bar-over { display: none !important }" },
+  "the small bar has a second line": { part: "seam", says: /rules under it/, windows: "390x700", css: "html[data-project-bar-small] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::before { opacity: 1 !important; translate: none !important; top: auto !important; bottom: 4px !important }" },
+  "the small bar's rule is not at its edge": { part: "seam", says: /rules under it|goes on below/, windows: "390x700", css: "html[data-project-bar-small] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after { bottom: 4px !important }" },
+  "a bar is pinned at the foot of the screen": { part: "foot", says: /pinned at the foot/, css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-bar-loose] { position: sticky !important; top: 84px !important }" },
+  "a bar is not pinned at the header": { part: "foot", says: /the bar is pinned at|pinned in time/, css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]:not([data-project-bar-loose]) { top: 40px !important }" },
+  "the column beside the page has neither colours nor rules": { part: "column", says: /have another colour/, css: "html[data-side-strip] :is(.project-detail-drawer, .project-detail-drawer-inner) { box-shadow: none !important } .side-strip--bar > b { background: none !important } .side-strip--bar i { display: none !important }" },
 }
 const broken = BREAKS[flag("broken")]
 if (args.includes("--self-test")) {
@@ -86,7 +101,7 @@ if (args.includes("--self-test")) {
       let said = ""
       run.stderr.on("data", (data) => { said += data })
       const code = await new Promise((done) => run.on("close", done))
-      const found = code !== 0 && said.includes("AssertionError")
+      const found = code !== 0 && BREAKS[name].says.test(said.match(/AssertionError[^:]*: ([^\n]*)/)?.[1] || "")
       if (!found) missed += 1
       console.log(`${found ? "FOUND " : "MISSED"} ${part.padEnd(8)} ${name}${found ? `: ${said.match(/AssertionError[^:]*: (.*)/)[1].slice(0, 110)}` : ` (exit ${code}) ${said.trim().split("\n").at(-1)}`}`)
     }
@@ -110,6 +125,12 @@ async function open(engine, [width, height], options = {}) {
   page.on("pageerror", (error) => errors.push(error.message))
   if (before) await page.addInitScript(before)
   if (broken?.script) await page.addInitScript(broken.script)
+  if (broken?.source) await page.route(new RegExp(`/src/${broken.source[0].replace(".", "\\.")}`), async (route) => {
+    const answer = await route.fetch()
+    let text = await answer.text()
+    for (const [, from, to] of [broken.source, broken.also].filter(Boolean)) { if (!text.includes(from)) throw new Error(`nothing to break: ${from}`); text = text.replace(from, to) }
+    await route.fulfill({ response: answer, body: text })
+  })
   if (broken?.css) await page.addInitScript((css) => addEventListener("DOMContentLoaded", () => { const style = document.createElement("style"); style.textContent = css; document.head.append(style) }), broken.css)
   await page.goto(`${origin}/`, { waitUntil: "load", timeout: 60000 })
   await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded")
@@ -275,7 +296,8 @@ if (wanted("header")) {
       assert(Math.abs(stop.cut - other.cut) < 9, `${engine} ${size.join("x")} at ${stop.at}: ${stop.cut} % of the line is cut off, and ${other.cut} % with a mouse`)
       assert(Math.abs(stop.ink - other.ink) < 0.1, `${engine} ${size.join("x")} at ${stop.at}: ${stop.ink} of the line's ink is seen, and ${other.ink} with a mouse`)
       if (chosen && (stop.at === 0 || stop.at >= 1)) assert(stop.line && stop.ink > 0.9, `${engine} ${size.join("x")} at ${stop.at}: the chosen word has its line`)
-      if (stop.line && other.line && (stop.at === 0 || stop.at >= 1)) assert(far(stop.line, other.line) < 1, `${engine} ${size.join("x")} at ${stop.at}: the detail line`)
+      // (Part-way it is of another length for a script that lays it out: what counts is where it ends.)
+      if (stop.line && other.line && Math.max(stop.cut, other.cut) < 60) assert(far(stop.line.slice(1, 3), other.line.slice(1, 3)) < 1.5, `${engine} ${size.join("x")} at ${stop.at}: the detail line ends at ${stop.line.slice(1, 3).map((v) => v.toFixed(1))}, and with a mouse at ${other.line.slice(1, 3).map((v) => v.toFixed(1))}`)
     })
     assert.deepEqual(finger.errors, [], "no errors")
     if (chosen === "game") assert(Math.max(...mouse.stops.map(({ cut }) => cut)) > 90, "a line that is in the way is taken back")
@@ -288,29 +310,67 @@ if (wanted("words")) {
   for (const [engine, size] of looked([["chromium", [390, 844]], ["webkit", [820, 1106]]])) {
     const { page, context, errors, to } = await open(engine, size)
     const choose = (name) => page.evaluate((name) => document.querySelector(`.nav-item[data-nav-category="${name}"]`).click(), name)
+    const typed = (name) => page.waitForFunction((name) => { const line = document.querySelector(`.nav-item[data-nav-category="${name}"] .nav-detail`), now = line?.classList.contains("is-typewriter-visible") ? line.textContent.length : 0, same = now && now === window.__typed?.[0] ? window.__typed[1] + 1 : 0; window.__typed = [now, same]; return same > 12 }, name)
     // How far a word went in one frame while the page stood, told for a frame of 1/60 s.
     const film = (ms) => page.evaluate((ms) => new Promise((done) => {
-      const range = document.createRange(), places = () => [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top } = range.getBoundingClientRect(); return [right, top] })
+      const range = document.createRange(), places = () => [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top, height } = range.getBoundingClientRect(); return [right, top, height] })
       const start = document.timeline.currentTime
-      let last = null, most = 0
+      let last = null, most = 0, grown = 0
       const look = () => {
         const now = { at: document.timeline.currentTime, y: scrollY, places: places() }
-        if (last && last.y === now.y) now.places.forEach(([right, top], index) => { most = Math.max(most, Math.hypot(right - last.places[index][0], top - last.places[index][1]) / Math.max(1, (now.at - last.at) / 16.7)) })
+        if (last && last.y === now.y) now.places.forEach(([right, top, height], index) => {
+          const frames = Math.max(1, (now.at - last.at) / 16.7)
+          most = Math.max(most, Math.hypot(right - last.places[index][0], top - last.places[index][1]) / frames); grown = Math.max(grown, Math.abs(height / last.places[index][2] - 1) / frames)
+        })
         last = now
         if (now.at - start < ms) requestAnimationFrame(look)
-        else done(most)
+        else done([most, grown])
       }
       requestAnimationFrame(look)
     }), ms)
-    const steps = {}
+    const steps = {}, sizes = {}
+    // The word that was chosen has another size than the rest for as long as the others move.
+    await to(0); await choose("game"); await typed("game"); await to(20, 900)
+    let seen = film(1100); await sleep(60); await choose("interaction"); sizes["part-way"] = (await seen)[1]
     await to(0); await choose("graphic"); await sleep(2600); await to(50, 900)
-    let seen = film(1100); await sleep(60); await choose("game"); steps["part-way"] = await seen
+    seen = film(1100); await sleep(60); await choose("game"); [steps["part-way"], sizes["further on"]] = await seen
     // A word chosen part-way, the page pulled on, and another word right after that.
     await sleep(900); await choose("graphic"); await sleep(90)
     seen = film(1300)
     await page.evaluate(() => new Promise((done) => { const from = scrollY, start = performance.now(), step = () => { const share = Math.min(1, (performance.now() - start) / 200); scrollTo({ top: from + (300 - from) * share, behavior: "instant" }); share < 1 ? requestAnimationFrame(step) : done() }; requestAnimationFrame(step) }))
-    await choose("interaction"); steps["right after a pull"] = await seen
+    await choose("interaction"); [steps["right after a pull"]] = await seen
+    // Chosen, typed out, and the page pulled before the menu has been measured anew. The words
+    // go on along the way they had and over to the new one. What neither of the two accounts
+    // for: how far each word is from where it lies at rest at the same place of the fold, with
+    // the one word chosen or with the other. The logo tells the place.
+    const lie = () => page.evaluate(() => { const range = document.createRange(), logo = document.querySelector(".brand-logo").getBoundingClientRect(); return { high: logo.height, words: [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top } = range.getBoundingClientRect(); return [right, top] }) } })
+    const fold = await page.evaluate(() => { const { style } = document.querySelector(".site-header"); return parseFloat(style.getPropertyValue("--header-full-height")) - parseFloat(style.getPropertyValue("--header-compact-height")) })
+    for (const [first, second, from, dest] of [["game", "interaction", 0, fold + 200], ["", "graphic", fold, 0]]) {
+      const tables = []
+      for (const name of [first, second]) {
+        await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded"); await sleep(1500)
+        const table = []
+        if (name) { await choose(name); await typed(name); await sleep(900) }
+        for (let k = 0; k <= 16; k += 1) { await to(fold * k / 16, 200); table.push(await lie()) }
+        tables.push(table)
+      }
+      await page.reload({ waitUntil: "load" }); await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded"); await sleep(1500)
+      if (first) { await choose(first); await typed(first); await sleep(900) }
+      await to(from, 900); await choose(second); await typed(second); await sleep(150)
+      const rows = await page.evaluate((dest) => new Promise((done) => {
+        const range = document.createRange(), rows = [], after = new MessageChannel(), from = scrollY, start = performance.now()
+        after.port1.onmessage = () => rows.push({ high: document.querySelector(".brand-logo").getBoundingClientRect().height, words: [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top } = range.getBoundingClientRect(); return [right, top] }) })
+        const step = () => { const share = Math.min(1, (performance.now() - start) / 300); scrollTo({ top: from + (dest - from) * share, behavior: "instant" }); after.port2.postMessage(0); if (performance.now() - start < 900) requestAnimationFrame(step); else done(rows) }
+        requestAnimationFrame(step)
+      }), dest)
+      const at = (table, high) => { const k = Math.max(1, table.findIndex((row) => row.high <= high + 0.01)), [a, b] = [table[k - 1], table[k < 1 ? 1 : k] || table.at(-1)], share = Math.min(1, Math.max(0, (a.high - high) / (a.high - b.high || 1))); return a.words.map((word, i) => word.map((value, n) => value + (b.words[i][n] - value) * share)) }
+      const off = tables.map((table) => rows.map(({ high, words }) => { const there = at(table, high); return words.map((word, i) => [word[0] - there[i][0], word[1] - there[i][1]]) }))
+      const step = (of, k, i) => Math.hypot(of[k][i][0] - of[k - 1][i][0], of[k][i][1] - of[k - 1][i][1])
+      const hop = Math.max(...rows.slice(1).flatMap(({ words }, k) => words.map((_, i) => Math.min(step(off[0], k + 1, i), step(off[1], k + 1, i)))))
+      steps[`right before a pull ${from ? "up" : "down"}`] = hop * 20 / 13 // (at most 13)
+    }
     for (const [when, step] of Object.entries(steps)) assert(step < 20, `${engine} ${size.join("x")}, a word chosen ${when}: another goes ${step.toFixed(0)} px in one frame`)
+    for (const [when, grown] of Object.entries(sizes)) assert(grown < 0.05, `${engine} ${size.join("x")}, a word chosen ${when}: another's letters grow by ${(grown * 100).toFixed(0)} % in one frame`)
     assert.deepEqual(errors, [], "no errors"); await context.close()
     pass(`words ${engine} ${size.join("x")}: they go over to their new places, ${Object.entries(steps).map(([when, step]) => `${when} by ${step.toFixed(0)} px a frame`).join(", ")} at most`)
   }
@@ -338,10 +398,13 @@ const measureSome = (paper, frames, width) => paper.evaluate(async ({ frames, wi
     const across = (y) => share(y) > 0.93 && light(Math.round(4 * s), y) < 165 && light(W - Math.round(4 * s), y) < 165
     let rule = null
     for (let y = Math.min(image.height, Math.round(215 * s)) - 1; y > 60 * s; y -= 1) if (across(y) && Math.max(share(y - 4), share(y - 5)) < 0.75) { rule = y; break }
+    // The menu's ink, beside the logo and above the rule, in CSS px.
+    let menu = 0
+    for (let y = 0; y < (rule ? rule - 3 : 80 * s); y += 1) for (let x = Math.round(W * 0.45); x < W * 0.98; x += 1) menu += light(x, y) < 140
     let first = null, last = null
     for (let y = 0; y < (rule ? rule - 3 : 80 * s); y += 1) { let n = 0; for (let x = Math.round(12 * s); x < 140 * s; x += 1) n += light(x, y) < 140; if (n > 1) { first ??= y; last = y } }
     const margin = []; for (let y = 0; y < image.height; y += 1) { const k = (y * W + Math.round(5 * s)) * 4; margin.push([px[k], px[k + 1], px[k + 2]]) }
-    out.push({ rule: rule && rule / s, logo: first === null ? null : [first / s, last / s], margin, s })
+    out.push({ menu: menu / s / s, rule: rule && rule / s, logo: first === null ? null : [first / s, last / s], margin, s })
   }
   return out
 }, { frames, width })
@@ -361,8 +424,10 @@ if (wanted("pull")) {
     const seen = await measure(paper, await pulls(page, [[-420, 2600], [420, 2600], [-420, 1200], [420, 1200]]), size[0])
     const rest = seen.find((frame) => frame.rule && Math.abs(frame.rule - 185.5) < 1.5 && frame.logo), high = rest.logo[1] - rest.logo[0], middle = (rest.logo[0] + rest.logo[1]) / 2 - rest.rule / 2
     let moving = 0, most = 0
-    for (const { rule, logo } of seen) {
+    const least = Math.min(...[rest, seen.findLast((frame) => frame.rule && frame.rule < 86)].map((frame) => frame.menu)) * 0.4
+    for (const { rule, logo, menu } of seen) {
       assert(rule && rule > 82, `${size.join("x")}: the header is there, with its rule (${rule})`)
+      assert(menu > least, `${size.join("x")}: the menu is seen with the rule at ${rule} (${menu.toFixed(0)} px of ink)`)
       if (rule > 187) continue // (Pulled down past the top.)
       const at = Math.min(1, Math.max(0, (185.5 - rule) / 102)), scale = (150 - 98 * at) / 150
       if (at > 0.02 && at < 0.98) moving += 1
@@ -400,6 +465,65 @@ if (wanted("pull")) {
     pass(`pull ${name} ${size.join("x")}: the bar reaches its article in all of ${with_} frames, with one rule between them${odd.length ? ` in all but ${odd.length}` : ""}`)
     await context.close()
   }
+}
+
+// ---------- carried ----------
+if (wanted("carried")) {
+  const quiet = (page) => page.waitForFunction(() => !document.querySelector(".project-detail-drawer, .project-preview-exit-ghost, .is-project-preview") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 })
+  const openCard = async (page, index) => {
+    const y = await page.evaluate((index) => { const card = document.querySelectorAll("[data-project-card]")[index]; card.scrollIntoView({ block: "center", behavior: "instant" }); return Math.max(card.getBoundingClientRect().top + 80, 160) }, index)
+    await sleep(500); await page.touchscreen.tap(page.viewportSize().width / 2, y)
+    await page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(900)
+  }
+  // Where the bar, its ground and the edge that comes up in it are, after each frame's own layout.
+  const film = (page, ms) => page.evaluate((ms) => new Promise((done) => {
+    const seen = [], start = performance.now(), after = new MessageChannel()
+    after.port1.onmessage = () => {
+      const card = document.querySelector(".project-card.is-project-preview"), ground = document.querySelector(".project-bar-ground"), over = card?.querySelector(":scope > .project-bar-over")
+      if (!card || !ground) return
+      const bar = card.getBoundingClientRect(), under = ground.getBoundingClientRect(), edge = over?.getBoundingClientRect()
+      seen.push({ y: scrollY, top: bar.top, bottom: bar.bottom, ground: under.top, foot: under.bottom, over: edge?.height && getComputedStyle(over).visibility === "visible" ? edge.top : null, state: document.querySelector(".project-detail-drawer")?.dataset.drawerState || "" })
+    }
+    const step = () => { after.port2.postMessage(0); if (performance.now() - start < ms) requestAnimationFrame(step); else done(seen) }
+    requestAnimationFrame(step)
+  }), ms)
+  // (Under a finger the page may be a frame ahead; standing still it is all in one place.)
+  const still = (seen) => seen.filter((now, k) => k && now.y === seen[k - 1].y)
+  const tapBar = async (page) => { const y = await page.evaluate(() => document.querySelector(".project-card.is-project-preview").getBoundingClientRect().top + 60); await page.touchscreen.tap(page.viewportSize().width / 2, y) }
+  {
+    const { page, context, errors, to } = await open("chromium", [412, 780], { userAgent: PHONE })
+    // The Chinese faces of the first article arrive while that is on its way.
+    await page.route(/NotoSerif.*woff2/, async (route) => { await sleep(160); await route.continue() })
+    await openCard(page, 3)
+    let faces = page.evaluate(() => new Promise((done) => { const start = performance.now(); document.fonts.addEventListener("loadingdone", () => done(performance.now() - start)); setTimeout(() => done(0), 1500) }))
+    let seen = film(page, 1500); await tapBar(page); seen = await seen
+    const coming = seen.filter(({ state }) => state === "open"), apart = coming.filter(({ top, ground }) => Math.abs(top - ground) > 2)
+    assert(coming.length > 12 && await faces > 0, `enough frames of an article that comes out, and faces that arrive meanwhile (${coming.length})`)
+    assert.equal(apart.length, 0, `while an article comes out the bar's ground goes with it: ${apart.length} of ${coming.length} frames, up to ${Math.max(0, ...apart.map(({ top, ground }) => Math.abs(top - ground))).toFixed(0)} px apart`)
+    // Called back after the reader has pulled on.
+    await page.keyboard.press("Escape"); await quiet(page); await sleep(600)
+    await openCard(page, 9)
+    await to(await page.evaluate(() => parseFloat(document.querySelector(".project-bar-ground").style.top) - 84 - 270), 900)
+    const cdp = await context.newCDPSession(page)
+    seen = film(page, 2600); await tapBar(page); await sleep(60)
+    await cdp.send("Input.synthesizeScrollGesture", { x: 165, y: 690, yDistance: -230, speed: 3000, gestureSourceType: "touch", preventFling: true })
+    await tapBar(page); seen = await seen
+    const back = still(seen).filter(({ state, over }) => state === "closing" && over !== null), off = back.filter(({ bottom, over }) => over < bottom - 2)
+    assert(back.length > 5, `enough frames of an article called back (${back.length})`)
+    assert.equal(off.length, 0, `called back after a pull, the edge of what is under the bar comes up in it no further than its end: ${off.length} of ${back.length} frames, up to ${Math.max(0, ...off.map(({ bottom, over }) => bottom - over)).toFixed(0)} px`)
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  {
+    const { page, context, errors, to } = await open("chromium", [915, 412], { userAgent: PHONE })
+    await openCard(page, 3)
+    const half = await page.evaluate(() => { const { style } = document.querySelector(".project-bar-ground"); return parseFloat(style.top) - 84 + (parseFloat(style.height) - 84) / 2 }); await to(half, 900)
+    let seen = film(page, 1600); await sleep(60); await page.setViewportSize({ width: 412, height: 915 }); seen = await seen
+    const shown = seen.filter(({ over }) => over !== null), off = shown.filter(({ bottom, over }) => over < bottom - 1.5)
+    assert(seen.length > 20, `enough frames of a phone that is turned (${seen.length})`)
+    assert.equal(off.length, 0, `turned with half a bar, the edge of what is under it is where that is: ${off.length} of ${seen.length} frames, up to ${Math.max(0, ...off.map(({ bottom, over }) => bottom - over)).toFixed(0)} px beside it`)
+    assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  pass("carried: the bar's ground and the edge of what is under it go with the bar, with late faces, called back and turned")
 }
 
 // ---------- seam ----------
@@ -467,8 +591,31 @@ if (wanted("foot")) {
     await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-detail-drawer, .project-preview-exit-ghost") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(500)
     assert.equal(await page.evaluate(() => document.querySelectorAll("[data-project-bar-loose]").length), 0, "nothing of it is left")
   }
+  // A tall bar low on the screen: its article comes out, and it is carried up from there.
+  {
+    const y = await page.evaluate(() => { const card = document.querySelector('[data-type-system="hohhot"]'); card.scrollIntoView({ block: "center", behavior: "instant" }); return card.getBoundingClientRect().top + 60 })
+    await sleep(500); await page.touchscreen.tap(195, y)
+    await page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(900)
+    const { from, high } = await page.evaluate(() => { const { style } = document.querySelector(".project-bar-ground"); return { from: parseFloat(style.top), high: parseFloat(style.height) } })
+    await to(from + high - 40 - 700, 700)
+    const { top } = await look()
+    const film = page.evaluate(() => new Promise((done) => {
+      const seen = [], start = performance.now(), after = new MessageChannel(), card = document.querySelector(".project-card.is-project-preview")
+      const look = () => seen.push([card.getBoundingClientRect().bottom, getComputedStyle(card).position, document.querySelector(".project-detail-drawer")?.dataset.drawerState || ""])
+      after.port1.onmessage = look
+      // (And whenever it is pinned or let loose: for Safari a layout in between will do.)
+      new MutationObserver(look).observe(card, { attributes: true, attributeFilter: ["data-project-bar-loose"] })
+      const step = () => { after.port2.postMessage(0); if (performance.now() - start < 1800) requestAnimationFrame(step); else done(seen) }
+      requestAnimationFrame(step)
+    }))
+    await sleep(100); await page.touchscreen.tap(195, top + 60)
+    const seen = await film
+    assert(seen.some(([bottom, , state]) => state === "open" && bottom > 700), "a tall bar reaches past the window as its article comes out")
+    assert.deepEqual(seen.filter(([bottom, position]) => bottom > 698 && position === "sticky"), [], "as the article of a tall bar comes out that is not pinned before it is clear of the foot")
+    assert.equal(seen.at(-1)[1], "sticky", "and then it is")
+  }
   assert.deepEqual(errors, [], "no errors"); await context.close()
-  pass("foot: an open bar is pinned only when all of it is on the screen, in the list and with its article")
+  pass("foot: an open bar is pinned only when all of it is on the screen, in the list, with its article and while that comes out")
 }
 
 // ---------- column ----------
@@ -509,6 +656,15 @@ if (wanted("column")) {
     await beside(what)
   }
   await check(await look(page), "list")
+  // Far down the page, where Safari's own bar would have it beside its place by its coming and going.
+  const [told, of] = await page.evaluate(() => new Promise((done) => {
+    const { effect } = document.querySelector(".side-strip--head").getAnimations()[0], set = effect.setKeyframes
+    let told = 0, frame = 0
+    effect.setKeyframes = function (...frames) { told += 1; return set.apply(this, frames) }
+    const step = () => { scrollTo({ top: 1500 + (frame += 1) * 7, behavior: "instant" }); if (frame < 40) requestAnimationFrame(step); else done([told, frame]) }
+    requestAnimationFrame(step)
+  }))
+  assert(told > of * 0.8, `the header's end is handed over in every frame of a scroll, not in ${told} of ${of}`)
   await to(300); await check(await look(page), "list, scrolled"); await to(0)
   await openBar(page, 190); await sleep(900); await check(await look(page), "bar")
   for (const y of [60, 160, 260, 500]) { await to(y); await check(await look(page), `bar at ${y}`) }

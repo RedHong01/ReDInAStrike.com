@@ -910,5 +910,198 @@
     ]
    }
   ]
+ },
+ "openingASpread": {
+  "note": "Hohhot loaded after OFF SCREEN in the same browser, 1512x860 at 2x, the system's own WebKit. One spread of the page map is clicked and watched for one second (about 60 frames), then put back (0.9 s). The ways of drawing the dashed line take turns on one page.",
+  "rows": [
+   {
+    "line": "the gradient, as it always was",
+    "opened": [
+     {
+      "missed": 53,
+      "longestGapMs": 175,
+      "graphicsProcessMs": 1047
+     },
+     {
+      "missed": 55,
+      "longestGapMs": 178,
+      "graphicsProcessMs": 1054
+     },
+     {
+      "missed": 57,
+      "longestGapMs": 161,
+      "graphicsProcessMs": 1097
+     },
+     {
+      "missed": 54,
+      "longestGapMs": 153,
+      "graphicsProcessMs": 1071
+     },
+     {
+      "missed": 57,
+      "longestGapMs": 174,
+      "graphicsProcessMs": 1094
+     },
+     {
+      "missed": 54,
+      "longestGapMs": 168,
+      "graphicsProcessMs": 1046
+     },
+     {
+      "missed": 62,
+      "longestGapMs": 216,
+      "graphicsProcessMs": 1142
+     },
+     {
+      "missed": 54,
+      "longestGapMs": 208,
+      "graphicsProcessMs": 1058
+     }
+    ],
+    "putBack": [
+     {
+      "missed": 50,
+      "longestGapMs": 137,
+      "graphicsProcessMs": 1325
+     },
+     {
+      "missed": 54,
+      "longestGapMs": 147,
+      "graphicsProcessMs": 1264
+     },
+     {
+      "missed": 51,
+      "longestGapMs": 153,
+      "graphicsProcessMs": 1238
+     },
+     {
+      "missed": 44,
+      "longestGapMs": 136,
+      "graphicsProcessMs": 1190
+     },
+     {
+      "missed": 50,
+      "longestGapMs": 182,
+      "graphicsProcessMs": 1297
+     },
+     {
+      "missed": 48,
+      "longestGapMs": 147,
+      "graphicsProcessMs": 1431
+     },
+     {
+      "missed": 53,
+      "longestGapMs": 193,
+      "graphicsProcessMs": 1489
+     },
+     {
+      "missed": 59,
+      "longestGapMs": 236,
+      "graphicsProcessMs": 1475
+     }
+    ]
+   },
+   {
+    "line": "no line at all (a trial)",
+    "opened": [
+     {
+      "missed": 0,
+      "longestGapMs": 22,
+      "graphicsProcessMs": 287
+     },
+     {
+      "missed": 0,
+      "longestGapMs": 21,
+      "graphicsProcessMs": 310
+     },
+     {
+      "missed": 0,
+      "longestGapMs": 19,
+      "graphicsProcessMs": 266
+     },
+     {
+      "missed": 0,
+      "longestGapMs": 21,
+      "graphicsProcessMs": 254
+     }
+    ],
+    "putBack": [
+     {
+      "missed": 1,
+      "longestGapMs": 32,
+      "graphicsProcessMs": 266
+     },
+     {
+      "missed": 0,
+      "longestGapMs": 22,
+      "graphicsProcessMs": 278
+     },
+     {
+      "missed": 0,
+      "longestGapMs": 19,
+      "graphicsProcessMs": 248
+     },
+     {
+      "missed": 0,
+      "longestGapMs": 23,
+      "graphicsProcessMs": 209
+     }
+    ]
+   },
+   {
+    "line": "as online since 16:33: a bitmap at rest, the gradient on the way",
+    "opened": [
+     {
+      "missed": 44,
+      "longestGapMs": 133,
+      "graphicsProcessMs": 953
+     },
+     {
+      "missed": 42,
+      "longestGapMs": 114,
+      "graphicsProcessMs": 902
+     }
+    ],
+    "putBack": [
+     {
+      "missed": 30,
+      "longestGapMs": 104,
+      "graphicsProcessMs": 662
+     },
+     {
+      "missed": 37,
+      "longestGapMs": 98,
+      "graphicsProcessMs": 795
+     }
+    ]
+   },
+   {
+    "line": "the finished rule: a bitmap at rest and on the way (17:43, the machine was busy; so were the last two rows of the gradient)",
+    "opened": [
+     {
+      "missed": 4,
+      "longestGapMs": 48,
+      "graphicsProcessMs": 368
+     },
+     {
+      "missed": 2,
+      "longestGapMs": 28,
+      "graphicsProcessMs": 353
+     }
+    ],
+    "putBack": [
+     {
+      "missed": 1,
+      "longestGapMs": 27,
+      "graphicsProcessMs": 315
+     },
+     {
+      "missed": 4,
+      "longestGapMs": 29,
+      "graphicsProcessMs": 269
+     }
+    ]
+   }
+  ]
  }
 }

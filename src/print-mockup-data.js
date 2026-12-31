@@ -59,7 +59,8 @@ export const printPublications = {
     pageWidthMm: 234.95,
     // Printed like Pitchfork: colour laser on bond, every black as rich black.
     stock: "laserBond",
-    binding: "saddle", selfCover: true,
+    // Imposed 16|1, 2|15 …, for saddle stitching (Red's own export script).
+    binding: "saddle", selfCover: true, bifolia: true,
     pages: Array.from({ length: 16 }, (_, i) => ({
       src: image("specimen", i + 1), hd: detail("specimen", i + 1), alt: `Untitled Sans specimen ${sayPage(bookletFolios.specimen[i])}`,
     })),
@@ -148,7 +149,8 @@ export const printPublications = {
     aspect: 1842 / 1192,
     pageWidthMm: 139.7,
     stock: "uncoated",
-    binding: "saddle", selfCover: true,
+    // Four sheets, folded, the first outside, stapled twice on the fold (Red's print notes, 13 Dec 2026).
+    binding: "saddle", selfCover: true, bifolia: true,
     pages: Array.from({ length: 16 }, (_, i) => ({
       src: image("hohhot", i + 1), hd: detail("hohhot", i + 1), alt: `Hohhot specimen ${sayPage(bookletFolios.hohhot[i])}`,
     })),

@@ -25,16 +25,20 @@
 // Behind the site header, too, the slot goes by with the page. That is opaque as long as a
 // bar is folded under it (styles.css), or the bar's colour would shine through.
 import { hasScrollClock, scrollWay } from "./scroll-clock.js"
-import { AWAY, laySideBar, sideBar, sizeSideBar, takeSideBar, THERE } from "./side-strip.js"
+import { AWAY, laySideBar, raiseSideBar, sideBar, sizeSideBar, takeSideBar, THERE } from "./side-strip.js"
 
 const root = document.documentElement
 // As thick as a rule is (--rule-weight).
 const RULE = 1
+// The next rule that comes up to a small bar has the place once it is this near (main.js,
+// PROJECT_DETAIL_SEAM_HANDOVER_PX): the two would stand on rows side by side.
+const NEAR = 1.5
 
 let ground = null
 let over = null
 let of = null
 let sheet = null
+let about = false
 let under = null
 let place = ""
 let ways = []
@@ -49,6 +53,15 @@ const stands = (card) => card.isConnected && card.classList.contains("is-project
 const watcher = new MutationObserver(() => {
   if (of && !stands(of)) takeProjectBarGround()
 })
+
+// The bar's colour and that of its rules. A picture that came late has given it them only now.
+export function paintProjectBarGround() {
+  if (!of) return
+  const { backgroundColor, backgroundImage } = getComputedStyle(of)
+  ground.style.background = backgroundImage === "none" ? backgroundColor : `${backgroundImage} ${backgroundColor}`
+  ground.style.color = getComputedStyle(of, "::after").backgroundColor
+  under = null
+}
 
 // The article's ground. While it comes out or goes back that is painted by its inside
 // (project-drawer-motion.js).
@@ -65,7 +78,7 @@ function groundOf(article) {
  * and `progress` (0 to 1) of the way down to `compact` it is itself, its lower edge being at
  * `edge` (0 to 1, to the last fraction). It stands under a site header that is `header` px
  * high when it is small and `headerFull` when it is large, and is carried off at `end` on
- * the page. Under it is the `article`, or the list.
+ * the page: there the rule that ends the `article` under it comes, or the list's end.
  */
 export function layProjectBarGround(card, { top, height, compact, header, headerFull, end, progress, edge, article = null }) {
   if (!stands(card)) {
@@ -78,9 +91,7 @@ export function layProjectBarGround(card, { top, height, compact, header, header
     ground = document.createElement("div")
     ground.className = "project-bar-ground"
     ground.setAttribute("aria-hidden", "true")
-    const { backgroundColor, backgroundImage } = getComputedStyle(card)
-    ground.style.background = backgroundImage === "none" ? backgroundColor : `${backgroundImage} ${backgroundColor}`
-    ground.style.color = getComputedStyle(card, "::after").backgroundColor
+    paintProjectBarGround()
     document.body.append(ground)
     over = hasScrollClock ? card.querySelector(":scope > .project-bar-over") : null
     root.style.setProperty("--device-pixel", `${1 / (devicePixelRatio || 1)}px`)
@@ -90,9 +101,12 @@ export function layProjectBarGround(card, { top, height, compact, header, header
   }
   root.toggleAttribute("data-project-bar-folded", progress > 0)
   root.toggleAttribute("data-project-bar-small", progress >= 1)
-  if (!under || sheet !== article) {
+  // Under the last row About begins, with a rule of its own.
+  const last = !article && card.hasAttribute("data-project-preview-about-seam")
+  if (!under || sheet !== article || about !== last) {
     sheet = article
-    under = article ? { color: "var(--rule)", backgroundColor: groundOf(article) } : { color: ground.style.color, backgroundColor: "var(--paper)" }
+    about = last
+    under = article ? { color: "var(--rule)", backgroundColor: groundOf(article) } : { color: last ? "var(--rule)" : ground.style.color, backgroundColor: "var(--paper)" }
     if (over) Object.assign(over.style, under)
     place = ""
   }
@@ -119,14 +133,17 @@ export function layProjectBarGround(card, { top, height, compact, header, header
   const small = Math.max(0, Math.round((top + height) * dots) / dots - compact - header)
   // And when the article's own last rule comes to its lower edge and pushes it up, or the end
   // of the list does.
-  const leaves = Math.max(meets, end - compact - header - (article ? RULE : 0))
+  const leaves = Math.max(meets, end - compact - header)
   const upper = meets > 0 && !atHeader ? [[0, THERE], [meets, THERE], [meets, AWAY]] : [[0, AWAY]]
-  // The bar's own lower rule stands below its edge until the one on the page goes in under
-  // the bar, and goes in with it. Put in its place at once it was a second line for a pixel
-  // or two, right over the other. An article's last rule takes its place in the end.
+  // The bar's own lower rule comes in from below its edge while the one on the page goes in
+  // under the bar. Put in its place at once it was a second line for a pixel or two, right
+  // over the other. (Nor does it wait there: in Safari half a row of it was seen beside the
+  // page, a grey line under a black bar.) An article's last rule takes its place in the end,
+  // or About's. (A script that said so was a frame late, and on the way back there was none.)
   const own = small + RULE
-  const lower = small <= 0 ? [[0, THERE]] : article && leaves < own ? [[0, AWAY]] : [
-    [small, { translate: `0px ${RULE}px` }], [own, THERE], ...(article ? [[leaves, THERE], [leaves, AWAY]] : []),
+  const gone = leaves - NEAR
+  const lower = small <= 0 ? [[0, THERE]] : gone < own ? [[0, AWAY]] : [
+    [small, AWAY], [small, { translate: `0px ${RULE}px` }], [own, THERE], [gone, THERE], [gone, AWAY],
   ]
   const rise = [[meets, { translate: `0px ${small + compact - meets}px` }], [small, { translate: `0px ${compact}px` }]]
   laySideBar({ top, from: meets, to: leaves, rules: { upper, lower }, ground: ground.style.background, rule: ground.style.color, over: { rise, height, ...under } })
@@ -139,6 +156,15 @@ export function layProjectBarGround(card, { top, height, compact, header, header
 
 /** What lies in the page at the bar's place, and goes with it when that is carried. */
 export const barGroundParts = () => [ground, sideBar()].filter((part) => of && part)
+
+/**
+ * The bar stands `by` px further up than the scroll has it, and is as much longer
+ * (letOutMovingSheet(), main.js): what comes up in it is as much further down.
+ */
+export function raiseProjectBarGround(by) {
+  if (over) over.style.top = `${by}px`
+  raiseSideBar(by)
+}
 
 /** Have the page laid out once more, by something nobody can see. */
 export function nudgeProjectBarGround() {
@@ -154,6 +180,7 @@ export function takeProjectBarGround() {
   over?.removeAttribute("style")
   takeSideBar()
   of = over = sheet = under = null
+  about = false
   place = ""
   ways = []
   root.removeAttribute("data-project-bar-ground")

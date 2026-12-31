@@ -19,6 +19,7 @@
 // (rules, shadows, fractional pixels).
 const OFF_SCREEN = 4
 
+const SAFARI = typeof GestureEvent !== "undefined"
 const rectOf = (element) => element?.getClientRects()[0] || null
 const move = (y) => `translate3d(0, ${y.toFixed(2)}px, 0)`
 
@@ -152,24 +153,35 @@ function play(movers, { duration, easing }) {
     })
   }
   requestAnimationFrame(() => requestAnimationFrame(start))
+  const rate = () => (motion.reversed ? -1 : 1)
   /** Send every part back the way it came, from where it is. */
   const reverse = () => {
     motion.reversed = !motion.reversed
     // The rate is turned round by hand. reverse() starts from the far end when
     // it is called in the first frame, and Safari, which keeps the old start
-    // time, was at the end of the way back at once.
-    if (animations[0].playState === "running") animations.forEach((animation) => { animation.playbackRate = -animation.playbackRate })
+    // time, was at the end of the way back at once. Chrome showed one frame of
+    // quite another moment after it, everything 120 px off, unless it may turn
+    // round in its own time (updatePlaybackRate).
+    if (animations[0].playState !== "running") return
+    for (const animation of animations) {
+      if (SAFARI) animation.playbackRate = rate()
+      else animation.updatePlaybackRate(rate())
+    }
   }
   /** One more part on the same clock: a row the reader has scrolled to. */
   const join = (mover) => {
     const [first] = animations
     const animation = set(mover)
+    // (Until its animation has begun it stands by its style: where the others are by now.)
+    mover.element.style.setProperty("transform", move(mover.from + (mover.to - mover.from) * progress()))
     movers.push(mover)
     animations.push(animation)
     if (first.playState === "paused") { animation.currentTime = first.currentTime; return }
-    animation.playbackRate = first.playbackRate
+    animation.playbackRate = rate()
     animation.play()
-    animation.startTime = first.startTime
+    // (Turning round, the first one has no start for a frame.)
+    if (first.startTime === null) animation.currentTime = first.currentTime
+    else animation.startTime = first.startTime
   }
   /** End at once, where the motion was going (a hidden tab lost its frames). */
   const settle = () => landed(true)
@@ -214,7 +226,7 @@ export function driveDrawerMotion(motion, step) {
 /**
  * Pull the sheet out. The page already stands in its final arrangement, with
  * the drawer bounded to `sheet` px; everything on screen starts where `scene`
- * saw it. `along`: what goes with the bar.
+ * saw it. `along`: what goes with the bar, and `bring()` what is there with it only later.
  */
 export function playDrawerOpening({ card, drawer, inner, scene, sheet, along = [], duration, easing }) {
   const movers = []
@@ -240,7 +252,13 @@ export function playDrawerOpening({ card, drawer, inner, scene, sheet, along = [
   // First, so the clock others read belongs to a part that always moves.
   movers.unshift({ element: inner, from: -sheet - behind, to: 0 }, { element: edge, from: -sheet - behind, to: 0 })
   const motion = play([...movers, ...below], { duration, easing })
-  const carried = new Set(below.map(({ element }) => element))
+  const carried = new Set([...below.map(({ element }) => element), ...along])
+  motion.bring = (parts) => {
+    for (const element of parts) if (rise && !carried.has(element)) {
+      carried.add(element)
+      motion.join({ element, from: rise, to: 0 })
+    }
+  }
   /** The reader has scrolled on: the rows that come up go with the others. */
   motion.follow = () => {
     const from = below.at(-1)?.from ?? -travel

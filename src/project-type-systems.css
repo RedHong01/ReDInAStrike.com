@@ -74,6 +74,14 @@
 @font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-Medium"), local("Untitled Sans Medium"), local("HelveticaNeue-Medium"), local("Helvetica Neue Medium"), local("ArialMT"), local("Arial"); font-weight: 500; size-adjust: 90%; }
 @font-face { font-family: "Red Untitled Sans"; src: local("UntitledSans-Bold"), local("Untitled Sans Bold"), local("HelveticaNeue-Bold"), local("Helvetica Neue Bold"), local("Arial-BoldMT"), local("Arial Bold"); font-weight: 600 700; size-adjust: 90%; }
 
+/* Arrows (Red, 2026-12-30: 「确保在任何断点下这个不应该出现这个 emoji 箭头，需要使用 typography 箭头」).
+   Most of the faces here have none that points up and to the right, and an iPhone set its
+   emoji there. These are Source Serif 4's own, ← ↑ → ↓ ↗ in weight 400 (OFL), written into the
+   style sheet: fetched, they would let the emoji be seen until they came. They stand right
+   behind each face that is without one, also in a new system. (Not before it: Safari takes
+   the height of a line from the first face, whatever that is for.) */
+@font-face { font-family: "Red Arrows"; src: url("data:font/woff2;base64,d09GMgABAAAAAAPAAAwAAAAACEQAAANzAAQBBgAAAAAAAAAAAAAAAAAAAAAAAAAAGUYGYABEEQgKgkiBbwE2AiQDEAsOAAQgBYh+ByAbCAcIrgqMcecCHBd5SF4bkXhognTxdUTx8N9+tPvmz4rNGqIWXZu4N7EknjZv5HQqJXiEqhH+/+o0uYAj4S+R0mTsFgCcqtgyBCQLHDdTe7AN11umm24a710BeiJD7gLNo4jqCIkvwgnhvO5/jM2KJJVkFiFmShJ/icpHNOGZLH4dj7CVKKp1abdQFkll5g3ILwqSksnZnyT9zP9agWZkRTpxmHLJpwwtrVxdaqHDQ3M5QYfHJB2jw9NEM3RoBYSkWbuodzGQ06x4ooH0OG2HbGg2sVcsRtql3Fg15IbUTftxy56ooj9jn4x9ndv/v6P6GSshAfEpxRiLSKgwwKLAAEvmQBplIY19PvZ1XUN0y+LX04yTxVlDRACqTl7XjgashpyDQAbEwCnlopdsHBxO72zj2FTr0CQbsWui9eBsLi5+2+82us7B0Dg0sLexc6LVNdoODLEfKcJqD97Gm7bPGtqQ97kafKRzX3c3l7dzhw2aO/RtLnfvZprcb3fWlurh0HmD+tTDUq1t9/Jgxrhr4dnS5Wur4/u6a30Tmq6tXRpt69/a/uT5FmMoe5gd19tyX+7y8iPxo5K//ye4zUCOxm+TL/5a58K/zVX1Az7Peb8P4vumDf8MqE/SdkijBIIfU5VeGGAbGiF0obTCVqFr7QkGJ15E6a47qcFyiyK34AOaOQzw15wUH80d1Rj/9ysW5Gb9xoh5ES1q4FkSE/2qOAs3RIGmOUWjphSQx5g4yZ9AkKtZwB2XpvleRUSEQxIjVGBCaJpecu8JCHk0F2igFEqaiT6DYy8FFcQUBWOGaOICkon2ANYwbRUnSVxI1fUcgQlCanF5FNlDK9i0EFRQEJ3wNuQxKocCjWkxZVxzH/P3vBJQ5aNY6iyRmE/oUEjx0AKIwuPmoMXd7z9qfWKG8EwQQxP0cSBCcXVtI+0V+PB/p5gkj09TMMUzgXGSI6IqowSDV8GaJZpMDgUh8F5JBPOL4pqRCTUrgYTuyhxPW3flteRUtbU+jnENDXEVyksztq5qAElVFSkj8poXYWZctjp9oCiPunfEKc8vSFX/ziehbgBfSjxTmvAq8M2zp6jTq8DGQwJlLZg8tgHgI1gw44QTDraP6Uv9EfF6r2csAA9a1ghdCg5uxmAwDz0O5v9GHASnEWfnBt0dOo4OWdQ5qzMP") format("woff2"); unicode-range: U+2190-2193, U+2197; }
+
 /* The served files each system needs, loaded when a pointer or the focus
    reaches its card (main.js, warmProjectTypeSystem). */
 [data-type-system="frontroomsss"] { --type-system-files: 400 1em "Red Source Serif 4", 400 1em "Red Bayon"; }
@@ -137,7 +145,7 @@
    interface and dialogue are Hiragino Sans GB in both languages. */
 [data-type-system="curtain"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Red Arrows", "Helvetica Neue", Arial, var(--zh-sans);
   --type-system-display: "Red Bayon", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 400;
   --type-system-display-case: uppercase;
@@ -147,20 +155,20 @@
 /* DAD: the game sets its title, its HUD and its sentences in Jersey 20. */
 [data-type-system="dad"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Jersey 20", "Arial Narrow", var(--zh-sans);
+  --type-system-text: "Red Jersey 20", "Red Arrows", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 400;
 }
 
 /* To Be Chosen: the design documents and the deck's title are Besley. */
 [data-type-system="to-be-chosen"]:is(.project-card.is-project-preview, .project-detail-drawer) {
-  --type-system-text: "Red Besley", Rockwell, Georgia, var(--zh-serif);
+  --type-system-text: "Red Besley", "Red Arrows", Rockwell, Georgia, var(--zh-serif);
   --type-system-display-weight: 500;
 }
 
 /* Hohhot: Noto Sans is the typeface's companion in every printed piece. */
 [data-type-system="hohhot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Noto Sans", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-text: "Red Noto Sans", "Red Arrows", "Helvetica Neue", Arial, var(--zh-sans);
   --type-system-display-weight: 500;
 }
 
@@ -209,7 +217,7 @@
 /* The Mystery of Instrument: Abel carries the game's buttons and labels. */
 [data-type-system="instrument"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Abel", "Arial Narrow", var(--zh-sans);
+  --type-system-text: "Red Abel", "Red Arrows", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 400;
   --zh-heading-weight: 400;
 }
@@ -218,10 +226,10 @@
    descriptions. */
 [data-type-system="space-bounty-hunter"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Hubot Sans", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-text: "Red Hubot Sans", "Red Arrows", "Helvetica Neue", Arial, var(--zh-sans);
   --type-system-display: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
   --type-system-figure: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
-  --type-system-label: "Red Mohave", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
+  --type-system-label: "Red Mohave", "Red Arrows", "Red Bitcoin Sign", "Arial Narrow", var(--zh-sans);
   --type-system-display-weight: 700;
 }
 
@@ -231,10 +239,10 @@
    its interface falls back to, until Baloo 2 is added. */
 [data-type-system="shroom-pot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: var(--zh-sans);
-  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Helvetica Neue", Arial, var(--zh-sans);
+  --type-system-text: "Red Latin Marks", "Red Hiragino Latin", "Red Arrows", "Helvetica Neue", Arial, var(--zh-sans);
   --type-system-display: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
   --type-system-figure: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
-  --type-system-label: "Red Baloo", "Arial Rounded MT Bold", var(--zh-sans);
+  --type-system-label: "Red Baloo", "Red Arrows", "Arial Rounded MT Bold", var(--zh-sans);
   --type-system-display-weight: 400;
   --zh-heading-rise: -0.12em;
 }
@@ -242,7 +250,7 @@
 /* Butter Beatdown 2: the final presentation's Old Standard. The logo's Hansel
    Rough and the game's two faces are not licensed for the web. */
 [data-type-system="butter-beatdown"]:is(.project-card.is-project-preview, .project-detail-drawer) {
-  --type-system-text: "Red Old Standard", "Old Standard TT", Georgia, var(--zh-serif);
+  --type-system-text: "Red Old Standard", "Red Arrows", "Old Standard TT", Georgia, var(--zh-serif);
   --type-system-display-weight: 700;
   --zh-rise: -0.125em;
 }
@@ -251,7 +259,7 @@
    in PingFang. */
 [data-type-system="build-and-shoot"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: "PingFang SC", var(--zh-sans);
-  --type-system-text: "Red Avenir Next", "Avenir Next", Avenir, "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
+  --type-system-text: "Red Avenir Next", "Red Arrows", "Avenir Next", Avenir, "Segoe UI", system-ui, "PingFang SC", var(--zh-sans);
   --type-system-display-weight: 700;
 }
 
@@ -260,7 +268,7 @@
    names and headings, Regular for running text, captions and dates. */
 [data-type-system="untitled-sans"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: "PingFang SC", var(--zh-sans);
-  --type-system-text: "Red Untitled Sans", "Helvetica Neue", Arial, "PingFang SC", var(--zh-sans);
+  --type-system-text: "Red Untitled Sans", "Red Arrows", "Helvetica Neue", Arial, "PingFang SC", var(--zh-sans);
   --type-system-display-weight: 700;
   --type-system-display-tracking: -0.01em;
 }
@@ -268,7 +276,7 @@
 /* Assets Hub (a macOS app) and SushiGo (visionOS): SF Pro, the system's face. */
 [data-type-system="apple-system"]:is(.project-card.is-project-preview, .project-detail-drawer) {
   --zh-serif: "PingFang SC", var(--zh-sans);
-  --type-system-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", "PingFang SC", var(--zh-sans);
+  --type-system-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Red Arrows", "Segoe UI", "PingFang SC", var(--zh-sans);
   --type-system-display-weight: 600;
   font-size-adjust: 0.46;
 }

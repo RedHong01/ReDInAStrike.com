@@ -22,7 +22,7 @@ import { createScrollFold } from "./scroll-fold.js"
 import { whenPictureIsThere } from "./binary-surface-core.js?v=20260905-perf1"
 import { createHeaderNavFold } from "./header-nav-fold.js"
 import { createHeaderTouchFold } from "./header-touch-fold.js"
-import { barGroundParts, layProjectBarGround, nudgeProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
+import { barGroundParts, layProjectBarGround, nudgeProjectBarGround, paintProjectBarGround, raiseProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
 import { carrySideBar, pastPinnedBar, shareSideBar, syncSideStrip } from "./side-strip.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
@@ -388,6 +388,8 @@ const PROJECT_DETAIL_SEAM_RULE_PX = 1
 // lead's blended rule and the incoming rule never paint on adjacent rows
 // (a 2px line) or on the same row (where the difference blend erases it).
 const PROJECT_DETAIL_SEAM_HANDOVER_PX = 1.5
+// Where About begins that rule is About's, and the article ends above it (syncArticleAboutSeam).
+const articleClosingRule = (drawer) => (drawer?.hasAttribute("data-meets-about") ? 0 : PROJECT_DETAIL_SEAM_RULE_PX)
 const NAV_HOVER_SCROLL_DELAY_MS = 180
 const SECTION_SCROLL_MIN_MS = 620
 const SECTION_SCROLL_MAX_MS = 1380
@@ -4266,7 +4268,7 @@ function requestProjectDetailHeaderUpdate() {
     // What the bar gives back at this place, not what it gave at the last one:
     // after a jump the two are far apart.
     const giveBack = headerTravel * progress
-    const tailHeight = Math.max(0, giveBack - PROJECT_DETAIL_SEAM_RULE_PX - siblingHeight)
+    const tailHeight = Math.max(0, giveBack - articleClosingRule(drawerState.element) - siblingHeight)
     detailRow.style.setProperty("--project-detail-sticky-tail", `${tailHeight.toFixed(2)}px`)
     if (sibling) sibling.style.setProperty("--project-detail-sibling-lift", `${tailHeight.toFixed(2)}px`)
     drawerState.stickySibling = sibling || null
@@ -4286,7 +4288,8 @@ function requestProjectDetailHeaderUpdate() {
     // While the article comes out, bar and sheet are carried to their places, and this with
     // them (playDrawerOpening): it is laid where they are going.
     const top = drawerState.motion ? card.__detailHeaderStart : drawerRect.top + scrollY - openHeight
-    groundProjectBar(card, { progress, edge, openHeight, top, end: top + openHeight + drawerRect.height, article: drawerState.element })
+    groundProjectBar(card, { progress, edge, openHeight, top, end: top + openHeight + drawerRect.height - articleClosingRule(drawerState.element), article: drawerState.element })
+    drawerState.motion?.bring?.(barGroundParts())
   }
   writeProjectBarEdge(card, edge, openHeight, compactHeight)
   foldProjectBar(card, { progress, openHeight, compactHeight })
@@ -4296,11 +4299,16 @@ function requestProjectDetailHeaderUpdate() {
   }
 }
 
-// While the article comes out the bar is carried up from where it was, and is there.
-function keepProjectBarOffTheFoot({ card, element, motion }) {
+// While the article comes out the bar is carried up from where it was (`from`: its lower
+// edge there, until it sets out), and that is where it is seen, though it stands at the
+// header already. Pinned for one frame at the start of that, it left its colour at the foot.
+function keepProjectBarOffTheFoot({ card, element, motion, from }) {
   if (!FOOT_TAKES_COLOURS || !card.__detailHeaderOpenHeight) return
-  const bottom = motion ? card.getClientRects()[0]?.bottom : element.getClientRects()[0]?.top
-  if (Number.isFinite(bottom)) loosenProjectBar(card, bottom - card.__detailHeaderOpenHeight, bottom)
+  const carried = Boolean(from || motion)
+  const bottom = from || (motion ? card : element).getClientRects()[0]?.[motion ? "bottom" : "top"]
+  const top = carried ? card.__detailHeaderStart - window.scrollY : bottom - card.__detailHeaderOpenHeight
+  // (Carried, it may be loose at the header too: until the page is scrolled it is in one place.)
+  if (Number.isFinite(bottom)) loosenProjectBar(card, top, bottom, carried ? -1 : LOOSE_TRAVEL_PX)
 }
 
 // A finger's scroll is seen before the bar has been given its height for it: its
@@ -4364,7 +4372,7 @@ function syncProjectDetailHeaderPush(state, drawerRect, headerBottom) {
   // A drawer thinner than its closing rule (the first opening frames) has no
   // incoming edge yet.
   const incomingRuleTop = Number.isFinite(drawerRect?.bottom) && drawerRect.height > PROJECT_DETAIL_SEAM_RULE_PX
-    ? drawerRect.bottom - PROJECT_DETAIL_SEAM_RULE_PX
+    ? drawerRect.bottom - articleClosingRule(state.element)
     : Number.POSITIVE_INFINITY
   // Flags come from the unclamped overlap; only the written value is clamped
   // (so a lead released past the viewport top stays exited).
@@ -4448,17 +4456,17 @@ function projectPreviewPinElement(card) {
 // whatever is pinned and has touched the window's lower edge, and goes on with that for as
 // long as it is a pinned thing, wherever it has gone since: with a project open the page
 // ended above the address bar. So a bar that does not stand clear of that edge yet is not
-// pinned yet either. It has that far to go to the header, and one that has not is pinned
-// from the start. `top` and `bottom`: where it is, in the window.
+// pinned yet either. It has that far to go to the header (`travel`), and one that has not is
+// pinned from the start. `top`: where the page has it, `bottom`: how far down it is seen.
 const PROJECT_BAR_LOOSE_ATTRIBUTE = "data-project-bar-loose"
 const LOOSE_FOOT_PX = 32
 const LOOSE_TRAVEL_PX = 48
 const LOOK_AGAIN_MS = 80
 const FOOT_TAKES_COLOURS = typeof GestureEvent !== "undefined"
-function loosenProjectBar(card, top, bottom) {
+function loosenProjectBar(card, top, bottom, travel = LOOSE_TRAVEL_PX) {
   if (!FOOT_TAKES_COLOURS) return
   const loose = headerTouchFold.finger && isStackedProjectBar() && bottom > window.innerHeight - LOOSE_FOOT_PX &&
-    top > readHeaderMetrics().compactHeight + LOOSE_TRAVEL_PX
+    top > readHeaderMetrics().compactHeight + travel
   if (card.hasAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE) === loose) return
   card.toggleAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE, loose)
   // It looks what is pinned there after a layout, and not again after the one that has let
@@ -4753,7 +4761,7 @@ function syncProjectPreviewSeams(boundaryContext) {
   const aboutShared = boundaryContext.expandedMeetsAbout
   setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE, headerShared)
   setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE, aboutShared)
-  shareSideBar(headerShared, aboutShared)
+  shareSideBar(headerShared)
   syncArticleAboutSeam()
 }
 
@@ -9262,7 +9270,7 @@ function handleProjectFontsLoaded() {
   // No window is this wide: the next update lays the bar out anew.
   if (Number.isFinite(card.__detailHeaderOpenHeight)) card.__detailHeaderRestWidth = 0
   // A picture that came late has given the bar its colour only now, and so its ground.
-  takeProjectBarGround()
+  paintProjectBarGround()
   requestProjectDetailHeaderUpdate()
 }
 
@@ -9555,6 +9563,7 @@ function letOutMovingSheet(state) {
     if (Math.abs(unfolded - (state.unfolded || 0)) > 0.25) {
       state.unfolded = unfolded
       state.card.style.setProperty("translate", `0 ${(-unfolded).toFixed(2)}px`)
+      raiseProjectBarGround(unfolded)
       requestProjectDetailHeaderUpdate()
     }
   }
@@ -9574,7 +9583,9 @@ function openProjectDetailSheet(state, scene) {
   const inner = drawer.firstElementChild
   const compactHeight = readHeaderMetrics().compactHeight
   const unfolding = (siteState.headerVisualBottom || 0) > compactHeight + 0.5
+  state.from = scene.bar.bottom
   const land = () => {
+    state.from = null
     if (siteState.projectDetailDrawer !== state) return
     state.motion?.clear()
     state.motion = null
@@ -9625,6 +9636,7 @@ function openProjectDetailSheet(state, scene) {
   state.scrolledFirst = !unfolding
   state.motionWidth = window.innerWidth
   state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, along: barGroundParts(), ...projectDetailMotionTiming(drawer) })
+  state.from = null
   if (unfolding) scrollBarToHeader(state)
   followCardsWhileTheyMove(state)
   const { motion } = state
@@ -9647,6 +9659,7 @@ function reverseProjectDetailSheet(state, finish) {
     state.motion = null
     state.unfolded = 0
     state.card.style.removeProperty("translate")
+    raiseProjectBarGround(0)
     // Where the page was, and as much further as the reader has scrolled since.
     if (state.scrolledFirst) finish({ scrollTop: scene.scrollY + now - state.sheetScrollY })
     else finish({ scrollTop: state.scrollsPage ? scene.scrollY : now })

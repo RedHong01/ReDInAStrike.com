@@ -27,50 +27,62 @@ const clock = BESIDE_SCRIPT ? new ScrollTimeline({ source: root, axis: "block" }
 // script in Chrome, and the way back began without it.
 const REACH_PX = 100000
 // Nothing has moved for so long: the page lies still.
-const AT_REST_MS = 120
+const AT_REST_MS = 200
 // And so long after a pinch it has sprung back.
 const PINCH_ENDS_MS = 400
 
 const ways = new Set()
-let resting = 0
 
 const pageLength = () => Math.max(1, root.scrollHeight - innerHeight)
 
 // Safari turns the pixels of a way into a share of the page when it is handed over, and
-// stays with that: once an article had made the page longer, the header stood at rest
-// with a logo a quarter too large. So a way is handed over again when the page has got
-// another length: at once where that can be seen, else when the page lies still. It is
-// not done for nothing in the middle of a pull, or Safari shows for a frame or two where
-// the script had things last.
-function handOverAgain(near = false) {
+// stays with that. But the page gets another length with an article, and at every turn of a
+// pull: Safari's own bar goes or comes, and what it leaves free counts. A header stood with
+// a logo a quarter too large, and what is held in the window stood up to 8 pt beside its
+// place until the page lay still. Now and then it was shown a frame late as well, 10 pt off.
+// So the ways that matter where the scroll stands are handed over again in every frame in
+// which the page moves, whether anything has changed or not: all of 1086 frames were right
+// then on an iPhone Duo's simulator, with a script that took 70 ms for each of its own, too.
+// Done only when the length had changed 27 of them were wrong, and at the window's `resize`
+// 230. The others get theirs when the page lies still.
+// (Chrome goes by the page's length as it is, and shows a way that is set anew in the middle
+// of a pull where the script last had it.)
+const SAFARI = typeof GestureEvent !== "undefined"
+const enlarged = () => Math.abs((visualViewport?.scale ?? 1) - 1) > 0.002
+let movedAt = 0
+let moving = false
+
+function handOver(all) {
   const now = pageLength()
   for (const way of ways) {
-    const off = Math.abs(now / way.length - 1)
-    if (off === 0) continue
-    if (near && !way.points.some((at) => at * off > 1 && Math.abs(scrollY - at) < innerHeight + at * off)) continue
+    const off = way.length ? Math.abs(now / way.length - 1) : 1
+    const matters = ([from, to]) => scrollY > from * (1 - off) - innerHeight && scrollY < to * (1 + off) + innerHeight
+    if (all ? off === 0 : !way.spans.some(matters)) continue
     way.length = now
     way.animation.effect.setKeyframes(way.frames)
   }
 }
 
-function lengthChanged() {
-  if (!ways.size) return
-  handOverAgain(true)
-  clearTimeout(resting)
-  resting = setTimeout(handOverAgain, AT_REST_MS)
+function handOverInEveryFrame() {
+  movedAt = performance.now()
+  if (moving || !ways.size) return
+  moving = true
+  const step = () => {
+    moving = performance.now() - movedAt < AT_REST_MS
+    if (!enlarged()) handOver(!moving)
+    if (moving) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
 }
 
-// (The others go by the page's length as it is, and a way set anew in the middle of a pull
-// is seen where the script last had it.)
-const SAFARI = typeof GestureEvent !== "undefined"
 if (BESIDE_SCRIPT && SAFARI) {
-  new ResizeObserver(lengthChanged).observe(document.body)
-  addEventListener("resize", lengthChanged, { passive: true })
-  addEventListener("scroll", () => {
-    if (!resting) return
-    clearTimeout(resting)
-    resting = setTimeout(() => { resting = 0; handOverAgain() }, AT_REST_MS)
-  }, { passive: true })
+  addEventListener("scroll", handOverInEveryFrame, { passive: true })
+  addEventListener("resize", handOverInEveryFrame, { passive: true })
+  new ResizeObserver(() => {
+    if (!ways.size) return
+    if (!enlarged()) handOver(false)
+    handOverInEveryFrame()
+  }).observe(document.body)
   // Enlarged with two fingers the page is another length for Safari, since less of it is
   // seen at a time; pinched beyond its own size, as far as that gives, more. What had been
   // handed over in between stood up to 15 px beside its place in the next pull. So all of
@@ -78,18 +90,18 @@ if (BESIDE_SCRIPT && SAFARI) {
   let pinched = false
   let settling = 0
   const handAllOver = () => {
-    if (Math.abs(visualViewport.scale - 1) > 0.002) return
+    if (enlarged()) return
     for (const way of ways) way.length = 0
-    handOverAgain()
+    handOver(true)
   }
   visualViewport?.addEventListener("resize", () => {
-    pinched ||= Math.abs(visualViewport.scale - 1) > 0.002
-    if (!pinched) return
+    pinched ||= enlarged()
+    if (!pinched) { handOverInEveryFrame(); return }
     clearTimeout(settling)
     settling = setTimeout(handAllOver, PINCH_ENDS_MS)
   }, { passive: true })
   addEventListener("touchstart", ({ touches }) => {
-    if (!pinched || touches.length > 1 || Math.abs(visualViewport.scale - 1) > 0.002) return
+    if (!pinched || touches.length > 1 || enlarged()) return
     pinched = false
     handAllOver()
   }, { passive: true, capture: true })
@@ -116,11 +128,14 @@ export function scrollWay(element, stops, pseudo) {
   }
   const way = {
     length: 0,
-    points: [],
+    // From where to where it changes its look, a jump being of no length.
+    spans: [],
     frames: [],
+    /** All that has the element just now. */
+    get animations() { return held ? [way.animation, held] : [way.animation] },
     set(next) {
       way.frames = framesOf(next)
-      way.points = next.map(([at]) => at).filter((at) => at > 0 && at < REACH_PX)
+      way.spans = next.slice(1).map(([at], index) => [next[index][0], at]).filter((_, index) => JSON.stringify(next[index][1]) !== JSON.stringify(next[index + 1][1]))
       way.length = pageLength()
       way.animation?.effect.setKeyframes(way.frames)
       held?.effect.setKeyframes(way.frames)

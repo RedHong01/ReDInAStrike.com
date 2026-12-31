@@ -38,8 +38,7 @@
     "audit:print-fold-light": "node scripts/audit-print-fold-light.mjs",
     "audit:rules": "node scripts/audit-rules.mjs",
     "audit:touch": "node scripts/audit-touch.mjs",
-    "audit:opening": "node scripts/audit-opening.mjs",
-    "audit:visits": "node scripts/audit-visits.mjs"
+    "audit:opening": "node scripts/audit-opening.mjs"
   },
   "engines": {
     "node": ">=24"

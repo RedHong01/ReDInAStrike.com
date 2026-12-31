@@ -48,6 +48,12 @@ const HOVER_SCROLL_SUPPRESS_MS = 260
 const HOVER_SCROLL_RECONCILE_PAD_MS = 34
 // A hand that has just clicked trembles; so many pixels are a way.
 const TREMBLE_PX = 4
+// A finger that has just come down may be about to pull the page: it lies there after
+// so long, and as long as it has not gone further than this. And so long after it has
+// gone the click of a tap is there.
+const FINGER_RESTS_MS = 200
+const FINGER_SLIPS_PX = 8
+const CLICK_COMES_MS = 350
 const CATEGORY_READY_DEFER_STEP_MS = 9
 const CATEGORY_READY_DEFER_MAX_MS = 150
 // The entry hold outlasts the ready deferral above at a sparse floor that
@@ -123,6 +129,10 @@ let handCounts = false
 let orderX = 0
 let orderY = 0
 let tabbing = false
+// The finger on the glass, or the one that has just tapped: its place and, once it
+// counts, its card.
+let finger = null
+let fingerTimer = 0
 let paperCacheKey = ""
 let paperCacheValue = [248, 247, 245, 255]
 let inkCacheKey = ""
@@ -190,6 +200,8 @@ function pageIsVisible() {
 // the hand moves again after an order.
 function rememberFinePointer(event) {
   if (event?.pointerType === "touch" || event?.isPrimary === false) return false
+  // (An iPhone Duo speaks of a mouse at the place of the last tap: invert-cursor.js.)
+  if (window.__RED_MOUSE__?.isLeftBehind?.(event)) return false
   const x = Number(event?.clientX)
   const y = Number(event?.clientY)
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false
@@ -251,12 +263,28 @@ function cardTakesColour(card) {
 
 const isLit = (card) => card.classList.contains("is-muted-restore-intent") && card.getAttribute(RESTORE_READY_ATTRIBUTE) === "true"
 
-function pointerCard() {
-  if (!finePointerKnown || !fineHoverQuery?.matches) return null
-  const card = document
-    .elementFromPoint(lastFinePointerX, lastFinePointerY)
-    ?.closest?.(".project-card.is-filter-muted")
+// They are made beforehand, in quiet moments (schedulePrewarm): no tap waits for them.
+function hasItsColours(card) {
+  const media = card.querySelector(".project-media")
+  const img = media?.querySelector("img")
+  const descriptor = img?.complete ? paletteDescriptor(img, media, runtimeConfig) : null
+  return Boolean(descriptor && paletteCache.has(descriptor.key))
+}
+
+const cardUnderFinger = () => {
+  const card = dotsCardAt(finger.x, finger.y)
+  return card && hasItsColours(card) ? card : null
+}
+
+const dotsCardAt = (x, y) => {
+  const card = document.elementFromPoint(x, y)?.closest?.(".project-card.is-filter-muted")
   return cardTakesColour(card) ? card : null
+}
+
+function pointerCard() {
+  if (finger) return cardTakesColour(finger.card) ? finger.card : null
+  if (!finePointerKnown || !fineHoverQuery?.matches) return null
+  return dotsCardAt(lastFinePointerX, lastFinePointerY)
 }
 
 // A project that closes gives its card the focus back: that is not somebody
@@ -283,10 +311,12 @@ function litCardsOf(targetCatalog = catalog) {
   return litCards.list
 }
 
-function settleColours({ light = true } = {}) {
-  if (!catalog || !pageIsVisible() || pageChanges()) return
+// `order`: a finger has tapped a card. That counts while the page still changes for the card before
+// it, too: whoever changes their mind sees which one it is now.
+function settleColours({ light = true, order = false } = {}) {
+  if (!catalog || !pageIsVisible() || (pageChanges() && !order)) return
   const lit = litCardsOf()
-  const mayLight = light && !hoverSnowSuppressedByScroll() && Boolean(catalog.dataset.activeFilter)
+  const mayLight = light && (order || !hoverSnowSuppressedByScroll()) && Boolean(catalog.dataset.activeFilter)
   if (!lit.length && !mayLight) return
   const focused = focusedCard()
   const pointed = focused ? null : pointerCard()
@@ -294,7 +324,7 @@ function settleColours({ light = true } = {}) {
     if (card !== pointed && card !== focused && !card.matches(HELD_SELECTOR)) sendBackToDots(card)
   }
   if (!mayLight) return
-  if (pointed && handCounts) bringColour(pointed)
+  if (pointed && (finger || handCounts)) bringColour(pointed)
   if (focused) bringColour(focused)
 }
 
@@ -2459,7 +2489,56 @@ function handlePointerOver(event) {
 }
 
 function handlePointerMove(event) {
-  if (rememberFinePointer(event)) settleColours()
+  if (event.pointerType === "touch") handleFinger(event)
+  else if (rememberFinePointer(event)) settleColours()
+}
+
+function handlePointerUp(event) {
+  if (event.pointerType === "touch") handleFinger(event)
+}
+
+// On a touch screen the finger is the pointer: the card it lies on shows its colours for
+// as long as it lies there, and the one it has tapped until that has become the bar (a
+// project that opens keeps what is lit: pageChanges). A finger that pulls the page lights
+// nothing, and what it had lit goes back: the browser takes it over then (pointercancel).
+function handleFinger({ type, pointerId, isPrimary, clientX, clientY }) {
+  if (type === "pointerdown") {
+    letFingerGo()
+    if (!isPrimary) return
+    finger = { id: pointerId, x: clientX, y: clientY, card: null }
+    fingerTimer = window.setTimeout(() => {
+      finger.card = cardUnderFinger()
+      settleColours()
+      // It has just stopped the page.
+      if (hoverSnowSuppressedByScroll()) settleColoursLater()
+    }, FINGER_RESTS_MS)
+    return
+  }
+  if (pointerId !== finger?.id || finger.tapped) return
+  if (type === "pointermove" && Math.hypot(clientX - finger.x, clientY - finger.y) <= FINGER_SLIPS_PX) return
+  // (A tap that stops the page is no order. One while the site itself moves it is.)
+  if (type !== "pointerup" || (hoverSnowSuppressedByScroll() && !pageChanges())) {
+    letFingerGo()
+    return
+  }
+  window.clearTimeout(fingerTimer)
+  finger.tapped = true
+  finger.card ||= cardUnderFinger()
+  settleColours({ order: Boolean(finger.card) })
+  fingerTimer = window.setTimeout(tapIsOver, CLICK_COMES_MS)
+}
+
+// Its article goes back before the project of the tapped card opens.
+function tapIsOver() {
+  if (document.querySelector('.project-detail-drawer[data-drawer-state="closing"]')) fingerTimer = window.setTimeout(tapIsOver, 60)
+  else letFingerGo()
+}
+
+function letFingerGo() {
+  window.clearTimeout(fingerTimer)
+  if (!finger) return
+  finger = null
+  settleColours()
 }
 
 // (A key that scrolls the page is a scroll, not an order.)
@@ -2475,10 +2554,13 @@ function handlePointerGone(event) {
 }
 
 // Whoever drags a card away is on it no longer. (Not every browser says where the
-// pointer is meanwhile.)
+// pointer is meanwhile. A finger that Safari has let lift a card is no pointer afterwards.)
+let draggedByPointer = false
 function handleDrag(event) {
-  if (event.type === "dragstart") finePointerKnown = false
-  else rememberFinePointer(event)
+  if (event.type === "dragstart") {
+    draggedByPointer = finePointerKnown
+    finePointerKnown = false
+  } else if (draggedByPointer) rememberFinePointer(event)
   settleColours()
 }
 
@@ -2719,6 +2801,8 @@ if (window.__RED_SCROLL_FRAME__?.subscribe) {
 window.addEventListener("wheel", handleScroll, { passive: true, capture: true })
 window.addEventListener("pointermove", handlePointerMove, { passive: true, capture: true })
 window.addEventListener("pointerdown", handlePointerMove, { passive: true, capture: true })
+window.addEventListener("pointerup", handlePointerUp, { passive: true, capture: true })
+window.addEventListener("pointercancel", handlePointerUp, { passive: true, capture: true })
 window.addEventListener("keydown", handleKey, { passive: true, capture: true })
 window.addEventListener("pointerover", handlePointerOver, { passive: true, capture: true })
 window.addEventListener("pointerout", handlePointerGone, { passive: true, capture: true })

@@ -69,7 +69,7 @@ async function previewSnapshot(card) {
     const row = element.closest(".project-row")
     const copy = element.querySelector(".project-preview-copy")
     // A project's own logo is its title; the set name stays for screen readers.
-    const text = [...copy.querySelectorAll("h2, p, span")].filter((node) => !node.closest(".has-project-logo")).map((node) => {
+    const text = [...copy.querySelectorAll("h2, p, span")].filter((node) => !node.closest(".has-project-logo, .project-tap-hint")).map((node) => {
       const style = getComputedStyle(node)
       const r = window.__auditRect.call(node)
       return {

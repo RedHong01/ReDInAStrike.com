@@ -19,6 +19,24 @@ let navPushFrame = 0
 let navPushLastTime = 0
 let navResizeObserver = null
 
+// Under a finger a page goes by faster than it can be typed: headings stood over a caret without a letter, or over
+// nothing (Red's films of 30 December 2026). There the words of a page that flies by are written before they come into
+// sight, and a page that is read is typed as ever. With a mouse everything stays as it was.
+const FINGER = window.matchMedia("(hover: none) and (pointer: coarse)")
+const FAST = 1200 // px a second: nobody reads on the way from here on (a calm pull has 1000 to 1150 in its middle, Red's flicks 2200 to 3700)
+const SPEED_OVER_MS = 50
+const HURRY_MS = 150 // as in the opening (opening.js): who is in a hurry has it within this time
+// A sheet on its way (project-drawer-motion.js). "landing" is one with less than a line to go: that is printed on.
+const MOVING_SHEET = '[data-drawer-motion="true"]'
+const typing = new Set() // what is being typed, the first begun first
+const coming = new Set() // blocks not begun, up to a window beyond the edges
+const steps = []
+let comingObserver = null
+let way = 0
+let speed = 0
+let speedAt = 0
+let dragged = false // the page moves by a finger, not by itself (a tap on About)
+
 const bodyStates = new WeakMap()
 const navStates = new WeakMap()
 const navPushStates = new Map()
@@ -148,6 +166,12 @@ function ensureStyles() {
     /* Where a block is made of parts, the caret would be one more of them. */
     [data-typewriter-body="typing"][data-typewriter-caret="none"]::after {
       content: none;
+    }
+
+    /* Under a finger one caret at a time, at the line begun first, once it has a letter; it stands still while it writes. */
+    @media (hover: none) and (pointer: coarse) {
+      [data-typewriter-body="typing"]::after { animation: none; }
+      [data-typewriter-body="typing"]:not([data-typewriter-here])::after { content: none; }
     }
 
     .nav-item {
@@ -700,6 +724,8 @@ function releaseTypedSize(block) {
 }
 
 function finishBodyState(state) {
+  typing.delete(state)
+  state.block.removeAttribute("data-typewriter-here")
   setVisibleCharacterCount(state, state.total)
   state.block.dataset.typewriterBody = "done"
   releaseTypedSize(state.block)
@@ -708,13 +734,69 @@ function finishBodyState(state) {
   bodyObserver?.unobserve(state.block)
 }
 
+const isFast = () => FINGER.matches && dragged && speed >= FAST && performance.now() - speedAt < 100
+
+function placeCaret() {
+  const here = isFast() ? null : [...typing].find((state) => state.visibleCount > 0 && !state.hurried)
+  for (const state of typing) state.block.toggleAttribute("data-typewriter-here", state === here)
+}
+
+/** Whole at once, where nobody sees it come: beyond the edges of the window. */
+function writeWhole(block) {
+  coming.delete(block)
+  comingObserver?.unobserve(block)
+  const state = bodyStates.get(block)
+  if (state?.started) {
+    if (state.frame) cancelAnimationFrame(state.frame)
+    finishBodyState(state)
+    return
+  }
+  block.dataset.typewriterBody = "done"
+  bodyObserver?.unobserve(block)
+}
+
+/** The rest of it within HURRY_MS, from the letter it has got to. */
+function hurry(state) {
+  state.hurried ||= { at: 0, from: Math.max(0, state.visibleCount) }
+}
+
+// First in the frame, before anything is written in it (scroll-frame-runtime.js).
+function followSpeed({ now, deltaY }) {
+  if (!FINGER.matches) return
+  way += deltaY
+  // Safari's first report after a rest has several frames of the way in it. That is where the
+  // measuring begins: taken for one frame's, a calm pull passed for a flick.
+  if (!steps.length || now - steps.at(-1)[0] > 100) {
+    steps.splice(0, steps.length, [now, way])
+    speed = 0
+    return
+  }
+  steps.push([now, way])
+  while (steps.length > 2 && now - steps[1][0] >= SPEED_OVER_MS) steps.shift()
+  const [at, from] = steps[0]
+  speed = (Math.abs(way - from) / Math.max(1, now - at)) * 1000
+  speedAt = performance.now()
+  if (!isFast()) return
+  // Let go, a page of this speed is still fast for so long a way (a phone halves it every 0.35 s).
+  const height = window.innerHeight
+  const ahead = Math.min(height, (speed - FAST) / 2 + 50)
+  const beyond = [...coming].filter((block) => {
+    const rect = block.getClientRects()[0]
+    const off = !rect ? -1 : rect.top >= height ? rect.top - height : rect.bottom <= 0 ? -rect.bottom : -1
+    return off >= 0 && off <= ahead && !block.closest(MOVING_SHEET)
+  })
+  beyond.forEach(writeWhole)
+  typing.forEach(hurry)
+}
+
 function animateBodyState(state, time) {
   // Text whose page is gone has nobody to type for.
-  if (!state.block.isConnected) { state.frame = 0; return }
-  if (!state.startedAt) state.startedAt = time
+  if (!state.block.isConnected) { state.frame = 0; typing.delete(state); return }
+  // (Under a finger the first frame has its letters.)
+  if (!state.startedAt) state.startedAt = FINGER.matches ? time - 1000 / 60 : time
   // Nor is anything typed on a sheet that is going back under its bar: what is
   // there stays as it is, and the clock waits.
-  if (state.block.closest("[data-drawer-motion]")) {
+  if (state.block.closest(MOVING_SHEET)) {
     state.startedAt += Math.max(0, time - (state.seenAt || time))
     state.seenAt = time
     state.frame = requestAnimationFrame((nextTime) => animateBodyState(state, nextTime))
@@ -722,11 +804,18 @@ function animateBodyState(state, time) {
   }
   state.seenAt = time
   const elapsed = time - state.startedAt
-  const count = findTimelineCount(state.timeline, elapsed)
+  let count = findTimelineCount(state.timeline, elapsed)
+  if (state.hurried) {
+    state.hurried.at ||= time - 1000 / 60
+    const share = Math.min(1, (time - state.hurried.at) / HURRY_MS)
+    count = Math.max(count, Math.round(state.hurried.from + (state.total - state.hurried.from) * share))
+  }
   setVisibleCharacterCount(state, count)
+  if (FINGER.matches) placeCaret()
 
   if (count >= state.total) {
     finishBodyState(state)
+    if (FINGER.matches) placeCaret()
     return
   }
 
@@ -782,7 +871,14 @@ function startBodyState(block) {
   holdTypedSize(block, rect)
   setVisibleCharacterCount(state, 0)
 
-  const sequenceDelay = Math.min(motion.blockStaggerMs * 3, bodyStartSequence * motion.blockStaggerMs)
+  coming.delete(block)
+  comingObserver?.unobserve(block)
+  if (isFast()) hurry(state)
+  // The first of a page waits for nobody.
+  if (FINGER.matches && !typing.size) bodyStartSequence = 0
+  typing.add(state)
+
+  const sequenceDelay = state.hurried ? 0 : Math.min(motion.blockStaggerMs * 3, bodyStartSequence * motion.blockStaggerMs)
   bodyStartSequence = (bodyStartSequence + 1) % 4
   window.setTimeout(() => {
     if (block.dataset.typewriterBody !== "typing") return
@@ -801,6 +897,7 @@ function retypeBlock(block) {
   if (existing) {
     if (existing.frame) cancelAnimationFrame(existing.frame)
     if (existing.records) setVisibleCharacterCount(existing, existing.total)
+    typing.delete(existing)
     bodyStates.delete(block)
   }
   bodyObserver?.unobserve(block)
@@ -818,10 +915,16 @@ function retypeBlock(block) {
 const heldBlocks = new Set()
 
 function releaseHeldBlocks() {
-  heldBlocks.forEach((block) => {
-    if (block.isConnected) bodyObserver?.observe(block)
-  })
+  const blocks = [...heldBlocks].filter((block) => block.isConnected)
   heldBlocks.clear()
+  blocks.forEach((block) => bodyObserver?.observe(block))
+  if (!FINGER.matches) return
+  // They were seen in the window: begun now, in the order they are read, not a frame or two later.
+  blocks
+    .map((block) => [block, block.getClientRects()[0]])
+    .filter(([, rect]) => rect && rect.top < window.innerHeight && rect.bottom > 0)
+    .sort(([, a], [, b]) => a.top - b.top)
+    .forEach(([block]) => startBodyState(block))
 }
 
 window.__redTypewriter = Object.freeze({ retype: retypeBlock, release: releaseHeldBlocks })
@@ -832,10 +935,14 @@ function handleBodyIntersections(entries) {
     .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
 
   entering.forEach(({ target }) => {
-    if (target.closest("[data-drawer-motion]")) {
+    if (target.closest(MOVING_SHEET)) {
       bodyObserver?.unobserve(target)
       heldBlocks.add(target)
     } else startBodyState(target)
+  })
+  // Gone out at the top it is written to its end: found whole on the way back, and no caret blinks behind the header.
+  if (FINGER.matches) entries.forEach(({ target, isIntersecting, boundingClientRect }) => {
+    if (!isIntersecting && boundingClientRect.top < 0 && !target.closest(MOVING_SHEET)) writeWhole(target)
   })
 }
 
@@ -843,6 +950,9 @@ function configureBodyObserver() {
   const observing = [...document.querySelectorAll('[data-typewriter-body="observing"]')]
   bodyObserver?.disconnect()
   bodyObserver = null
+  comingObserver?.disconnect()
+  comingObserver = null
+  coming.clear()
 
   if (!("IntersectionObserver" in window) || prefersReducedMotion()) {
     observing.forEach((block) => {
@@ -854,10 +964,21 @@ function configureBodyObserver() {
 
   bodyObserver = new IntersectionObserver(handleBodyIntersections, {
     root: null,
-    rootMargin: `0px 0px -${motion.triggerBottomPct}% 0px`,
+    // Under a finger as soon as its first line is in the window: with an inset a page that came to rest had a heading
+    // over nothing in its lowest eighth for as long as it lay there.
+    rootMargin: `0px 0px -${FINGER.matches ? 0 : motion.triggerBottomPct}% 0px`,
     threshold: motion.triggerThreshold,
   })
-  observing.forEach((block) => bodyObserver.observe(block))
+  if (FINGER.matches) comingObserver = new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => {
+    if (isIntersecting) coming.add(target)
+    else coming.delete(target)
+  }), { rootMargin: "100% 0px" })
+  observing.forEach(watchBlock)
+}
+
+function watchBlock(block) {
+  bodyObserver.observe(block)
+  comingObserver?.observe(block)
 }
 
 function shouldTypeBodyBlock(block) {
@@ -880,6 +1001,7 @@ function releaseStaticMetaBlocks() {
     if (state) {
       if (state.frame) cancelAnimationFrame(state.frame)
       setVisibleCharacterCount(state, state.total)
+      typing.delete(state)
       bodyStates.delete(block)
     }
     block.removeAttribute("data-typewriter-body")
@@ -899,7 +1021,7 @@ function scanBodyBlocks() {
   raw.forEach((block) => {
     if (!shouldTypeBodyBlock(block)) return
     block.dataset.typewriterBody = "observing"
-    bodyObserver.observe(block)
+    watchBlock(block)
   })
 }
 
@@ -968,6 +1090,12 @@ function boot() {
     scheduleNavPushMeasure()
   })
   window.addEventListener("resize", scheduleNavPushMeasure, { passive: true })
+  window.__RED_SCROLL_FRAME__?.subscribe(followSpeed, { priority: 5 })
+  // (A finger that only taps trembles: the site's own glide after a tap on About is no flick.)
+  let from = 0
+  window.addEventListener("touchstart", ({ touches }) => { dragged = false; from = touches[0].clientY }, { passive: true, capture: true })
+  window.addEventListener("touchmove", ({ touches }) => { dragged ||= Math.abs(touches[0].clientY - from) > 8 }, { passive: true, capture: true })
+  FINGER.addEventListener("change", configureBodyObserver)
   window.addEventListener("red:motion-config", (event) => applyMotionConfig(event.detail))
 }
 

@@ -190,7 +190,7 @@ html[data-trial-grid][data-trial-span="8"] { --grid-edge: var(--grid-margin); }
 }
 @media (prefers-reduced-motion: reduce) { .trial-panel, .trial-panel[data-open] { transition: none; } }
 
-/* ---- Which way a booklet's sheets go (sheets.js) --------------------------- */
+/* ---- How a booklet is closed again (sheets.js) ----------------------------- */
 .trial-sheets {
   position: fixed;
   inset: auto 0 0;

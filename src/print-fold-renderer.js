@@ -234,6 +234,13 @@ const GROUND = 218 / 255 // the page's own grey
 const FINEST = 0.6 // the film's edge is drawn as thick as it is (PLY), but at least so many pixels: the finest line that holds still
 const SHEET_BYTES = (COLUMNS + 1) * (ROWS + 1) * 32
 
+// The same view on a canvas that goes on to the right of it. share: how much of that the view takes.
+function widened(camera, share) {
+  const vp = new Float32Array(camera.vp)
+  for (let c = 0; c < 16; c += 4) vp[c] = vp[c] * share + vp[c + 3] * (share - 1)
+  return { ...camera, vp }
+}
+
 export class FoldRenderer {
   // tint: one pass through the film, as sRGB.
   constructor(canvas, { tint }) {
@@ -309,7 +316,8 @@ export class FoldRenderer {
     this.pages[k] = tex
   }
   // ratio: device pixels of the canvas for one CSS pixel (the hairlines are one wide). from, across: it
-  // may show a part of the picture only: where that begins, and how wide the whole is.
+  // may show a part of the picture only: where that begins, and how wide the whole is. It may also go on
+  // past the picture's right edge: what lies there is seen as well.
   resize(width, height, ratio, from = 0, across = width) {
     this.ratio = ratio; this.from = from; this.across = across
     if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height }
@@ -325,15 +333,16 @@ export class FoldRenderer {
   // project-detail-invert-rule): turquoise on red film.
   render(frame, { rush = 0, land = null, rim = null } = {}) {
     const gl = this.gl; if (gl.isContextLost()) return
-    const { width: W, height: H } = this.canvas, { sheets, staples, live = 0 } = frame, shadows = live < 1, { vp } = frame.camera
+    const { width: W, height: H } = this.canvas, { sheets, staples, live = 0 } = frame, shadows = live < 1
+    const whole = Math.max(this.across, this.from + W), lens = whole > this.across ? widened(frame.camera, this.across / whole) : frame.camera, { vp } = lens
     // (A sheet that is still what it was is there already: print-fold-play.js, anew.)
     sheets.forEach((s, k) => { if (s.made !== undefined && this.sent[k] === s.made) return; this.sent[k] = s.made; gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo[k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, s.v) })
     gl.disable(gl.CULL_FACE); this.light.lend(); if (shadows) this.light.see(frame, this, this.pages)
 
-    gl.depthMask(true); gl.viewport(-this.from, 0, this.across, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.depthMask(true); gl.viewport(-this.from, 0, whole, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, W, rim === 0 ? H - Math.ceil(this.ratio) : H)
     // The closed brochure's shadow, as the mockup draws it, lies under everything.
-    if (live > 0) { gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.lying(frame.camera, live, frame.pile); gl.disable(gl.BLEND) }
+    if (live > 0) { gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.lying(lens, live, frame.pile); gl.disable(gl.BLEND) }
     gl.enable(gl.DEPTH_TEST)
     const begin = ({ p, u }) => { gl.useProgram(p); gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform3fv(u.uLight, L); gl.uniform3fv(u.uEye, frame.eye); gl.uniform1f(u.uAmbient, STUDIO.ambient); gl.uniform1f(u.uKey, STUDIO.key); gl.uniform1f(u.uShade, frame.shade); gl.uniform1f(u.uLive, live); return u }
 

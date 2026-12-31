@@ -31,6 +31,7 @@
 // reference/projects/page-map-HANDOFF.md.
 import { sayPages } from "./booklet-folios.js"
 import { mapBook, MAP_WIDTHS } from "./page-map-data.js"
+import { besidePage } from "./side-room.js"
 
 /**
  * `plate`: a picture that belongs to the booklet and stands before it, as tall
@@ -415,10 +416,13 @@ function createFilm({ stage, sheets, items, one, clock, moved, settled, lead }) 
       size = { w, h, gap }
       if (lead) lead.element.style.width = px(h * lead.ratio)
       start = lead ? h * lead.ratio + gap : 0
-      const across = stage.clientWidth + 2 * pad
-      Object.assign(film.style, { top: px(y), left: px(-pad), width: px(across), height: px(h) })
+      // From edge to edge, and on where the page is seen past its right one (side-room.js). A
+      // sheet comes to rest in the middle of the page, as everywhere.
+      const across = stage.clientWidth + 2 * pad, more = besidePage()
+      Object.assign(film.style, { top: px(y), left: px(-pad), width: px(across + more), height: px(h) })
       film.style.setProperty("--film-gap", px(gap))
       film.style.setProperty("--film-side", px((across - w) / 2))
+      film.style.setProperty("--film-more", px(more))
       elements.forEach((unit) => { unit.style.width = px(w); unit.replaceChildren() })
     },
     /** Be at a unit, now. */
@@ -950,8 +954,8 @@ function mountRoom(host, book, { drawn = false } = {}) {
       const quiet = () => film && !out.length
       film = createFilm({ stage, sheets, items, one: plan.one, clock, moved: () => { if (quiet()) paintRead(1) }, settled: (unit) => { if (quiet()) mark(film.units[unit].sheet) } })
       stage.append(film.element)
-      // The next one stands just outside the window.
-      film.layout({ ...plan.large, gap: plan.pad + (stage.clientWidth - plan.large.w) / 2, pad: plan.pad })
+      // The next one stands just outside what is seen.
+      film.layout({ ...plan.large, gap: plan.pad + (stage.clientWidth - plan.large.w) / 2 + besidePage(), pad: plan.pad })
     }
     out = out.filter((other) => other !== one)
     film.put(unitOf(one), one.element)
@@ -1167,7 +1171,7 @@ function mountLine(host, book) {
     const { one, large } = plan
     // What the window shows of the large line, in sheets.
     const span = one ? 2 * large.w + large.gap : large.w, step = span + large.gap
-    const from = film.element.scrollLeft - film.start - (host.clientWidth - large.w) / 2, to = from + host.clientWidth
+    const from = film.element.scrollLeft - film.start - (host.clientWidth - large.w) / 2, to = from + host.clientWidth + besidePage()
     rules.draw(sheets.map((_, sheet) => ({ sheet, from: clamp((from - sheet * step) / span), to: clamp((to - sheet * step) / span) })).filter((part) => part.to - part.from > 0.001))
   }
   const clock = createClock(draw)
@@ -1300,7 +1304,12 @@ class PageMap extends (globalThis.HTMLElement || class {}) {
     // The large pages are fetched as soon as a hand comes near.
     for (const type of ["pointerover", "focusin"]) on(this, type, (event) => { const sheet = sheetOf(event); if (sheet >= 0) map.prepare(sheet) })
     if (map.hover) items.forEach((item, i) => {
-      on(item, "pointerenter", (event) => { if (event.pointerType === "mouse") map.hover(i, true) })
+      on(item, "pointerenter", function enter(event) {
+        if (event.pointerType !== "mouse") return
+        // (A mouse that a tap has left behind is none, invert-cursor.js. A real one is known by its next step.)
+        if (window.__RED_MOUSE__?.isLeftBehind?.(event)) { item.addEventListener("pointermove", enter, { passive: true, once: true }); return }
+        map.hover(i, true)
+      })
       on(item, "pointerleave", () => map.hover(i, false))
     })
     on(this, "keydown", (event) => {

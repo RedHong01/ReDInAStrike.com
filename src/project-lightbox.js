@@ -1,4 +1,5 @@
 import { holdPlateField, releasePlateField } from "./plate-field-halftone.js?v=20261228-place1"
+import { besidePage, downTheScreen } from "./side-room.js"
 
 // A project's inside page is the drawer under its card on the home grid.
 const PROJECT_BODY_SCOPES = [".project-detail-drawer"]
@@ -15,6 +16,9 @@ const LIGHTBOX_OPEN_CLASS = "is-open"
 const FIELD_MODIFIER = "field"
 const LIGHTBOX_OPEN_MS = 440
 const LIGHTBOX_CLOSE_MS = 360
+// A finger often taps twice where a mouse clicks once: the second one within this distance is not meant.
+const FINGER = window.matchMedia("(hover: none) and (pointer: coarse)")
+const TAP_TWICE_PX = 40
 const LIGHTBOX_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
 
 let overlay = null
@@ -27,6 +31,9 @@ let previousHtmlOverflow = ""
 let previousBodyOverflow = ""
 let previousSourceOpacity = ""
 let closeTimer = 0
+let openedBy = null // the tap that opened it: where and when
+let pressedAt = null // where the tap was that closed it
+let fittedWidth = 0
 let animationFrame = 0
 let isClosing = false
 let usesPlateField = false
@@ -74,6 +81,17 @@ function ensureStyles() {
       pointer-events: none;
       overscroll-behavior: contain;
       touch-action: none;
+      /* It covers the window: its ring lies outside that, but for the edge beside
+         the page on an enlarged one. */
+      outline: none;
+    }
+
+    /* Where the page is seen past its right edge (side-strip.js). What is fixed
+       ends at that edge, so there it lies on the page (placeOverlay). */
+    .${LIGHTBOX_CLASS}[data-on-page] {
+      position: absolute;
+      inset: auto auto auto 0;
+      width: calc(100% + var(--side-past, 0px));
     }
 
     .${LIGHTBOX_CLASS}[hidden] {
@@ -159,7 +177,11 @@ function ensureOverlay() {
     // reads as a click outside the open drawer and dismisses it. Closing the
     // preview is this overlay's own business and stops here.
     event.stopPropagation()
-    if (event.target !== previewImage) closeLightbox()
+    if (event.target === previewImage) return
+    // The second tap of two meets the paper beside the picture, which is on its way to the middle by then.
+    if (FINGER.matches && openedBy && performance.now() - openedBy[2] < LIGHTBOX_OPEN_MS && Math.hypot(event.clientX - openedBy[0], event.clientY - openedBy[1]) <= TAP_TWICE_PX) return
+    closeLightbox()
+    pressedAt = isClosing && FINGER.matches ? [event.clientX, event.clientY] : null
   })
 
   previewImage.addEventListener("click", (event) => {
@@ -168,6 +190,16 @@ function ensureOverlay() {
 
   document.body.appendChild(overlay)
   return overlay
+}
+
+// On the page it is as high as the screen, down behind Safari's address bar, but
+// never past the page's end, which it would move. The page does not scroll meanwhile.
+function placeOverlay() {
+  const onPage = besidePage() > 0 && !window.__RED_ENLARGED__?.now
+  const top = window.scrollY, end = document.body.getBoundingClientRect().bottom
+  overlay.toggleAttribute("data-on-page", onPage)
+  overlay.style.top = onPage ? `${top}px` : ""
+  overlay.style.height = onPage ? `${Math.max(window.innerHeight, Math.min(downTheScreen(), end))}px` : ""
 }
 
 function getPreviewTargetRect(naturalWidth, naturalHeight) {
@@ -212,7 +244,9 @@ function lockArticleScroll() {
   previousHtmlOverflow = document.documentElement.style.overflow
   previousBodyOverflow = document.body.style.overflow
   document.documentElement.style.overflow = "hidden"
-  document.body.style.overflow = "hidden"
+  // Not hidden as well: both of them, and the body is a scroller of its own, in which nothing is
+  // pinned any more. The header and the open bar were gone in one frame, on every device.
+  document.body.style.overflow = "visible"
 }
 
 function restoreArticleScroll() {
@@ -235,10 +269,16 @@ function openLightbox(sourceImage) {
   const root = ensureOverlay()
   const source = sourceImage.currentSrc || sourceImage.src
   if (!source || !previewImage) return
+  // The second press of two, before the first has laid the picture over the page. (Opened twice, the
+  // page was held for good, and the picture gone from the article.)
+  if (!root.hidden && !isClosing) return
 
+  // The last one is still on its way back: that ends here. Otherwise the page's being held, for
+  // that picture, was taken for how it had been, and it was held for good.
+  // (Not hidden for that: the paper turns round from where it is.)
+  if (isClosing) { finishClose(null, activeSourceImage); root.hidden = false }
   clearTimeout(closeTimer)
   cancelAnimationFrame(animationFrame)
-  isClosing = false
 
   activeSourceImage = sourceImage
   usesPlateField = Boolean(sourceImage.closest(PLATE_FIELD_SELECTOR)) && holdPlateField(sourceImage)
@@ -256,9 +296,11 @@ function openLightbox(sourceImage) {
   previewImage.style.transform = prefersReducedMotion()
     ? "none"
     : transformBetweenRects(sourceRect, activeTargetRect)
+  fittedWidth = document.documentElement.clientWidth
 
   root.classList.remove(LIGHTBOX_OPEN_CLASS)
   root.classList.toggle(`${LIGHTBOX_CLASS}--${FIELD_MODIFIER}`, usesPlateField)
+  placeOverlay()
   root.hidden = false
   lockArticleScroll()
   hideSourceImage(sourceImage)
@@ -301,6 +343,7 @@ function finishClose(focusTarget, sourceImage) {
   activeTargetRect = null
   previousFocus = null
   isClosing = false
+  pressedAt = null
 
   if (focusTarget instanceof HTMLElement && focusTarget.isConnected) {
     focusTarget.focus({ preventScroll: true })
@@ -360,8 +403,18 @@ document.addEventListener("click", (event) => {
   if (!isEligibleProjectImage(image)) return
 
   event.preventDefault()
+  openedBy = [event.clientX, event.clientY, performance.now()]
   openLightbox(image)
 })
+
+// On its way back a picture lets a press through, so that the next one can be opened. But the second
+// tap of two beside it is not meant for what lies there: on the bar, that closed the whole project.
+// (On the window, before the site's own links hear of it: main.js, handleRouteLinkClick.)
+window.addEventListener("click", (event) => {
+  if (!isClosing || !pressedAt || Math.hypot(event.clientX - pressedAt[0], event.clientY - pressedAt[1]) > TAP_TWICE_PX) return
+  event.preventDefault()
+  event.stopPropagation()
+}, { capture: true })
 
 // Capture, because Escape also closes the drawer this preview was opened from,
 // and the drawer's listener is registered first. The topmost surface answers.
@@ -373,15 +426,24 @@ document.addEventListener("keydown", (event) => {
   }
 }, { capture: true })
 
-window.addEventListener("resize", () => {
+function refit() {
   if (!overlay || overlay.hidden || !previewImage || !activeSourceImage || isClosing) return
 
   const naturalWidth = activeSourceImage.naturalWidth || previewImage.naturalWidth
   const naturalHeight = activeSourceImage.naturalHeight || previewImage.naturalHeight
   if (!naturalWidth || !naturalHeight) return
 
+  fittedWidth = document.documentElement.clientWidth
+  placeOverlay()
   activeTargetRect = getPreviewTargetRect(naturalWidth, naturalHeight)
   previewImage.style.transition = "none"
   previewImage.style.transform = "none"
   setPreviewRect(activeTargetRect)
-}, { passive: true })
+}
+
+window.addEventListener("resize", refit, { passive: true })
+// A phone that is folded gives the page its new width first and says so 0.7 s later. And for a
+// moment after that the page is moved, to keep the reader's place (main.js, holdReadingPlace): an
+// overlay that lies on the page goes with it, in the same frame.
+new ResizeObserver(() => { if (document.documentElement.clientWidth !== fittedWidth) refit() }).observe(document.documentElement)
+for (const moved of ["scroll", "red:page-moved"]) window.addEventListener(moved, () => { if (overlay && !overlay.hidden && overlay.hasAttribute("data-on-page")) placeOverlay() }, { passive: true })

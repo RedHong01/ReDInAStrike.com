@@ -66,6 +66,10 @@
     return box
   }
   const onPage = layer("position:absolute;z-index:19"), onHead = layer("position:fixed;z-index:21")
+  // On the iPhone Duo's outer screen the page is seen past its right edge, by so much (side-strip.js, which is not here yet),
+  // and the header's rule runs on to the edge of the screen. What is fixed is not seen there: that end has a layer of its own.
+  const beside = wide < 500 && typeof GestureEvent !== "undefined" && matchMedia("(hover: none) and (pointer: coarse)").matches ? [outerWidth, screen.width].map((all) => all - wide).find((more) => more > 60 && more < 120) || 0 : 0
+  const onSide = beside ? layer(`position:absolute;z-index:22;left:${wide}px;width:${beside}px;height:0`) : null
   const slip = (box, [x, y, w, h], colour, from) => {
     const piece = document.createElement("div")
     piece.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${colour};transform-origin:${from};will-change:transform`
@@ -86,6 +90,7 @@
     over = true
     onPage.remove()
     onHead.remove()
+    onSide?.remove()
     for (const [type, act] of exits) removeEventListener(type, act, true)
     giveBack()
     note.state = "set"
@@ -132,7 +137,17 @@
   drawing.alt = ""
   drawing.src = new URL("assets/logo-vector.svg", document.body.dataset.base || location.href).href
 
-  lead = draw(slip(onHead, [0, rule[1] - 1, wide, rule[3] + 2], PAPER, "100% 50%"), across, 0, RUN, SURFACE)
+  const run = [0, rule[1] - 1, wide + beside, rule[3] + 2]
+  lead = draw(slip(onHead, run, PAPER, "100% 50%"), across, 0, RUN, SURFACE)
+  if (onSide) {
+    // One edge crosses both. (Here from the page's edge on.) The rule lies on its own paper: that of the column
+    // (side-strip.js) comes under it meanwhile, and through each other the two were darker than the one on the page.
+    Object.assign(onSide.style, { height: `${rule[1] + rule[3] + 2}px`, overflow: "clip" })
+    const end = document.createElement("div"), ink = "rgba(var(--rich-black-rgb),var(--header-rule-alpha,0.82))"
+    end.style.cssText = `position:absolute;left:0;top:${rule[1]}px;width:${beside}px;height:${rule[3]}px;background:linear-gradient(${ink},${ink}),${PAPER}`
+    onSide.append(end)
+    draw(slip(onSide, [-wide, ...run.slice(1)], PAPER, "100% 50%"), across, 0, RUN, SURFACE)
+  }
   // The four characters stand in two rows on a field of 80 by 103, and under them ReDInAStrikE: four words, as its capitals
   // say. Each character is set together with its word, by the same edge: 刹 ReD, 那 In, 繁 A, 紅 StrikE.
   const unit = name[3] / 103, left = name[0] + (name[2] - 80 * unit) / 2, part = (x, y, r, b) => slip(onHead, [left + x * unit, name[1] + y * unit, (r - x) * unit, (b - y) * unit], PAPER, "100% 50%")

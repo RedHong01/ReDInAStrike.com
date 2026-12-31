@@ -25,7 +25,7 @@
 // Behind the site header, too, the slot goes by with the page. That is opaque as long as a
 // bar is folded under it (styles.css), or the bar's colour would shine through.
 import { hasScrollClock, scrollWay } from "./scroll-clock.js"
-import { AWAY, laySideBar, raiseSideBar, sideBar, sizeSideBar, takeSideBar, THERE } from "./side-strip.js"
+import { alignSideBar, AWAY, laySideBar, raiseSideBar, sideBar, sizeSideBar, takeSideBar, THERE } from "./side-strip.js"
 
 const root = document.documentElement
 // As thick as a rule is (--rule-weight).
@@ -42,6 +42,40 @@ let about = false
 let under = null
 let place = ""
 let ways = []
+// Its upper and its lower rule by the scroll. And how far it still is from its place while it is
+// carried up to the site header (0: it is not): the page stands by then as it will, and by the
+// scroll the bar had come to the header and had no upper rule. It was without one all the way.
+// "up": it has its rule. "there", as good as, or landed a moment ago: it has none, wherever the
+// scroll is. Landing, the page takes another length, and in Safari a way by the scroll is in
+// another place for a frame or two (scroll-clock.js): the rule was seen once more, under the
+// header's.
+const LANDED_MS = 120
+let rules = null
+let away = 0
+let stage = ""
+let landing = 0
+const rulesNow = () => (stage ? { ...rules, upper: [[0, stage === "up" ? THERE : AWAY]] } : rules)
+
+// From here on by the scroll again.
+function endCarry() {
+  clearTimeout(landing)
+  landing = 0
+  stage = ""
+  if (!rules) return
+  ways[0]?.set(rules.upper)
+  laySideBar({ rules })
+}
+
+// The page rests on a whole pixel, and what lies in it stands up to 2 px higher then than the bar
+// that is pinned: under the header nobody sees that. Carried, the bar had the upper edge of its
+// ground over its own, and two rules. So long the ground begins where the bar does.
+function trimGround() {
+  // (Under a mouse there is none, nor any more once a wheel was turned: main.js, headerTouchFold.)
+  if (!of) return
+  const [bar, slot] = away > 0 ? [of, ground].map((element) => element.getClientRects()[0]?.top) : []
+  ground.style.clipPath = bar > slot ? `inset(${(bar - slot).toFixed(2)}px 0px -2px)` : ""
+  alignSideBar(bar - slot || 0)
+}
 
 // A bar on its way in or out has its own ground (project-bar-motion.js). Once that has
 // landed, it stands here, though its type is still to come.
@@ -99,6 +133,7 @@ export function layProjectBarGround(card, { top, height, compact, header, header
     root.toggleAttribute("data-project-bar-unclocked", !hasScrollClock)
     watcher.observe(root, { subtree: true, attributes: true, attributeFilter: ["data-project-preview-transition", "data-project-preview-motion", "data-project-preview-ready", "data-project-bar-seams"] })
   }
+  if (stage && !away && (!landing || window.scrollY < top - header - NEAR)) endCarry()
   root.toggleAttribute("data-project-bar-folded", progress > 0)
   root.toggleAttribute("data-project-bar-small", progress >= 1)
   // Under the last row About begins, with a rule of its own.
@@ -146,12 +181,15 @@ export function layProjectBarGround(card, { top, height, compact, header, header
     [small, AWAY], [small, { translate: `0px ${RULE}px` }], [own, THERE], [gone, THERE], [gone, AWAY],
   ]
   const rise = [[meets, { translate: `0px ${small + compact - meets}px` }], [small, { translate: `0px ${compact}px` }]]
-  laySideBar({ top, from: meets, to: leaves, rules: { upper, lower }, ground: ground.style.background, rule: ground.style.color, over: { rise, height, ...under } })
+  rules = { upper, lower }
+  laySideBar({ top, from: meets, to: leaves, compact, loose: card.hasAttribute("data-project-bar-loose"), rules: rulesNow(), ground: ground.style.background, rule: ground.style.color, over: { rise, height, ...under } })
   size()
+  if (away > 0) trimGround()
   if (!over) return
   over.style.height = `${height}px`
-  if (ways.length) [upper, lower, rise].forEach((stops, index) => ways[index].set(stops))
-  else ways = [scrollWay(card, upper, "::before"), scrollWay(card, lower, "::after"), scrollWay(over, rise)]
+  const { upper: above } = rulesNow()
+  if (ways.length) [above, lower, rise].forEach((stops, index) => ways[index].set(stops))
+  else ways = [scrollWay(card, above, "::before"), scrollWay(card, lower, "::after"), scrollWay(over, rise)]
 }
 
 /** What lies in the page at the bar's place, and goes with it when that is carried. */
@@ -164,6 +202,24 @@ export const barGroundParts = () => [ground, sideBar()].filter((part) => of && p
 export function raiseProjectBarGround(by) {
   if (over) over.style.top = `${by}px`
   raiseSideBar(by)
+}
+
+/**
+ * The bar is carried, and `off` px further down than it stands in the page (playDrawerOpening);
+ * 0 once it is not, and `landed` when it has come there.
+ */
+export function carryProjectBarGround(off, landed = false) {
+  if (!(off > 0) && !away) return
+  away = Math.max(0, off)
+  trimGround()
+  clearTimeout(landing)
+  landing = !away && landed ? setTimeout(endCarry, LANDED_MS) : 0
+  const next = away > NEAR ? "up" : away || landed ? "there" : ""
+  if (next === stage) return
+  stage = next
+  if (!rules) return
+  ways[0]?.set(rulesNow().upper)
+  laySideBar({ rules: rulesNow() })
 }
 
 /** Have the page laid out once more, by something nobody can see. */
@@ -179,8 +235,11 @@ export function takeProjectBarGround() {
   ground.remove()
   over?.removeAttribute("style")
   takeSideBar()
-  of = over = sheet = under = null
+  clearTimeout(landing)
+  of = ground = over = sheet = under = rules = null
   about = false
+  away = landing = 0
+  stage = ""
   place = ""
   ways = []
   root.removeAttribute("data-project-bar-ground")

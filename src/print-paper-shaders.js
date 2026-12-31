@@ -256,7 +256,7 @@ uniform float uJoin[9];
 uniform vec4 uOverPage, uOverSheet, uOverGap;
 // How much of what is on a sheet's back, or on the other half of a folded one, is still to be
 // seen through it: 1 in the book, 0 on a page alone (print-loose-model.js).
-uniform float uShows;
+uniform float uShows, uFades; // (uFades: 1, and what is seen through rice paper goes as softly, on trial: print-loose-model.js, FOLDS_BACK)
 ${paperEdges}${shadowMask}
 ${color}
 // Where a place on the page lies in its picture: never beyond the page's own edge
@@ -574,7 +574,7 @@ void main() {
     // their own the thin places are darker and the strands whiter; over a
     // light page the two nearly cancel, so the sheet's own share is pushed
     // past that, most for the strands, to keep them and its clouds in sight.
-    float pass = clamp(uSeeThrough * cloud * (1.0 - ink) * (1.0 - reverseInk), 0.0, 0.95);
+    float pass = clamp(uSeeThrough * cloud * (1.0 - ink) * (1.0 - reverseInk * mix(1.0, uShows, uFades)), 0.0, 0.95);
     float touch = exp(-max(vWorld.z - uRest - (uSaddle.x > 0.0 ? saddle(vWorld.x) : 0.0), 0.0) / 0.008) * (vWorld.x < 0.0 ? uUnder.x : uUnder.y);
     // What comes back through the sheet without a page to show: lifted off
     // it, that page's light spread into a glow; on the bare table (whatever
@@ -703,12 +703,18 @@ float box(vec2 p, vec4 r, float blur) {
 // (Of a booklet that lies on the table it goes on under the paper's own edge, which fades within a pixel: rim.
 // And it has gone so far off it: on a card, where the rule over it is.)
 uniform float uReach;
+// The left half of a book that is folded back, on its way round behind the page: how far it reaches to the left, half way up
+// the page, and how much further for every page width up; how much lower it is at its far end than at the spine; and how
+// much of it is still there (0: none, as in every other book).
+uniform vec4 uLeft;
 float rim = 0.0, ending = 0.0;
 float side(float off, float one, float other, float high) {
   if (off <= -rim) return 0.0;
   off = max(off, 0.0);
   return (1.0 - ending * smoothstep(0.25 * uReach, uReach, off)) * 0.25 * (1.0 - off / length(vec2(off, high))) * (one / length(vec2(one, off)) + other / length(vec2(other, off)));
 }
+// The share that a sheet over the table keeps from a place so far in under its edge (below 0: so far out beside it).
+float under(float far, float high) { return 0.5 + 0.5 * far / length(vec2(far, high)); }
 // spine: how open its side at the spine is, left (x) or right (y) of it.
 float beside(vec2 p, vec4 r, float high, vec2 spine) {
   vec2 lo = p - r.xz, hi = r.yw - p;
@@ -784,6 +790,15 @@ void main() {
       most = uSheet[i].w * standing(t, uSheet[i], uSheetHigh[i], -0.6 * roll);
       key = max(key, most.x); room = max(room, most.y);
     }
+    // The left half on its way round: one with the page at the spine, and nearer to the table the further out it is.
+    if (uLeft.w > 0.0) {
+      float wide = max(uLeft.x + uLeft.y * up, 0.02), own = high - uGround.x - uGround.y * t.y, rise = max(own + uLeft.z, 0.004) - own;
+      float level = t.x - slope.x * own, x = level > 0.0 ? level : level / (1.0 - slope.x * rise / wide), tops = own + rise * clamp(-x / wide, 0.0, 1.0), y = t.y - slope.y * tops, soft = max(uSoftBox * tops / uLight.z, 0.008);
+      float half_ = smoothstep(-wide - soft, -wide + soft, x) * (1.0 - smoothstep(1.0 - soft, 1.0 + soft, x)) * smoothstep(-h - soft, -h + soft, y) * (1.0 - smoothstep(h - soft, h + soft, y));
+      // (Under its far corner, as that comes up, one sees the table: so what a roof keeps from a place is asked, in and out of it.)
+      float air = under(t.x + wide, own + rise) * under(1.0 - t.x, tops) * under(h - t.y, tops) * under(t.y + h, tops);
+      key = max(key, uLeft.w * half_); room = max(room, uLeft.w * air * close(length(max(vec2(-wide - t.x, abs(t.y) - h), 0.0))));
+    }
     // The roll stands clear of the table at its left edge, half way up. (Added, not
     // the darker of the two: they are two sides of one thing, and meet at its corners.)
     float off = -roll - t.x;
@@ -797,7 +812,7 @@ void main() {
   lost += max(room, keptRoom(p) * (p.x < 0.0 ? uRoom.x : uRoom.y)) * (1.0 - uKeyShare);
   if (uLooseSheets > 0) {
     // (The table lies lower under a folded book: the place on it that is seen here.)
-    vec2 low = vec2(uLooseGround.x + TABLE, uLooseGround.y), t = uEye.xy + (p - uEye.xy) * (uEye.z - low.x - low.y * uEye.y) / (uEye.z + low.y * (p.y - uEye.y));
+    vec2 low = vec2(min(uLooseGround.x + TABLE, 0.0), uLooseGround.y), t = uEye.xy + (p - uEye.xy) * (uEye.z - low.x - low.y * uEye.y) / (uEye.z + low.y * (p.y - uEye.y));
     vec3 kept = looseKept(vec3(t, uLooseGround.x + uLooseGround.y * t.y), 1.0);
     lost = mix(lost, (kept.x - kept.z * uThrough) * uKeyShare + kept.y * (1.0 - uKeyShare), uLooseShare);
   }

@@ -165,10 +165,3 @@ export function scrollWay(element, stops, pseudo) {
   ways.add(way)
   return way
 }
-
-/** Goes with the page, but is held in the window from `from` px of its scroll to `to`. */
-export const heldBetween = (from, to = REACH_PX) => [
-  [0, { transform: "translateY(0px)" }],
-  [from, { transform: "translateY(0px)" }],
-  [to, { transform: `translateY(${(to - from).toFixed(2)}px)` }],
-]

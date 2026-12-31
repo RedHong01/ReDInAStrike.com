@@ -22,8 +22,8 @@ import { createScrollFold } from "./scroll-fold.js"
 import { whenPictureIsThere } from "./binary-surface-core.js?v=20260905-perf1"
 import { createHeaderNavFold } from "./header-nav-fold.js"
 import { createHeaderTouchFold } from "./header-touch-fold.js"
-import { barGroundParts, layProjectBarGround, nudgeProjectBarGround, paintProjectBarGround, raiseProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
-import { carrySideBar, pastPinnedBar, shareSideBar, syncSideStrip } from "./side-strip.js"
+import { barGroundParts, carryProjectBarGround, layProjectBarGround, nudgeProjectBarGround, paintProjectBarGround, raiseProjectBarGround, takeProjectBarGround } from "./project-bar-ground.js"
+import { carrySideBar, looseSideBar, pastPinnedBar, shareSideBar, syncSideStrip } from "./side-strip.js"
 import { paintedPicture, projectBarPrint, projectBarWay, projectPictureLayer } from "./project-bar-print.js"
 import { isStackedProjectBar } from "./stacked-project-bar.js"
 import {
@@ -72,6 +72,8 @@ const PROJECT_PREVIEW_ACTIVE_ATTRIBUTE = "data-project-preview-active"
 const PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE = "data-project-preview-header-seam"
 const PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE = "data-project-preview-about-seam"
 const DITHER_CATEGORY_ENTER_ATTRIBUTE = "data-dither-category-enter-reveal"
+// A card that comes home among dots, as dots (bringHomeAsDots). Its plate takes the mark off.
+const DOTS_COME_HOME_ATTRIBUTE = "data-dots-come-home"
 const MEDIA_DOMINANT_SAMPLE_MAX = 42
 const MEDIA_DOMINANT_ALPHA_MIN = 24
 const MEDIA_DOMINANT_CACHE_LIMIT = 96
@@ -425,6 +427,9 @@ const PROJECT_RULE_UPDATE_MARGIN = 280
 // Quiet time after the last scroll-driven header change before the header
 // publishes "settled" to geometry consumers.
 const HEADER_TRACK_SETTLE_MS = 140
+// The first thing the page is used with is a finger. With a mouse all of what asks this stays as
+// it was. (`headerTouchFold.finger` is another question: whether it is a finger just now.)
+const FINGER = window.matchMedia("(hover: none) and (pointer: coarse)")
 // Where the catalogue's rows stand clear of the logo (styles.css), and so get
 // wider as it shrinks.
 const CATALOGUE_BESIDE_LOGO = window.matchMedia("(min-width: 981px) and (orientation: landscape)")
@@ -2781,6 +2786,42 @@ function projectHeadTitleMarkup(project) {
   return `<h2 class="has-project-logo"><span class="project-preview-title-text">${escapeHtml(title)}</span><img class="project-preview-logo" ${imageSourceAttrs(project.titleLogo)} alt="" aria-hidden="true" loading="eager" decoding="async" /></h2>`
 }
 
+// What a second activation of an open bar does. With a mouse the cursor says it ("Click
+// again to view", invert-cursor.js). A finger has none, so under a finger the bar's own
+// sentence ends in it: it is set, comes up, folds and goes as the words before it do. (A
+// line of its own on every card Red had taken off on 10 September 2026.) Once the article
+// is out it is wiped off; its room stays, or the bar would get another height. And whoever
+// has opened one article knows: no other bar says it again.
+const TAP_HINT = "Tap\u00a0to\u00a0view."
+let tapHintIsKnown = false
+function sayTapHint(card, says) {
+  const old = card.querySelector(".project-tap-hint")
+  if (old) {
+    old.previousSibling?.remove()
+    old.remove()
+  }
+  // (With a project's own address its article opens by itself.)
+  const sentence = says && !tapHintIsKnown && !siteState.projectRouteEntry && card.querySelector(".project-preview-summary")
+  if (!sentence) return
+  const hint = document.createElement("span")
+  hint.className = "project-tap-hint"
+  hint.setAttribute("aria-hidden", "true")
+  hint.textContent = TAP_HINT
+  sentence.append("\u00a0", hint) // (With the word before it: by itself on a last line it read like a button.)
+}
+
+function wipeTapHint(card) {
+  if (!siteState.projectRouteEntry) tapHintIsKnown = true
+  const hint = card.querySelector(".project-tap-hint:not([data-away])")
+  if (!hint) return
+  hint.setAttribute("data-away", "")
+  if (prefersReducedMotion()) return
+  hint.animate(
+    [{ clipPath: "inset(-20% -2% -20% -2%)", visibility: "visible" }, { clipPath: "inset(-20% 100% -20% -2%)", visibility: "visible" }],
+    { duration: 210, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  )
+}
+
 // Identity flags the card's own CSS reads in every state, including the
 // snapshots that copy it (they keep its attributes).
 function projectIdentityAttributes(project) {
@@ -4106,7 +4147,8 @@ function applyHeaderProgress(progress, options = {}) {
   const glassAlpha = 0.76 + (1 - 0.76) * coverProgress
   const glassBlur = 18 + (26 - 18) * coverProgress
   const glassShadowAlpha = 0
-  const ruleAlpha = 0.82
+  // (On a phone it stands a thumb's breadth over the rule of an open bar, and looked paler.)
+  const ruleAlpha = FINGER.matches ? 1 : 0.82
   // Read before anything is written: after the writes the same question costs
   // a layout of the whole page, in every frame of the fold.
   const scrollTop = windowScrollTop()
@@ -4472,6 +4514,7 @@ function loosenProjectBar(card, top, bottom, travel = LOOSE_TRAVEL_PX) {
     top > readHeaderMetrics().compactHeight + travel
   if (card.hasAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE) === loose) return
   card.toggleAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE, loose)
+  looseSideBar(loose)
   // It looks what is pinned there after a layout, and not again after the one that has let
   // the bar loose.
   clearTimeout(siteState.projectBarLooseTimer)
@@ -4658,8 +4701,9 @@ function foldProjectPreviewLead({ settled = false } = {}) {
   }
   // One pixel of scroll past the pin removes one pixel of height: the
   // mapping the drawer lead uses, so both bars fold identically.
-  // Less than a pixel is the browser rounding the page position, not a fold.
-  const progress = held < 0.75 ? 0 : clamp(held / travel, 0, 1)
+  // Less than a pixel is the browser rounding the page position, not a fold. (On a phone every
+  // bar opens at that place, rounded up to a whole pixel: projectPreviewCardCenterTargetY.)
+  const progress = held < (headerTouchFold.finger ? 1 : 0.75) ? 0 : clamp(held / travel, 0, 1)
   // Back at the pin the edge is home, but the inside still follows it. Keep
   // the borrowed state until that has arrived too, or a quick return snaps the
   // type and the picture to rest in one frame.
@@ -7218,8 +7262,13 @@ function setupNavHoverInteraction() {
   })
 
   items.forEach((item) => {
-    item.addEventListener("pointerenter", (event) => {
+    item.addEventListener("pointerenter", function enter(event) {
       if (event.pointerType === "touch") return
+      // (A mouse that a tap has left behind is none, invert-cursor.js. A real one is known by its next step.)
+      if (window.__RED_MOUSE__?.isLeftBehind?.(event)) {
+        item.addEventListener("pointermove", enter, { passive: true, once: true })
+        return
+      }
       hoveredItem = item
       setActive(item)
     })
@@ -7452,7 +7501,7 @@ function startResponsiveLayoutTransition() {
 }
 
 function setupHeader() {
-  syncSideStrip(readHeaderMetrics())
+  syncSideStrip()
   siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
   siteState.galleryObservedScrollY = readFooterGalleryScrollY()
   if (isHomeReturnTransitionActive()) {
@@ -7519,7 +7568,7 @@ function setupHeader() {
     // see the new width, not the previous one.
     siteState.headerMetricsWidth = -1
     siteState.headerMetrics = null
-    syncSideStrip(readHeaderMetrics())
+    syncSideStrip()
     siteState.detailHeaderLiveBottomDirty = true
     // A sheet in motion was measured at the old width: it lands now.
     const moving = activeProjectDetailDrawer()
@@ -7532,6 +7581,11 @@ function setupHeader() {
     // menu trailed behind the scroll that was folding them.
     if (window.innerWidth !== siteState.layoutWidth) {
       startResponsiveLayoutTransition()
+      // A page on its way to a card is there now as well: the bar comes in where it belongs at this width.
+      if (headerTouchFold.finger && siteState.projectPreviewScrollFinish) {
+        readingPlace = null
+        siteState.projectPreviewScrollFinish()
+      }
       keepReadingPlace()
     }
     siteState.layoutWidth = window.innerWidth
@@ -7633,6 +7687,7 @@ function restoreCardBaseMutedState(card) {
   card.removeAttribute(PROJECT_PREVIEW_ACTIVE_ATTRIBUTE)
   card.removeAttribute(PROJECT_PREVIEW_FILTER_MUTED_ATTRIBUTE)
   card.removeAttribute(DITHER_CATEGORY_ENTER_ATTRIBUTE)
+  card.removeAttribute(DOTS_COME_HOME_ATTRIBUTE)
 
   if (card.dataset.filterMuted === "true") {
     card.classList.add("is-filter-muted")
@@ -7640,6 +7695,17 @@ function restoreCardBaseMutedState(card) {
   } else {
     card.classList.remove("is-filter-muted")
   }
+}
+
+// Another project is about to open, and all other cards are dots. The one that leaves comes home
+// as the dots of its place, from its first frame on: in its colours it stood there whole, half
+// under the header, and broke up a moment later (Red, 28 December 2026, 「直接恢复的就是部分的它」).
+function bringHomeAsDots(card) {
+  card.removeAttribute(PROJECT_PREVIEW_ACTIVE_ATTRIBUTE)
+  card.setAttribute(PROJECT_PREVIEW_FILTER_MUTED_ATTRIBUTE, "true")
+  card.setAttribute(DOTS_COME_HOME_ATTRIBUTE, "true")
+  card.classList.add("is-filter-muted")
+  ensureProjectHalftoneCanvas(card)
 }
 
 function clearProjectPreviewFilterState(catalog, options = {}) {
@@ -7687,6 +7753,7 @@ function syncProjectPreviewFilterState(catalog, activeCard) {
       card.setAttribute(PROJECT_PREVIEW_ACTIVE_ATTRIBUTE, "true")
       card.removeAttribute(PROJECT_PREVIEW_FILTER_MUTED_ATTRIBUTE)
       card.removeAttribute(DITHER_CATEGORY_ENTER_ATTRIBUTE)
+      card.removeAttribute(DOTS_COME_HOME_ATTRIBUTE)
       card.classList.remove("is-filter-muted")
       return
     }
@@ -8266,7 +8333,7 @@ function playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeam
   holdProjectBarStill(card)
   card.setAttribute("data-project-bar-push", "ground")
   card.setAttribute("data-project-bar-seams", "drawn")
-  const ground = projectBarGround(card, side)
+  const ground = projectBarGround(card, side, projectPreviewLeadFlowTop(card))
   const print = projectBarPrint(card, side, {
     picture: () => pictureRelayPlay(card),
     type: () => typeProjectPreviewCopy(card),
@@ -8522,6 +8589,22 @@ function createProjectBarSeams(bar, side, seams, { places, stays = false, live =
   const list = (name) => seams[name] && line(`list-${name}`, seams[name].color, seams[name].opacity)
   const elements = { barUpper: line("bar-upper", color), barLower: line("bar-lower", color), listUpper: list("upper"), listLower: list("lower") }
   document.body.append(layer)
+  // On a phone a bar comes in at its pin, where the browser holds it. Laid on the page like the others, its
+  // lower rule went along with one that is pulled meanwhile, into the bar's colour. So it is pinned as the
+  // bar is: its box begins where the bar lies in the page, and in there it lies as far down, and is pinned
+  // as far under the bar's pin, as it lies under the bar's top. Both are held and let go at the same scroll.
+  // (A box on the page, and not `fixed`: side-strip.js says why.)
+  const pinned = FINGER.matches ? [bar, bar.closest(".project-row")].find((element) => element && getComputedStyle(element).position === "sticky") : null
+  const heldBox = pinned && Number.isFinite(projectPreviewLeadFlowTop(bar)) ? document.createElement("div") : null
+  if (heldBox) {
+    // (The list may end where the bar did before it opened: it goes on by the bar's height.)
+    const { bottom } = bar.closest(".catalog").getBoundingClientRect(), { height } = bar.getBoundingClientRect()
+    heldBox.className = "project-bar-seams project-bar-seams--held"
+    heldBox.setAttribute("aria-hidden", "true")
+    heldBox.style.height = `${Math.max(0, bottom + height - projectPreviewLeadFlowTop(bar)).toFixed(2)}px`
+    heldBox.append(elements.barLower)
+    document.body.append(heldBox)
+  }
   return {
     // `share`: the part of the way the bar's edge still has to go; `box`: the
     // bar as it is painted, on screen, were it full bleed.
@@ -8531,13 +8614,22 @@ function createProjectBarSeams(bar, side, seams, { places, stays = false, live =
       const now = places()
       const weights = live && now ? ["upper", "lower"].map((name) => seams[name] && projectBarRuleWeight(getComputedStyle(seams[name].rule[0], seams[name].rule[1]).transform)) : []
       const { scrollX, scrollY, devicePixelRatio } = window
+      // (In every frame anew: a phone may be turned meanwhile, and the bar lies elsewhere in the page then.)
+      const flow = heldBox ? projectPreviewLeadFlowTop(bar) : Number.NaN, top = heldBox ? pinned.getClientRects()[0]?.top ?? box.top : 0
+      if (Number.isFinite(flow)) heldBox.style.top = `${(flow + scrollY).toFixed(2)}px`
       // On whole rows of pixels, all of them the same way.
       const set = (element, left, right, y) => {
         if (!element) return
         const row = Math.round(y * devicePixelRatio) / devicePixelRatio
-        element.style.left = `${(left + scrollX).toFixed(2)}px`
-        element.style.top = `${(row + scrollY).toFixed(2)}px`
         element.style.width = `${Math.max(0, right - left).toFixed(2)}px`
+        if (!heldBox || element !== elements.barLower) {
+          element.style.left = `${(left + scrollX).toFixed(2)}px`
+          element.style.top = `${(row + scrollY).toFixed(2)}px`
+          return
+        }
+        element.style.marginLeft = `${(left + scrollX).toFixed(2)}px`
+        element.style.marginTop = `${(row - top).toFixed(2)}px`
+        element.style.top = `calc(var(--project-preview-sticky-top) + ${(row - top).toFixed(2)}px)`
       }
       const width = box.right - box.left
       const edge = side === "right" ? box.right - width * (1 - share) : box.left + width * (1 - share)
@@ -8568,7 +8660,7 @@ function createProjectBarSeams(bar, side, seams, { places, stays = false, live =
         else set(element, Math.max(left, edge), right, y)
       }
     },
-    remove() { layer.remove() },
+    remove() { layer.remove(); heldBox?.remove() },
   }
 }
 
@@ -9068,6 +9160,11 @@ function projectPreviewSlot(card) {
   return { top: projectPreviewSlotTop(card), bottom: next ? next.getClientRects()[0].top : row.getClientRects()[0].bottom }
 }
 
+// A phone, and any window lower than this: with an open bar in its middle there is no room
+// left for the list.
+const PHONE_PX = 560
+const LOW_WINDOW_PX = 700
+const barOpensAtHeader = () => headerTouchFold.finger && (window.innerWidth < PHONE_PX || Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0) < LOW_WINDOW_PX)
 function projectPreviewCardCenterTargetY(card) {
   if (!card?.isConnected) return null
   const rect = card.getBoundingClientRect()
@@ -9095,11 +9192,15 @@ function projectPreviewCardCenterTargetY(card) {
   const barTop = projectPreviewSlotTop(card)
   // A card taller than the band (a phone held sideways) stops at the header:
   // any further and its bar would open already folded.
-  return clamp(
-    scrollY + Math.min(rect.top + rect.height * 0.5 - readableCenter, barTop - headerBottom),
-    0,
-    pageMaxScrollY(),
-  )
+  const middle = scrollY + Math.min(rect.top + rect.height * 0.5 - readableCenter, barTop - headerBottom)
+  // Opened there, a bar left the list 0 to 127 px on an iPhone Duo's outer screen, 598 px high,
+  // and two of them ended below it. So under a finger it opens where it is pinned later anyway,
+  // right under the small header: the list gets all the room there is, the article after it, too.
+  // (Up to a whole pixel, as in projectDetailBarStartY.)
+  const target = barOpensAtHeader()
+    ? Math.ceil(scrollY + barTop - readHeaderMetrics().compactHeight - 0.02)
+    : middle
+  return clamp(target, 0, pageMaxScrollY())
 }
 
 // `atLeast`: something else is under way for so long, in ms.
@@ -9201,7 +9302,8 @@ function holdProjectPreviewScreenTop(element, top) {
 // open that follows mutes it again; restoring colour in between would flash
 // every card), and the clicked card's picture holds still on screen while the
 // returning row changes height above it.
-function retractProjectPreviewBeforeSwitch(current, card) {
+// `risen`: an article has just gone back under its bar, and what stands below has come up with it.
+function retractProjectPreviewBeforeSwitch(current, card, risen = false) {
   cancelProjectPreviewAnchor()
   cancelProjectPreviewScrollMotion()
   const motionId = ++siteState.projectPreviewMotionId
@@ -9215,6 +9317,7 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   if (exitMotion) document.documentElement.dataset.projectPreviewTransition = "exiting"
   // Commit the compact row under the snapshot, as a direct close does.
   commitProjectPreviewState(current, false, { refresh: false, keepMuted: true })
+  if (headerTouchFold.finger) bringHomeAsDots(current)
   holdProjectPreviewFollowers(exitMotion, current)
   holdProjectPreviewScreenTop(held, heldTop)
   // The open waits on the queue: it runs once the retract has landed and the
@@ -9233,6 +9336,16 @@ function retractProjectPreviewBeforeSwitch(current, card) {
   } else {
     clearProjectPreviewMotion(current)
     refreshAfterProjectPreviewChange()
+  }
+  // On a touch screen a card goes one way only: brought up by the end of the article, it is not
+  // taken back down to the middle of the window, but stays there until it is pushed out.
+  const waits = siteState.projectPreviewTransitionIntent
+  if (risen && leaves && waits && headerTouchFold.finger &&
+      current.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      projectPreviewSlotTop(card) >= paintedHeaderBottom() - 1 &&
+      projectPreviewCardCenterTargetY(card) < (window.scrollY || window.pageYOffset || 0)) {
+    waits.stay = true
+    return
   }
   // The page comes to rest together with the bar that leaves, not before it:
   // where cards stack, that bar's lower edge still brings the clicked card up.
@@ -9277,13 +9390,13 @@ function handleProjectFontsLoaded() {
   requestProjectDetailHeaderUpdate()
 }
 
-function requestProjectPreviewExpansion(card) {
+function requestProjectPreviewExpansion(card, risen = false) {
   warmProjectTypeSystem(card)
   if (activeProjectDetailDrawer() && activeProjectDetailDrawer().card !== card &&
-      leaveProjectDetail(() => requestProjectPreviewExpansion(card))) return
+      leaveProjectDetail((article, drewUp) => requestProjectPreviewExpansion(card, drewUp), { asDots: headerTouchFold.finger })) return
   const current = activeProjectPreview()
   if (current && current !== card && !document.documentElement.dataset.projectPreviewTransition) {
-    retractProjectPreviewBeforeSwitch(current, card)
+    retractProjectPreviewBeforeSwitch(current, card, risen)
     return
   }
   smoothScrollProjectPreviewCardToCenter(card, () => {
@@ -9304,6 +9417,9 @@ function rebaseScrollOwners() {
   siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
   siteState.pendingScrollDelta = 0
   window.__RED_SCROLL_FRAME__?.rebase?.()
+  // An opened picture that lies on the page goes with it in the same frame (project-lightbox.js):
+  // the scroll itself is told only in the next one.
+  window.dispatchEvent(new Event("red:page-moved"))
 }
 
 // The page position at which an article's bar stands right under the folded
@@ -9370,6 +9486,8 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
     dropProjectDetailDraft(current)
     current.setAttribute("aria-expanded", "false")
     current.querySelector(".project-preview-copy")?.setAttribute("aria-hidden", "true")
+    current.removeAttribute("aria-description")
+    sayTapHint(current, false)
     clearProjectPreviewMotion(current)
   }
 
@@ -9387,6 +9505,9 @@ function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted =
   card.classList.toggle("is-project-preview", expanded)
   card.setAttribute("aria-expanded", expanded ? "true" : "false")
   card.querySelector(".project-preview-copy")?.setAttribute("aria-hidden", expanded ? "false" : "true")
+  if (expanded) card.setAttribute("aria-description", "Opens the article")
+  else card.removeAttribute("aria-description")
+  sayTapHint(card, expanded && headerTouchFold.finger)
   syncProjectPreviewRows(card, expanded)
   catalog?.toggleAttribute("data-project-preview", expanded)
   if (expanded) syncProjectPreviewFilterState(catalog, card)
@@ -9499,6 +9620,11 @@ function setProjectPreview(card, expanded) {
   // In the same task as the layout it stands in: a frame later, the finished
   // bar would have been seen.
   document.documentElement.dataset.projectPreviewTransition = "expanding"
+  // (From here on the bar is what is looked at, also on a phone that is unfolded while it comes in.)
+  if (headerTouchFold.finger) {
+    readingPlace = findReadingPlace()
+    if (readingPlace) readingPlace.moved = document.body.dataset.layoutTransition === "true"
+  }
   playProjectPreviewOpen(card, motionId, sourceLayer, footprint, listSeams)
 }
 
@@ -9534,7 +9660,16 @@ function followCardsWhileTheyMove(state) {
   let seenAt = window.scrollY || window.pageYOffset || 0
   const frame = () => {
     if (state.motion) keepProjectBarOffTheFoot(state)
+    carryProjectBarGround(state.motion?.off() ?? 0)
     letOutMovingSheet(state)
+    // Nobody waits for a ground to stop (as on the bar, project-bar-print.js): under a finger the
+    // first line is begun when the sheet has 6 % of its way to go, less than a line. By then its
+    // place has long come out from under the bar.
+    if (FINGER.matches && state.element.dataset.drawerState === "open" && !state.printed && !state.motion?.reversed && state.motion?.progress() >= DRAWER_PRINT_FROM) {
+      state.printed = true
+      state.element.setAttribute("data-drawer-motion", "landing")
+      window.__redTypewriter?.release?.()
+    }
     const scrollY = window.scrollY || window.pageYOffset || 0
     // Going back, the sheet takes in what was let out, and more rows come up.
     if (scrollY !== seenAt || state.motion?.reversed) {
@@ -9592,6 +9727,7 @@ function openProjectDetailSheet(state, scene) {
     if (siteState.projectDetailDrawer !== state) return
     state.motion?.clear()
     state.motion = null
+    carryProjectBarGround(0, true)
     state.sheet = 0
     cancelProjectPreviewAnchor()
     unboundDrawer(drawer)
@@ -9639,6 +9775,7 @@ function openProjectDetailSheet(state, scene) {
   state.scrolledFirst = !unfolding
   state.motionWidth = window.innerWidth
   state.motion = playDrawerOpening({ card, drawer, inner, scene, sheet, along: barGroundParts(), ...projectDetailMotionTiming(drawer) })
+  carryProjectBarGround(state.motion.off())
   state.from = null
   if (unfolding) scrollBarToHeader(state)
   followCardsWhileTheyMove(state)
@@ -9655,6 +9792,9 @@ function openProjectDetailSheet(state, scene) {
 function reverseProjectDetailSheet(state, finish) {
   const { motion, scene, element: drawer } = state
   drawer.dataset.drawerState = "closing"
+  // What has been begun on it waits (typewriter.js).
+  drawer.setAttribute("data-drawer-motion", "true")
+  state.drewUp = true
   state.reversedAt = motion.progress() || 1
   state.calledBack = () => {
     const now = window.scrollY || window.pageYOffset || 0
@@ -9663,6 +9803,7 @@ function reverseProjectDetailSheet(state, finish) {
     state.unfolded = 0
     state.card.style.removeProperty("translate")
     raiseProjectBarGround(0)
+    carryProjectBarGround(0)
     // Where the page was, and as much further as the reader has scrolled since.
     if (state.scrolledFirst) finish({ scrollTop: scene.scrollY + now - state.sheetScrollY })
     else finish({ scrollTop: state.scrollsPage ? scene.scrollY : now })
@@ -9747,15 +9888,19 @@ function noteReadingPlaceOnTheWay() {
 }
 
 function findReadingPlace() {
-  // The top of the page stays the top of the page.
-  if ((window.scrollY || window.pageYOffset || 0) < readHeaderMetrics().distance) return null
+  // The top of the page stays the top of the page. (Not where a finger has opened a project: beside
+  // each other in one width, two of them lie under one another in the next, and the second one's bar
+  // ended below the window. See holdReadingPlace.)
+  const atTop = (window.scrollY || window.pageYOffset || 0) < readHeaderMetrics().distance
+  if (atTop && !headerTouchFold.finger) return null
   const width = window.innerWidth
   const header = siteState.headerVisualBottom || 0
   const card = activeProjectPreview()
   const bar = card?.getClientRects()[0]
   const seen = bar?.bottom > header + 1 && bar.top < window.innerHeight
   const folded = Number.parseFloat(card?.style.getPropertyValue("--project-detail-header-progress")) || 0
-  if (seen && folded < 0.999) return { width, card, folded, below: folded > 0 ? 0 : Math.max(0, bar.top - header) }
+  if (seen && folded < 0.999) return { width, card, folded, atTop, below: folded > 0 ? 0 : Math.max(0, bar.top - header) }
+  if (atTop) return null
   const edge = seen ? bar.bottom : header
   const drawer = activeProjectDetailDrawer()?.element
   const article = drawer?.getClientRects()[0]
@@ -9813,7 +9958,15 @@ function holdReadingPlace() {
     const open = article ? card.__detailHeaderOpenHeight : siteState.projectPreviewLead?.rest?.openHeight
     const top = article ? card.__detailHeaderStart - scrollY : projectPreviewLeadFlowTop(card)
     const fold = place.folded > 0 ? place.folded * (open - projectBarCompactHeight(open)) : 0
-    off = top - header - Math.min(place.below, window.innerHeight / 2) + fold
+    // The page leaves its top only for a bar that would leave the window.
+    if (place.atTop && top > header - 1 && top + (card.getClientRects()[0]?.height || 0) <= window.innerHeight) return
+    place.atTop = false
+    // (Folded, a phone has it where it opens on a phone, up to a whole pixel as there.)
+    const atHeader = barOpensAtHeader()
+    // (Under the small header: the first project's place is the edge of the large one, wherever that is.)
+    const edge = atHeader ? Math.min(header, readHeaderMetrics().compactHeight) : header
+    off = top - edge - (atHeader ? 0 : Math.min(place.below, window.innerHeight / 2)) + fold
+    if (atHeader && !fold) off = Math.ceil(scrollY + off - 0.02) - scrollY
   } else if (place.element) {
     const rect = place.element.getClientRects()[0]
     const bar = place.underBar ? card?.getClientRects()[0] : null
@@ -9912,6 +10065,7 @@ function closeProjectDetailSheet(state, finish) {
   if (prefersReducedMotion()) { finish(); return }
   const motion = playDrawerClosing({ card, drawer, inner, from, sheet, screen, ...projectDetailMotionTiming(drawer) })
   state.motion = motion
+  state.drewUp = true
   state.motionWidth = window.innerWidth
   followCardsWhileTheyMove(state)
   motion.finished.then((done) => {
@@ -9947,6 +10101,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     state.motion = null
     state.rest?.cancel()
     state.frames?.stop()
+    state.pictures?.stop()
     state.rule?.remove()
     if (drawerSectionRailState.drawer === element) destroyDrawerSectionPreviewRail()
     destroyPrintMockups(element)
@@ -9976,6 +10131,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
         card.style.removeProperty(`--project-detail-header-${name}`)
       }
       card.setAttribute("aria-expanded", "true")
+      card.setAttribute("aria-description", "Opens the article")
     }
     siteState.projectDetailDrawer = null
     if (Number.isFinite(scrollTop)) {
@@ -9992,7 +10148,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     }
     if (keep && !immediate) carryBarHome(card, paintedTop)
     if (refresh) refreshAfterProjectPreviewChange()
-    state.afterClose?.(card)
+    state.afterClose?.(card, Boolean(state.drewUp))
     if (!immediate) flushProjectPreviewTransitionIntent()
   }
   if (immediate) { finish({ keep }); return }
@@ -10035,12 +10191,14 @@ function closeProjectDetailWithPreview() {
 
 // An article scrolled out of sight with its bar: both go at once, and what is
 // on the screen does not move.
-function dropPassedProjectDetail(state) {
+// `asDots`: another project follows, and the cards stay the dots they are.
+function dropPassedProjectDetail(state, { asDots = false } = {}) {
   const { card } = state
   if (!card.hasAttribute("data-project-detail-header-exited") || state.motion) return false
   const place = captureReadingPlace(card)
   closeProjectDetailDrawer({ immediate: true, refresh: false })
-  commitProjectPreviewState(card, false)
+  commitProjectPreviewState(card, false, { keepMuted: asDots })
+  if (asDots) bringHomeAsDots(card)
   card.removeAttribute("data-project-preview-ready")
   restoreReadingPlace(place)
   return true
@@ -10048,10 +10206,10 @@ function dropPassedProjectDetail(state) {
 
 // The open article goes back under its bar, then `next` runs. False when there
 // is no article, so the caller just goes on.
-function leaveProjectDetail(next) {
+function leaveProjectDetail(next, options) {
   const state = activeProjectDetailDrawer()
   if (!state) return false
-  if (dropPassedProjectDetail(state)) next()
+  if (dropPassedProjectDetail(state, options)) next()
   else closeProjectDetailDrawer({ afterClose: next })
   return true
 }
@@ -10152,6 +10310,71 @@ function syncProjectDetailHeaderAnchor(card, drawer, measuredDrawerRect = null) 
   return flowTop - openHeight
 }
 
+const DRAWER_PRINT_FROM = 0.94
+
+// Under a finger a browser's own lazy loading begins too late: a reader is at an article's end a
+// second or two after it has opened, and stood before holes (Red's film of 30 December 2026). So an
+// open article asks for its pictures itself, in the order they are read. Three at a time: one alone
+// leaves the line idle between two, all at once share it and the first is as late as the last.
+const PICTURES_AT_ONCE = 3
+function askForPictures(root, { most = Infinity, which = 'img[loading="lazy"]' } = {}) {
+  if (!FINGER.matches || navigator.connection?.saveData) return null
+  let going = 0
+  let stopped = false
+  const next = () => {
+    while (!stopped && most > 0 && going < PICTURES_AT_ONCE) {
+      const picture = root.querySelector(which)
+      if (!picture) return
+      if (!(picture.complete && picture.naturalWidth)) {
+        most -= 1
+        going += 1
+        picture.addEventListener("load", () => { going -= 1; next() }, { once: true })
+        // A line that has broken off fails every picture within a moment, and none is asked for
+        // twice. So the rest are left to the browser, which asks as the reader comes near.
+        picture.addEventListener("error", () => { stopped = true }, { once: true })
+      }
+      picture.loading = "eager"
+    }
+  }
+  next()
+  return { next, stop: () => { stopped = true } }
+}
+
+// Until a picture is there, all of it, its place shows its ground (project-article.css, [data-ground]):
+// a part of one that a browser had drawn and then drew anew was there, gone and there again. One
+// that comes unseen is simply there. One that comes while it is looked at is printed on its ground
+// from the top down, a beat behind the one before it, as in the opening (opening.js: two frames under
+// a slip of the ground, never decode()) and in a page map (page-map.js).
+const SEE_THROUGH = /^assets\/instrument\/screens\//
+const PRINT_STEP_MS = 70
+const PRINT_MS = 300
+let nextPrintAt = 0
+function printPicture(picture) {
+  picture.dataset.there = ""
+  // Its ground stays under it: Safari has a picture and does not draw it yet, for a frame now
+  // and then. (But one with see-through corners would show the ground in them.)
+  const bare = () => { if (picture.dataset.ground === "clear") picture.removeAttribute("data-ground") }
+  const place = picture.parentElement
+  const box = picture.getClientRects()[0]
+  if (!box || box.bottom <= 0 || box.top >= window.innerHeight || prefersReducedMotion() || picture.closest("[data-drawer-motion]")) { bare(); return }
+  const wait = Math.max(0, nextPrintAt - performance.now())
+  nextPrintAt = performance.now() + wait + PRINT_STEP_MS
+  const from = place.getClientRects()[0]
+  const slip = document.createElement("i")
+  slip.className = "pa-slip"
+  slip.setAttribute("aria-hidden", "true")
+  // (The strip of a page map is placed already, and can stand somewhere else than at its beginning.)
+  const isPlaced = getComputedStyle(place).position !== "static"
+  slip.style.cssText = `left:${(box.left - from.left + place.scrollLeft).toFixed(2)}px;top:${(box.top - from.top).toFixed(2)}px;width:${box.width.toFixed(2)}px;height:${box.height.toFixed(2)}px;border-radius:${getComputedStyle(picture).borderRadius}`
+  if (!isPlaced) place.style.position = "relative"
+  place.append(slip)
+  slip.animate([{ transform: "scaleY(1)" }, { transform: "scaleY(0)" }], { delay: wait + 34, duration: PRINT_MS, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "both" }).finished.then(() => {
+    slip.remove()
+    if (!isPlaced) place.style.removeProperty("position")
+    bare()
+  }, () => {})
+}
+
 // A picture takes its room before it has loaded (media-sizes.js), so nothing
 // under it moves when it comes.
 function reserveMediaRoom(drawer) {
@@ -10160,6 +10383,16 @@ function reserveMediaRoom(drawer) {
     const size = mediaSizes.get(address.startsWith(base) ? address.slice(base.length) : address)
     if (!size) return
     if (!item.style.aspectRatio) item.style.aspectRatio = `auto ${size[0]} / ${size[1]}`
+    // A picture that has all but the shape its row asks for is fitted into it: cut to it, a
+    // level map lost a quarter of its first and its last row of squares.
+    else if (FINGER.matches && item.matches(".pa-figure > img")) {
+      const [w, h = 1] = item.style.aspectRatio.split("/").map(Number)
+      const off = Math.abs((size[0] / size[1]) / (w / h) - 1)
+      if (off > 0.001 && off < 0.05) item.style.objectFit = "fill"
+    }
+    if (!FINGER.matches || !item.matches(".pa-figure > img, .page-map-plate")) return
+    item.dataset.ground = SEE_THROUGH.test(address.startsWith(base) ? address.slice(base.length) : address) ? "clear" : ""
+    item.addEventListener("load", () => printPicture(item), { once: true })
   })
 }
 
@@ -10189,6 +10422,7 @@ function buildProjectDetailDrawer(card, project) {
   // (project-lightbox.js). Safari on a phone or tablet makes a click of a tap
   // only where something below the body listens for one.
   drawer.querySelectorAll("img:not([data-lightbox-disabled])").forEach((picture) => picture.addEventListener("click", () => {}))
+  drawer.querySelectorAll(".pa-watch").forEach((cover) => cover.addEventListener("click", () => playProjectDetailFilm(cover)))
   reserveMediaRoom(drawer)
   paintHalftonePlates(drawer)
   return drawer
@@ -10244,6 +10478,8 @@ function wakeProjectDetailFrames(state, { landed = false } = {}) {
 const PROJECT_DETAIL_GUEST_QUIET_MS = { figma: [3200, 1500], other: [600] }
 function startProjectDetailFrame(frame, guest) {
   if (guest) {
+    // (Sent for a second time, by a tap on a film's cover: what was waited for is not coming.)
+    frame.stopWaiting?.()
     const quiet = [...PROJECT_DETAIL_GUEST_QUIET_MS[/(^|\.)figma\.com$/.test(new URL(frame.dataset.src).hostname) ? "figma" : "other"]]
     let timer = 0
     const show = () => {
@@ -10255,12 +10491,37 @@ function startProjectDetailFrame(frame, guest) {
       window.clearTimeout(timer)
       timer = window.setTimeout(show, quiet.length > 1 ? quiet.shift() : quiet[0])
     }
+    frame.stopWaiting = () => { window.clearTimeout(timer); frame.removeEventListener("load", wait) }
     frame.style.visibility = "hidden"
     frame.addEventListener("load", wait)
     timer = window.setTimeout(show, 12000)
   }
   frame.src = frame.dataset.src
   delete frame.dataset.src
+}
+
+// The cover of a film on a touch screen (project-article.js, watch). The project's own film starts
+// with the tap. A player of another site that has not come yet is sent for at once and asked to
+// start: Android lets it, an iPhone wants a second tap, on the player's own button.
+function playProjectDetailFilm(cover) {
+  cover.dataset.pressed = ""
+  cover.inert = true // (A key or a screen reader would press it again, and the player would load anew.)
+  const video = cover.parentElement.querySelector("video")
+  if (video) {
+    video.controls = true
+    video.play().catch(() => {})
+    return
+  }
+  const frame = cover.parentElement.querySelector("iframe")
+  // On an iPhone it would not start by itself: a player that is on its way already is left alone.
+  if (!frame.dataset.src && typeof GestureEvent !== "undefined") return
+  const address = new URL(frame.dataset.src || frame.src)
+  address.searchParams.set("autoplay", "1")
+  address.searchParams.set("playsinline", "1")
+  frame.dataset.src = address.href
+  startProjectDetailFrame(frame, true)
+  // Whoever waits for the reader to stand still has this one no longer on the list.
+  if (siteState.projectDetailDrawer) wakeProjectDetailFrames(siteState.projectDetailDrawer)
 }
 
 // The article is a continuation of the activated lead card. It is a sibling in
@@ -10303,6 +10564,8 @@ function draftProjectDetailDrawer(card) {
     if (card.__projectDetailDraft !== draft || activeProjectPreview() !== card || activeProjectDetailDrawer()) return
     draft.drawer = buildProjectDetailDrawer(card, project)
     preloadPrintMockup(draft.drawer)
+    // (Not a borrowed face: it is made into dots as it loads, and needs its place on the page for that.)
+    askForPictures(draft.drawer, { most: 2, which: 'img[loading="lazy"]:not(.pa-cast img)' })
   }, 1200)
 }
 
@@ -10333,7 +10596,9 @@ function releaseProjectDetailRest(state) {
   const catalog = card.closest(".catalog")
   if (catalog) resizeObserver?.observe(catalog)
   const { article, held } = state.sections
+  state.pictures = askForPictures(article)
   const last = () => {
+    state.pictures?.next()
     enhancePrintMockups(drawer)
     wakeProjectDetailFrames(state)
     ensureDrawerSectionPreviewRail(drawer)
@@ -10347,6 +10612,7 @@ function releaseProjectDetailRest(state) {
   const lies = () => siteState.projectDetailDrawer === state && drawer.dataset.drawerState === "settled"
   const keepAhead = () => {
     while (held.length && drawer.getClientRects()[0].bottom < window.innerHeight * 2.5) article.append(held.shift())
+    state.pictures?.next()
   }
   const onScroll = () => {
     if (held.length && lies() && drawer.getClientRects()[0].bottom < window.innerHeight * 1.5) keepAhead()
@@ -10465,6 +10731,8 @@ function openProjectDetailDrawer(card, target) {
   card.setAttribute("data-project-detail-open", "true")
   card.setAttribute("aria-controls", drawer.id)
   card.setAttribute("aria-expanded", "true")
+  card.setAttribute("aria-description", "Closes the article")
+  wipeTapHint(card)
 
   // The old drawer was removed synchronously above. Rebase the preserved
   // catalogue anchor before the new drawer's first paint so its insertion
@@ -10570,9 +10838,9 @@ function handleRouteLinkClick(event) {
     event.stopPropagation()
     // The last choice counts: this one replaces what was to follow.
     closeProjectDetailDrawer({
-      afterClose: () => leaving.card === projectCard
+      afterClose: (article, drewUp) => leaving.card === projectCard
         ? openProjectDetailDrawer(projectCard, target)
-        : requestProjectPreviewExpansion(projectCard),
+        : requestProjectPreviewExpansion(projectCard, drewUp),
     })
     return
   }
@@ -10796,11 +11064,17 @@ function mountParagraphHoverCaret() {
     caret.setAttribute("data-mode", "cursor")
   }
   document.addEventListener("pointermove", (event) => {
+    // (A tablet with a trackpad: a finger has no caret, nor has the mouse that its tap leaves behind.)
+    if (event.pointerType === "touch" || window.__RED_MOUSE__?.isLeftBehind?.(event)) {
+      leave()
+      return
+    }
     pointerX = event.clientX
     pointerY = event.clientY
     update(pointerX, pointerY)
     if (caret.getAttribute("data-mode") === "cursor") rest()
   }, { passive: true })
+  document.addEventListener("pointerdown", (event) => { if (event.pointerType === "touch") leave() }, { passive: true })
   // A scroll moves the page, not the pointer: look again at what is under
   // it on the next frame instead of hiding the caret (the square cursor
   // stayed hidden over copy until the mouse moved again).

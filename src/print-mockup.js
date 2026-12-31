@@ -3,10 +3,11 @@ import { sayPages } from "./booklet-folios.js"
 import { PaperRenderer, pageTextureFit, primeFibre } from "./print-paper-renderer.js"
 import {
   bookLayout, bookCamera, cameraRay, projectToStage, rayAtHeight, hitStack, leafPose, leafPoint, restingBend, foldTilt, solveGrip,
-  heldPose, turnCenter, glide, glideAt, stageReach, stackPose, mixLies, stepLeaf, landingAngle, landingBrake, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, FOLDED_GLIDE_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, mix, smoothstep, wrapperFaces, stackFoldAt, foldPoint, fanOutline, hitFan, shareRoll, FAN_STRIP, FOLD_LOWER,
+  heldPose, turnCenter, glide, glideAt, stageReach, stackPose, mixLies, stepLeaf, landingAngle, landingBrake, liftGoal, LIFT_SECONDS, GLIDE_SECONDS, FOLDED_GLIDE_SECONDS, studioLight, paperMechanics, fitOverscan, fitLoupe, clamp, mix, smoothstep, wrapperFaces, saddleLies, stackFoldAt, foldPoint, fanOutline, hitFan, shareRoll, FAN_STRIP, FOLD_LOWER,
 } from "./print-paper-model.js"
-import { ALONE, HEADS, lookAt, looseAt, planLoose, smallPage, staplesAt, stitchesAt, wireLight } from "./print-loose-model.js"
+import { ALONE, HEADS, lookAt, looseAt, planLoose, smallPage, staplesAt, stitchesAt, wireLight, LOOSENED, UNSEEN } from "./print-loose-model.js"
 import { legsAt, STITCHES } from "./print-staples.js"
+import { besidePage } from "./side-room.js"
 export { printPublications }
 
 const PI = Math.PI
@@ -169,6 +170,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   const liftEnabled = embed && Boolean(options.lift)
   const lift = { layer: null, active: false, left: 0, top: 0, frame: 0, inset: 0, wipe: null }
   let canvasOffset = { left: 0, top: 0 }
+  // In a drawer nothing of the book ends at the page's right edge where the page is seen past it.
+  const beside = () => (liftEnabled ? besidePage() : 0)
   // A book that waited for its drawer (options.hold) shows its spread first
   // and fetches the next ones a moment later, or as soon as a hand is on it.
   let calm = !options.hold, calmTimer = 0
@@ -362,7 +365,7 @@ export function mountPrintMockup(host, publication, options = {}) {
         // size does not, so measure the bleed in stage units.
         const s = stageEl.getBoundingClientRect(), b = bleed.getBoundingClientRect(), k = s.width / stage.width || 1
         want.left = Math.max(0, (s.left - b.left) / k)
-        want.right = Math.max(0, (b.right - s.right) / k)
+        want.right = Math.max(0, (b.right + beside() - s.right) / k)
       }
       fit = fitOverscan(stage.width, high, want, layoutRatio, settings.quality)
       fit.bottom += high - stage.height
@@ -417,7 +420,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // scrolled far from the book, the canvas stays the window's size.
   function loupeEdges() {
     const s = stageEl.getBoundingClientRect()
-    const width = document.documentElement.clientWidth || innerWidth, height = innerHeight
+    const width = (document.documentElement.clientWidth || innerWidth) + beside(), height = innerHeight
     const end = Math.max(height, document.body.getBoundingClientRect().bottom)
     const reachTop = s.top - ((1 + EMBED_OVERSCAN.top) * ZOOM_MAX - 1) * s.height
     const reachBottom = Math.min(end, s.bottom + ((1 + EMBED_OVERSCAN.bottom) * ZOOM_MAX - 1) * s.height)
@@ -865,7 +868,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   // What is drawn is the page alone, not the book.
   const alone = () => loose.x === 1
   // That page, as it lies there. (A left one still lies on the left of the spine: cameraFor.)
-  const theSheet = () => ({ side: sheet % 2 ? -1 : 1, page: pages[sheet], pageIndex: sheet, reverse: null, leaves: 1, top: ALONE, rise: 0, base: ALONE, cover: false })
+  // (It lies on the table, as the booklets do. On the public site it still floats 4 mm over it, until Red has seen this.)
+  const theSheet = () => ({ side: sheet % 2 ? -1 : 1, page: pages[sheet], pageIndex: sheet, reverse: null, leaves: 1, top: ALONE, rise: 0, base: ALONE, cover: false, ...(foldsOnTrial() ? { lies: saddleLies(layout.inner, 1e-4, ALONE), stair: { out: 0, steps: 0, ply: ALONE, low: 0 } } : null) })
   // The page that is read at a spread: the right-hand one, or the last. (A blank face, the
   // inside of a wrapper, gives way to the page before it.)
   const pageAt = (index) => { const page = Math.min(index * 2, pages.length - 1); return pages[page]?.blank ? page - 1 : page }
@@ -890,14 +894,18 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   // The faces that are seen when the book is taken apart: of the sheets on the left their
   // backs, of all others their fronts. (Folded, those behind the page show their fronts.)
-  const facesOf = (index) => Array.from({ length: layout.leafCount }, (_, leaf) => (leaf < index && !(layout.fold && index < layout.maxSpread) ? leaf * 2 + 1 : leaf * 2))
+  const facesOf = (index) => Array.from({ length: layout.leafCount }, (_, leaf) => (leaf < index && !(layout.fold && index < layout.maxSpread && !foldsBack()) ? leaf * 2 + 1 : leaf * 2))
+  // (On trial: a folded book is laid open first, and its left half goes round behind the page.)
+  const foldsBack = () => (loose.way ? loose.closes : onTrial()) !== "now"
   // Those that lie under others are not among the pages the renderer keeps (preloadList), and
   // go by quickly: a small picture is enough for them, the one the catalogue's card uses.
   // And beside a page alone the ones the book needs as soon as it is bound again (bookWants).
   const underneath = () => {
     if (!loose.near || !renderer) return []
     const index = alone() ? Math.floor((sheet + 1) / 2) : spread
-    return [...facesOf(index).map((face) => pages[face]).filter((page) => page?.src && !renderer.has(page)).map(smallPage), ...(alone() ? bookWants(index) : [])].filter(Boolean)
+    // (On trial either way may be asked for next: so of the sheets on the left both faces.)
+    const faces = new Set([...facesOf(index), ...(globalThis.__RED_TRIALS__ && layout.fold ? Array.from({ length: index * 2 }, (_, face) => face) : [])])
+    return [...[...faces].map((face) => pages[face]).filter((page) => page?.src && !renderer.has(page)).map(smallPage), ...(alone() ? bookWants(index) : [])].filter(Boolean)
   }
   const bookWants = (index) => [...pagesOf(sceneFor(index)), ...(layout.fold ? [fanArt()?.page, ...(index ? [pages[index * 2 - 1], pages[index * 2 - 2]] : [])] : [])].filter(Boolean)
   // On the way: the pages that are seen, and those the book will need as soon as it is bound.
@@ -905,9 +913,8 @@ export function mountPrintMockup(host, publication, options = {}) {
   function setOut() {
     // (Beside a page alone nobody sees the book: it lies at once where it will be bound.)
     if (loose.goal === 1) { if (sheet !== pageAt(spread)) { sheet = pageAt(spread); announce() } } else seatPlace()
-    // (How it is bound, and which way the sheets go, are still on trial, on the local server only: src/trials/sheets.js.)
-    const trial = globalThis.__RED_TRIALS__?.state
-    const { pictures } = Object.assign(loose, { pictures: new Map(), v: 0, manner: trial && { manner: trial.sheets, bind: trial.bind } }), faces = new Set(facesOf(spread).concat(sheet))
+    // (How it is closed is still on trial, on the local server only: src/trials/sheets.js.)
+    const { pictures } = Object.assign(loose, { pictures: new Map(), v: 0, closes: onTrial() }), faces = new Set(facesOf(spread).concat(sheet))
     for (const index of faces) {
       const page = pages[index], picture = !page?.src || renderer.has(page) ? page : [smallPage(page)].find((small) => small && renderer.has(small))
       if (picture) pictures.set(index, picture)
@@ -919,7 +926,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   }
   const knowBacks = () => pages.forEach((page, index) => { if (renderer.has(page)) loose.backs.add(index) })
   function plan() {
-    loose.way = planLoose({ layout, spread, page: sheet, there: (index) => loose.pictures.has(index), fan: layout.fold ? fanNow(sceneFor(spread).stacks) : null, staples: Boolean(publication.staples), bifolia: Boolean(publication.bifolia), ...loose.manner })
+    loose.way = planLoose({ layout, spread, page: sheet, there: (index) => loose.pictures.has(index), fan: layout.fold ? fanNow(sceneFor(spread).stacks) : null, staples: Boolean(publication.staples), bifolia: Boolean(publication.bifolia), bind: loose.closes })
   }
   // How far it is from the middle of the page alone to where no sheet is seen any more, in
   // page widths. Sideways that is the edge of the canvas, which is the window's. Up and down it is
@@ -929,7 +936,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   function roomAround() {
     const size = { stageWidth: stage.width, stageHeight: stage.height, aspect }, reach = stageReach({ ...size, single: true }), px = stage.height / 2 / reach, across = reach * stage.width / Math.max(1, stage.height)
     const left = across * (1 + 2 * overscan.left), right = across * (1 + 2 * overscan.right), r = stageEl.getBoundingClientRect(), middle = r.top + r.height / 2, more = innerHeight * LOUPE_SCROLL_ROOM
-    return { left, right, up: (Math.max(0, middle) + more) / px, down: (Math.max(0, innerHeight - middle) + more) / px, px, book: stage.height / 2 / stageReach({ ...size, fold: layout.fold }), wide: (left + right) * px, tall: stage.height }
+    return { left, right, up: (Math.max(0, middle) + more) / px, down: (Math.max(0, innerHeight - middle) + more) / px, px, book: stage.height / 2 / stageReach({ ...size, fold: layout.fold && !loose.way?.folds }), wide: (left + right) * px - beside(), tall: stage.height }
   }
   function stepLoose(dt) {
     if (loose.still || drawerCloses()) return
@@ -955,8 +962,8 @@ export function mountPrintMockup(host, publication, options = {}) {
     if (loose.way.layout !== layout) plan()
     // (A better picture that has come meanwhile takes the small one's place while it flies.)
     for (const [index, picture] of loose.pictures) if (picture.spare && renderer.has(pages[index])) loose.pictures.set(index, pages[index])
-    if (loose.x > 0.55) knowBacks()
-    const { x, way, pictures } = loose, room = roomAround(), is = looseAt(way, x, room), bound = x < 0.5
+    if (loose.x > (loose.way.plan ? (loose.way.t.leave + UNSEEN[1]) / loose.way.length : 0.55)) knowBacks()
+    const { x, way, pictures } = loose, room = roomAround(), is = looseAt(way, x, room), bound = way.plan ? is.now < way.t.spread + LOOSENED : x < 0.5
     loose.gone = is.gone
     const face = (index) => pictures.get(index) || null, back = (index) => (loose.backs.has(index) ? pages[index] : null)
     const stacks = [-1, 1].filter((on) => is.piles[on]).map((on) => {
@@ -965,11 +972,12 @@ export function mountPrintMockup(host, publication, options = {}) {
       const through = over !== null && (pages[on > 0 ? over * 2 : over * 2 + 1]?.paper || stock()).seeThrough
       return { ...stack, page: face(stack.pageIndex), under: stack.under && face(stack.pageIndex + on * 2), reverse: loose.backs.has(stack.pageIndex + on) ? stack.reverse : null, inset: through && !layout.fold ? 0 : inset, fold: 0 }
     })
-    const sheets = is.sheets.map((sheet) => { const front = sheet.leaf * 2, [up, down] = sheet.side > 0 ? [front, front + 1] : [front + 1, front]; return { ...sheet, page: face(up), reverse: back(down), cover: layout.isCover(sheet.leaf) } })
+    const sheets = is.sheets.map((sheet) => { const front = sheet.leaf * 2, [up, down] = sheet.side > 0 ? [front, front + 1] : [front + 1, front]; return { ...sheet, page: face(up), reverse: back(down) || (way.folds ? face(down) : null), cover: layout.isCover(sheet.leaf) } })
     // (The heads that look out over the page keep their own picture until they begin to move, or for
     // good, if there is no other. That has their backs, too, which may not be at hand else: what
     // shines through goes meanwhile.)
-    const fan = is.behind.map((sheet) => ({ ...sheet, strip: Boolean(sheet.strip && fanArt() && (is.since < HEADS || !face(sheet.downIndex))), shows: sheet.shows * (back(sheet.upIndex) ? 1 : 1 - smoothstep(0, HEADS, is.since)), down: face(sheet.downIndex), up: back(sheet.upIndex), both: Boolean(sheet.both && back(sheet.upIndex)) }))
+    const heads = (sheet) => Boolean(way.folds && sheet.strip && fanArt() && (sheet.fold > 0.5 || !face(sheet.upIndex)))
+    const fan = is.behind.filter((sheet) => sheet.known !== false || sheet.fold > 0.5).map((sheet) => ({ ...sheet, strip: way.folds ? heads(sheet) : Boolean(sheet.strip && fanArt() && (is.heads || !face(sheet.downIndex))), shows: sheet.shows * (back(sheet.upIndex) || way.folds ? 1 : 1 - smoothstep(0, HEADS, is.now)), ...(heads(sheet) ? null : way.folds ? { down: face(sheet.downIndex) || back(sheet.downIndex), up: back(sheet.upIndex) || face(sheet.upIndex) } : { down: face(sheet.downIndex), up: back(sheet.upIndex) }) }))
     // How it lies, bound or alone, at the nearer end of the way.
     const rests = layout.scene(spread), still = bound ? rests.stacks.filter((s) => !(s.fold > 0)) : [theSheet()]
     const { center, halfH } = camera, halfW = halfH * stage.width / Math.max(1, stage.height), wide = settings.tilt ? 1.6 : 1
@@ -981,9 +989,9 @@ export function mountPrintMockup(host, publication, options = {}) {
     const reach = (i) => is.lights.map(({ place, size }) => [place[i], Math.hypot(size[2], size[3]) + 1.4]), across = reach(0), along = reach(1)
     const r = stageEl.getBoundingClientRect(), top = r.top - overscan.top * r.height, high = Math.max(1, (1 + overscan.top + overscan.bottom) * r.height), seen = [-SPARE - top, innerHeight + SPARE - top].map((y) => clamp(y / high))
     return {
-      stacks, shut: bound ? rests.shut ?? 0 : 0, fan: fan.length ? fan : null,
+      stacks, shut: bound ? rests.shut ?? 0 : foldsOnTrial() ? 1 : 0, fan: fan.length ? fan : null,
       loose: {
-        ...is, sheets, staples: wires, legs: publication.bifolia ? stitchesAt(way, x, publication.pageWidthMm) : null, bound: { stacks: still, fan: bound ? way.fan || [] : [], single: !bound }, share: smoothstep(0, 0.14, is.now) * (1 - smoothstep(way.length - 0.12, way.length, is.now)), casts: smoothstep(0, 0.14, is.now), seen,
+        ...is, sheets, fades: foldsOnTrial(), staples: wires, legs: publication.bifolia ? stitchesAt(way, x, publication.pageWidthMm) : null, bound: { stacks: still, fan: bound ? is.book : [], single: !bound }, share: is.as * (1 - smoothstep(way.length - 0.12, way.length, is.now)), casts: is.as, seen,
         table: [
           Math.max(center - halfW * (1 + 2 * overscan.left) * wide, Math.min(...across.map(([at, by]) => at - by))), Math.min(center + halfW * (1 + 2 * overscan.right) * wide, Math.max(...across.map(([at, by]) => at + by))),
           Math.max(-halfH * (1 + 2 * overscan.bottom) * wide, Math.min(...along.map(([at, by]) => at - by))), Math.min(halfH * (1.1 + 2 * overscan.top) * wide, Math.max(...along.map(([at, by]) => at + by))),
@@ -1154,7 +1162,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       omega = goal === t.target ? mech.omegaRelease : landingBrake(mech.omegaRelease, on ? t.thetaVel : -t.thetaVel, Math.abs(goal - t.theta))
     }
     const held = t.mode !== "free"
-    const { still, settled } = stepLeaf(t, { goal, omega, held, drag: t.mode === "held" ? t.drag : null }, mech, aspect, dt)
+    const { still, settled } = stepLeaf(t, { goal, omega, held, finger: t.mode === "held" && t.finger, drag: t.mode === "held" ? t.drag : null }, mech, aspect, dt)
     t.resting = held && still && t.mode !== "auto" && !(t.pack?.left > 0)
     // Folded, a leaf on its way down beside the page (turned on, or a turn back
     // let go) goes round behind it (stepRound).
@@ -1174,7 +1182,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     // millimetres the roll needs beside the page nothing has to wait.
     if (centerTo === undefined || Math.abs(centerTo - center) < (layout.fold ? 0.3 : 1e-9)) return on ? PI : 0
     const { halfH, distance } = cameraFor(), half = halfH * stage.width / Math.max(1, stage.height)
-    const angle = landingAngle(t.leaf, layout, t.grip, on, place.x, on ? centerTo : center, { left: half * (1 + 2 * overscan.left), right: half * (1 + 2 * overscan.right), distance })
+    const angle = landingAngle(t.leaf, layout, t.grip, on, place.x, on ? centerTo : center, { left: half * (1 + 2 * overscan.left), right: half * (1 + 2 * (overscan.right - beside() / stage.width)), distance })
     // Where it lies lower than that already, it waits there.
     return on ? Math.min(PI, Math.max(angle, t.laid ?? 0, PI * ((centerSpan?.[0] ?? 0) + 0.05))) : Math.max(0, Math.min(angle, t.laid ?? PI))
   }
@@ -1256,7 +1264,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     // Folded, the page fills a phone's width and the hand has little room
     // past the spine: a leaf let go past upright goes over.
     const over = travel > 0.5 || (layout.fold && upright)
-    const commit = !cancel && !givenBack && (over ? v > -3 : v > 2.6 && travel > 0.03)
+    const commit = !cancel && !givenBack && (over ? v > -3 : v > 2.6 && travel > (t.finger ? 0.02 : 0.03))
     t.mode = "free"
     t.target = commit ? PI : 0
     t.laid = undefined
@@ -1365,7 +1373,7 @@ export function mountPrintMockup(host, publication, options = {}) {
     let ready
     try {
       ready = renderer.render({
-        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, plies, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: !alone() && layout.fold, loose: air?.loose || null, near: loose.near, aside: [...(loose.pictures ? looseWants() : underneath()), ...(refit.near && !layout.fold ? [fanArt()?.page] : [])], dips: layout.dips, shut, raised: between() ? REFIT_RAISED * Math.sin(PI * clamp(refit.x / 0.92)) ** 2 : 0, mech: layout.inner, detail, loupe: loupe.on,
+        camera, aspect, stacks, leaf, leafPose: pose, leafKey: key, plies, fan, fanArt: fan && fanArt(), rounding: Boolean(turn) && turn.phase !== "turn", fold: !alone() && layout.fold, loose: air?.loose || null, near: loose.near, aside: [...(loose.pictures ? looseWants() : underneath()), ...(refit.near && !layout.fold ? [fanArt()?.page] : [])], dips: layout.dips, shut, raised: between() ? REFIT_RAISED * Math.sin(PI * clamp(refit.x / 0.92)) ** 2 : air?.loose.raised ?? 0, reach: foldsOnTrial() && (alone() || air?.loose.bound.single) ? 0.05 : undefined, mech: layout.inner, detail, loupe: loupe.on,
         settings: frameSettings(), stock: stock(), light, lighting: light, preload: preloadList(), single: alone(),
         staples: Boolean(publication.staples) && !alone(), lastPage: pages.length - 1, legs: air || alone() ? [] : stitches(stacks, leaf),
       })
@@ -1409,7 +1417,7 @@ export function mountPrintMockup(host, publication, options = {}) {
   // On its middle spread a booklet stapled through the fold shows the legs of its staples (print-staples.js, legsAt). A page
   // that turns over from there or to there lies on them: they go down into the fold as it lifts at the spine. (Red has not
   // seen them yet: they are there only with the binding that is on trial, on the local server.)
-  const foldsOnTrial = () => (loose.manner?.bind ?? globalThis.__RED_TRIALS__?.state.bind) === "fold" // (as it was bound last)
+  const onTrial = () => globalThis.__RED_TRIALS__?.state.closes ?? "now", foldsOnTrial = () => (loose.closes ?? onTrial()) !== "now" // (as it was closed last)
   function stitches(stacks, leaf) {
     // (They go down as well as the book begins to fold for a narrow window.)
     const folds = smoothstep(0, 0.12, refit.x); if (!publication.bifolia || !foldsOnTrial() || folds >= 1) return []
@@ -1692,6 +1700,7 @@ export function mountPrintMockup(host, publication, options = {}) {
       // A hovering corner is already in hand: keep its lift and take hold.
       if (turn?.mode === "hover" && turn.direction === pointer.direction) { turn.mode = "held"; turn.grip = grip }
       else beginTurn(pointer.direction, grip, "held")
+      if (turn) turn.finger = pointer.type === "touch" || pointer.type === "pen"
     }
     if (turn?.mode === "held") { turn.screen = [x, y]; turn.resting = false; invalidate() }
   })
@@ -1946,12 +1955,13 @@ export function mountPrintMockup(host, publication, options = {}) {
         render()
         return api.getState()
       },
-      drag(points, dt = 1 / 60) {
+      drag(points, dt = 1 / 60, finger = false) {
         // points: stage-relative [x, y]; the first is the press.
         const [x0, y0] = points[0]
         const hit = hitAt(x0, y0)
         if (!hit || !canTurn(hit.side)) return null
         beginTurn(hit.side, [Math.max(0.18, hit.s), hit.y], "held")
+        turn.finger = finger
         const trace = []
         for (const [x, y] of points.slice(1)) { turn.screen = [x, y]; advance(dt); trace.push({ theta: turn.theta, bend: turn.bend, tilt: turn.tilt }) }
         return trace

@@ -38,6 +38,8 @@
     "audit:print-fold-light": "node scripts/audit-print-fold-light.mjs",
     "audit:rules": "node scripts/audit-rules.mjs",
     "audit:touch": "node scripts/audit-touch.mjs",
+    "audit:phone": "node scripts/audit-phone.mjs",
+    "audit:side-bleed": "node scripts/audit-side-bleed.mjs",
     "audit:opening": "node scripts/audit-opening.mjs"
   },
   "engines": {

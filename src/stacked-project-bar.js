@@ -76,13 +76,18 @@ const PICTURE_GOES = [0, 0.34]
 const LINES_RISE = [0.24, 0.96]
 const LOGO_COMES = [0.5, 1]
 
+// On a phone the small bar's line was 10.5 px, and only just readable on orange. Under a
+// finger it is as large as in a bar that has its picture beside it (paired-project-bar.js),
+// and the logo over it gives up a pixel for that.
+const underFinger = () => window.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true
+
 // Logos carry the same visual weight, not the same height: a two-line mark
 // set to the height of a one-line wordmark reads half its size. `share` is how
 // much of the logo's height its name takes, where small lines belong to the
 // logo too: the name is what carries the weight.
 function miniLogoSize(aspect, phone, available, share = 1) {
   const area = (phone ? 3000 : 3600) / share
-  let h = clamp(Math.sqrt(area / aspect), phone ? 16 : 18, (phone ? 36 : 42) / share)
+  let h = clamp(Math.sqrt(area / aspect), phone ? 16 : 18, ((phone ? 36 : 42) - (underFinger() ? 1 : 0)) / share)
   let w = h * aspect
   if (w > available) { w = available; h = w / aspect }
   return { w, h }
@@ -125,10 +130,11 @@ function layOut(card, part, rest, compact) {
 
   // The mini bar: the name or logo over one line of subtitle and date.
   const available = viewport - 2 * clamp(viewport * 0.03, 12, 24)
-  const dateGap = date ? (phone ? 8 : 12) : 0
+  const dateGap = date ? (phone ? (underFinger() ? 10 : 8) : 12) : 0
   const metaWidth = subtitle.w + (date ? date.w : 0)
   const fits = (available - dateGap) / Math.max(1, metaWidth)
-  const metaScale = Math.min((phone ? 10.5 : 11.5) / rest.metaSize, fits, 1)
+  const metaLine = underFinger() ? clamp(viewport * 0.018, 12, 14) : phone ? 10.5 : 11.5
+  const metaScale = Math.min(metaLine / rest.metaSize, fits, 1)
   const metaLead = Math.min(fits, 1)
   const drawn = pictureRegion(card.dataset.pictureLogo)
   const region = drawn || pictureRegion(card.dataset.pictureName)

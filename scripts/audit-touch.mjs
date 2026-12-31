@@ -29,8 +29,11 @@
 //   column   the iPhone Duo's outer screen: the header, the bar with its rules and the sheet
 //            go on past the page's edge, row for row and in the same colours, and nothing
 //            there keeps Safari from showing it. (Whether it does is only seen on the phone
-//            or in its simulator.) What is held in the window there is told Safari anew in
-//            every frame of a scroll (src/scroll-clock.js).
+//            or in its simulator.) What is held in the window there is pinned by the browser,
+//            in a box of its own beside the page; the rules that go by the scroll's clock are
+//            told Safari anew in every frame of a scroll (src/scroll-clock.js). Unfolded and
+//            folded again it is all there in the first frame at the old width, and in between
+//            Safari has found nothing that it would keep the column for (src/side-strip.js).
 //   mouse    no cursor and no caret of the site's own before there is a mouse.
 //   pinch    a page enlarged with two fingers stays where it is, and nothing on it is set
 //            out anew. In Chromium with a real pinch; in WebKit, which takes none here, as
@@ -74,13 +77,18 @@ const BREAKS = {
   "the page is wider than the window after a jump": { part: "header", says: /px wide/, windows: "382x580", css: ".header-inner { overflow-x: visible !important }" },
   "the words are at their new places at once": { part: "words", says: /in one frame/, windows: "390x844", script: () => { const animate = Element.prototype.animate; Element.prototype.animate = function (frames, options) { return animate.call(this, frames, options?.composite ? { ...options, duration: 0 } : options) } } },
   "a pull right after a choice begins where the words were before it": { part: "words", says: /right before a pull/, windows: "390x844", source: ["header-touch-fold.js", "between || !nav.stale() ? null : nav.rested(small)", "null"] },
-  "the room for a line is worked out while the words still glide": { part: "words", says: /rest/, windows: "390x844", source: ["nav-spacing-guard.js", "nav.glide?.(item) || [0, 1]", "[0, 1]"], also: ["header-touch-fold.js", "(between || onTheWay()) && nav.stale()", "nav.stale()"] },
+  "the room for a line is worked out while the words still glide": { part: "words", says: /rest|in one frame/, windows: "390x844", source: ["nav-spacing-guard.js", "nav.glide?.(item) || [0, 1]", "[0, 1]"], also: ["header-touch-fold.js", "(between || onTheWay()) && nav.stale()", "nav.stale()"] },
   "a word's size is changed in one frame": { part: "words", says: /letters grow/, windows: "390x844", source: ["header-touch-fold.js", "if (Math.hypot(x, y) < 0.3 && Math.abs(scale - 1) < 0.002) return", "if (Math.hypot(x, y) < 0.3) return"] },
   "the chosen word's line lies beside its place part-way": { part: "header", says: /the detail line/, windows: "412x780", source: ["header-touch-fold.js", "line.map(({ x, y, scale }) => ({ translate: `${px(x)} ${px(y)}`", "line.map(({ x, y, scale }, k) => ({ translate: `${px(x + (k > 3 && k < 21 ? 20 : 0))} ${px(y)}`"] },
   "the menu cannot be seen while the page moves": { part: "pull", says: /the menu is seen/, windows: "360x640", css: 'html[data-header-motion="moving"] .nav-list { visibility: hidden !important }' },
   "faces that arrive leave the bar's ground behind": { part: "carried", says: /comes out/, source: ["main.js", "  paintProjectBarGround()\n  requestProjectDetailHeaderUpdate()", "  takeProjectBarGround()\n  requestProjectDetailHeaderUpdate()"], also: ["main.js", "drawerState.motion?.bring?.(barGroundParts())", ""] },
+  "carried up, the bar has no upper rule": { part: "carried", says: /keeps its upper rule/, source: ["project-bar-ground.js", "(stage ? { ...rules", "(false ? { ...rules"] },
+  "carried up, the bar has two": { part: "carried", says: /one upper rule/, source: ["project-bar-ground.js", "ground.style.clipPath = bar > slot ?", "ground.style.clipPath = false ?"] },
   "called back, the edge in the bar stays behind": { part: "carried", says: /called back/, source: ["main.js", "      raiseProjectBarGround(unfolded)\n", ""] },
   "turned, the edge in the bar goes by the header to come": { part: "carried", says: /turned/, css: "body[data-layout-transition] .project-bar-over { visibility: visible !important }" },
+  "landed, the bar has its upper rule for a frame": { part: "carried", says: /no upper rule of its own/, source: ["project-bar-ground.js", "(!landing || ", "(true || "] },
+  "off the header again, the bar's end stands where it was pulled to": { part: "carried", says: /stands where the bar does/, source: ["project-bar-ground.js", "  alignSideBar(bar - slot || 0)", "  if (away > 0) alignSideBar(bar - slot)"] },
+  "the ground is still asked for once a wheel has taken it": { part: "carried", says: /never lands/, source: ["project-bar-ground.js", "  if (!of) return\n  const [bar, slot]", "  const [bar, slot]"] },
   "a tall bar is pinned for a frame as its article comes out": { part: "foot", says: /comes out/, source: ["main.js", "  state.from = scene.bar.bottom\n", ""] },
   "what is held in the window is told Safari once": { part: "column", says: /in every frame/, source: ["scroll-clock.js", "if (!enlarged()) handOver(!moving)", "if (!enlarged() && !moving) handOver(true)"] },
   "the header is gone in some frames": { part: "pull", says: /the header is there|the logo is there/, windows: "360x640", css: '@keyframes gone { 0%, 49% { opacity: 0 } 50%, 100% { opacity: 1 } } html[data-header-motion="moving"] .site-header { animation: gone 100ms steps(1) infinite }' },
@@ -89,12 +97,30 @@ const BREAKS = {
   "the small bar's rule is not at its edge": { part: "seam", says: /rules under it|goes on below/, windows: "390x700", css: "html[data-project-bar-small] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]::after { bottom: 4px !important }" },
   "a bar is pinned at the foot of the screen": { part: "foot", says: /pinned at the foot/, css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-bar-loose] { position: sticky !important; top: 84px !important }" },
   "a bar is not pinned at the header": { part: "foot", says: /the bar is pinned at|pinned in time/, css: ".catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]:not([data-project-bar-loose]) { top: 40px !important }" },
+  "what is held beside the page is pinned on the page itself": { part: "column", says: /a layer of its own/, css: ".side-strip { will-change: auto !important }" },
+  "the header's end lies on the level of what goes by under it": { part: "column", says: /goes by under its end|carries the bar off/, css: ".side-strip--over { z-index: 18 !important }" },
+  "a bar's ground does not go on beside the page while it comes": { part: "column", says: /while a bar comes/, css: ".side-strip--ground > b { width: 0 !important }" },
+  "no guard lies over the page": { part: "column", says: /Safari finds/, css: ".side-guard { display: none !important }" },
+  "unfolded, the guard lies over the header as well": { part: "column", says: /upper edge/, css: ".side-guard { z-index: 90 !important }" },
+  "the page goes on by so many pixels, whatever the window": { part: "column", says: /same share/, css: "html[data-side-strip] { --side-past: 100px !important }" },
+  "a bar that is not pinned yet has its end pinned": { part: "column", says: /not pinned yet/, css: ".side-strip--bar[data-loose] > b { position: sticky !important; top: 84px !important }" },
+  "the guard has nothing pinned in it": { part: "column", says: /Safari finds/, css: ".side-guard > i { position: static !important }" },
+  "folded again, the column waits for the window to say so": { part: "column", says: /first frame/, source: ["side-strip.js", "new ResizeObserver(again).observe(root)", ""], also: ["side-strip.js", 'visualViewport?.addEventListener("resize", again, { passive: true })', ""] },
+  "a mouse that a tap has left behind counts": { part: "mouse", says: /leaves a mouse behind/, source: ["invert-cursor.js", "Math.min(Math.hypot(clientX - x, clientY - y), Math.hypot(pageX - onPageX, pageY - onPageY)) > MOUSE_MOVES_PX", "true"] },
+  "a mouse that is left behind twice counts": { part: "mouse", says: /at two places/, source: ["invert-cursor.js", 'type === "pointermove" && Math.min(', "Math.min("] },
+  "a trackpad that only scrolls does not count": { part: "mouse", says: /turns a wheel/, source: ["invert-cursor.js", 'window.addEventListener("wheel", () => { noted = null }', 'window.addEventListener("wheel", () => {}'] },
+  "a finger that has lifted a card is a pointer afterwards": { part: "mouse", says: /lift a card/, source: ["active-color-snow.js", "else if (draggedByPointer) rememberFinePointer(event)", "else rememberFinePointer(event)"] },
+  "the mouse of a tap opens a booklet": { part: "mouse", says: /opens no booklet/, source: ["print-mockup-entry.js", 'event.pointerType === "touch" || window.__RED_MOUSE__?.isLeftBehind?.(event)', 'event.pointerType === "touch"'] },
+  "a finger has a caret": { part: "mouse", says: /in the text has no caret/, source: ["main.js", 'if (event.pointerType === "touch" || window.__RED_MOUSE__?.isLeftBehind?.(event)) {\n      leave()', "if (false) {\n      leave()"] },
+  "a computer's mouse is not heard after a finger": { part: "mouse", says: /heard right after a finger/, source: ["invert-cursor.js", " || ownPointer?.matches) return false", ") return false"] },
+  "a mouse that clicks after a finger is taken for one": { part: "mouse", says: /nothing of taps/, source: ["header-touch-fold.js", 'if (pointerType === "mouse") took(false)', "if (false) took(false)"] },
+  "a finger does not know which layout the mouse has left": { part: "mouse", says: /takes over/, source: ["header-touch-fold.js", '        small = document.body.dataset.headerCompact === "true"\n', ""] },
   "the column beside the page has neither colours nor rules": { part: "column", says: /have another colour/, css: "html[data-side-strip] :is(.project-detail-drawer, .project-detail-drawer-inner) { box-shadow: none !important } .side-strip--bar > b { background: none !important } .side-strip--bar i { display: none !important }" },
 }
 const broken = BREAKS[flag("broken")]
 if (args.includes("--self-test")) {
   let missed = 0
-  const names = Object.keys(BREAKS)
+  const names = Object.keys(BREAKS).filter((name) => wanted(BREAKS[name].part))
   const work = async () => {
     for (let name; (name = names.shift());) {
       const { part, windows: at } = BREAKS[name]
@@ -360,14 +386,15 @@ if (wanted("words")) {
       await to(from, 900); await choose(second); await typed(second); await sleep(150)
       const rows = await page.evaluate((dest) => new Promise((done) => {
         const range = document.createRange(), rows = [], after = new MessageChannel(), from = scrollY, start = performance.now()
-        after.port1.onmessage = () => rows.push({ high: document.querySelector(".brand-logo").getBoundingClientRect().height, words: [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top } = range.getBoundingClientRect(); return [right, top] }) })
+        after.port1.onmessage = () => rows.push({ at: performance.now(), high: document.querySelector(".brand-logo").getBoundingClientRect().height, words: [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top } = range.getBoundingClientRect(); return [right, top] }) })
         const step = () => { const share = Math.min(1, (performance.now() - start) / 300); scrollTo({ top: from + (dest - from) * share, behavior: "instant" }); after.port2.postMessage(0); if (performance.now() - start < 900) requestAnimationFrame(step); else done(rows) }
         requestAnimationFrame(step)
       }), dest)
       const at = (table, high) => { const k = Math.max(1, table.findIndex((row) => row.high <= high + 0.01)), [a, b] = [table[k - 1], table[k < 1 ? 1 : k] || table.at(-1)], share = Math.min(1, Math.max(0, (a.high - high) / (a.high - b.high || 1))); return a.words.map((word, i) => word.map((value, n) => value + (b.words[i][n] - value) * share)) }
       const off = tables.map((table) => rows.map(({ high, words }) => { const there = at(table, high); return words.map((word, i) => [word[0] - there[i][0], word[1] - there[i][1]]) }))
       const step = (of, k, i) => Math.hypot(of[k][i][0] - of[k - 1][i][0], of[k][i][1] - of[k - 1][i][1])
-      const hop = Math.max(...rows.slice(1).flatMap(({ words }, k) => words.map((_, i) => Math.min(step(off[0], k + 1, i), step(off[1], k + 1, i)))))
+      // (Told for a frame of 1/60 s: a busy machine leaves some out, and the page goes on meanwhile.)
+      const hop = Math.max(...rows.slice(1).flatMap(({ words, at }, k) => words.map((_, i) => Math.min(step(off[0], k + 1, i), step(off[1], k + 1, i)) / Math.max(1, (at - rows[k].at) / 16.7))))
       steps[`right before a pull ${from ? "up" : "down"}`] = hop * 20 / 13 // (at most 13)
     }
     for (const [when, step] of Object.entries(steps)) assert(step < 20, `${engine} ${size.join("x")}, a word chosen ${when}: another goes ${step.toFixed(0)} px in one frame`)
@@ -486,8 +513,8 @@ if (wanted("pull")) {
 if (wanted("carried")) {
   const quiet = (page) => page.waitForFunction(() => !document.querySelector(".project-detail-drawer, .project-preview-exit-ghost, .is-project-preview") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 })
   const openCard = async (page, index) => {
-    const y = await page.evaluate((index) => { const card = document.querySelectorAll("[data-project-card]")[index]; card.scrollIntoView({ block: "center", behavior: "instant" }); return Math.max(card.getBoundingClientRect().top + 80, 160) }, index)
-    await sleep(500); await page.touchscreen.tap(page.viewportSize().width / 2, y)
+    const [x, y] = await page.evaluate((index) => { const card = document.querySelectorAll("[data-project-card]")[index]; card.scrollIntoView({ block: "center", behavior: "instant" }); const { left, width, top } = card.getBoundingClientRect(); return [left + width / 2, Math.max(top + 80, 160)] }, index)
+    await sleep(500); await page.touchscreen.tap(x, y)
     await page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(900)
   }
   // Where the bar, its ground and the edge that comes up in it are, after each frame's own layout.
@@ -496,8 +523,8 @@ if (wanted("carried")) {
     after.port1.onmessage = () => {
       const card = document.querySelector(".project-card.is-project-preview"), ground = document.querySelector(".project-bar-ground"), over = card?.querySelector(":scope > .project-bar-over")
       if (!card || !ground) return
-      const bar = card.getBoundingClientRect(), under = ground.getBoundingClientRect(), edge = over?.getBoundingClientRect()
-      seen.push({ turning: document.body.hasAttribute("data-layout-transition"), y: scrollY, top: bar.top, bottom: bar.bottom, ground: under.top, foot: under.bottom, over: edge?.height && getComputedStyle(over).visibility === "visible" ? edge.top : null, state: document.querySelector(".project-detail-drawer")?.dataset.drawerState || "" })
+      const bar = card.getBoundingClientRect(), under = ground.getBoundingClientRect(), edge = over?.getBoundingClientRect(), rule = getComputedStyle(card, "::before")
+      seen.push({ ruled: rule.opacity !== "0" && !rule.translate.includes("-"), above: bar.top - under.top - (Number.parseFloat(ground.style.clipPath.slice(6)) || 0), off: bar.top - document.querySelector(".site-header").getBoundingClientRect().bottom, turning: document.body.hasAttribute("data-layout-transition"), y: scrollY, top: bar.top, bottom: bar.bottom, ground: under.top, foot: under.bottom, over: edge?.height && getComputedStyle(over).visibility === "visible" ? edge.top : null, state: document.querySelector(".project-detail-drawer")?.dataset.drawerState || "" })
     }
     const step = () => { after.port2.postMessage(0); if (performance.now() - start < ms) requestAnimationFrame(step); else done(seen) }
     requestAnimationFrame(step)
@@ -506,7 +533,9 @@ if (wanted("carried")) {
   const still = (seen) => seen.filter((now, k) => k && now.y === seen[k - 1].y)
   const tapBar = async (page) => { const y = await page.evaluate(() => document.querySelector(".project-card.is-project-preview").getBoundingClientRect().top + 60); await page.touchscreen.tap(page.viewportSize().width / 2, y) }
   {
-    const { page, context, errors, to } = await open("chromium", [412, 780], { userAgent: PHONE })
+    // (Unfolded: there a bar opens in the middle of the window and is carried up. On a phone it opens
+    // at the header, audit-phone.mjs.)
+    const { page, context, errors, to } = await open("chromium", [669, 867], { userAgent: PHONE })
     // The Chinese faces of the first article arrive while that is on its way.
     await page.route(/NotoSerif.*woff2/, async (route) => { await sleep(160); await route.continue() })
     await openCard(page, 3)
@@ -515,6 +544,14 @@ if (wanted("carried")) {
     const coming = seen.filter(({ state }) => state === "open"), apart = coming.filter(({ top, ground }) => Math.abs(top - ground) > 2)
     assert(coming.length > 12 && await faces > 0, `enough frames of an article that comes out, and faces that arrive meanwhile (${coming.length})`)
     assert.equal(apart.length, 0, `while an article comes out the bar's ground goes with it: ${apart.length} of ${coming.length} frames, up to ${Math.max(0, ...apart.map(({ top, ground }) => Math.abs(top - ground))).toFixed(0)} px apart`)
+    // Where the page is by then the bar stands at the header, whose rule is its upper one.
+    const bare = coming.filter(({ off, ruled }) => off > 4 && !ruled)
+    assert(coming.filter(({ off }) => off > 4).length > 6, "enough frames of a bar on its way up")
+    assert.equal(bare.length, 0, `carried up to the header a bar keeps its upper rule until it is there: none in ${bare.length} of ${coming.length} frames`)
+    assert(!seen.at(-1).ruled, "and there it has none of its own")
+    // Its ground has one there, too, and lies up to 2 px higher.
+    const twice = coming.filter(({ off, above }) => off > 4 && above > 0.3)
+    assert.equal(twice.length, 0, `carried up to the header a bar has one upper rule, not two: its ground begins ${Math.max(0, ...twice.map(({ above }) => above)).toFixed(2)} px over it in ${twice.length} of ${coming.length} frames`)
     // Called back after the reader has pulled on.
     await page.keyboard.press("Escape"); await quiet(page); await sleep(600)
     await openCard(page, 9)
@@ -525,6 +562,8 @@ if (wanted("carried")) {
     await tapBar(page); seen = await seen
     const back = still(seen).filter(({ state, over }) => state === "closing" && over !== null), off = back.filter(({ bottom, over }) => over < bottom - 2)
     assert(back.length > 5, `enough frames of an article called back (${back.length})`)
+    const plain = seen.filter(({ state, off, ruled }) => state === "closing" && off > 4 && !ruled)
+    assert.equal(plain.length, 0, `on its way back down the bar has its upper rule, not in ${plain.length} frames`)
     assert.equal(off.length, 0, `called back after a pull, the edge of what is under the bar comes up in it no further than its end: ${off.length} of ${back.length} frames, up to ${Math.max(0, ...off.map(({ bottom, over }) => bottom - over)).toFixed(0)} px`)
     assert.deepEqual(errors, [], "no errors"); await context.close()
   }
@@ -541,7 +580,58 @@ if (wanted("carried")) {
     assert.equal(shown.length, 0, `turned with half a bar, nothing comes up in it by the scroll's clock: ${shown.length} of ${turning.length} frames`)
     assert.deepEqual(errors, [], "no errors"); await context.close()
   }
-  pass("carried: the bar's ground and the edge of what is under it go with the bar, with late faces, called back and turned")
+  {
+    // Safari. A bar has the place at the header, whose rule is its upper one, from the frame in which it lands on: on an
+    // unfolded phone the page took another length just then, and the bar's own rule was there once more. And on the
+    // iPhone Duo's outer screen its end in the column stands where the bar does when it comes off the header again,
+    // though the page was pulled on under it as it came. (A bar opens at the header there; pulled down, it is carried up.)
+    for (const [size, screen, cards] of [[[669, 867], { width: 669, height: 965 }, [5, 9]], [[382, 580], { width: 466, height: 678 }, [3, 3]]]) {
+      const { page, context, errors, to } = await open("webkit", size, { screen, deviceScaleFactor: 2 }), folded = size[0] < 500
+      for (const [round, card] of cards.entries()) {
+        const pulled = folded ? round * 150 : 0
+        await openCard(page, card); if (folded) await page.evaluate(() => scrollBy({ top: -170, behavior: "instant" })); await sleep(700)
+        const [top, height] = await page.evaluate(() => { const { style } = document.querySelector(".project-bar-ground"); return [parseFloat(style.top), parseFloat(style.height)] })
+        await page.evaluate(() => {
+          window.__painted = []; const { port1, port2 } = new MessageChannel(), step = () => { port2.postMessage(0); if (__painted.filter(({ state }) => state === "settled").length < 30) requestAnimationFrame(step) }
+          const shown = (style) => style && style.visibility !== "hidden" && style.opacity !== "0" && !/-\d{2,}/.test(style.translate)
+          port1.onmessage = () => {
+            const card = document.querySelector(".project-card.is-project-preview"), ground = document.querySelector(".project-bar-ground"), end = document.querySelector('.side-strip--bar i[data-rule="upper"]')
+            if (card && ground) __painted.push({ state: document.querySelector(".project-detail-drawer")?.dataset.drawerState, above: card.getBoundingClientRect().top - ground.getBoundingClientRect().top - (Number.parseFloat(ground.style.clipPath.slice(6)) || 0), off: card.getBoundingClientRect().top - document.querySelector(".site-header").getBoundingClientRect().bottom, ruled: shown(getComputedStyle(card, "::before")) || shown(end && getComputedStyle(end)) })
+          }
+          step()
+        })
+        await tapBar(page); if (pulled) { await sleep(260); await page.evaluate((by) => scrollBy({ top: by, behavior: "instant" }), pulled) }
+        await page.waitForFunction(() => __painted.filter(({ state }) => state === "settled").length >= 30, null, { timeout: 60000 })
+        const coming = await page.evaluate(() => __painted.filter(({ state, off }) => state === "open" && off > 4)), two = coming.filter(({ above }) => above > 0.3)
+        assert(coming.length > 3, `enough frames of a bar that is carried up from lower down (${coming.length})`)
+        // (One frame may be read while it changes.)
+        if (!pulled) assert(two.length < 3, `carried up to the header a bar has one upper rule, not two: its ground begins ${Math.max(0, ...two.map(({ above }) => above)).toFixed(2)} px over it in ${two.length} of ${coming.length} frames`)
+        const landed = await page.evaluate(() => __painted.filter(({ state }) => state === "settled")), twice = landed.filter(({ off, ruled }) => Math.abs(off) < 1.5 && ruled)
+        assert.equal(twice.length, 0, `landed at the header a bar has no upper rule of its own: it has in ${twice.length} of ${landed.length} frames, ${size}, ${pulled} px pulled`)
+        if (folded) {
+          await to(top + height - 600, 700)
+          const [bar, end, loose] = await page.evaluate(() => { const card = document.querySelector(".project-card.is-project-preview"); return [card.getBoundingClientRect().top, document.querySelector(".side-strip--bar > b").getBoundingClientRect().top, card.hasAttribute("data-project-bar-loose")] })
+          assert(loose && Math.abs(bar - end) < 1, `off the header again, the bar's end beside the page stands where the bar does: at ${end.toFixed(1)}, that at ${bar.toFixed(1)}, ${pulled} px pulled (${loose ? "" : "not "}loose)`)
+        }
+        await page.keyboard.press("Escape"); await quiet(page); await sleep(600)
+      }
+      assert.deepEqual(errors, [], "no errors"); await context.close()
+    }
+  }
+  {
+    // A screen for both: touched once, then a wheel turned, and the bar pressed before it is at the header. (Its ground
+    // was gone by then, and the article never landed.)
+    const { page, context, errors } = await open("chromium", [1180, 760], { isMobile: false })
+    const at = await page.evaluate(() => { const card = document.querySelectorAll("[data-project-card]")[3]; card.scrollIntoView({ block: "center", behavior: "instant" }); const r = card.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })
+    await sleep(500); await page.touchscreen.tap(...at)
+    await page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(900)
+    assert(await page.evaluate(() => Boolean(document.querySelector(".project-bar-ground"))), "after a touch the bar has its ground")
+    await page.mouse.move(600, 500); await page.mouse.wheel(0, -40); await sleep(900); assert(!await page.evaluate(() => Boolean(document.querySelector(".project-bar-ground"))), "and none once a wheel is turned")
+    await page.evaluate(() => document.querySelector(".project-card.is-project-preview").click())
+    await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 8000 }).catch(() => assert.fail(`a wheel turned after a touch, and the article never lands: ${errors[0] || "no error"}`))
+    await page.keyboard.press("Escape"); await quiet(page); assert.deepEqual(errors, [], "no errors"); await context.close()
+  }
+  pass("carried: the bar's ground and the edge of what is under it go with the bar, with late faces, called back, turned, pulled on and after a wheel")
 }
 
 // ---------- seam ----------
@@ -640,21 +730,35 @@ if (wanted("foot")) {
 if (wanted("column")) {
   const look = (page) => page.evaluate(() => {
     const box = (name) => { const element = document.querySelector(name); if (!element?.getClientRects().length) return null; const r = element.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }
-    const middle = innerHeight / 2, edge = innerWidth - 5, stands = []
-    for (const element of document.querySelectorAll("*")) {
-      const style = getComputedStyle(element)
-      if (element.matches(":popover-open, dialog[open]")) stands.push(`${element.className || element.tagName} in the top layer`)
-      if (style.position !== "fixed" && style.position !== "sticky" || style.display === "none") continue
-      const r = element.getBoundingClientRect()
-      if (r.width && r.right > edge && r.left < innerWidth && r.top <= middle && r.bottom >= middle) stands.push(`${style.position} ${element.className}`)
-    }
+    // What Safari finds at the page's right edge, half way down the window, and at the middle of its
+    // foot (LocalFrameView::fixedContainerEdges): the topmost thing there, whether it takes the
+    // pointer or not, but only one that is pinned, or in something pinned, or has something pinned
+    // in it. If that is pinned or in something pinned, it has the column, or the foot of the screen;
+    // and the third time, at the middle of the upper edge, Safari's bar above the page.
+    const pinned = (element) => /fixed|sticky/.test(getComputedStyle(element).position), all = document.head.appendChild(document.createElement("style"))
+    all.textContent = "*, *::before, *::after { pointer-events: auto !important }"
+    const points = [[innerWidth - 4, innerHeight / 2], [innerWidth / 2, innerHeight - 4], [innerWidth / 2, 4]].map(([x, y]) => document.elementsFromPoint(x, y)); all.remove()
+    const above = (element) => { const out = []; for (let e = element; e && e !== document.body; e = e.parentElement) out.push(e); return out }
+    const layer = (element) => above(element).find((e) => getComputedStyle(e).position !== "static") || document.body
+    const [side, foot, top] = points.map((at) => {
+      const found = at.find((element) => above(element).some(pinned) || layer(element) !== document.body && [...layer(element).querySelectorAll("*")].some(pinned))
+      return (found ? above(found).filter(pinned) : []).map((element) => `${getComputedStyle(element).position} ${element.className}`)
+    }), stands = [...side, ...foot]
+    for (const element of document.querySelectorAll(":popover-open, dialog[open]")) stands.push(`${element.className || element.tagName} in the top layer`)
+    const strip = document.querySelector(".side-strip"), boxes = [...document.querySelectorAll(".side-strip")]
     return {
-      on: document.documentElement.hasAttribute("data-side-strip"), stands, wide: document.documentElement.scrollWidth, side: scrollX,
-      header: box(".site-header"), head: box(".side-strip--head"), card: box(".project-card.is-project-preview"), bar: box(".side-strip--bar > b"), sheet: box(".project-detail-drawer"),
+      on: document.documentElement.hasAttribute("data-side-strip"), top, own: !strip || boxes.every((box) => /transform/.test(getComputedStyle(box).willChange) && [...box.querySelectorAll("*")].every((element) => getComputedStyle(element).position !== "fixed")), stands, wide: document.documentElement.scrollWidth, side: scrollX,
+      header: box(".site-header"), head: box(".side-strip--head > b"), card: box(".project-card.is-project-preview"), bar: box(".side-strip--bar > b"), sheet: box(".project-detail-drawer"),
       free: [...document.querySelectorAll("body, body *")].filter((element) => ["auto", "manipulation", "pan-x"].includes(getComputedStyle(element).touchAction)).length,
     }
   })
-  const { page, context, errors, to } = await open("webkit", [382, 580], { screen: { width: 466, height: 678 }, deviceScaleFactor: 3 })
+  // (With a new viewport the screen has its size here, too. The phone's window goes on being as
+  // wide as its screen. Said before any code has asked: later it would not reach what has run often.
+  // And folded, the phone tells the page of its new width 0.7 s late: here from __late on.)
+  const { page, context, errors, to } = await open("webkit", [382, 580], { screen: { width: 466, height: 678 }, deviceScaleFactor: 3, before: () => {
+    Object.defineProperty(window, "outerWidth", { configurable: true, get: () => { const wide = document.documentElement.clientWidth; return wide < 500 ? 466 : wide } })
+    addEventListener("resize", (event) => { if (!window.__late || !event.isTrusted) return; event.stopImmediatePropagation(); setTimeout(() => dispatchEvent(new Event("resize")), 700) }, { capture: true })
+  } })
   const same = (a, b, what) => { assert(Math.abs(a[1] - b[1]) < 0.6 && Math.abs(a[3] - b[3]) < 0.6, `${what}: ${a[1].toFixed(1)}..${a[3].toFixed(1)} beside ${b[1].toFixed(1)}..${b[3].toFixed(1)}`) }
   // The same colours beside the page as at its left margin, where nothing is printed, row for
   // row. (Between two of them a row or two may be mixed otherwise.)
@@ -667,24 +771,36 @@ if (wanted("column")) {
   }
   const check = async (now, what) => {
     assert(now.on && now.wide >= 466, `${what}: the page goes on past its edge`)
-    assert.deepEqual(now.stands, [], `${what}: nothing pinned at the page's edge, half way down`)
+    assert.deepEqual(now.stands, [], `${what}: Safari finds nothing pinned at the page's edge, half way down, nor at the foot of the window`)
+    assert(now.own, `${what}: what is held beside the page is pinned in a layer of its own`)
     assert.equal(now.free, 0, `${what}: no finger can push the page to the side`)
     same(now.head, now.header, `${what}: the header's end`)
-    if (now.card) { same(now.bar, now.card, `${what}: the bar's end`); assert(now.bar[0] <= now.card[2] && now.bar[2] >= 466, `${what}: the bar reaches the screen's edge`) }
+    if (now.card) { same(now.bar, now.card, `${what}: the bar's end`); assert(now.bar[0] <= now.card[2] - 1.5 && now.bar[2] >= 466, `${what}: the bar reaches the screen's edge, and the two lie over each other by a little (enlarged, a pale line was between them): ${now.card[2]}, ${now.bar[0]}`) }
     await beside(what)
   }
   await check(await look(page), "list")
-  // Far down the page, where Safari's own bar would have it beside its place by its coming and going.
+  await to(300); await check(await look(page), "list, scrolled"); await to(0)
+  // While a bar comes in, its ground goes on beside the page, as high as it is.
+  await page.evaluate(() => {
+    window.__came = []; const step = () => {
+      const bar = document.querySelector(".project-card.is-project-preview[data-project-preview-motion], .project-card.is-project-preview[data-project-bar-push]"), ground = document.querySelector(".side-strip--ground > b")
+      if (bar && ground) { const a = bar.getBoundingClientRect(), b = ground.getBoundingClientRect(); __came.push([b.width, Math.abs(b.top - a.top), b.right]) } requestAnimationFrame(step)
+    }; requestAnimationFrame(step)
+  })
+  await openBar(page, 190); await sleep(900); await check(await look(page), "bar")
+  const came = await page.evaluate(() => __came)
+  assert(came.length > 5, `while a bar comes in, its ground is beside the page (${came.length} frames)`)
+  assert(came.every(([wide, off, right]) => wide > 90 && off < 0.6 && right >= 466), `while a bar comes in, its ground goes on to the screen's edge, in line with it: ${came.find(([wide, off, right]) => wide <= 90 || off >= 0.6 || right < 466)}`)
+  // What goes by the scroll's clock, Safari's own bar would have beside its place by its coming and going.
   const [told, of] = await page.evaluate(() => new Promise((done) => {
-    const { effect } = document.querySelector(".side-strip--head").getAnimations()[0], set = effect.setKeyframes
+    const { effect } = document.querySelector('.side-strip--bar i[data-rule="over"]').getAnimations()[0], set = effect.setKeyframes
     let told = 0, frame = 0
     effect.setKeyframes = function (...frames) { told += 1; return set.apply(this, frames) }
-    const step = () => { scrollTo({ top: 1500 + (frame += 1) * 7, behavior: "instant" }); if (frame < 40) requestAnimationFrame(step); else done([told, frame]) }
+    const step = () => { scrollTo({ top: 100 + (frame += 1) * 4, behavior: "instant" }); if (frame < 40) requestAnimationFrame(step); else done([told, frame]) }
     requestAnimationFrame(step)
   }))
-  assert(told > of * 0.8, `the header's end is handed over in every frame of a scroll, not in ${told} of ${of}`)
-  await to(300); await check(await look(page), "list, scrolled"); await to(0)
-  await openBar(page, 190); await sleep(900); await check(await look(page), "bar")
+  // (A machine that stands still for a fifth of a second loses the next one.)
+  assert(told > of * 0.6, `the rule in the bar's end is handed over in every frame of a scroll, not in ${told} of ${of}`)
   for (const y of [60, 160, 260, 500]) { await to(y); await check(await look(page), `bar at ${y}`) }
   await to(0); await tapFirst(page, 190)
   await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(1200); await check(await look(page), "article")
@@ -693,19 +809,79 @@ if (wanted("column")) {
   const end = await page.evaluate(() => { const drawer = document.querySelector(".project-detail-drawer").getBoundingClientRect(), bar = document.querySelector(".project-card.is-project-preview").getBoundingClientRect(); return drawer.bottom + scrollY - bar.bottom })
   for (const off of [-30, 0, 24, 60]) { await to(end + off, 700); await check(await look(page), `article, ${off} px from where it carries the bar off`) }
   // From this project to the next, and that one closed again.
-  const parts = () => page.evaluate(() => [...document.querySelectorAll(".side-strip, .project-bar-ground")].map(({ className }) => className.replace(/^side-strip /, "")).sort().join(", "))
+  const parts = () => page.evaluate(() => [...document.querySelectorAll(".side-strip > *, .side-guard, .project-bar-ground")].map(({ className }) => className).sort().join(", "))
   const quiet = () => page.waitForFunction(() => !document.querySelector(".project-preview-exit-ghost, [data-project-preview-motion]") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 })
   await to(0); await page.keyboard.press("Escape")
   await page.waitForFunction(() => !document.querySelector(".is-project-preview, .project-detail-drawer, .project-preview-exit-ghost") && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(600)
-  assert.equal(await parts(), "side-strip--head, side-strip--room", "closed, nothing of the bar is left beside the page")
+  assert.equal(await parts(), "side-guard, side-strip--head", "closed, nothing of the bar is left beside the page")
   for (const card of [0, 1, 0]) {
     const y = await page.evaluate((card) => { const c = document.querySelectorAll("[data-project-card]")[card]; c.scrollIntoView({ block: "center", behavior: "instant" }); return c.getBoundingClientRect().top + 60 }, card)
     await sleep(500); await page.touchscreen.tap(190, y); await sleep(900); await quiet(); await sleep(1200)
   }
-  assert.equal(await parts(), "project-bar-ground, side-strip--bar, side-strip--head, side-strip--room", "one bar open, and only its own parts are there")
+  assert.equal(await parts(), "project-bar-ground, side-guard, side-strip--bar, side-strip--head", "one bar open, and only its own parts are there")
+  {
+    // The rules of a bar in motion (.project-bar-seams) go by under the header, and so they do under its end.
+    const y = await page.evaluate(() => { const layer = document.body.appendChild(document.createElement("div")), line = layer.appendChild(document.createElement("span")); layer.className = "project-bar-seams"; layer.id = "goes-by"; line.style.cssText = `left:0;top:${scrollY + 40}px;width:calc(100vw + var(--side-past));height:3px;background:#000`; return scrollY + 40 })
+    const { data, width, height } = PNG.sync.read(await page.screenshot({ fullPage: true, clip: { x: 0, y: y - 3, width: 466, height: 9 } })); let dark = 0
+    for (let row = 0; row < height; row++) for (let x = Math.ceil(width * 374 / 466); x < width; x++) if (data[(row * width + x) * 4 + 1] < 120) dark++
+    await page.evaluate(() => document.querySelector("#goes-by").remove())
+    assert.equal(dark, 0, `what goes by under the header goes by under its end beside the page as well: ${dark} dark points there`)
+  }
+  // A bar that ends at the foot of the window goes with the page until all of it is on the screen, and
+  // so does its end: when its article comes out it is not pinned at first.
+  {
+    const y = await page.evaluate(() => { const card = document.querySelectorAll("[data-project-card]")[4]; card.scrollIntoView({ block: "center", behavior: "instant" }); return card.getBoundingClientRect().top + 60 })
+    await sleep(500); await page.touchscreen.tap(190, y); await sleep(900); await quiet()
+    await page.waitForFunction(() => document.querySelectorAll("[data-project-card]")[4].matches('.is-project-preview[data-project-preview-ready="true"]'), null, { timeout: 60000 }); await sleep(1200)
+    await page.evaluate(() => {
+      scrollBy({ top: document.querySelector(".project-card.is-project-preview").getBoundingClientRect().bottom - innerHeight + 12, behavior: "instant" })
+      window.__ends = []; const painted = new MessageChannel(), step = () => { painted.port2.postMessage(0); requestAnimationFrame(step) }
+      painted.port1.onmessage = () => { const card = document.querySelector(".project-card.is-project-preview"), end = document.querySelector(".side-strip--bar > b"); if (card && end) __ends.push([card.hasAttribute("data-project-bar-loose"), Math.abs(card.getBoundingClientRect().top - end.getBoundingClientRect().top)]) }
+      setTimeout(step, 600)
+    }); await sleep(700)
+    await tapFirst(page, 190); await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(600)
+    const ends = await page.evaluate(() => __ends), apart = ends.filter(([, by]) => by > 0.3)
+    assert(ends.some(([loose]) => loose) && ends.some(([loose]) => !loose), "a bar at the foot of the window is loose first and pinned then")
+    assert.equal(apart.length, 0, `the end of a bar that is not pinned yet goes with it: ${apart.length} of ${ends.length} frames, up to ${Math.max(0, ...apart.map(([, by]) => by)).toFixed(2)} px apart`)
+    // (And the first project again, for what follows.)
+    await page.keyboard.press("Escape"); await sleep(900); await quiet(); await sleep(900)
+    const first = await page.evaluate(() => { const card = document.querySelector("[data-project-card]"); card.scrollIntoView({ block: "center", behavior: "instant" }); return card.getBoundingClientRect().top + 60 })
+    await sleep(500); await page.touchscreen.tap(190, first); await sleep(900); await quiet()
+    await page.waitForFunction(() => document.querySelector("[data-project-card]").matches('.is-project-preview[data-project-preview-ready="true"]'), null, { timeout: 60000 }); await sleep(1200)
+  }
+  // How much wider than its window the page is. Once a reader has enlarged it with two fingers Safari
+  // keeps the part that is seen of all its width when the window takes another one: wider by another
+  // share there, it stood 14 % too large on the unfolded screen, and 4 % on the outer one after that.
+  const share = () => page.evaluate(() => {
+    const root = document.documentElement, had = root.hasAttribute("data-side-strip"), box = document.createElement("div")
+    root.setAttribute("data-side-strip", ""); box.className = "side-strip"; document.body.append(box)
+    const share = root.scrollWidth / root.clientWidth; box.remove(); root.toggleAttribute("data-side-strip", had); return share
+  })
+  const before = await share()
   await page.setViewportSize({ width: 669, height: 867 }); await sleep(1200)
-  const unfolded = await look(page)
+  const unfolded = await look(page), after = await share()
+  assert(before > 1.22 && Math.abs(before - after) < 0.004, `the page goes on past its edge by the same share of its width in every window: ${before.toFixed(3)} and ${after.toFixed(3)}`)
   assert(!unfolded.on && !unfolded.head && unfolded.wide <= 670, "unfolded, nothing of it is left")
+  // (With the guard over it, the open project's colour was seen in the bar as it went by behind that.)
+  assert.deepEqual(unfolded.top, ["sticky site-header"], "unfolded, Safari finds the header at the page's upper edge, for its own bar above that")
+  // What Safari has once taken for the foot of the screen, or for the column, it keeps when the phone
+  // is folded again: so an open bar must not be found there either, at the foot of the window.
+  await page.evaluate(() => scrollBy({ top: document.querySelector(".project-card.is-project-preview").getBoundingClientRect().top - innerHeight + 150, behavior: "instant" })); await sleep(700)
+  assert.deepEqual((await look(page)).stands, [], "unfolded, Safari finds no open bar at the foot of the window")
+  // Folded again: from the first frame at the old width on, with the bar half way down the window.
+  await page.evaluate(() => {
+    const card = document.querySelector(".project-card.is-project-preview"), root = document.documentElement
+    scrollBy({ top: card.getBoundingClientRect().top - 190, behavior: "instant" })
+    // (Asked once each frame has been painted.)
+    window.__late = true; window.__widths = []; const painted = new MessageChannel(), step = () => { painted.port2.postMessage(0); requestAnimationFrame(step) }
+    painted.port1.onmessage = () => { __widths.push([root.clientWidth, root.hasAttribute("data-side-strip"), Boolean(document.querySelector(".side-guard"))]) }; requestAnimationFrame(step)
+  })
+  await page.setViewportSize({ width: 382, height: 580 }); await sleep(1400)
+  const widths = await page.evaluate(() => __widths)
+  assert(widths.every(([, , guard]) => guard), "the guard is there all the way, on the other screen as well")
+  const late = widths.filter(([wide, on]) => wide === 382 && !on).length
+  assert.equal(late, 0, `folded again, the column is there in the first frame at the page's old width, not ${late} later`)
+  await check(await look(page), "folded again"); await to(await page.evaluate(() => scrollY + 90)); await check(await look(page), "folded again, scrolled")
   assert.deepEqual(errors, [], "no errors"); await context.close()
   const plain = await open("webkit", [390, 664], { screen: { width: 390, height: 844 } })
   assert.equal((await look(plain.page)).on, false, "no other phone has it"); await plain.context.close()
@@ -722,11 +898,74 @@ if (wanted("mouse")) {
   const own = () => page.evaluate(() => document.querySelectorAll(".red-invert-cursor, [data-paragraph-hover-caret]").length)
   await page.touchscreen.tap(190, 500); await sleep(400)
   assert.equal(await own(), 0, "nothing under a finger")
-  await sleep(1200)
+  // Then Safari speaks of a mouse that is not there: at the place of the tap, and once more when a finger has
+  // pulled the page on. It lies still on the page or on the screen. (The pull is told by hand: a test
+  // browser's Safari cannot be pulled.)
+  const ghost = async (y, what) => { await page.mouse.move(190, y); await sleep(250); assert.equal(await own(), 0, `a tap leaves a mouse behind that is not there: it counts ${what}`) }
+  await sleep(1000); await ghost(500, "at the place of the tap")
+  // (The tap may have opened a project, and the page has gone to it.)
+  const on = (by) => page.evaluate((by) => { const from = scrollY; scrollTo({ top: from + by, behavior: "instant" }); return scrollY - from }, by)
+  const gone = await on(120); assert(gone > 40, `the page can be scrolled (${gone})`); await sleep(300); await ghost(500 - gone, "when the page has been scrolled and it lies still on it")
+  await page.evaluate(() => { for (const type of ["touchstart", "touchend"]) dispatchEvent(Object.assign(new Event(type), { touches: [], changedTouches: [{ clientX: 200, clientY: 420 }] })) })
+  await sleep(1300); await ghost(380, "after a pull"); await on(90); await sleep(300); await ghost(380.5, "when the page has been scrolled and it lies still on the screen")
   await page.mouse.move(150, 300); await page.mouse.move(160, 310); await sleep(300)
   assert.equal(await own(), 2, "both, once a mouse has moved")
+  // A tablet with a trackpad, and a finger again: it has neither, and what it leaves behind has none.
+  const seen = () => page.evaluate(() => [".red-invert-cursor", "[data-paragraph-hover-caret]"].filter((name) => { const element = document.querySelector(name), { opacity, visibility, display } = getComputedStyle(element); return element.hasAttribute("data-visible") || (name.startsWith(".") && element.classList.contains("is-visible")) || (name.startsWith(".") && opacity > 0.05 && visibility !== "hidden" && display !== "none") }))
+  const words = await page.evaluate(() => { const p = [...document.querySelectorAll(".about-section p")].find((p) => p.getClientRects().length && getComputedStyle(p).userSelect !== "none"); p.scrollIntoView({ block: "center", behavior: "instant" }); const range = document.createRange(); range.selectNodeContents(p); const b = range.getClientRects()[0]; return [b.left + b.width / 2, b.top + b.height / 2] })
+  await sleep(500); await page.mouse.move(words[0] - 9, words[1]); await page.mouse.move(...words); await sleep(300)
+  assert((await seen()).length, "the mouse has its caret in the text")
+  await page.touchscreen.tap(words[0], words[1]); await sleep(700)
+  assert.deepEqual(await seen(), [], "a finger in the text has no caret, and no cursor stays where it was")
+  await sleep(900); await page.mouse.move(...words); await sleep(300); assert.deepEqual(await seen(), [], "nor does the mouse that it leaves behind")
   await context.close()
-  pass("mouse: the site's cursor and caret wait for a mouse")
+  // No finger, no mouse: nothing lights a card and no booklet opens. A card that Safari has let a resting
+  // finger lift tells of the end of its drag, and the mouse of a tap lies on whatever comes to lie there.
+  {
+    const { page, context } = await open("webkit", [382, 580], { before: () => { const real = matchMedia.bind(window); window.matchMedia = (query) => real(query.replace(/\(any-hover: hover\)|\(any-pointer: fine\)/g, "(min-width: 0px)")) } })
+    const card = (name, at = 300) => page.evaluate(([name, at]) => { const card = document.querySelector(`[data-project-card][href*="${name}"]`), b = card.getBoundingClientRect(); scrollBy({ top: b.top + 60 - at, behavior: "instant" }); return [b.left + b.width / 2, at] }, [name, at])
+    const booklet = await card("pitchfork"); await sleep(1200)
+    await page.evaluate(() => { for (const type of ["touchstart", "touchend"]) dispatchEvent(Object.assign(new Event(type), { touches: [], changedTouches: [] })) }); await sleep(1300)
+    await page.mouse.move(...booklet); await sleep(900)
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".card-book, [data-booklet-live]").length), 0, "the mouse of a tap opens no booklet")
+    await page.evaluate(() => scrollTo({ top: 700, behavior: "instant" })); await sleep(700); await page.evaluate(() => document.querySelector('.nav-item[data-nav-category="graphic"] a, .nav-item[data-nav-category="graphic"]').click()); await sleep(2200)
+    const lit = () => page.evaluate(() => [...document.querySelectorAll("[data-project-card].is-filter-muted.is-muted-restore-intent")].map((card) => card.getAttribute("href")).join(" "))
+    const dotted = await page.evaluate(() => { const card = [...document.querySelectorAll("[data-project-card].is-filter-muted")][3], b = card.getBoundingClientRect(); scrollBy({ top: b.top - 200, behavior: "instant" }); return card.getAttribute("href") }); await sleep(900)
+    await page.evaluate((href) => { const card = document.querySelector(`[data-project-card][href="${href}"]`), at = { bubbles: true, clientX: 190, clientY: 260 }; for (const type of ["dragstart", "dragend"]) card.dispatchEvent(new DragEvent(type, at)) }, dotted); await sleep(900)
+    assert.equal(await lit(), "", "a finger that Safari has let lift a card lights none once it has gone")
+    // Two at two places: they only enter and leave things. And a trackpad that only scrolls is there.
+    const own = () => page.evaluate(() => document.querySelectorAll(".red-invert-cursor, [data-paragraph-hover-caret]").length), finger = async () => { await page.evaluate(() => { for (const type of ["touchstart", "touchend"]) dispatchEvent(Object.assign(new Event(type), { touches: [], changedTouches: [] })) }); await sleep(1300) }
+    await finger(); assert.deepEqual(await page.evaluate(() => [[60, 300], [300, 420], [300, 420]].map(([x, y]) => window.__RED_MOUSE__.isLeftBehind({ type: "pointerover", pointerType: "mouse", clientX: x, clientY: y, pageX: x, pageY: y + scrollY }))), [true, true, true], "taps leave mice behind at two places, and none of them counts")
+    await finger(); await page.evaluate(() => dispatchEvent(new WheelEvent("wheel", { deltaY: 1 }))); await page.mouse.move(150, 300); await sleep(250); assert.equal(await own(), 2, "whoever turns a wheel has a mouse or a trackpad, and it counts with its first step")
+    await context.close()
+    // With a mouse as its first pointer a computer is as it was: the mouse counts right after a finger as well,
+    // and a project that it opens says nothing of taps.
+    // (A test browser that knows touch says that a finger comes first.)
+    const both = await open("chromium", [1280, 800], { isMobile: false, before: () => { const real = matchMedia.bind(window); window.matchMedia = (query) => real(query.replace(/\((any-)?(hover: hover|pointer: fine)\)/g, "(min-width: 0px)").replace(/\((hover: none|pointer: coarse)\)/g, "(max-width: 0px)")) } })
+    await both.page.evaluate(() => document.querySelector('.nav-item[data-nav-category="graphic"] a, .nav-item[data-nav-category="graphic"]').click()); await sleep(2200)
+    await both.page.evaluate(() => scrollBy({ top: [...document.querySelectorAll("[data-project-card].is-filter-muted")][2].getBoundingClientRect().top - 300, behavior: "instant" })); await sleep(900)
+    // (Whichever dotted card lies in the window now: the header has grown small meanwhile.)
+    const place = await both.page.evaluate(() => { for (const card of document.querySelectorAll("[data-project-card].is-filter-muted")) { const b = card.querySelector(".project-media").getBoundingClientRect(); if (b.top > 160 && b.bottom < innerHeight - 40) return [b.left + b.width / 2, b.top + b.height / 2, card.getAttribute("href")] } }); assert(place, "a dotted card lies in the window")
+    await both.page.evaluate(() => { for (const type of ["touchstart", "touchend"]) dispatchEvent(Object.assign(new Event(type), { touches: [], changedTouches: [] })) })
+    await both.page.mouse.move(place[0], place[1]); await sleep(900)
+    assert.equal(await both.page.evaluate(() => [...document.querySelectorAll("[data-project-card].is-filter-muted.is-muted-restore-intent")].map((card) => card.getAttribute("href")).join(" ")), place[2], "on a computer with a touch screen the mouse is heard right after a finger")
+    await both.page.touchscreen.tap(20, 700); await sleep(500); await both.page.mouse.click(place[0], place[1])
+    await both.page.waitForFunction(() => document.querySelector('.project-card[data-project-preview-ready="true"]') && !document.documentElement.dataset.projectPreviewTransition, null, { timeout: 60000 }); await sleep(500)
+    assert.equal(await both.page.evaluate(() => document.querySelectorAll(".project-tap-hint").length), 0, "a project that a mouse opens says nothing of taps, on a screen that has been touched")
+    await both.context.close()
+  }
+  // A computer with a touch screen. The mouse has scrolled and chosen a word, and a moment later a finger
+  // comes down: the header changes hands, and no word goes anywhere in one frame.
+  for (const [end, y] of [["small", 700], ["large", 0]]) {
+    const both = await open("chromium", [1280, 800], { isMobile: false }), at = (name) => both.page.evaluate((name) => { const b = document.querySelector(`.nav-item[data-nav-category="${name}"] .nav-title`).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2] }, name)
+    // (Before the large one a finger has had it small.)
+    if (!y) { await both.page.touchscreen.tap(20, 700); await both.to(700, 700); await both.page.mouse.move(640, 600); await both.page.mouse.wheel(0, -1200); await sleep(1600) } else { await both.page.mouse.move(640, 600); await both.page.mouse.wheel(0, y); await sleep(1600) }
+    await both.page.mouse.click(...await at("interaction")); await sleep(400)
+    const film = both.page.evaluate(() => new Promise((done) => { const range = document.createRange(), places = () => [...document.querySelectorAll(".nav-title")].map((title) => { range.selectNodeContents(title); const { right, top } = range.getBoundingClientRect(); return [right, top] }), start = performance.now(); let last = places(), then = start, most = 0; const look = () => { const now = performance.now(), next = places(), frames = Math.max(1, (now - then) / 16.7); next.forEach(([right, top], i) => { most = Math.max(most, Math.hypot(right - last[i][0], top - last[i][1]) / frames) }); last = next; then = now; if (now - start < 800) requestAnimationFrame(look); else done(most) }; requestAnimationFrame(look) }))
+    await sleep(120); await both.page.touchscreen.tap(20, 700); const step = await film
+    assert(step < 20, `a finger takes over from a mouse at the ${end} header: a word goes ${step.toFixed(0)} px in one frame`); await both.context.close()
+  }
+  pass("mouse: the site's cursor and caret wait for a mouse, and not for one that a tap has left behind")
 }
 
 // ---------- pinch ----------

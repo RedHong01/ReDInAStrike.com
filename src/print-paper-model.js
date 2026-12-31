@@ -840,7 +840,7 @@ export function springStep(x, v, goal, omega, zeta, dt) {
 // (radians) the air under it is out, it goes down a little quicker, and what it lies
 // on stops its trembling.
 const LANDS_FROM = 0.4
-export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt) {
+export function stepLeaf(t, { goal, omega, held, finger = false, drag = null }, mech, aspect, dt) {
   const lands = held ? 0 : 1 - smoothstep(0, LANDS_FROM, Math.abs(t.theta - t.target))
   ;[t.theta, t.thetaVel] = springStep(t.theta, t.thetaVel, goal, omega * (1 + 0.65 * lands), 1, dt)
   if (t.theta <= 0) { t.theta = 0; if (t.thetaVel < 0) t.thetaVel = 0 }
@@ -853,9 +853,12 @@ export function stepLeaf(t, { goal, omega, held, drag = null }, mech, aspect, dt
   // straightens by itself, the stiffer the quicker.)
   const base = restingBend(t.theta, mech)
   const air = 1 + 2 * (mech.drape || 0)
-  let bendGoal = held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : (t.springs ? 0 : base * 0.45) - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
+  // (Under a finger the bend keeps step with the angle: that is reckoned for a page bent as
+  // it rests there. Three to five times slower and swinging, the page stood up as a board
+  // for the first tenth of a second, shot past the finger and came back.)
+  let bendGoal = finger ? base : held ? base + 0.03 * (1 + mech.softness) * (1 + 0.5 * (air - 1)) * t.thetaVel : (t.springs ? 0 : base * 0.45) - 0.035 * (0.5 + mech.softness) * air * t.thetaVel
   if (!held) bendGoal *= smoothstep(0, 0.22, Math.abs(t.theta - t.target))
-  ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), mech.omegaFlex * (1 + lands), mix(mech.zetaFlex, 1, lands), dt)
+  ;[t.bend, t.bendVel] = springStep(t.bend, t.bendVel, clamp(bendGoal, -0.9, 1.7), finger ? omega : mech.omegaFlex * (1 + lands), finger ? 1 : mix(mech.zetaFlex, 1, lands), dt)
   const tiltGoal = held ? foldTilt(t.grip, aspect, mech, t.theta, drag) : foldTilt(t.grip, aspect, mech, t.theta, null) * 0.5
   ;[t.tilt, t.tiltVel] = springStep(t.tilt, t.tiltVel, tiltGoal, 14, 1, dt)
   return {

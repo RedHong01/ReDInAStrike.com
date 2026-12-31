@@ -21,6 +21,7 @@ import { FoldRenderer, prepareFold } from "./print-fold-renderer.js"
 import { createHand } from "./print-fold-hand.js"
 import { STAPLE_LIES, STAPLE_X } from "./print-staples.js"
 import { STRIP } from "./print-fold-model.js"
+import { besidePage } from "./side-room.js"
 import { bookCamera, bookLayout, leafPoint, stackPose } from "./print-paper-model.js"
 import { paperStocks, printPublications } from "./print-mockup-data.js"
 
@@ -148,10 +149,11 @@ export function mountPrintFold(host, config) {
     // the book's stage as it will lie at the end of the stretch, seen from the canvas
     const land = landing(s?.width ? { width: s.width, height: s.height, above: s.top - f.top - run } : { width: W, height: Math.min(W / 1.75, height), above: 0 }, config)
     const dpr = Math.min(devicePixelRatio || 1, 3), H = canvas.clientHeight || height, fits = (w, most) => dpr * Math.min(1, Math.sqrt(most / (w * H * dpr * dpr)))
-    const full = fits(W, BUDGET), w = Math.min(W, Math.ceil(2.9 * land.px)), close = w < W ? { w, x: Math.round((W - w) / 2 * dpr) / dpr, full: Math.max(full, fits(w, CLOSE_BUDGET)) } : { w: W, x: 0, full }
+    // wide: it reaches as far as the page is seen past its right edge; the picture stays where it is.
+    const wide = W + besidePage(), full = fits(wide, BUDGET), w = Math.min(W, Math.ceil(2.9 * land.px)), close = w < W ? { w, x: Math.round((W - w) / 2 * dpr) / dpr, full: Math.max(full, fits(w, CLOSE_BUDGET)) } : { w: wide, x: 0, full }
     // below: how much of the window there is under the stage (a tall one, or a phone's once its
     // own bars have gone: the canvas is as high as the window can get)
-    view = { W, H, top: 0, stage: height - FOOT, land, height, full, close, share: 0, narrow: false, low: H, below: Math.max(0, H - height, innerHeight - top - height) }
+    view = { W, wide, H, top: 0, stage: height - FOOT, land, height, full, close, share: 0, narrow: false, low: H, below: Math.max(0, H - height, innerHeight - top - height) }
     sharpen(1)
     // The whole poster as it lies at the start: its middle and one page's width, in px.
     const page = view.poster = { px: at(0, view).camera.px, x: W / 2, y: view.stage / 2 }
@@ -162,8 +164,8 @@ export function mountPrintFold(host, config) {
   // share: how many pixels it gets now, of those it can have. t: when that is (CRISP).
   function sharpen(share, t = 0) {
     const narrow = t > CRISP; if (!renderer || !view || (view.share === share && view.narrow === narrow)) return
-    const { w, x, full } = narrow ? view.close : { w: view.W, x: 0, full: view.full }, ratio = full * share
-    Object.assign(view, { share, narrow }); key = ""; Object.assign(canvas.style, w < view.W ? { left: `${x}px`, width: `${w}px` } : { left: "", width: "" })
+    const { w, x, full } = narrow ? view.close : { w: view.wide, x: 0, full: view.full }, ratio = full * share
+    Object.assign(view, { share, narrow }); key = ""; Object.assign(canvas.style, w !== view.W ? { left: `${x}px`, width: `${w}px` } : { left: "", width: "" })
     renderer.resize(Math.round(w * ratio), Math.round(view.H * ratio), ratio, Math.round(x * ratio), Math.round(view.W * ratio))
   }
 

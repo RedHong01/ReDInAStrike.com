@@ -359,7 +359,8 @@ const capture = { capture: true, passive: true }
 // (With every step of the hand, not only from one thing to the next: a card that was taken for left while the hand lay on
 // it would stay shut under a hand that moves about on it.)
 function arrive(event) {
-  if (event.pointerType === "touch") { on.here = false; return }
+  // (Nor does a mouse that a tap has left behind open a booklet: invert-cursor.js.)
+  if (event.pointerType === "touch" || window.__RED_MOUSE__?.isLeftBehind?.(event)) { on.here = false; return }
   const counts = follow(event), card = bookletCard(event.target)
   // `told`: what the browser said meanwhile, for settled().
   on.told = counts ? undefined : card
@@ -370,7 +371,7 @@ function arrive(event) {
 document.addEventListener("pointerover", arrive, capture)
 document.addEventListener("pointermove", (event) => {
   arrive(event)
-  if (event.pointerType !== "touch") warmCardBooks()
+  if (on.here) warmCardBooks()
 }, capture)
 document.addEventListener("pointerleave", (event) => {
   if (!event.isTrusted) return

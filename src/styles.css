@@ -268,7 +268,7 @@
   --responsive-duration: 520ms;
   --responsive-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --catalog-muted-hover-ms: 356ms;
-  --serif: "Red EB Garamond", "Red Minion Pro", "Minion Pro", "Garamond Premier Pro", YuMincho, "Times New Roman", serif;
+  --serif: "Red EB Garamond", "Red Arrows", "Red Minion Pro", "Minion Pro", "Garamond Premier Pro", YuMincho, "Times New Roman", serif;
   --zh-serif: "Red Noto Serif SC", var(--zh-serif-after);
   --zh-serif-after: "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", YuMincho, "Yu Mincho", "Noto Serif CJK SC", "Noto Serif CJK TC", "Noto Serif TC", "STSong", "STFangsong", "FangSong", SimSun, "PMingLiU", serif;
   --body-latin-font: var(--serif);
@@ -276,7 +276,7 @@
   --type-subtitle-font: var(--mono);
   --name-serif: "Red Noto Serif TC", "Red Noto Serif SC", var(--name-serif-after);
   --name-serif-after: "Red Local CJK Serif", "Songti SC", "Songti TC", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Noto Serif TC", YuMincho, "Yu Mincho", "STSong", "STFangsong", serif;
-  --display-italic: "Red EB Garamond", "EB Garamond", "Garamond Premier Pro Display", "Garamond Premier Pro", "Times New Roman", serif;
+  --display-italic: "Red EB Garamond", "Red Arrows", "EB Garamond", "Garamond Premier Pro Display", "Garamond Premier Pro", "Times New Roman", serif;
 }
 
 /* What stands beside the logo depends on its width, and that changes with every
@@ -405,6 +405,8 @@ html {
   font-family: var(--serif);
   font-size: 16px;
   letter-spacing: 0;
+  /* No grey box over whatever is tapped: what is tapped answers itself. */
+  -webkit-tap-highlight-color: transparent;
   scroll-behavior: smooth;
   /* The page uses its own edge rules and cursor language; the platform
      scrollbar thumb reads as an unrelated second progress indicator. Keep
@@ -618,6 +620,13 @@ body {
   }
 }
 
+/* Without the blur pictures went by sharply behind the menu. */
+@media (prefers-reduced-motion: reduce) and (hover: none) and (pointer: coarse) {
+  .site-header::before {
+    background: var(--paper);
+  }
+}
+
 .header-inner {
   position: relative;
   z-index: 1;
@@ -679,6 +688,11 @@ html[data-header-edge="scroll"][data-header-fold="touch"] body:not([data-home-re
    taking the page for that wide: a finger could push it to the side. (Not said of the
    header itself: its rule was painted a pixel too high then.) */
 @media (hover: none) and (pointer: coarse) {
+  /* (main.js has the same.) */
+  :root {
+    --header-rule-alpha: 1;
+  }
+
   .header-inner {
     overflow-x: clip;
   }
@@ -703,6 +717,35 @@ html[data-header-fold="touch"] .header-inner .nav-list[data-nav-between] .nav-it
 
 html[data-header-fold="touch"] .header-inner .nav-list[data-nav-between] .nav-title {
   pointer-events: auto;
+}
+
+/* The words are small to hit: the room round each belongs to it, half way to the next one
+   and, in the small header, 44px high. On the word's box and not on the word: that one's
+   own width is measured (main.js). Under a chosen word its line takes no taps, or it
+   would lie over the others' room. */
+@media (hover: none) and (pointer: coarse) {
+  .nav-item::before {
+    content: "";
+    position: absolute;
+    inset: calc(var(--vertical-nav-gap, 0px) / -2) calc(-1 * var(--header-pad)) calc(var(--vertical-nav-gap, 0px) / -2) 0;
+  }
+
+  body[data-header-compact="true"] .nav-item::before {
+    inset: calc(50% - 22px / var(--nav-scale)) calc(-1 * clamp(4px, 0.95vw, 7px));
+  }
+
+  body[data-header-compact="true"] .nav-item:last-child::before {
+    right: calc(-1 * var(--header-pad) / var(--nav-scale));
+  }
+
+  body[data-header-compact="true"] .nav-list:not(:has(.is-nav-locked, .is-nav-active)) .nav-item:first-child::before {
+    left: -20px;
+  }
+
+  .nav-item::after,
+  .nav-item .nav-detail {
+    pointer-events: none !important;
+  }
 }
 
 .brand {
@@ -1512,6 +1555,17 @@ body[data-layout-transition="true"] .about-section {
 .project-bar-seams > span {
   position: absolute;
   display: block;
+}
+
+/* From the bar's place in the page to the list's end: in it a rule is pinned as the bar is (main.js, createProjectBarSeams). */
+.project-bar-seams--held {
+  width: calc(100% + var(--side-past, 0px));
+  overflow: clip;
+  will-change: transform;
+}
+
+.project-bar-seams--held > span {
+  position: sticky;
 }
 
 .project-bar-seams > span[hidden] {
@@ -2502,6 +2556,22 @@ html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground]:
   visibility: hidden;
 }
 
+/* Nor does anything draw that rule again inside the bar there. Under a finger a bar at rest lies up to
+   a pixel past its pin, over a part of the rule or all of it: it ends as much higher, on its ground. */
+@media (hover: none) and (pointer: coarse) {
+  html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground]:not([data-project-bar-small]) .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side]:not([data-project-detail-open="true"], [data-project-detail-header-pushed]) {
+    clip-path: inset(-1px 0 calc(1px + var(--device-pixel, 0.5px))) !important;
+  }
+
+  html[data-enlarged]:not([data-project-bar-small]) .side-strip--bar > b {
+    clip-path: inset(0 0 calc(1px + var(--device-pixel, 0.5px)));
+  }
+
+  html[data-enlarged]:not([data-project-bar-small]) .side-strip--bar[data-header-seam] > b {
+    clip-path: inset(-1px 0 calc(1px + var(--device-pixel, 0.5px)));
+  }
+}
+
 /* Not all of it on the screen yet, it is not pinned yet (main.js, loosenProjectBar). It goes
    with the page then, and so does its lower edge. */
 .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-bar-loose] {
@@ -2535,10 +2605,15 @@ html[data-project-bar-folded] .site-header::before {
 
 /* ---- The column beside the page on the iPhone Duo's outer screen ----------
    Whatever runs from edge to edge goes on past the page's right edge, and
-   Safari shows it behind its buttons (side-strip.js). */
+   Safari shows it behind its buttons (side-strip.js).
+   By a share of the page's width, never by so many pixels: once a reader has enlarged the
+   page with two fingers, Safari keeps the part of all of its width that is seen whenever the
+   window takes another width. By 100px the page stood 14 % too large when the phone was
+   unfolded after that, and 4 % when it was folded again. */
 html[data-side-strip] {
-  --side-past: 100px;
+  --side-past: calc(100vw / 3.82);
   --side-short: 8px;
+  --side-lap: 2px;
   --project-bar-hundredth: calc((100vw + var(--side-column, 84px)) / 100);
   --project-bar-beyond: calc(var(--side-column, 84px) + var(--side-short));
 }
@@ -2550,10 +2625,19 @@ html[data-side-strip] {
   touch-action: pan-y pinch-zoom;
 }
 
-/* OFF SCREEN's stage is pinned as well (project-article.css). It is cut off as a bar is,
-   on what lies under it, but not at its foot: its paper hangs out there. */
-html[data-side-strip] .pf-stage {
-  clip-path: inset(0 var(--side-short) -100lvh 0);
+/* OFF SCREEN's stage is pinned as well (project-article.css), and its poster goes on past the
+   page's edge: so it has a layer of its own round it. */
+html[data-side-strip] .pf {
+  will-change: transform;
+}
+
+html[data-side-strip] .pf-plan {
+  overflow: visible;
+}
+
+/* And on behind the address bar, down to the foot of the screen (--side-high: how high that is). */
+html[data-side-strip] :is(.pf-canvas, .pf-plan) {
+  height: calc(var(--side-high, 100lvh) - var(--pf-top));
 }
 
 /* What is pulled to the side by itself: the pages in a row under a booklet. */
@@ -2567,53 +2651,155 @@ html[data-side-strip] .pf-stage {
   outline: var(--rule-weight) solid rgba(var(--rich-black-rgb), 0.004);
 }
 
+/* What is held in the window there is pinned in this box beside the page, as long as the
+   page and a layer of its own: what is pinned on the page itself Safari cuts off at its edge. */
+html:is([data-side-strip], [data-side-guard]) body {
+  position: relative;
+}
+
+/* (It lies over the pinned bar by --side-lap: on an enlarged page the two end between two of the
+   screen's pixels, and a pale line was between them.) */
 .side-strip {
   position: absolute;
-  z-index: 17;
-  left: calc(100% - var(--side-short));
-  width: calc(var(--side-past) + var(--side-short));
-  box-sizing: border-box;
+  z-index: 19;
+  top: 0;
+  bottom: 0;
+  left: calc(100% - var(--side-short) - var(--side-lap));
+  width: calc(var(--side-past) + var(--side-short) + var(--side-lap));
+  overflow: clip;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* The guard. Half way down the window Safari looks for something pinned at the page's right
+   edge, and gives that the whole column for its colour, for good; and so it does with the foot
+   of the screen. It finds this, which is not pinned; it passes over whatever has nothing pinned
+   in it. Over all that is pinned on the page and beside it, and right under the header: that
+   Safari has to find, unfolded, for the colour of its bar above the page. Only on its way home
+   the header covers the window. */
+.side-guard {
+  position: absolute;
+  z-index: 19;
+  inset: 0;
   pointer-events: none;
 }
 
-.side-strip--room {
+body[data-home-return-transition] .side-guard {
+  z-index: 90;
+}
+
+.side-guard > i {
+  position: sticky;
   top: 0;
-  height: 1px;
+  display: block;
+  width: 0;
+  height: 0;
+}
+
+/* On its way home the header covers the window, over everything on the page. */
+body[data-home-return-transition] .side-strip {
+  z-index: 80;
+}
+
+.side-strip > div {
+  position: absolute;
+  inset: 0;
+}
+
+/* (Its edge goes on from the bar's own: sideGround().) */
+.side-strip > .side-strip--ground {
+  left: var(--side-lap);
+}
+
+.side-strip b {
+  position: sticky;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
 }
 
 /* The header's end. It is opaque, and so is the header beside it: what goes by
-   behind frosted glass would end at the page's edge. */
-.side-strip--head {
-  z-index: 19;
-  top: 0;
+   behind frosted glass would end at the page's edge. In a box of its own, on the header's
+   level: the rules of a bar in motion (.project-bar-seams) go by under the header, and went
+   by over its end. That begins where the page ends, not a little before: at the page's edge
+   itself Safari looks for something pinned. */
+.side-strip--over {
+  z-index: 20;
   left: 100%;
   width: var(--side-past);
+  overflow: visible;
+}
+
+/* (As .site-header, and where the scroll moves its edge as that rule has it.) */
+.side-strip--head > b {
+  top: 0;
+  height: var(--header-height);
   border-bottom: var(--rule-weight) solid rgba(var(--rich-black-rgb), var(--header-rule-alpha, 0.82));
   background: var(--paper);
+}
+
+/* Its paper lies over the header's by as much, and its rule does not: through each other the
+   two would be darker there. */
+.side-strip--head > b::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 calc(-1 * var(--side-lap));
+  width: var(--side-lap);
+  background: var(--paper);
+}
+
+html[data-header-edge="scroll"] body:not([data-home-return-transition]) .side-strip--head > b {
+  top: calc(var(--header-compact-height) - var(--header-full-height));
+  height: var(--header-full-height);
+}
+
+body[data-layout-transition="true"] .side-strip--head > b {
+  transition:
+    top var(--responsive-duration) var(--responsive-ease),
+    height var(--responsive-duration) var(--responsive-ease);
 }
 
 html[data-side-strip] .site-header::before {
   background: var(--paper);
 }
 
-/* They are held by the scroll's clock, and that tells another place on an enlarged page
+/* It goes by the scroll's clock, and that tells another place on an enlarged page
    (enlarged-view.js). */
-html[data-enlarged] :is(.side-strip--head, .side-strip--bar, .project-bar-over),
-/* A picture that lies over the page has the whole window. */
-body:has(> .project-lightbox.is-open) .side-strip {
+html[data-enlarged] :is(.project-bar-over, .side-strip--bar i[data-rule="over"]),
+html[data-enlarged]:not([data-project-bar-small]) .side-strip--bar i[data-rule="lower"] {
   visibility: hidden;
 }
 
-.side-strip--bar {
-  z-index: 18;
+/* And there the ground of an opened picture ends at the page's edge (project-lightbox.js,
+   placeOverlay). It goes on here, with the same beat: the header, the bar and the article
+   stood beside it in full colour. */
+html[data-enlarged] .side-strip--over::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  background: var(--paper);
+  opacity: 0;
+  transition: opacity 440ms ease;
+}
+
+html[data-enlarged] body:has(> .project-lightbox.is-open:not([data-on-page])) .side-strip--over::after {
+  opacity: 0.965;
+}
+
+.side-strip > .side-strip--bar {
+  z-index: 1;
+  bottom: auto;
 }
 
 .side-strip--bar > b {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
   clip-path: inset(0 0 var(--device-pixel, 0.5px));
+}
+
+/* (As the bar itself: [data-project-bar-loose].) */
+.side-strip--bar[data-loose] > b {
+  position: relative;
+  top: var(--loose-by, 0px) !important;
 }
 
 /* As the bar itself, it reaches one row further up under the header: the two can be painted
@@ -2685,8 +2871,20 @@ html[data-side-strip] .project-detail-drawer-edge {
   right: calc(-1 * var(--side-past));
 }
 
-/* The one picture that runs from edge to edge stands on black. */
+/* A book's canvas goes on past it as well (print-mockup.js, `beside`): its shadow at rest, and
+   the book itself when it is enlarged or taken apart. Nothing cuts it off at the page's edge. */
+html[data-side-strip] .case-print-lead {
+  overflow-x: visible !important;
+}
+
+html[data-side-strip] :is(.pm-lift > .pm-canvas, .pm-lift-hit) {
+  max-width: calc(100vw + var(--side-column, 0px) + 0.25px);
+}
+
+/* The one picture that runs from edge to edge stands on black, and goes on over it
+   (print-scene.js). */
 html[data-side-strip] .pa-scene-stage {
+  overflow: visible;
   box-shadow: var(--side-past) 0 0 0 #000;
 }
 
@@ -4471,6 +4669,31 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
   text-underline-offset: 0.22em;
 }
 
+/* A finger that rests on something has the same line under it: the platform's grey box is
+   gone (html). Not before it has rested, or every pull that begins on a card would draw
+   one. Let go, it goes at once; what the tap sets off is on its way by then. */
+@keyframes under-finger {
+  from, to { text-decoration-color: transparent; }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .project-card:not(.is-project-preview):active .project-title,
+  .project-card.is-project-preview:active :is(.project-preview-head h2, .project-preview-meta-subtitle),
+  .project-article a:active,
+  .case-study-prototype-actions :is(a, button):active,
+  .pm-caption button:not([aria-pressed="true"]):active,
+  .pm-workbench button:active {
+    text-decoration: underline;
+    text-decoration-thickness: var(--rule-weight);
+    text-underline-offset: 0.22em;
+    animation: under-finger 80ms;
+  }
+
+  .contact-copy a:active {
+    text-decoration-color: currentColor;
+  }
+}
+
 /* All of it is for the keyboard. A card that was clicked would show it as soon
    as any key is pressed, and Escape is how an article is left
    (data-pointer-focus, main.js). */
@@ -5707,6 +5930,45 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
     -webkit-user-select: none;
     user-select: none;
   }
+
+  /* All captions are seen at once here, not only the one under a mouse. The date takes what
+     it needs and the words all the rest: with a share of the row each (Red's Figma, 354px
+     wide) they broke beside free room. (Not said of the catalogue: a clicked row is copied
+     out of it and has to break at the same word.) */
+  .project-meta {
+    gap: 14px;
+  }
+
+  .project-title {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .project-date {
+    flex: none;
+    max-width: none;
+    white-space: nowrap;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) and (max-width: 700px) {
+  /* And both stand on one line. */
+  .project-meta {
+    align-items: baseline;
+  }
+
+  .project-title {
+    line-height: inherit;
+  }
+
+  .project-date {
+    padding-top: 0;
+  }
+}
+
+/* The end of an open bar's sentence under a finger (sayTapHint, main.js). */
+.project-tap-hint[data-away] {
+  visibility: hidden;
 }
 
 /* ---- An unfolded phone --------------------------------------------------

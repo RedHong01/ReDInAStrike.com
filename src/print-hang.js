@@ -34,6 +34,7 @@ import { HangRenderer } from "./print-hang-renderer.js"
 import { badgeScene, bannerScene } from "./print-hang-scenes.js"
 import { hangCamera, hangPixelScale, clamp } from "./print-hang-model.js"
 import { hangScenes } from "./print-hang-data.js"
+import { besidePage } from "./side-room.js"
 
 export { hangScenes }
 export { prepareHang } from "./print-hang-renderer.js"
@@ -57,6 +58,8 @@ const SAMPLES = 2
 const OVERSCAN = { y: 0.14, x: 56 }
 
 const prefersReducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
+// The window, and where the page is seen past its right edge as much more.
+const seenWidth = () => (document.documentElement.clientWidth || innerWidth) + besidePage()
 const resolveUrl = (src) => (/^(data:|blob:)/.test(src) ? src : new URL(src, document.body.dataset.base || new URL("../", location.href).href).href)
 
 // The part of the scene the stage shows (mm at the scene's depth): all of
@@ -125,7 +128,7 @@ export function mountHangMockup(host, config, options = {}) {
     view = fitWindow(scene.bounds, width, height, scene.anchorTop)
     // The room past the stage: within the budget at the window's own scale
     // it is shrunk first (height, then width), and only then the scale.
-    const dpr = window.devicePixelRatio || 1, vw = document.documentElement.clientWidth || innerWidth
+    const dpr = window.devicePixelRatio || 1, vw = seenWidth()
     let padL = Math.min(OVERSCAN.x, Math.max(0, Math.floor(r.left))), padR = Math.min(OVERSCAN.x, Math.max(0, Math.floor(vw - r.right)))
     let padY = Math.round(height * OVERSCAN.y)
     const fit = BUDGET.rest / (dpr * dpr)
@@ -321,7 +324,7 @@ export function mountHangMockup(host, config, options = {}) {
 
   /* ---------------- the lifted canvas ---------------- */
   function placeLift(r = stage.getBoundingClientRect()) {
-    const vw = document.documentElement.clientWidth || innerWidth, vh = innerHeight
+    const vw = seenWidth(), vh = innerHeight
     // As much room as the budget allows at the stage's own device scale.
     const fit = BUDGET.zoom / (vw * scale * scale)
     const room = Math.max(0, Math.round(Math.min(vh * LIFT_ROOM, (fit - vh) / 2)))
@@ -663,7 +666,12 @@ export function mountHangMockup(host, config, options = {}) {
   }
   bindInput(hit)
   hit.addEventListener("keydown", onKey)
-  hit.addEventListener("pointerenter", (event) => { if (event.pointerType !== "touch") { inside = true; syncEngaged() } })
+  hit.addEventListener("pointerenter", function enter(event) {
+    if (event.pointerType === "touch") return
+    // (A mouse that a tap has left behind is none, invert-cursor.js. A real one is known by its next step.)
+    if (window.__RED_MOUSE__?.isLeftBehind?.(event)) { hit.addEventListener("pointermove", enter, { passive: true, once: true }); return }
+    inside = true; syncEngaged()
+  })
   hit.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") { inside = false; syncEngaged() } })
   // Keyboard focus engages the scene (it stops turning on its own); focus a
   // press gave it does not, or the pole would stay still after the pointer

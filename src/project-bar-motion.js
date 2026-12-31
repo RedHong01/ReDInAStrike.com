@@ -88,13 +88,14 @@ export function projectBarCurve(easing) {
  * lower than the card, and below 0 its ground reaches that much further down,
  * to the cards below, which still have to come up.
  */
-export function projectBarGround(bar, side) {
+export function projectBarGround(bar, side, flowTop = Number.NaN) {
   const color = getComputedStyle(bar).backgroundColor
   // One pixel row more at the top: a pinned bar's ground reaches up under the
   // header (styles.css, data-project-preview-header-seam).
   const upper = bar.hasAttribute("data-project-preview-header-seam") || bar.hasAttribute("data-project-bar-push") ? "-1px" : "0px"
   // On the iPhone Duo's outer screen it goes on past the page (side-strip.js).
-  const beside = sideGround(bar)
+  // `flowTop`: where the bar would lie, on screen, if nothing held it at the header.
+  const beside = sideGround(bar, flowTop)
   return {
     paint(share, lower = 0) {
       // As far as the bar is wide, which is the window unless a layout says otherwise;

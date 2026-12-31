@@ -11,23 +11,22 @@
 // in any other tab, in other conversations too, shows the site as it is.
 // `?trial=grid` on the address opens a version directly.
 //
-// Apart from these: how a booklet is bound between Sheet and Book, and which way its sheets go
-// (sheets.js). Its strip comes with the first press of one of the two buttons; `?bind=fold` and
-// `?sheets=fan` open it with that.
+// Apart from these: how a booklet is closed again between Sheet and Book (sheets.js). There the new way
+// is what one sees at first; its strip comes with the first press of one of the two buttons.
+// `?closes=now` (or fold) opens it with that.
 (() => {
   const KEY = "red-trials"
   const here = new URL("./", document.currentScript.src)
   const VERSIONS = ["now", "grid", "sheet", "late"]
-  const DEFAULTS = { version: "now", span: 6, gutter: 20, margin: 20, guide: false, open: false, sheets: "side", bind: "now" }
+  const DEFAULTS = { version: "now", span: 6, gutter: 20, margin: 20, guide: false, open: false, closes: navigator.webdriver ? "now" : "fold" } // (a check looks at the site as it is)
 
   const state = { ...DEFAULTS }
   try { Object.assign(state, JSON.parse(sessionStorage.getItem(KEY)) || {}) } catch {}
   const asked = new URLSearchParams(location.search).get("trial")
   if (asked !== null) state.version = asked
   if (!VERSIONS.includes(state.version)) state.version = "now"
-  const sheets = new URLSearchParams(location.search).get("sheets"), bind = new URLSearchParams(location.search).get("bind")
-  if (sheets !== null) state.sheets = sheets
-  if (bind !== null) state.bind = bind
+  const closes = new URLSearchParams(location.search).get("closes") // (sheets.js)
+  if (closes !== null) state.closes = closes
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)) } catch {} }
 
   const root = document.documentElement
@@ -122,16 +121,16 @@
   }
   save()
   // Once is enough: left on the address, it would outrank the panel on a reload.
-  if (asked !== null || sheets !== null || bind !== null) {
+  if (asked !== null || closes !== null) {
     const address = new URL(location.href)
-    for (const name of ["trial", "sheets", "bind"]) address.searchParams.delete(name)
+    for (const name of ["trial", "closes"]) address.searchParams.delete(name)
     history.replaceState(history.state, "", address)
   }
   apply()
   if (state.version === "late") loadDotsLate()
 
   // (Not while a script drives the browser: a check looks at the site, unless it asks for the strip.)
-  if (!navigator.webdriver || sheets !== null || bind !== null) window.addEventListener("click", (event) => {
+  if (!navigator.webdriver || closes !== null) window.addEventListener("click", (event) => {
     if (event.target.closest?.(".pm-caption [data-view]")) import(new URL("sheets.js", here).href).then((strip) => strip.come())
   }, { capture: true })
 

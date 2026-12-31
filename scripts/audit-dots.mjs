@@ -382,10 +382,10 @@ async function eyes() {
 // Each of them breaks one rule in the code as it is served: [where, what, by
 // what, which checks have to notice].
 const sabotages = {
-  "a card turns back to all its dots, and they thin out at the end": ["reveal-motion.js", "if (state.boundaryVisible) layFieldOver(dots, state)", "", ["return", "moving", "leave"]],
+  "a card turns back to all its dots, and they thin out at the end": ["reveal-motion.js", "if (field) layFieldOver(dots, state)", "", ["return", "moving", "leave"]],
   "nothing thins out": ["viewport-boundary-core.js", "if (y <= bounds.top || y >= bounds.bottom) return 1\n", "return 0\n", ["return", "bar", "article"]],
   "a card in colour is left behind by the scroll": ["active-color-snow.js", "if (event?.type !== \"wheel\") settleColours({ light: false })", "", ["scroll"]],
-  "the topmost card is lit after a scroll": ["active-color-snow.js", "if (pointed && handCounts) bringColour(pointed)", "if (pointed) bringColour([...catalog.querySelectorAll('.project-card.is-filter-muted')].find((card) => card.getBoundingClientRect().bottom > 80))", ["scroll"]],
+  "the topmost card is lit after a scroll": ["active-color-snow.js", "if (pointed && (finger || handCounts)) bringColour(pointed)", "if (pointed) bringColour([...catalog.querySelectorAll('.project-card.is-filter-muted')].find((card) => card.getBoundingClientRect().bottom > 80))", ["scroll"]],
   "the dots follow the page a frame late": ["reveal-motion.js", "subscribe(drawFieldWithScroll, { priority: 30 })", "subscribe(drawFieldWithScroll, { priority: 5 })", ["bar"]],
   "a bar's edge comes at once": ["viewport-boundary-core.js", "const open = Math.min(1, bounds.reach / (full.hold + full.depth))", "const open = 1", ["bar"]],
   "a lit card gets dots over it when its project closes": ["binary-pixel-handoff.js", "if (!isMuted && window.__RED_ACTIVE_COLOR_SNOW__?.keepColour?.(card)) {", "if (false) {", ["close"]],

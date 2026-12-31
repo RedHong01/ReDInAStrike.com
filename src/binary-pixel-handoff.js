@@ -419,6 +419,13 @@ function handleMutedChange(card, oldClassName) {
   const isMuted = card.classList.contains("is-filter-muted")
   if (wasMuted === isMuted) return
 
+  // It comes home among dots, as dots (main.js, bringHomeAsDots): no picture has to give way.
+  if (isMuted && card.hasAttribute("data-dots-come-home")) {
+    clearPending(card)
+    cancelState(card)
+    return
+  }
+
   // In colour already, or on the way there or back: no dots have to dissolve
   // over it, whether it has become the bar or its project has closed.
   if (!isMuted && window.__RED_ACTIVE_COLOR_SNOW__?.keepColour?.(card)) {

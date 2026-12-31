@@ -20,6 +20,7 @@
 // at most BUDGET device pixels. Off screen nothing is drawn.
 import { SceneRenderer } from "./print-scene-renderer.js"
 import { printScenes } from "./print-scene-data.js"
+import { besidePage } from "./side-room.js"
 
 export { printScenes }
 export { prepareScene } from "./print-scene-renderer.js"
@@ -50,9 +51,11 @@ function lookAt(eye, target) {
   ])
 }
 
-function perspective(vfov, aspect, near, far) {
+// share: how much of the canvas the picture itself takes, from its left (1: all of it). The rest
+// shows what lies to the right of it.
+function perspective(vfov, aspect, near, far, share = 1) {
   const f = 1 / Math.tan(vfov / 2), nf = 1 / (near - far)
-  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0])
+  return new Float32Array([f / aspect * share, 0, 0, 0, 0, f, 0, 0, 1 - share, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0])
 }
 
 function multiply(a, b) {
@@ -103,6 +106,7 @@ export function mountPrintScene(host, config) {
   let visible = true
   let raf = 0
   let scale = 1
+  let share = 1
   let slowFrames = 0
   let longFrames = 0
   let lastT = 0
@@ -119,7 +123,7 @@ export function mountPrintScene(host, config) {
     const cp = Math.cos(view.pitch)
     const eye = [target[0] + view.dist * cp * Math.sin(view.yaw), target[1] + view.dist * Math.sin(view.pitch), target[2] + view.dist * cp * Math.cos(view.yaw)]
     const [w, h] = renderer.size
-    const proj = perspective(vfov, w / h, 0.05, 200)
+    const proj = perspective(vfov, w * share / h, 0.05, 200, share)
     const viewProj = multiply(proj, lookAt(eye, target))
     return { eye, viewProj, mirrorViewProj: viewProj, mirrorEye: [eye[0], -eye[1], eye[2]], exposure: EXPOSURE }
   }
@@ -127,7 +131,11 @@ export function mountPrintScene(host, config) {
   const size = () => {
     const rect = host.getBoundingClientRect()
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    let w = rect.width * dpr, h = rect.height * dpr
+    // Where the page is seen past its right edge the picture goes on there.
+    const wide = rect.width + besidePage()
+    share = rect.width / wide || 1
+    canvas.style.width = share < 1 ? `${wide}px` : ""
+    let w = wide * dpr, h = rect.height * dpr
     const cap = Math.sqrt(Math.min(1, BUDGET / Math.max(1, w * h)))
     w = Math.max(2, Math.round(w * cap * scale))
     h = Math.max(2, Math.round(h * cap * scale))

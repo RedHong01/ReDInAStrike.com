@@ -78,8 +78,9 @@
    Most of the faces here have none that points up and to the right, and an iPhone set its
    emoji there. These are Source Serif 4's own, ← ↑ → ↓ ↗ in weight 400 (OFL), written into the
    style sheet: fetched, they would let the emoji be seen until they came. They stand right
-   behind each face that is without one, also in a new system. (Not before it: Safari takes
-   the height of a line from the first face, whatever that is for.) */
+   behind each face that is without one, also in a new system, and behind EB Garamond, whose own
+   are fetched. (Not before it: Safari takes the height of a line from the first face, whatever
+   that is for.) */
 @font-face { font-family: "Red Arrows"; src: url("data:font/woff2;base64,d09GMgABAAAAAAPAAAwAAAAACEQAAANzAAQBBgAAAAAAAAAAAAAAAAAAAAAAAAAAGUYGYABEEQgKgkiBbwE2AiQDEAsOAAQgBYh+ByAbCAcIrgqMcecCHBd5SF4bkXhognTxdUTx8N9+tPvmz4rNGqIWXZu4N7EknjZv5HQqJXiEqhH+/+o0uYAj4S+R0mTsFgCcqtgyBCQLHDdTe7AN11umm24a710BeiJD7gLNo4jqCIkvwgnhvO5/jM2KJJVkFiFmShJ/icpHNOGZLH4dj7CVKKp1abdQFkll5g3ILwqSksnZnyT9zP9agWZkRTpxmHLJpwwtrVxdaqHDQ3M5QYfHJB2jw9NEM3RoBYSkWbuodzGQ06x4ooH0OG2HbGg2sVcsRtql3Fg15IbUTftxy56ooj9jn4x9ndv/v6P6GSshAfEpxRiLSKgwwKLAAEvmQBplIY19PvZ1XUN0y+LX04yTxVlDRACqTl7XjgashpyDQAbEwCnlopdsHBxO72zj2FTr0CQbsWui9eBsLi5+2+82us7B0Dg0sLexc6LVNdoODLEfKcJqD97Gm7bPGtqQ97kafKRzX3c3l7dzhw2aO/RtLnfvZprcb3fWlurh0HmD+tTDUq1t9/Jgxrhr4dnS5Wur4/u6a30Tmq6tXRpt69/a/uT5FmMoe5gd19tyX+7y8iPxo5K//ye4zUCOxm+TL/5a58K/zVX1Az7Peb8P4vumDf8MqE/SdkijBIIfU5VeGGAbGiF0obTCVqFr7QkGJ15E6a47qcFyiyK34AOaOQzw15wUH80d1Rj/9ysW5Gb9xoh5ES1q4FkSE/2qOAs3RIGmOUWjphSQx5g4yZ9AkKtZwB2XpvleRUSEQxIjVGBCaJpecu8JCHk0F2igFEqaiT6DYy8FFcQUBWOGaOICkon2ANYwbRUnSVxI1fUcgQlCanF5FNlDK9i0EFRQEJ3wNuQxKocCjWkxZVxzH/P3vBJQ5aNY6iyRmE/oUEjx0AKIwuPmoMXd7z9qfWKG8EwQQxP0cSBCcXVtI+0V+PB/p5gkj09TMMUzgXGSI6IqowSDV8GaJZpMDgUh8F5JBPOL4pqRCTUrgYTuyhxPW3flteRUtbU+jnENDXEVyksztq5qAElVFSkj8poXYWZctjp9oCiPunfEKc8vSFX/ziehbgBfSjxTmvAq8M2zp6jTq8DGQwJlLZg8tgHgI1gw44QTDraP6Uv9EfF6r2csAA9a1ghdCg5uxmAwDz0O5v9GHASnEWfnBt0dOo4OWdQ5qzMP") format("woff2"); unicode-range: U+2190-2193, U+2197; }
 
 /* The served files each system needs, loaded when a pointer or the focus
@@ -205,8 +206,8 @@
    capitals. The brochure's text face (LTC Caslon) is an Adobe font and waits
    for a web project; until then the text stays in the site's old-style serif. */
 [data-type-system="enlargements"]:is(.project-card.is-project-preview, .project-detail-drawer) {
-  --type-system-text: "Red EB Garamond", "Garamond Premier Pro", var(--zh-serif);
-  --type-system-display: "Red Castoro Titling", "Red EB Garamond", var(--zh-serif);
+  --type-system-text: "Red EB Garamond", "Red Arrows", "Garamond Premier Pro", var(--zh-serif);
+  --type-system-display: "Red Castoro Titling", "Red EB Garamond", "Red Arrows", var(--zh-serif);
   --type-system-display-weight: 400;
   --type-system-display-case: uppercase;
   --type-system-display-tracking: 0.02em;

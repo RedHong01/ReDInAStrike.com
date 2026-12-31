@@ -78,8 +78,10 @@ const failures = []
 // An iPhone sets its emoji where no face named for the text has one, and so may an Android
 // phone. A Mac has always another face for it, so what is asked is who draws it: a font the
 // site serves, or San Francisco where a page is set in that.
-{
+// And a second time without the files of EB Garamond, on a line that has broken off.
+for (const without of [false, true]) {
   const page = await browser.newPage()
+  if (without) await page.route(/EBGaramond/, (route) => route.abort())
   await page.goto(origin, { waitUntil: "load" })
   const names = await page.evaluate(() => {
     const sheets = [...document.styleSheets].flatMap((sheet) => { try { return [...sheet.cssRules] } catch { return [] } })
@@ -100,7 +102,7 @@ const failures = []
   for (const name of names) {
     const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-arrow="${name}"]` })
     const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId })
-    if (!fonts.length || fonts.some((font) => !font.isCustomFont && !/^\.?SF/.test(font.familyName))) failures.push(`an arrow in "${name}" comes from ${fonts.map((font) => font.familyName).join(", ") || "nowhere"}: put "Red Arrows" behind its face (src/project-type-systems.css)`)
+    if (!fonts.length || fonts.some((font) => !font.isCustomFont && !/^\.?SF/.test(font.familyName))) failures.push(`an arrow in "${name}"${without ? ", with EB Garamond missing," : ""} comes from ${fonts.map((font) => font.familyName).join(", ") || "nowhere"}: put "Red Arrows" behind its face (src/project-type-systems.css)`)
   }
   await page.close()
 }

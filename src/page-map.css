@@ -163,7 +163,8 @@
   display: flex;
   gap: var(--film-gap);
   box-sizing: border-box;
-  padding-inline: var(--film-side);
+  padding-inline: var(--film-side) calc(var(--film-side) + var(--film-more, 0px));
+  scroll-padding-inline-end: var(--film-more, 0px);
   overflow: auto hidden;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;

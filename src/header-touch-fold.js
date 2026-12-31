@@ -219,6 +219,8 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   }
   addEventListener("touchstart", () => took(true), { passive: true, capture: true })
   addEventListener("wheel", () => took(false), { passive: true, capture: true })
+  // (A computer with a touch screen: whoever clicks with the mouse then has a mouse.)
+  addEventListener("pointerdown", ({ pointerType }) => { if (pointerType === "mouse") took(false) }, { passive: true, capture: true })
   if (window.__RED_ENLARGED__) visualViewport.addEventListener("resize", () => {
     if (closer === window.__RED_ENLARGED__.now) return
     closer = !closer
@@ -244,6 +246,10 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
       }
       if (!on) {
         on = true
+        // While a mouse had the header the page laid it out by itself (main.js, setHeaderNavLayout).
+        // Taken for the other end's, the places of the words were theirs in the other layout, and
+        // all five jumped there for a frame as the finger came down.
+        small = document.body.dataset.headerCompact === "true"
         nav.release()
         root.dataset.headerFold = "touch"
         lay(progress >= 1)

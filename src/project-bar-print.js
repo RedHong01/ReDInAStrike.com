@@ -71,7 +71,8 @@ function splitLines(bar, only) {
     if (only && kind !== only) continue
     const text = block?.textContent
     if (!text?.trim() || !block.getClientRects()[0]?.height) continue
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    // (Not what has been wiped off already: sayTapHint, main.js.)
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, (node) => node.parentElement.closest("[data-away]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
     const range = document.createRange()
     const rows = []
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {

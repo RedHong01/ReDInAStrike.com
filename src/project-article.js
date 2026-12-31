@@ -8,6 +8,9 @@
 
 import { pageMapMarkup, pageStripMarkup } from "./page-map.js"
 
+// With a finger there is no cursor that says what a click does.
+const finger = () => matchMedia("(hover: none) and (pointer: coarse)").matches
+
 // Whether a book can be shown being made: that asks for motion, WebGL2 and some height
 // (print-fold.js looks again when it starts; the styles know the same height).
 const foldRuns = () => !matchMedia("(prefers-reduced-motion: reduce)").matches && typeof WebGL2RenderingContext === "function" && window.innerHeight >= 440
@@ -15,6 +18,7 @@ const foldRuns = () => !matchMedia("(prefers-reduced-motion: reduce)").matches &
 export function projectArticleMarkup(project, page, tools) {
   const { escapeHtml, chinese, imageSourceAttrs, asset, prototypeMarkup, printLeadMarkup } = tools
   const name = escapeHtml(project.pageTitle)
+  const touch = finger()
 
   // No paragraph ends on a line of one word: the last two English words stay
   // together, and the last six Chinese characters (never cut inside a word in
@@ -39,7 +43,14 @@ export function projectArticleMarkup(project, page, tools) {
     const style = [item.ratio && `aspect-ratio:${item.ratio}`, item.phone && `--phone-ratio:${item.phone.ratio};--phone-at:${item.phone.at}`].filter(Boolean).join(";")
     return `<img${item.phone ? ' class="is-cut-on-phones"' : ""} ${imageSourceAttrs(item.image)} alt="${escapeHtml(item.alt)}" loading="lazy" decoding="async"${style ? ` style="${style}"` : ""} />`
   }
-  const film = (item) => `<video controls preload="metadata" playsinline poster="${asset(item.poster)}"><source src="${asset(item.video)}" type="video/mp4" /></video>`
+  // On a touch screen a film's cover says that it is one, in the captions' type on the page's own
+  // ground. (Not "Play": that is the game.) It is one large button (playProjectDetailFilm, main.js), and the browser's controls
+  // come with the film.
+  const watch = touch ? `<button type="button" class="pa-watch"><span>${both(["Watch", "看录像"], "span")}</span></button>` : ""
+  const film = (item) => {
+    const video = `<video ${touch ? "" : "controls "}preload="metadata" playsinline poster="${asset(item.poster)}"><source src="${asset(item.video)}" type="video/mp4" /></video>`
+    return touch ? `<div class="pa-film">${video}${watch}</div>` : video
+  }
   const figure = (span, body, words, className = "") => `<figure class="pa-figure${className}" style="--span:${span}">${body}${words || ""}</figure>`
   const note = (pair) => (pair ? `<p class="pa-caption pa-note">${both(pair, "span")}</p>` : "")
   const row = (figures, className = "") => `<div class="pa-media${className ? ` ${className}` : ""}">${figures}</div>`
@@ -49,7 +60,7 @@ export function projectArticleMarkup(project, page, tools) {
       row(items.map((item) => figure(item.span || 4, image({ ratio, ...item }), caption(item.caption), item.screen ? " pa-figure--screen" : "")).join("") + (video ? figure(video.span, film(video)) : "") + note(words), rows ? "pa-media--rows" : ""),
     video: (block) => row(figure(12, film(block), caption(block.caption))),
     youtube: (block) =>
-      row(figure(12, `<div class="pa-frame">${block.still ? `<img src="${asset(`assets/video-stills/${block.id}.webp`)}" width="1280" height="720" alt="" decoding="async" data-lightbox-disabled="true" />` : ""}<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(block.id)}" title="${escapeHtml(block.title)}" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>`)),
+      row(figure(12, `<div class="pa-frame">${block.still ? `<img src="${asset(`assets/video-stills/${block.id}.webp`)}" width="1280" height="720" alt="" decoding="async" data-lightbox-disabled="true" />${watch}` : ""}<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(block.id)}" title="${escapeHtml(block.title)}" allow="${touch ? "autoplay; " : ""}accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe></div>`)),
     drawings: ({ items }) => row(items.map((item) => figure(4, item.svg, caption(item.caption))).join("")),
     symbols: ({ items }) => `<ul class="pa-symbols">${items.map((item) => `<li>${item.mark}${both(item.name, "span")}</li>`).join("")}</ul>`,
     // Two versions of one line, set as large as the opening.
@@ -74,7 +85,20 @@ export function projectArticleMarkup(project, page, tools) {
   }).join("")}</div>`
 
   const newTab = (href, label) => `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(label)} ↗</a>`
-  const facts = page.facts.map(([label, value, href]) => `<div><dt>${escapeHtml(label)}</dt><dd>${href ? newTab(href, value) : escapeHtml(value)}</dd></div>`).join("")
+  // On a touch screen the columns of the facts are narrow. A fact is broken after a comma, never
+  // inside a name (`names`: those of more than one word), and its last word does not stand alone,
+  // unless a name would have to be broken for that: each part is a box of its own, which still
+  // breaks inside where it is wider than the line.
+  const names = /That’s Not My Neighbor|Dumb Ways to Die|Supermarket Simulator|Job Simulator|Vampire Survivors|Papers, Please|Until Dawn|The Quarry|Destiny 2|Monster Hunter|passing by/g
+  const factWords = (text) => {
+    const held = escapeHtml(text).replace(names, (name) => name.replaceAll(" ", "\u00a0"))
+    const part = (words) => `<span class="pa-part">${words.replaceAll("\u00a0", " ")}</span>`
+    const parts = held.split(", ")
+    if (parts.length === 1) return held.replace(/^(.+ .+) (\S+)$/, "$1\u00a0$2").replace(/[^ ]*\u00a0[^ ]*/g, part)
+    if (parts.length > 2 && !parts.at(-1).includes(" ")) parts.push(parts.splice(-2).join(", "))
+    return parts.map((words, i) => part(i < parts.length - 1 ? `${words},` : words)).join(" ")
+  }
+  const facts = page.facts.map(([label, value, href]) => `<div><dt>${escapeHtml(label)}</dt><dd>${href ? newTab(href, value) : touch ? factWords(value) : escapeHtml(value)}</dd></div>`).join("")
 
   const game = project.webglEmbed ? asset(project.webglEmbed) : ""
   const play = game

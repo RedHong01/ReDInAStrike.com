@@ -190,6 +190,8 @@ function play(movers, { duration, easing }) {
   // `finished` settles once: true when the parts have arrived (back at their
   // start, if they were sent back), false when the motion was dropped.
   const motion = { animations, clear, finished, join, landed, progress, reverse, settle, reversed: false, driven: false }
+  /** How far the bar is from where it stands in the page. */
+  motion.off = () => 0
   return motion
 }
 
@@ -252,6 +254,7 @@ export function playDrawerOpening({ card, drawer, inner, scene, sheet, along = [
   // First, so the clock others read belongs to a part that always moves.
   movers.unshift({ element: inner, from: -sheet - behind, to: 0 }, { element: edge, from: -sheet - behind, to: 0 })
   const motion = play([...movers, ...below], { duration, easing })
+  motion.off = () => rise * (1 - motion.progress())
   const carried = new Set([...below.map(({ element }) => element), ...along])
   motion.bring = (parts) => {
     for (const element of parts) if (rise && !carried.has(element)) {

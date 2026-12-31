@@ -98,6 +98,10 @@ function previewMeetsHeaderEdge(cardRect, headerEdge) {
 
 function pinnedPreviewBoundary(expandedRow, cardRect, headerEdge, viewportBottom, expandedCard = null) {
   if (!expandedRow || !cardRect) return null
+  // On a phone a bar comes in at its pin (main.js, projectPreviewCardCenterTargetY). It is taller
+  // than its card, and until it is in, the next card is still on its way down by that much: it lies
+  // higher than the bar will end, but not under it, and keeps its dots.
+  if (expandedCard?.hasAttribute("data-project-bar-seams") && window.matchMedia?.("(hover: none) and (pointer: coarse)").matches) return null
   const rowSticky = getComputedStyle(expandedRow).position === "sticky"
   // The card pins itself as an article's lead, and as a preview where cards
   // stack (its row has no box there: stacked-project-bar.css).

@@ -31,6 +31,7 @@ const ROOT_MODE_ATTRIBUTE = "data-red-published-dither"
 const ACTIVE_COLOR_MOTION_ATTRIBUTE = "data-active-color-motion"
 const ACTIVE_COLOR_RESTORE_READY_ATTRIBUTE = "data-active-color-restore-ready"
 const CATEGORY_ENTER_DITHER_ATTRIBUTE = "data-dither-category-enter-reveal"
+const COMES_HOME_ATTRIBUTE = "data-dots-come-home"
 const PRIORITY_MARGIN = 760
 const REVEAL_MARGIN = 920
 const TOUCH_PRIORITY_VIEWPORTS = 1.45
@@ -545,7 +546,11 @@ function renderOne(card, catalog, generation, tier) {
   // Printed in from blank paper, a card that was in colour a moment ago would
   // lose its picture in one frame: beside an open project the plate alone does
   // it (see the styles above).
-  const givesWay = catalog?.dataset.projectPreviewFilter === "true" && card.hasAttribute("data-binary-handoff")
+  // And one that comes home among dots is still beyond the window's side as its turn comes: its
+  // dots are simply there. (Come later than that, they are printed in like any others.)
+  const isBeyond = (box) => !box || box.right <= 0 || box.left >= window.innerWidth
+  const beyond = card.hasAttribute(COMES_HOME_ATTRIBUTE) && isBeyond(card.getClientRects()[0])
+  const givesWay = beyond || (catalog?.dataset.projectPreviewFilter === "true" && card.hasAttribute("data-binary-handoff"))
   const initialSnowReason = givesWay
     ? ""
     : allowCategoryEnterDitherSnow(card, catalog, activeCanvas)
@@ -583,6 +588,7 @@ function renderOne(card, catalog, generation, tier) {
   canvas.dataset.publishedMode = publishedMode()
   media?.setAttribute("data-dither-ready", "true")
   card.removeAttribute(CATEGORY_ENTER_DITHER_ATTRIBUTE)
+  card.removeAttribute(COMES_HOME_ATTRIBUTE)
   playPreparedDitherResizeSnow(preparedSnow)
   requestAnimationFrame(() => {
     if (!canvas.isConnected || canvas.dataset.active !== "true") return

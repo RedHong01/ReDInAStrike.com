@@ -393,7 +393,7 @@
   }
 
   function handlePointerMove(event) {
-    if (event.pointerType === "touch" || event.isPrimary === false) {
+    if (event.pointerType === "touch" || event.isPrimary === false || isLeftBehind(event)) {
       hideCursor()
       return
     }
@@ -434,14 +434,31 @@
     if (document.hidden) hideCursor()
   }
 
+  // A tap leaves a mouse behind that is not there: an iPhone Duo says that it "moves" at the place
+  // of the tap, and Safari may speak of it again when the page has been scrolled or laid out anew
+  // under it (WebKit bug 304955). It lies still, though: on the screen, or on the page, with which it
+  // is scrolled away. So after a finger the first place that a mouse names is only noted, and there
+  // is one as soon as it has moved on both. A real one has with its second step. (By Safari's source
+  // the other one only enters and leaves things: elsewhere, it has not moved but is another one.)
+  const MOUSE_MOVES_PX = 2
+  let noted = null // since the last finger; empty until a mouse has spoken
+  let touchedAt = -Infinity
+  window.addEventListener("touchstart", () => { noted = []; touchedAt = performance.now() }, { passive: true, capture: true })
+  window.addEventListener("touchend", () => { touchedAt = performance.now() }, { passive: true, capture: true })
+  // Only a mouse or a trackpad turns a wheel.
+  window.addEventListener("wheel", () => { noted = null }, { passive: true, capture: true })
+  // (Not on a computer with a touch screen: its mouse is always there.)
+  const ownPointer = window.matchMedia?.(OWN_POINTER_MEDIA)
+  const isLeftBehind = ({ type, pointerType, clientX, clientY, pageX, pageY }) => {
+    if (pointerType !== "mouse" || !noted || ownPointer?.matches) return false
+    const [x, y, onPageX, onPageY] = noted
+    if (x === undefined || performance.now() - touchedAt < AFTER_TOUCH_MS) noted = [clientX, clientY, pageX, pageY]
+    else if (type === "pointermove" && Math.min(Math.hypot(clientX - x, clientY - y), Math.hypot(pageX - onPageX, pageY - onPageY)) > MOUSE_MOVES_PX) noted = null
+    return Boolean(noted)
+  }
+
   // Calls `ready` once there is a mouse or a trackpad: at once where the device
-  // is used with one first, else with its first move. A tap leaves a mouse
-  // behind that is not there, and it "moves" at the place of the tap.
-  let touched = null
-  window.addEventListener("touchstart", (event) => {
-    const { clientX, clientY } = event.changedTouches[0]
-    touched = { x: clientX, y: clientY, at: performance.now() }
-  }, { passive: true, capture: true })
+  // is used with one first, else with its first move.
   function whenMouse(ready) {
     if (!window.matchMedia || window.matchMedia(OWN_POINTER_MEDIA).matches) {
       ready()
@@ -450,13 +467,14 @@
     window.addEventListener("pointermove", function first(event) {
       // (Or a pen that is held over the screen. One that writes is a finger.)
       if (event.pointerType !== "mouse" && !(event.pointerType === "pen" && event.buttons === 0)) return
-      if (touched && (performance.now() - touched.at < AFTER_TOUCH_MS || Math.hypot(event.clientX - touched.x, event.clientY - touched.y) < 4)) return
+      if (isLeftBehind(event)) return
       window.removeEventListener("pointermove", first)
       ready(event)
     }, { passive: true })
   }
-  // The caret of the running text waits for it as well (main.js).
-  window.__RED_MOUSE__ = { when: whenMouse }
+  // The caret of the running text waits for it as well (main.js), and no card is lit by one
+  // that is not there (active-color-snow.js).
+  window.__RED_MOUSE__ = { when: whenMouse, isLeftBehind }
 
   function start() {
     if (mounted || !window.matchMedia?.(POINTER_MEDIA).matches) return

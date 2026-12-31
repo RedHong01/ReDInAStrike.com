@@ -759,13 +759,13 @@ export const projectPages = {
         ] }],
       },
       {
-        title: pair("It comes back by itself", "自己找回来"),
+        title: pair("It starts the repair itself", "自己开始修"),
         text: pair(
-          "Plug in the display or wake the computer, and 5K60 and HDR come back by themselves. During the repair the screen is black for a while.",
-          "插上显示器，或者电脑醒来以后，5K60 和 HDR 自动找回来。修的时候，屏幕会黑一会儿。",
+          "Plug in the display or wake the computer. If 5K60 or HDR is missing, a repair starts by itself, and the screen is black for a while. It does not always work. Then the panel says what to do next.",
+          "插上显示器，或者电脑醒来以后，没有 5K60 或者 HDR，就自动开始修，屏幕会黑一会儿。不是每次都修得好。没修好，面板会写明下一步做什么。",
         ),
         media: [{ kind: "pictures", rows: true, items: [
-          dropline("repair-1", "The external display: the row HDR has slipped", pair("HDR drops out", "HDR 掉了")),
+          dropline("repair-1", "The external display: the row HDR has slipped", pair("No HDR", "没有 HDR")),
           dropline("repair-2", "The external display is black", pair("Black for a while", "黑一会儿")),
           dropline("repair-3", "The external display: 5K60 and HDR stand in line", pair("Back again", "回来了")),
         ] }],
@@ -783,8 +783,8 @@ export const projectPages = {
       {
         title: pair("Screenshots look like the screen", "截图和屏幕上一样"),
         text: pair(
-          "With HDR on, screenshots keep the right brightness and color.",
-          "HDR 开着，截图的亮度和颜色也是对的。",
+          "With HDR on, screenshots that you copy keep the right brightness and color.",
+          "HDR 开着，复制下来的截图，亮度和颜色也是对的。",
         ),
         media: [{ kind: "pictures", items: [
           dropline("screenshot", "A piece taken out of the external display has the colors it has there", null, 12),

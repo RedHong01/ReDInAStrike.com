@@ -101,38 +101,38 @@
   {
     "source": "assets/case-study/dropline/poster-zh.png",
     "optimized": "assets/case-study/dropline/poster-zh.lossless.webp",
-    "before": 315825,
-    "after": 103108,
+    "before": 316698,
+    "after": 103422,
     "width": 1600,
     "height": 2400,
-    "pixelSha256": "1b1628fe773bfdf51674428532572aea2cba256b9e8bcd57b0f8a5fdfebf104e"
+    "pixelSha256": "bfdabc3f3f26dfa01777ca8bfb97e674c84775cdcc5740fd3c24bef35ce61218"
   },
   {
     "source": "assets/case-study/dropline/poster-en.png",
     "optimized": "assets/case-study/dropline/poster-en.lossless.webp",
-    "before": 317052,
-    "after": 98316,
+    "before": 314619,
+    "after": 98562,
     "width": 1600,
     "height": 2400,
-    "pixelSha256": "e091661b9d35fb595bbc24fdac05207cc791e533ba16eccb94a91ed13e5f3336"
+    "pixelSha256": "f2c6a555f43943ab14f7d33ce9e44761c49f635a2d23f3c1ea5d3667e9cbab0c"
   },
   {
     "source": "assets/case-study/dropline/panel-ok.png",
     "optimized": "assets/case-study/dropline/panel-ok.lossless.webp",
-    "before": 227299,
-    "after": 70804,
+    "before": 212681,
+    "after": 70836,
     "width": 2304,
     "height": 1344,
-    "pixelSha256": "3f2897c2b812bb54156a05d9f4d273033079d9144a1b84c0e0f47a49b9282ce4"
+    "pixelSha256": "122ab4f5c08a33c99e46b9a8b82af185bd47cc1be2ef8172dac9dc5d51b12466"
   },
   {
     "source": "assets/case-study/dropline/panel-lost.png",
     "optimized": "assets/case-study/dropline/panel-lost.lossless.webp",
-    "before": 380647,
-    "after": 114262,
+    "before": 355344,
+    "after": 117386,
     "width": 2304,
-    "height": 1932,
-    "pixelSha256": "6f4141684d338b9bcc83b048259e74f5edd7124ee985c2328b9fb0ecd5def081"
+    "height": 1935,
+    "pixelSha256": "43e5e3cd7f147a8fb27352eb1674895526a21cb90e49758ac5c96398c828b5f4"
   },
   {
     "source": "assets/case-study/dropline/repair-1.png",

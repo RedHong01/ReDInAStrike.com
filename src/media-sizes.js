@@ -86,7 +86,7 @@ export const mediaSizes = new Map([
   ["assets/case-study/curtain-diagram.png", [1800, 1013]],
   ["assets/case-study/dropline/cover.png", [1280, 720]],
   ["assets/case-study/dropline/levels.png", [2560, 962]],
-  ["assets/case-study/dropline/panel-lost.png", [2304, 1932]],
+  ["assets/case-study/dropline/panel-lost.png", [2304, 1935]],
   ["assets/case-study/dropline/panel-ok.png", [2304, 1344]],
   ["assets/case-study/dropline/poster-en.png", [1600, 2400]],
   ["assets/case-study/dropline/poster-zh.png", [1600, 2400]],

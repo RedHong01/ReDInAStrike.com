@@ -237,7 +237,10 @@ let frame = 0, last = 0, timer = 0, held = false
 // the grid of device pixels, so the compositor never resamples it.
 function seat(it) {
   const { card, media, stage } = it
-  const box = media.getBoundingClientRect(), own = card.getBoundingClientRect(), dpr = globalThis.devicePixelRatio || 1
+  // (Of the card itself, not getBoundingClientRect: for the second card of a row that answers from a store,
+  // performance-prelude.js, and after a new size of the window with its place from before. The booklet was drawn thousands
+  // of pixels beside its card, which stood empty.)
+  const box = media.getBoundingClientRect(), own = card.getClientRects()[0] || box, dpr = globalThis.devicePixelRatio || 1
   if (box.width < 40 || box.height < 40) return false
   // The rules round the card: its row's, or, where cards stand one below the
   // other, the ones between them (each is the first line of the lower card).
@@ -408,11 +411,12 @@ function step(it, dt) {
   const share = clamp(t.clock / CLOSE_SECONDS), home = t.mode === "close" && t.target === PI ? carried(share, t.grip[1] / (it.book.aspect / 2), t.mech) : null
   if (home) t.taut = home.taut
   if (home || t.curl || t.curlVel) { [t.curl, t.curlVel] = springStep(t.curl, t.curlVel, home ? home.curl * 0.45 : 0, 16 * pace, 1, dt); if (!home && Math.abs(t.curl) < 1e-4 && Math.abs(t.curlVel) < 1e-3) t.curl = t.curlVel = 0 }
-  // The last hundredth of a page is to be seen as well where the booklet lies closed after it (the line under it is a
-  // pixel or two), or where rice paper lets through what it touches: it is gone through a little faster, and only a
-  // hurry leaves it out (not on rice paper). Never faster than this: a spring that is quicker than its steps swings for ever.
-  const last = it.leaving && t.mode === "free", shuts = t.target ? t.to === 0 : it.spread === 0
-  const all = last && ((shuts && !it.quick) || (t.leaf.up?.paper || t.leaf.down?.paper)?.seeThrough > 0), seen = all ? 0.1 : 1, down = all && Math.abs(t.theta - t.target) < 0.03
+  // The last hundredth of a page is to be seen as well: it is gone through a little faster, and only a hurry leaves it
+  // out (not on rice paper, which lets through what it touches). A page that came down further in was taken for down half
+  // a degree early, and dropped into place in one frame. Never faster than this: a spring that is quicker than its steps
+  // swings for ever.
+  const last = it.leaving && t.mode === "free"
+  const all = last && (!it.quick || (t.leaf.up?.paper || t.leaf.down?.paper)?.seeThrough > 0), seen = all ? 0.1 : 1, down = all && Math.abs(t.theta - t.target) < 0.03
   if (down) omega = Math.max(omega, Math.min(omega * 1.9, 90))
   const { settled } = stepLeaf(t, { goal: angle, omega, held: t.mode !== "free" }, t.mech, it.book.aspect, dt)
   if (down) { const k = Math.exp(-dt / 0.03); t.bend *= k; t.bendVel *= k }

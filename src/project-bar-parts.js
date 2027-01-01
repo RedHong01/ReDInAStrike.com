@@ -85,6 +85,12 @@ export function projectBarColumn(card) {
   return Math.round((card.closest(".catalog")?.getClientRects()[0]?.width || 0) * 8) / 8
 }
 
+/**
+ * Where a bar begins on the page, whose middle its name takes. Not in the window: turned upright, the iPhone Duo has the
+ * page 84 px to the right for a moment, and a bar that was measured just then kept its name so far to the left for good.
+ */
+export const leftOnPage = (cardBox) => cardBox.left - document.documentElement.getClientRects()[0].left
+
 // Read the bar as it rests: a fold in progress is lifted and put back inside
 // this one task, so nothing of it is painted. `open`: the bar's height is what
 // its contents ask for, and is asked of them too.

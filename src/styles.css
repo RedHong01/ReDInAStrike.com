@@ -438,8 +438,11 @@ body {
   margin: 0;
   /* The full-bleed preview uses the 320px handset canvas as its smallest
      containing block. Keep that geometry stable when a classic scrollbar
-     reduces the layout viewport by a few pixels. */
-  min-width: 320px;
+     reduces the layout viewport by a few pixels. But not wider than the window: turned
+     upright, the iPhone Duo's page is 298px wide for a third of a second, and the header
+     reached 11px further to either side than an open bar. (Down to 280px, the narrowest
+     phone. From 271px on the menu's words would lie on the logo.) */
+  min-width: clamp(280px, 100vw, 320px);
   background:
     radial-gradient(circle at 50% -14%, rgba(255, 255, 255, 0.74), transparent 46%),
     var(--paper);
@@ -5245,6 +5248,29 @@ body[data-header-compact="true"][data-nav-density="tiny"] .nav-detail {
 
 .catalog .project-card.is-project-preview[data-project-detail-invert-rule]::after {
   opacity: 0 !important;
+}
+
+/* The last project's bar stands on About's rule. Until it folds its article has one like it for its
+   upper edge, in the same place, and the bar's own steps aside: that is a row higher, and under a
+   dark bar a light one, and the bar's edge jumped by up to 2px as the article set out, and once more
+   as it had gone back. (Under a finger every article has its rule there: project-bar-ground.js.) */
+.catalog .project-row > .project-card.is-project-preview[data-project-card][data-project-detail-open="true"][data-project-bar-over-about] {
+  clip-path: inset(-1px 0 var(--project-bar-past, 0px)) !important;
+}
+
+.catalog .project-card.is-project-preview[data-project-detail-open="true"][data-project-bar-over-about]::after {
+  opacity: 0 !important;
+}
+
+.project-card[data-project-bar-over-about] + .project-detail-drawer::before {
+  z-index: 3;
+  bottom: calc(100% - var(--rule-weight));
+  height: calc(76px + var(--rule-weight));
+  background-color: inherit;
+  background-image: linear-gradient(var(--rule), var(--rule));
+  background-position: bottom;
+  background-size: 100% var(--rule-weight);
+  background-repeat: no-repeat;
 }
 
 /* While the article's closing rule pushes the lead, that incoming rule owns

@@ -19,6 +19,8 @@
 //   turn      a phone turned with a project open: the header keeps its logo and its words inside. So long
 //             it does not go by the scroll's clock, and it and the open bar lie on the page, each where it
 //             is pinned: Safari has them where the page was before. Then they are pinned again.
+//   sides     turned upright, the iPhone Duo's page is narrower than 320px for a moment, and stands aside: the
+//             header and the open bar end at the same places, and the small bar's name is in the middle after it.
 //   switch    another card chosen at an article's end goes one way only, and the project that closes
 //             comes home as dots, never in its colours.
 //   reading   the first line is begun as the sheet arrives; whoever flicks finds words, not a caret
@@ -37,7 +39,7 @@
 //   type      captions take the room there is and stand on one line with their date; the small bar's
 //             line is 12px; the header's rule has the ink of the bar's.
 //
-//   node scripts/audit-phone.mjs [origin] [--only=taps,says,finger,room,switch,reading,pictures,article,enlarge,desk,type]
+//   node scripts/audit-phone.mjs [origin] [--only=taps,says,finger,room,turn,sides,switch,reading,pictures,article,enlarge,desk,type]
 //                                [--self-test]   breaks the site on purpose, in one place after
 //                                                another, and has to find each of them
 import assert from "node:assert/strict"
@@ -90,6 +92,8 @@ const BREAKS = {
   "turned to the page's top, the header is small until the glide is over": { part: "turn", says: /px wide, and/, source: ["header-touch-fold.js", "const opens = on && next <= 0 && put()", "const opens = false"] },
   "turned at the page's top, the header is large until the turn is over": { part: "turn", says: /at the page's top/, source: ["header-touch-fold.js", "const goesDown = next >= 1 && deaf() && put()", "const goesDown = false"] },
   "folded, the header is laid on the page as well": { part: "turn", says: /nobody turns it|still lies/, source: ["header-touch-fold.js", "turns() && widths === 1", "glides()"] },
+  "turned, a small bar takes the window's edge for the page's": { part: "sides", says: /off the middle/, source: ["project-bar-parts.js", "cardBox.left - document.documentElement.getClientRects()[0].left", "cardBox.left"] },
+  "turned, the page is wider than the window": { part: "sides", says: /sides are at/, source: ["styles.css", "min-width: clamp(280px, 100vw, 320px);", "min-width: 320px;"] },
   "the finger that holds the phone lets the header go": { part: "turn", says: /holds the phone/, source: ["header-touch-fold.js", 'type.startsWith("touch") && deaf() && performance.now() - turnedAt < HOLDS_MS', "false"] },
   "the old bar's rule is put down before the page is scrolled": { part: "rule", says: /is up to/, source: ["main.js", "    siteState.projectPreviewExitGhosts.forEach((ghost) => ghost.__projectBarMotion?.follow())\n", ""] },
   "the place of a bar that was pushed up comes out in one frame": { part: "rule", says: /in the first frame/, source: ["main.js", "if (Number.isNaN(hangs)) hangs = Math.max(0, (slab?.bottom ?? 0) - box.bottom)", "hangs = 0"] },
@@ -699,6 +703,30 @@ await part("turn", async () => {
     assert.equal(last.left, "", `${name}: what laid them there is taken off again`); await close()
   }))
   pass("turn: turned, the header keeps its logo and its words, and it and the bar their place")
+})
+
+await part("sides", async () => {
+  // For that third of a second the Duo's page is 298 px wide, and 84 px to the right of where it is then: room for Safari's
+  // buttons at both sides. The header and the bar are both as wide as the page. And it is at the last width that the page
+  // still stands aside, when the small bar is measured anew: its name and its line are in the middle all the same.
+  for (const slug of ["serialdeminer", "curtain"]) {
+    const { page, close } = await open("webkit", [594, 368]), sides = () => page.evaluate(() => {
+      const bar = document.querySelector(".project-card.is-project-preview"), at = (e) => { const { left, right } = e.getClientRects()[0]; return [left, right] }
+      const seen = [...bar.querySelectorAll(".project-preview-logo, .project-preview-head > h2, .project-preview-meta-subtitle, .project-preview-meta-date")].filter((e) => e.getClientRects()[0]?.width > 1 && getComputedStyle(e).visibility !== "hidden" && !(e.matches("h2") && e.classList.contains("has-project-logo")))
+      const line = seen.filter((e) => /meta/.test(e.className)).map((e) => { const all = document.createRange(); all.selectNodeContents(e); return at(all) }), name = seen.filter((e) => !/meta/.test(e.className)).map(at)
+      const middle = (boxes) => (boxes.length ? (Math.min(...boxes.map(([l]) => l)) + Math.max(...boxes.map(([, r]) => r))) / 2 - document.documentElement.clientWidth / 2 : null)
+      return { header: at(document.querySelector("[data-site-header]")), bar: at(bar), high: bar.getClientRects()[0].height, name: middle(name), line: middle(line) }
+    })
+    await bring(page, slug, 120); const { x, y } = await place(page, slug); await page.touchscreen.tap(x, y); await sleep(200); await ready(page); await sleep(900)
+    await page.evaluate(() => scrollBy({ top: 420, behavior: "instant" })); await sleep(700)
+    await page.setViewportSize({ width: 298, height: 580 }); await sleep(300); const thin = await sides()
+    for (const k of [0, 1]) assert(Math.abs(thin.header[k] - thin.bar[k]) < 0.6, `${slug}, turned upright: the header's sides are at ${thin.header.map((v) => v.toFixed(0)).join(" and ")}, and the bar's at ${thin.bar.map((v) => v.toFixed(0)).join(" and ")}`)
+    await page.evaluate(() => { const { style } = document.documentElement; style.position = "relative"; style.left = "84px"; addEventListener("resize", () => setTimeout(() => { style.position = style.left = "" }, 120), { once: true }) })
+    await page.setViewportSize({ width: 382, height: 580 }); await sleep(1500); const { name, line, high, bar } = await sides()
+    assert(high < 90 && Math.abs(bar[0]) < 0.6 && line !== null, `${slug}: a small bar, and the page back in its place (${high.toFixed(0)} px high, from ${bar[0].toFixed(0)})`)
+    assert(Math.abs(line) < 1.5 && (name === null || Math.abs(name) < 1.5), `${slug}, turned upright: in the small bar the name is ${name?.toFixed(0) ?? "-"} px off the middle, and the line under it ${line.toFixed(0)}`); await close()
+  }
+  pass("sides: turned upright, the header and the bar end at the same places, and the small bar's name is in the middle")
 })
 
 // With a mouse: a card chosen, and the open bar's article.

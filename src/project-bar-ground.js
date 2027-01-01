@@ -139,8 +139,10 @@ export function layProjectBarGround(card, { top, height, compact, header, header
   root.toggleAttribute("data-project-bar-folded", progress > 0)
   root.toggleAttribute("data-project-bar-small", progress >= 1)
   // Under the last row About begins, with a rule of its own, and its article comes out between the two.
-  const overAbout = article ? last === card || article.hasAttribute("data-meets-about") : card.hasAttribute("data-project-preview-about-seam")
-  if (!article) last = overAbout ? card : null
+  // (The first time this ground is laid before the bar is said to stand there, and not again until the article is there:
+  // the line was the bar's own, a light one, as long as that came out.)
+  const overAbout = card.hasAttribute("data-project-preview-about-seam") || Boolean(article) && (last === card || article.hasAttribute("data-meets-about"))
+  if (overAbout || !article) last = overAbout ? card : null
   if (!under || sheet !== article || about !== overAbout) {
     sheet = article
     about = overAbout

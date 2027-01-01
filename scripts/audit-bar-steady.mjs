@@ -89,7 +89,11 @@ const BREAKS = {
   "a bar that goes has its rule higher at once": { part: "pane", says: /sets out from/, source: [MAIN, "ruleUnderBar() ? over : over * gone", "over"] },
   "a bar that ends below the screen has no room to be pinned": { part: "low", says: /at landing|at the start/, source: ["project-drawer-motion.js", "Math.max(0, screen - barBottom) + OFF_SCREEN", "screen - barBottom + OFF_SCREEN"] },
   "a small header's column is taken for the large one's": { part: "still", says: /its place/, source: [MAIN, "  card.__detailHeaderRestColumn = projectBarColumn(card)\n  const travel", "  delete card.__detailHeaderRestWidth\n  const travel"] },
-  "the last project's dark bar has a light line with its article": { part: "duo", says: /is not About's/, source: ["project-bar-ground.js", 'article ? last === card || article.hasAttribute("data-meets-about") : card', "!article && card"] },
+  "with a mouse the last project's bar has its own line with its article": { part: "pane", says: /no line like About's/, source: [MAIN, "  card.toggleAttribute(PROJECT_BAR_OVER_ABOUT_ATTRIBUTE, overAbout)\n", ""] },
+  "About is said to meet an article that it only passes": { part: "pane", says: /taken for the last one/, source: [MAIN, 'const end = drawer.querySelector(":scope > .project-detail-drawer-edge") || drawer', "const end = drawer"] },
+  "the line under the last project's bar lies behind the article's sheet": { part: "pane", says: /no line like About's/, source: ["styles.css", "+ .project-detail-drawer::before {\n  z-index: 3;", "+ .project-detail-drawer::before {\n  z-index: -1;"] },
+  "the last project's dark bar has a light line with its article": { part: "duo", says: /the line under the last project's bar is not About's/, source: ["project-bar-ground.js", 'card.hasAttribute("data-project-preview-about-seam") || Boolean(article) && (last === card || article.hasAttribute("data-meets-about"))', '!article && card.hasAttribute("data-project-preview-about-seam")'] },
+  "the last project's dark bar has a light line while its article comes out": { part: "duo", says: /comes out, the first time, the line/, source: ["project-bar-ground.js", 'const overAbout = card.hasAttribute("data-project-preview-about-seam") || Boolean(article)', 'const overAbout = !article && card.hasAttribute("data-project-preview-about-seam") || Boolean(article)'] },
   "a dark bar has a dark rule with an article": { part: "duo", says: /another colour/, source: ["styles.css", "  background: var(--project-bar-rule, var(--rule));", "  background: var(--rule);"] },
 }
 const broken = BREAKS[flag("broken")]
@@ -246,6 +250,36 @@ async function look(name) {
     await fresh(last); for (const wait of [1500, 1500]) { await press(last); await sleep(wait) }
     const [seam, past] = await page.evaluate(() => { const card = document.querySelector(".project-card.is-project-preview"), cut = parseFloat(/inset\(\S+ \S+ (-?[\d.]+)px/.exec(getComputedStyle(card).clipPath)?.[1]) || 0; return [card.hasAttribute("data-project-preview-about-seam"), card.getBoundingClientRect().bottom - cut - document.querySelector(".about-card").getBoundingClientRect().top] })
     if (seam) assert(past < 0.05, `${where}: the last project's bar lies ${past.toFixed(2)} px over About's rule`)
+    // And that rule, or one like it, stays under it as the article comes out and goes back. At rest it is looked for in the
+    // picture itself: all of the styles were right once, and the line was not there. On the way the article has it.
+    if (seam) {
+      const { PNG } = dependency("pngjs"), seen = []
+      const ends = async (when) => {
+        const { top, bottom, line } = await page.evaluate(() => { const box = document.querySelector(".project-card.is-project-preview").getBoundingClientRect(); return { top: box.top, bottom: box.bottom, line: getComputedStyle(document.querySelector(".about-card"), "::before").borderTopColor.match(/[\d.]+/g).slice(0, 3).map(Number) } })
+        const from = Math.floor(bottom) - 4, { data, width: wide, height: rows } = PNG.sync.read(await page.screenshot({ clip: { x: 3, y: from, width: 2, height: 9 } })), dots = rows / 9
+        let last = -1; for (let y = 0; y < rows; y += 1) if (line.every((value, i) => Math.abs(data[y * wide * 4 + i] - value) < 12)) last = y
+        seen.push([when, last < 0 ? -1 : from + (last + 1) / dots - top])
+      }
+      const way = async (when) => {
+        const there = await page.evaluate(() => {
+          const drawer = document.querySelector(".project-detail-drawer"), edge = drawer?.querySelector(":scope > .project-detail-drawer-edge"), line = drawer && getComputedStyle(drawer, "::before")
+          // (Over the sheet, which comes out from under the bar, and over that one's own edge.)
+          return Boolean(line && /gradient/.test(line.backgroundImage) && Number(line.zIndex) > (edge ? Number(getComputedStyle(edge).zIndex) : 0) && Number(getComputedStyle(document.querySelector(".project-card.is-project-preview"), "::after").opacity) === 0)
+        })
+        assert(there, `${where}: ${when} the last project's bar has no line like About's under it`)
+      }
+      await press(last); await sleep(300); await way("as its article comes out"); await sleep(1500); await ends("with its article")
+      await press(last); await sleep(300); await way("as that goes back"); await sleep(1500); await ends("once that is put away")
+      const [[, open], [, shut]] = seen; assert(open > 0 && Math.abs(open - shut) < 0.6, `${where}: the line under the last project's bar ends ${open.toFixed(2)} px under its top with its article, and ${shut.toFixed(2)} once that is put away`)
+    }
+    if (name === "pane") {
+      // Nor is the one before it taken for the last, because About went by its article's end while that came out and the page
+      // was being scrolled. (Slowly here, or the two meet between two frames.)
+      await fresh(last - 1); await page.evaluate(() => document.documentElement.style.setProperty("--project-detail-duration", "3600ms")); await press(last - 1)
+      const met = await page.evaluate(() => new Promise((done) => { let met = 0, left = 210; const step = () => { scrollBy({ top: left % 2 ? 1 : -1, behavior: "instant" }); if (document.querySelector(".project-detail-drawer")?.hasAttribute("data-meets-about")) met += 1; if (--left) requestAnimationFrame(step); else done(met) }; requestAnimationFrame(step) })); await sleep(1400)
+      const taken = await page.evaluate(() => { document.documentElement.style.removeProperty("--project-detail-duration"); return document.querySelector(".project-card.is-project-preview").hasAttribute("data-project-bar-over-about") })
+      assert(!met && !taken, `${where}: the project before the last is taken for the last one (${met} frames${taken ? ", and for good" : ""})`)
+    }
     // A bar goes after its article.
     await fresh(11); for (const wait of [1500, 1500]) { await press(11); await sleep(wait) }
     const [rest, first] = await page.evaluate(async () => {
@@ -257,14 +291,18 @@ async function look(name) {
     assert(first && Math.abs(first.end - rest) <= 0.55 && Math.abs(first.rule - first.end) <= 0.55, `${where}: a bar that goes after its article sets out from ${rest.toFixed(2)}: its edge at ${first?.end.toFixed(2)}, its rule at ${first?.rule.toFixed(2)}`)
   }
   if (["duo", "android"].includes(name)) {
-    // Under the last project's bar lies About's line, which is dark. A dark bar has a light one otherwise.
+    // Under the last project's bar lies About's line, which is dark, also where the bar is dark and has a light one otherwise.
+    // With its article between the two it is that one's upper edge, and has to look the same: as the article comes out, the
+    // first time above all, as it lies there, and as it goes back.
     const last = await page.evaluate(() => document.querySelectorAll("[data-project-card]").length - 1), seen = []
     const line = async (when) => seen.push({ when, ...await page.evaluate(() => {
       const card = document.querySelector(".project-card.is-project-preview"), drawer = document.querySelector(".project-detail-drawer"), about = getComputedStyle(document.querySelector(".about-card"), "::before").borderTopColor
-      return { about, inside: getComputedStyle(card.querySelector(":scope > .project-bar-over")).color, under: drawer ? getComputedStyle(drawer, "::before").backgroundColor : about }
+      return { about, over: card.hasAttribute("data-project-preview-about-seam"), inside: drawer ? getComputedStyle(card.querySelector(":scope > .project-bar-over")).color : about, under: drawer ? getComputedStyle(drawer, "::before").backgroundColor : about, article: Boolean(drawer) }
     }) })
-    await fresh(last); for (const when of ["at rest", "with its article", "once that is put away"]) { await press(last); await sleep(1700); await line(when) }
-    const odd = seen.find(({ about, inside, under }) => inside !== about || under !== about); assert(!odd, `${where}: ${odd?.when} the line under the last project's bar is not About's (${odd?.about}): ${odd?.inside} in the bar, ${odd?.under} under it`)
+    await fresh(last); await sleep(600); await line("at rest"); const stands = seen[0].over
+    for (const time of ["the first time", "the second time"]) for (const [way, when] of [["as its article comes out", "with its article"], ["as that goes back", "once that is put away"]]) { await press(last); await sleep(300); await line(`${way}, ${time}`); await sleep(1400); await line(`${when}, ${time}`) }
+    assert(seen.filter(({ article }) => article).length > 5, `${where}: the last project's article was there to be looked at`)
+    const odd = stands && seen.find(({ about, inside, under }) => inside !== about || under !== about); assert(!odd, `${where}: ${odd?.when}, the line under the last project's bar is not About's (${odd?.about}): ${odd?.inside} in the bar, ${odd?.under} under it`)
   }
   assert.deepEqual(errors, [], `${where}: no errors`)
   console.log(`PASS ${where}: ${WAYS.length} ways there and back, ${frames} frames, the bar stands and goes as one with its rules and its article`)

@@ -28,7 +28,7 @@
 // Neither edge of the bar ever cuts through a part or comes close to one.
 
 import {
-  between, clamp, clearProjectBarParts, edgeAhead, either, glide, lerp, logoNameShare, miniBarAt, paintedBox, pictureRegion, placeLogo,
+  between, clamp, clearProjectBarParts, edgeAhead, either, glide, leftOnPage, lerp, logoNameShare, miniBarAt, paintedBox, pictureRegion, placeLogo,
   placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth, wipePart, wipePicture,
 } from "./project-bar-parts.js"
 
@@ -101,7 +101,7 @@ export function planStackedProjectBar(card, compactHeightFor) {
   const part = projectBarParts(card)
   if (!part.media || !part.image || !part.copy || !part.subtitle) return null
   const rest = readAtRest(card, part, (cardBox, local) => ({
-    left: cardBox.left,
+    left: leftOnPage(cardBox),
     height: cardBox.height,
     media: local(part.media),
     image: local(part.image),

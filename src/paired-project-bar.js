@@ -27,7 +27,7 @@
 // `ROOM` by the time it leaves, the type has at least that, and neither edge ever
 // cuts through one.
 import {
-  between, clamp, clearProjectBarParts, edgeAhead, either, glide, lerp, logoNameShare, miniBarAt, paintedBox, pictureRegion, placeLogo,
+  between, clamp, clearProjectBarParts, edgeAhead, either, glide, leftOnPage, lerp, logoNameShare, miniBarAt, paintedBox, pictureRegion, placeLogo,
   placePart, projectBarColumn, projectBarParts, readAtRest, span, textWidth, wipePart, wipePicture,
 } from "./project-bar-parts.js"
 
@@ -75,7 +75,7 @@ export function planPairedProjectBar(card, compactHeightFor, lines = null) {
   if (!part.media || !part.image || !part.copy || !part.subtitle) return null
   const size = (element) => element ? Number.parseFloat(getComputedStyle(element).fontSize) || 14 : 0
   const rest = readAtRest(card, part, (cardBox, local) => ({
-    left: cardBox.left,
+    left: leftOnPage(cardBox),
     height: cardBox.height,
     media: local(part.media),
     image: local(part.image),

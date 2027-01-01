@@ -71,6 +71,7 @@ const PROJECT_PREVIEW_PREVIOUS_FILTER_ATTRIBUTE = "data-project-preview-previous
 const PROJECT_PREVIEW_ACTIVE_ATTRIBUTE = "data-project-preview-active"
 const PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE = "data-project-preview-header-seam"
 const PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE = "data-project-preview-about-seam"
+const PROJECT_BAR_OVER_ABOUT_ATTRIBUTE = "data-project-bar-over-about"
 const DITHER_CATEGORY_ENTER_ATTRIBUTE = "data-dither-category-enter-reveal"
 // A card that comes home among dots, as dots (bringHomeAsDots). Its plate takes the mark off.
 const DOTS_COME_HOME_ATTRIBUTE = "data-dots-come-home"
@@ -4403,6 +4404,12 @@ function requestProjectDetailHeaderUpdate() {
     groundProjectBar(card, { progress, edge, openHeight, top, end: top + openHeight + drawerRect.height - articleClosingRule(drawerState.element), article: drawerState.element })
     drawerState.motion?.bring?.(barGroundParts())
   }
+  // With a mouse the last project's bar stands on a rule like About's until it folds, with its article between the two: that
+  // has it for its upper edge, over which the bar lies by up to a pixel (styles.css).
+  drawerState.overAbout ||= drawerState.element.hasAttribute("data-meets-about")
+  const overAbout = drawerState.overAbout && progress === 0 && !barHasGround()
+  card.toggleAttribute(PROJECT_BAR_OVER_ABOUT_ATTRIBUTE, overAbout)
+  if (drawerState.overAbout) setElementStyleProperty(card, "--project-bar-past", `${(overAbout ? clamp(folded, 0, 1) : 0).toFixed(3)}px`)
   writeProjectBarEdge(card, edge, openHeight, compactHeight)
   // (The page goes back with the article, and this bar leaves next: it does not turn for that.)
   foldProjectBar(card, { progress, openHeight, compactHeight, turns: !(drawerState.back > 0) })
@@ -4903,7 +4910,10 @@ function syncArticleAboutSeam() {
   const drawer = activeProjectDetailDrawer()?.element
   const about = drawer && document.querySelector(".about-card")
   if (!about) return
-  drawer.toggleAttribute("data-meets-about", Math.abs(drawer.getBoundingClientRect().bottom - about.getBoundingClientRect().top) < 2)
+  // (On its way its end is the sheet's edge, which goes as About does. The box it comes out in is as long as it will be: with
+  // a card or two in between About went by its end half way, and the project was taken for the last one.)
+  const end = drawer.querySelector(":scope > .project-detail-drawer-edge") || drawer
+  drawer.toggleAttribute("data-meets-about", Math.abs(end.getBoundingClientRect().bottom - about.getBoundingClientRect().top) < 2)
 }
 
 function setProjectPreviewSeamAttribute(card, attribute, enabled) {
@@ -10331,7 +10341,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
     state.row?.style.removeProperty("--project-detail-sticky-tail")
     if (card?.isConnected) {
       holdProjectBarStill(card)
-      for (const attribute of ["data-project-detail-open", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", PROJECT_BAR_LOOSE_ATTRIBUTE, "aria-controls"]) card.removeAttribute(attribute)
+      for (const attribute of ["data-project-detail-open", "data-project-detail-header-pushed", "data-project-detail-header-exited", "data-project-detail-invert-rule", PROJECT_BAR_LOOSE_ATTRIBUTE, PROJECT_BAR_OVER_ABOUT_ATTRIBUTE, "aria-controls"]) card.removeAttribute(attribute)
       delete card.__detailHeaderStart
       delete card.__detailHeaderOpenHeight
       delete card.__detailHeaderRestWidth
@@ -10887,7 +10897,7 @@ function openProjectDetailDrawer(card, target) {
   if (!row) return
   // Where everything on screen is painted now, the bar's fold included: the
   // motion starts from here.
-  const scene = captureDrawerScene(card)
+  const scene = captureDrawerScene(card), overAbout = card.hasAttribute(PROJECT_PREVIEW_ABOUT_SEAM_ATTRIBUTE)
   // (A bar still on its way home, carryBarHome, goes on with its article, from where it is seen now.)
   card.__homeward?.forEach((motion) => motion?.cancel())
   card.__homeward = null
@@ -10958,7 +10968,7 @@ function openProjectDetailDrawer(card, target) {
   rule.setAttribute("aria-hidden", "true")
   rule.hidden = true
   document.body.appendChild(rule)
-  const drawerState = { element: drawer, card, row, stickyTail, resizeObserver, rule, sections, motion: null, rest: null }
+  const drawerState = { element: drawer, card, row, stickyTail, resizeObserver, rule, sections, overAbout, motion: null, rest: null }
   siteState.projectDetailDrawer = drawerState
   card.setAttribute("data-project-detail-open", "true")
   card.setAttribute("aria-controls", drawer.id)

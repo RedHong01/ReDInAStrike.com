@@ -178,5 +178,113 @@
     "width": 2560,
     "height": 1082,
     "pixelSha256": "079f7eef77eab5145cd9490a13769662c6f90f583ffff67ef3f9b799ab0944d5"
+  },
+  {
+    "source": "assets/case-study/figma-importer/cover.png",
+    "optimized": "assets/case-study/figma-importer/cover.lossless.webp",
+    "before": 58648,
+    "after": 32242,
+    "width": 1280,
+    "height": 720,
+    "pixelSha256": "a58aeb35e89b36a5101796be433d2a5be19c74256fb4b99d54fbc8def74b75e8"
+  },
+  {
+    "source": "assets/case-study/figma-importer/window.png",
+    "optimized": "assets/case-study/figma-importer/window.lossless.webp",
+    "before": 831614,
+    "after": 432860,
+    "width": 3840,
+    "height": 2160,
+    "pixelSha256": "0fb193451945e8254372b73cae1d36d111c38ebf7a00e21f1a48b9c59fd436b0"
+  },
+  {
+    "source": "assets/case-study/figma-importer/sides.png",
+    "optimized": "assets/case-study/figma-importer/sides.lossless.webp",
+    "before": 420386,
+    "after": 244348,
+    "width": 2560,
+    "height": 1440,
+    "pixelSha256": "86e5410de93bb5673a5206c0abfafa27f00b229c4c01469e137282e1803f12ce"
+  },
+  {
+    "source": "assets/case-study/figma-importer/groups.png",
+    "optimized": "assets/case-study/figma-importer/groups.lossless.webp",
+    "before": 506022,
+    "after": 302768,
+    "width": 2560,
+    "height": 1440,
+    "pixelSha256": "6f3bdf32519ed53c16a645882e7b5c127e74df9b095095eba53f7ed40dcc69fc"
+  },
+  {
+    "source": "assets/case-study/figma-importer/import.png",
+    "optimized": "assets/case-study/figma-importer/import.lossless.webp",
+    "before": 364571,
+    "after": 196988,
+    "width": 2560,
+    "height": 1440,
+    "pixelSha256": "d4e430341cedabf450959a7825e0eb50dbe127f3455ffb0f52cb2e28942220f9"
+  },
+  {
+    "source": "assets/case-study/figma-importer/updates.png",
+    "optimized": "assets/case-study/figma-importer/updates.lossless.webp",
+    "before": 318171,
+    "after": 171540,
+    "width": 2560,
+    "height": 1440,
+    "pixelSha256": "fff048cbbf1570c0002d595a671e7b74e2b005272460f6dc5c3402d659b64527"
+  },
+  {
+    "source": "assets/case-study/figma-importer/widths.png",
+    "optimized": "assets/case-study/figma-importer/widths.lossless.webp",
+    "before": 465871,
+    "after": 265262,
+    "width": 2560,
+    "height": 1440,
+    "pixelSha256": "eda3045971fbbe660dee3731f7bf972fab7ff455ec234413bcd896bd5505db14"
+  },
+  {
+    "source": "assets/case-study/figma-importer/skins.png",
+    "optimized": "assets/case-study/figma-importer/skins.lossless.webp",
+    "before": 465107,
+    "after": 262894,
+    "width": 2560,
+    "height": 1440,
+    "pixelSha256": "01d7203ead7c9669edd2dd6fc82b7e2f4f50c14ff67d2399b2c301bdc3316bf3"
+  },
+  {
+    "source": "assets/case-study/figma-importer/poster-window.png",
+    "optimized": "assets/case-study/figma-importer/poster-window.lossless.webp",
+    "before": 509005,
+    "after": 315446,
+    "width": 1600,
+    "height": 2400,
+    "pixelSha256": "f368d926355d4531b0c5725bed0de4aabd533cf2e23c3a77a3def1fc70c6326d"
+  },
+  {
+    "source": "assets/case-study/figma-importer/poster-meter.png",
+    "optimized": "assets/case-study/figma-importer/poster-meter.lossless.webp",
+    "before": 260050,
+    "after": 176538,
+    "width": 1600,
+    "height": 2400,
+    "pixelSha256": "b1922767c2eb1c80db218ac84a5640099dceffbfe8bbdfa3ea9235b26cf3fc40"
+  },
+  {
+    "source": "assets/case-study/figma-importer/poster-names.png",
+    "optimized": "assets/case-study/figma-importer/poster-names.lossless.webp",
+    "before": 320503,
+    "after": 147778,
+    "width": 1600,
+    "height": 2400,
+    "pixelSha256": "c469398c394a2467c555c25eb10648bb327c6de00647ce5a7bfcc7761e0f6afb"
+  },
+  {
+    "source": "assets/case-study/figma-importer/poster-text.png",
+    "optimized": "assets/case-study/figma-importer/poster-text.lossless.webp",
+    "before": 667511,
+    "after": 244740,
+    "width": 1600,
+    "height": 2400,
+    "pixelSha256": "cabd461d434b93d106636eacd53d770e3c6547b34ba45b98a723f5fa1749c051"
   }
 ]

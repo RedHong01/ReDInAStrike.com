@@ -79,5 +79,53 @@ export const losslessImagePairs = [
   [
     "assets/case-study/dropline/screenshot.png",
     "assets/case-study/dropline/screenshot.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/cover.png",
+    "assets/case-study/figma-importer/cover.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/window.png",
+    "assets/case-study/figma-importer/window.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/sides.png",
+    "assets/case-study/figma-importer/sides.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/groups.png",
+    "assets/case-study/figma-importer/groups.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/import.png",
+    "assets/case-study/figma-importer/import.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/updates.png",
+    "assets/case-study/figma-importer/updates.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/widths.png",
+    "assets/case-study/figma-importer/widths.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/skins.png",
+    "assets/case-study/figma-importer/skins.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/poster-window.png",
+    "assets/case-study/figma-importer/poster-window.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/poster-meter.png",
+    "assets/case-study/figma-importer/poster-meter.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/poster-names.png",
+    "assets/case-study/figma-importer/poster-names.lossless.webp"
+  ],
+  [
+    "assets/case-study/figma-importer/poster-text.png",
+    "assets/case-study/figma-importer/poster-text.lossless.webp"
   ]
 ]

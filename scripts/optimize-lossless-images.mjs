@@ -23,6 +23,7 @@ const paths = [
   'assets/serial-deminer/02-we8S3oXEt.png',
   'assets/serial-deminer/14-ouluH8FSt.png',
   ...['cover', 'poster-zh', 'poster-en', 'panel-ok', 'panel-lost', 'repair-1', 'repair-2', 'repair-3', 'levels', 'screenshot'].map((name) => `assets/case-study/dropline/${name}.png`),
+  ...['cover', 'window', 'sides', 'groups', 'import', 'updates', 'widths', 'skins', 'poster-window', 'poster-meter', 'poster-names', 'poster-text'].map((name) => `assets/case-study/figma-importer/${name}.png`),
 ]
 // Keep gameplay PNGs with browser-specific gamma handling and the transparent
 // butter logo in their original formats. Raw decoder equality alone did not

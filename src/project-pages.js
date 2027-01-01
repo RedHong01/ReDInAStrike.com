@@ -57,6 +57,7 @@ const fridge = (name, alt, caption) => ({ image: `assets/myfridge/app/${name}.jp
 const hub = shot("case-study/assets-hub", "png")
 const hubClose = shot("case-study/assets-hub", "jpg")
 const dropline = shot("case-study/dropline", "png")
+const importer = shot("case-study/figma-importer", "png")
 
 export const projectPages = {
   "/serialdeminer": {
@@ -789,6 +790,61 @@ export const projectPages = {
         media: [{ kind: "pictures", items: [
           dropline("screenshot", "A piece taken out of the external display has the colors it has there", null, 12),
         ], note: pair("Studio Display XDR is an Apple product. This tool is not affiliated with Apple.", "Studio Display XDR 是 Apple 的产品，本工具与 Apple 无关。") }],
+      },
+    ],
+  },
+  "/figma-importer": {
+    summary: "A Unity plugin that turns Figma frames into UI you can edit.",
+    intro: pair(
+      "Figma Importer is a plugin for Unity. It turns a Figma frame into UI you can go on editing. But first it shows you what will look different.",
+      "Figma Importer 是 Unity 插件，把 Figma 画框变成可以接着编辑的界面。动手之前，先让你看清哪里会变样。",
+    ),
+    facts: [["For", "Unity 6"], ["Price", "Free and open source, MIT License"], ["Based on", "FigmaToUnityImporter by ManakhovN", "https://github.com/ManakhovN/FigmaToUnityImporter"], ["Download", "New window coming soon on GitHub"]],
+    lead: { kind: "pictures", label: "the import window", items: [
+      importer("window", "The import window beside a large number 1. Eight places in a game’s shop will look different in Unity, and each has its number", null, 12),
+    ] },
+    sections: [
+      {
+        title: pair("Figma on top, Unity below", "上面是设计稿，下面是场景"),
+        text: pair(
+          "The whole frame stands in between. Where the window expects a difference, it puts a number. You choose what each layer becomes: an object, a picture, or nothing. Layers that are alike share one line.",
+          "中间是整个画面。窗口估计哪里会变样，就在哪里编号。每一层变成什么由你选：物体、图片，或者不要。一样的图层合成一行。",
+        ),
+        media: [{ kind: "pictures", items: [
+          importer("sides", "The window with its three parts marked: Figma at the top, the frame in the middle, Unity at the bottom", null, 6),
+          importer("groups", "A frame of 1,869 layers, listed in 26 lines", null, 6),
+        ] }],
+      },
+      {
+        title: pair("Import once, then update", "导入一次，以后更新"),
+        text: pair(
+          "You can stop an import, go on, and undo it. When the design changes, you don’t start over: the window lists what changed, and you tick what you want.",
+          "导入可以停下、接着导，也能撤销。设计稿改了，不用从头再来：窗口列出改了什么，你勾上要的就行。",
+        ),
+        media: [{ kind: "pictures", items: [
+          importer("import", "The window while it imports: the finished part of the frame is clear, the rest is still dark", null, 6),
+          importer("updates", "The window lists what changed in Figma, such as a price that went from 320 to 560", null, 6),
+        ] }],
+      },
+      {
+        title: pair("Next to your scene", "放在场景旁边"),
+        text: pair(
+          "Wide or narrow, it can stay open while you work. It follows Unity’s dark or light theme, in English or Chinese.",
+          "放宽放窄都行，做事的时候一直开着。深色、浅色跟着 Unity，文字有中文和英文。",
+        ),
+        media: [{ kind: "pictures", items: [
+          importer("widths", "The window in three widths", null, 6),
+          importer("skins", "The window half dark and in Chinese, half light and in English", null, 6),
+        ], note: pair("The game in the pictures is an example. This plugin is not affiliated with Figma or Unity.", "图里的游戏是示例。本插件与 Figma、Unity 两家公司无关。") }],
+      },
+      {
+        title: pair("Posters", "海报"),
+        media: [{ kind: "plates", plates: [
+          { image: "assets/case-study/figma-importer/poster-window.png", span: 3, offset: "0px", rotate: 0, alt: "Poster: First, see what changes. The import window under a large number 1" },
+          { image: "assets/case-study/figma-importer/poster-meter.png", span: 3, offset: "56px", rotate: 0, alt: "Poster: One pixel, one meter. A pause menu as high as a tower, and a small red figure in front of it" },
+          { image: "assets/case-study/figma-importer/poster-names.png", span: 3, offset: "18px", rotate: 0, alt: "Poster: Same box, two names. What Figma calls it in red, what Unity calls it in blue on top" },
+          { image: "assets/case-study/figma-importer/poster-text.png", span: 3, offset: "74px", rotate: 0, alt: "Poster: Text stays text. Blue lines run round the letters, wider and wider" },
+        ] }],
       },
     ],
   },

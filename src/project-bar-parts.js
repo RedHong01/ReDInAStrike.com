@@ -78,9 +78,11 @@ export function logoNameShare(card) {
  * The width of the catalogue's column, which a bar's picture box, and so its
  * height, follows. On desktop and on wide portrait pages it is narrower while
  * the site header is unfolded, so it can change without the window changing.
+ * (In whole pixels the last step of that was lost where Chrome scrolls by half ones:
+ * the bar stayed a pixel short.)
  */
 export function projectBarColumn(card) {
-  return card.closest(".catalog")?.offsetWidth || 0
+  return Math.round((card.closest(".catalog")?.getClientRects()[0]?.width || 0) * 8) / 8
 }
 
 // Read the bar as it rests: a fold in progress is lifted and put back inside

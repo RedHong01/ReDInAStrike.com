@@ -142,6 +142,19 @@ function straighten(until) {
   if (performance.now() < until) straight = requestAnimationFrame(() => straighten(until))
 }
 
+// Where a script moves the page last, Safari leaves what is pinned here a step behind until the next scroll: folded
+// again, the phone had the header's rule 1 px higher in the column than in the page, for good. So once the page lies
+// still it is laid anew, by something nobody can see (--side-hair, styles.css).
+const LIES_STILL_MS = 160
+let still = 0
+addEventListener("scroll", () => {
+  if (!on) return
+  clearTimeout(still)
+  still = setTimeout(() => {
+    for (const { style } of [box, above]) style.setProperty("--side-hair", style.getPropertyValue("--side-hair") ? "" : "0.02px")
+  }, LIES_STILL_MS)
+}, { passive: true })
+
 // Enlarged with two fingers the page may be moved to the side as ever. That is said when
 // the pinch is over, and everything painted again after it, or Safari does not take it in
 // (styles.css).
@@ -250,7 +263,7 @@ export function laySideBar(bars) {
   shareSideBar(shared)
   looseSideBar(said.loose)
   Object.assign(bar.element.style, { top: `${top}px`, height: `${Math.max(from, to) - from + compact}px` })
-  Object.assign(bar.held.style, { top: `${top - from}px`, background: ground })
+  Object.assign(bar.held.style, { top: `calc(${top - from}px + var(--side-hair, 0px))`, background: ground })
   for (const [name, stops] of Object.entries({ ...rules, over: rise })) {
     let own = bar.rules?.[name]
     if (!own) {
@@ -272,9 +285,10 @@ export function looseSideBar(loose) {
   parts.get("bar")?.element.toggleAttribute("data-loose", Boolean(loose))
 }
 
-/** Not pinned yet, it stands `by` px lower than its place in the page, which is worked out in whole pixels then. */
-export function alignSideBar(by) {
-  parts.get("bar")?.element.style.setProperty("--loose-by", `${by.toFixed(3)}px`)
+/** Not pinned yet, it begins in the window where the bar does, `top` px down, if that is carried: its place in the page may be up to a pixel higher. */
+export function alignSideBar(top) {
+  const way = parts.get("bar")?.element
+  if (way) way.style.setProperty("--loose-by", `${(Number.isFinite(top) ? top - way.getClientRects()[0].top : 0).toFixed(3)}px`)
 }
 
 /** It is as high as the bar itself, from the same frame on. */
@@ -302,7 +316,7 @@ export function takeSideBar() {
 
 /** The bar goes home by `distance` px, and its end beside the page with it. */
 export function carrySideBar(distance, timing) {
-  parts.get("bar")?.element.animate([{ translate: `0px ${distance.toFixed(2)}px` }, { translate: "0px 0px" }], timing)
+  return parts.get("bar")?.element.animate([{ translate: `0px ${distance.toFixed(2)}px` }, { translate: "0px 0px" }], timing)
 }
 
 /**

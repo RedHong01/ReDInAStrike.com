@@ -102,10 +102,12 @@ function pinnedPreviewBoundary(expandedRow, cardRect, headerEdge, viewportBottom
   // than its card, and until it is in, the next card is still on its way down by that much: it lies
   // higher than the bar will end, but not under it, and keeps its dots.
   if (expandedCard?.hasAttribute("data-project-bar-seams") && window.matchMedia?.("(hover: none) and (pointer: coarse)").matches) return null
-  const rowSticky = getComputedStyle(expandedRow).position === "sticky"
+  // (Or lies where it is pinned, while a phone is being turned: header-touch-fold.js.)
+  const sticks = (element) => getComputedStyle(element).position === "sticky" || Boolean(element.hasAttribute?.("data-lies"))
+  const rowSticky = sticks(expandedRow)
   // The card pins itself as an article's lead, and as a preview where cards
   // stack (its row has no box there: stacked-project-bar.css).
-  const cardSticky = Boolean(expandedCard) && getComputedStyle(expandedCard).position === "sticky"
+  const cardSticky = Boolean(expandedCard) && sticks(expandedCard)
   if (!rowSticky && !cardSticky) return null
 
   const rowRect = expandedRow.getBoundingClientRect?.()

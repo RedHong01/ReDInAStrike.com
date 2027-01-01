@@ -40,6 +40,7 @@
     "audit:touch": "node scripts/audit-touch.mjs",
     "audit:phone": "node scripts/audit-phone.mjs",
     "audit:side-bleed": "node scripts/audit-side-bleed.mjs",
+    "audit:bar-steady": "node scripts/audit-bar-steady.mjs",
     "audit:opening": "node scripts/audit-opening.mjs"
   },
   "engines": {

@@ -683,6 +683,7 @@ const siteState = {
   layoutPendingFooter: false,
   layoutPendingFooterImmediate: false,
   layoutTransitionTimer: 0,
+  pagePlaced: { top: 0, width: 0 },
   layoutWidth: window.innerWidth,
   homeReturnTransition: null,
   homeReturnTransitionId: 0,
@@ -2078,6 +2079,26 @@ function sectionScrollTop(hash) {
 // with this). "instant" is synchronous in WebKit and Chromium.
 function setPageScrollTop(top) {
   window.scrollTo({ top, left: 0, behavior: "instant" })
+  notePagePlace()
+}
+
+// Where the page stands, and at which width it belongs there.
+function notePagePlace() {
+  siteState.pagePlaced = { top: window.scrollY, width: window.innerWidth }
+}
+
+// Where a page can stand: on whole pixels in Safari and Firefox, and elsewhere on those of the screen, which at 125 or
+// 150 % are no whole ones. Asked for one of those it stood up to 1.3 px past it.
+const SCROLLS_WHOLE_PIXELS = typeof GestureEvent !== "undefined" || CSS.supports("-moz-appearance", "none")
+const pageDots = () => (SCROLLS_WHOLE_PIXELS ? 1 : window.devicePixelRatio || 1)
+// The layout's own fractions are of this size, and not seen.
+const A_HAIR = 0.04
+const nextPagePlace = (top) => Math.ceil((top - A_HAIR) * pageDots()) / pageDots()
+const nearPagePlace = (top) => Math.round(top * pageDots()) / pageDots()
+
+function standPageAt(top) {
+  setPageScrollTop(top)
+  if ((window.scrollY || window.pageYOffset || 0) < top - 0.01) setPageScrollTop(Math.ceil(top))
 }
 
 function pageMaxScrollY() {
@@ -4102,6 +4123,11 @@ const headerTouchFold = createHeaderTouchFold({
     siteState.targetProgress = siteState.visualProgress = currentRouteCompactProgress()
     applyHeaderProgress(siteState.visualProgress)
   },
+  pinned: () => {
+    const card = activeProjectPreview()
+    return [card?.closest(".project-row"), card]
+  },
+  placed: () => siteState.pagePlaced,
 })
 
 function applyHeaderInterior(interior, metrics = readHeaderMetrics()) {
@@ -4252,7 +4278,7 @@ function requestProjectDetailHeaderUpdate() {
   const headerHeight = liveHeaderBottom > 0
     ? liveHeaderBottom
     : Math.max(siteState.headerVisualBottom || 0, readHeaderMetrics().compactHeight)
-  const drawerRect = drawerState.element.getBoundingClientRect?.()
+  let drawerRect = drawerState.element.getBoundingClientRect?.()
   if (!Number.isFinite(card.__detailHeaderStart)) {
     const rect = card.getBoundingClientRect()
     card.__detailHeaderStart = rect.top + scrollY
@@ -4269,6 +4295,10 @@ function requestProjectDetailHeaderUpdate() {
       if (rest) {
         card.__detailHeaderOpenHeight = rest.openHeight
         writeProjectPreviewLeadCopyInsets(card, rest)
+        // The article still stood where the bar of before ended. Measured from there the bar took what it had grown for
+        // a fold: it was as much shorter, and 1 to 3 px of bare paper lay between the two in every frame of the column's.
+        setElementStyleProperty(card, "--project-detail-header-expanded-height", `${rest.openHeight.toFixed(2)}px`)
+        drawerRect = drawerState.element.getClientRects()[0] || drawerRect
       }
     }
     card.__detailHeaderRestWidth = window.innerWidth
@@ -4291,8 +4321,10 @@ function requestProjectDetailHeaderUpdate() {
   // backfills the shortfall as margin), which is what makes this 1:1 mapping
   // land on the seam rather than pulling the article up twice as fast.
   const headerTravel = Math.max(1, openHeight - compactHeight)
-  // Less than a pixel is the page resting on a whole one, not a fold.
-  const folded = scrollY - windowAboveView() - stickyStart - (drawerState.unfolded || 0)
+  // Less than a pixel is the page resting on a whole one, not a fold. (And while the article comes out it is up to as much
+  // further from its place than the bar: folded meanwhile, that ended short of it. Under a finger its ground does not.)
+  const lap = barHasGround() ? 0 : drawerState.motion?.lap() || 0
+  const folded = scrollY - windowAboveView() - stickyStart - (drawerState.unfolded || 0) - lap
   const progress = folded < 0.99 ? 0 : clamp(folded / headerTravel, 0, 1)
   // A sticky element is constrained by the bottom edge of its containing row.
   // The drawer's in-flow tail plus the following compact sibling restore the
@@ -4348,9 +4380,7 @@ function requestProjectDetailHeaderUpdate() {
   // open a paper gap above the article now that the flow footprint no longer
   // tracks the animated height. The bar's inside is a different matter: it
   // follows the edge a beat behind (project-bar-fold.js).
-  // (Under a finger the rule below belongs to the article, and a bar that is part of a
-  // pixel too long lies over it.)
-  const edge = barHasGround() ? clamp(folded / headerTravel, 0, 1) : progress
+  const edge = barEdgeFor(folded, headerTravel, progress)
   if (drawerRect) {
     // While the article comes out, bar and sheet are carried to their places, and this with
     // them (playDrawerOpening): it is laid where they are going.
@@ -4370,13 +4400,18 @@ function requestProjectDetailHeaderUpdate() {
 // While the article comes out the bar is carried up from where it was (`from`: its lower
 // edge there, until it sets out), and that is where it is seen, though it stands at the
 // header already. Pinned for one frame at the start of that, it left its colour at the foot.
-function keepProjectBarOffTheFoot({ card, element, motion, from }) {
+function keepProjectBarOffTheFoot({ card, element, motion, from, rises }) {
   if (!FOOT_TAKES_COLOURS || !card.__detailHeaderOpenHeight) return
   const carried = Boolean(from || motion)
   const bottom = from || (motion ? card : element).getClientRects()[0]?.[motion ? "bottom" : "top"]
   const top = carried ? card.__detailHeaderStart - window.scrollY : bottom - card.__detailHeaderOpenHeight
-  // (Carried, it may be loose at the header too: until the page is scrolled it is in one place.)
-  if (Number.isFinite(bottom)) loosenProjectBar(card, top, bottom, carried ? -1 : LOOSE_TRAVEL_PX)
+  // (Carried, it may be loose at the header too: until the page is scrolled it is in one place. Not where it stands there
+  // already: let loose, it lay up to a pixel higher, was carried by that, and hopped back as it landed.)
+  if (!Number.isFinite(bottom)) return
+  const up = carried && rises
+  loosenProjectBar(card, top, bottom, up ? -1 : LOOSE_TRAVEL_PX)
+  // On its way to the header it stands loose where it will be pinned, to the fraction (styles.css): it landed with a hop.
+  setElementStyleProperty(card, "--project-bar-settle", `${up ? clamp(readHeaderMetrics().compactHeight - top, 0, 1).toFixed(3) : 0}px`)
 }
 
 // A finger's scroll is seen before the bar has been given its height for it: its
@@ -4407,7 +4442,13 @@ function groundProjectBar(card, { progress, edge = progress, top, openHeight, en
 // the bar, and so it is where a bar on its way in or out has it.
 const ruleUnderBar = () => (barHasGround() ? 1 : 0)
 
-function groundProjectPreview(card, progress, openHeight, travel) {
+// And a bar that is part of a pixel too long lies over that rule. So its edge is where the page has it, to the last
+// fraction, and a hair above that, on its ground: 1/64 px too long, which is as fine as the layout goes, it was the next row
+// of the screen's pixels at some places, and the rule had one less.
+const barEdgeFor = (folded, travel, progress) => (barHasGround() ? clamp((folded + A_HAIR) / travel, 0, 1) : progress)
+
+// `held`: how far the page has gone past the bar's place, less than a pixel of it being no fold.
+function groundProjectPreview(card, progress, openHeight, travel, held) {
   const catalog = card.closest(".catalog")
   const scrollTop = window.scrollY || window.pageYOffset || 0
   const top = projectPreviewLeadFlowTop(card)
@@ -4415,7 +4456,10 @@ function groundProjectPreview(card, progress, openHeight, travel) {
   if (siteState.projectPreviewLead?.card === card) siteState.projectPreviewLead.groundTop = top + scrollTop
   // It is pinned until what follows the catalogue has come up to it; the
   // catalogue itself ends one fold lower (syncProjectPreviewRunway).
-  groundProjectBar(card, { progress, openHeight, top: top + scrollTop, end: catalog.getClientRects()[0].bottom - travel + scrollTop })
+  // Up to a pixel of it the bar is not folded, and lies as much over what follows it. Where the rule belongs to that it
+  // ends as much higher (styles.css).
+  setElementStyleProperty(card, "--project-bar-past", `${(progress > 0 ? 0 : clamp(held, 0, 1)).toFixed(3)}px`)
+  groundProjectBar(card, { progress, edge: barEdgeFor(clamp(held, 0, travel), travel, progress), openHeight, top: top + scrollTop, end: catalog.getClientRects()[0].bottom - travel + scrollTop })
 }
 
 // How far the bar's edge has come: the card's height and what it gives back to
@@ -4517,7 +4561,7 @@ function projectPreviewPinElement(card) {
   const row = card?.closest(".project-row")
   if (!row) return null
   const pin = isStackedProjectBar() ? card : row
-  return pin.hasAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE) || getComputedStyle(pin).position === "sticky" ? pin : null
+  return pin.matches(`[${PROJECT_BAR_LOOSE_ATTRIBUTE}], [data-lies]`) || getComputedStyle(pin).position === "sticky" ? pin : null
 }
 
 // Safari fills the foot of a phone's screen, round its address bar, with the colour of
@@ -4726,14 +4770,15 @@ function foldProjectPreviewLead({ settled = false } = {}) {
   // mapping the drawer lead uses, so both bars fold identically.
   // Less than a pixel is the browser rounding the page position, not a fold. (On a phone every
   // bar opens at that place, rounded up to a whole pixel: projectPreviewCardCenterTargetY.)
-  const progress = held < (headerTouchFold.finger ? 1 : 0.75) ? 0 : clamp(held / travel, 0, 1)
+  // (The same measure as with an article under it: a bar of 0.75 px less was a pixel shorter in the frame that changed.)
+  const progress = held < (headerTouchFold.finger ? 1 : 0.99) ? 0 : clamp(held / travel, 0, 1)
   // Back at the pin the edge is home, but the inside still follows it. Keep
   // the borrowed state until that has arrived too, or a quick return snaps the
   // type and the picture to rest in one frame.
   const arriving = (folded || settled) && isProjectBarAway(card, PROJECT_BAR_REST_EPSILON)
   if (progress <= PROJECT_BAR_REST_EPSILON && !arriving) {
     releaseProjectPreviewLead({ keepState: true })
-    groundProjectPreview(card, 0, openHeight, travel)
+    groundProjectPreview(card, 0, openHeight, travel, held)
     return
   }
 
@@ -4744,8 +4789,8 @@ function foldProjectPreviewLead({ settled = false } = {}) {
     writeProjectPreviewLeadCopyInsets(card, state.rest)
   }
   state.progress = progress
-  groundProjectPreview(card, progress, openHeight, travel)
-  writeProjectBarEdge(card, progress, openHeight, compactHeight)
+  groundProjectPreview(card, progress, openHeight, travel, held)
+  writeProjectBarEdge(card, barEdgeFor(held, travel, progress), openHeight, compactHeight)
   if (!folded) {
     card.setAttribute("data-project-detail-open", "true")
     card.setAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE, "true")
@@ -4802,6 +4847,7 @@ function releaseProjectPreviewLead({ keepState = false } = {}) {
   }
   row?.removeAttribute(PROJECT_PREVIEW_LEAD_ATTRIBUTE)
   if (keepState) return
+  card?.style.removeProperty("--project-bar-past")
   card?.removeAttribute(PROJECT_BAR_LOOSE_ATTRIBUTE)
   takeProjectBarGround()
   if (state.columnFrame) cancelAnimationFrame(state.columnFrame)
@@ -8135,6 +8181,7 @@ function holdProjectPreviewFollowers(exitMotion, card) {
 
 function createProjectPreviewExitGhost(card) {
   if (!card?.isConnected) return null
+  headerTouchFold.pin()
   // A picture still in its opening motion is finished before it is copied.
   pictureRelayReset(card)
   const side = card.dataset.cardSide === "right" ? "right" : "left"
@@ -9001,6 +9048,8 @@ function runProjectPreviewExitGhost(
   const short = Math.max(0, Math.round(end) - end) / window.devicePixelRatio
   let gone = 0
   let shift = 0
+  // (Under a mouse the rule is the bar's own last row: there it takes that back on its way, and not in the first frame.)
+  const lies = () => (ruleUnderBar() ? over : over * gone)
   const seat = seatProjectPreviewExit(exitMotion, targetCard)
   // Pushed up by its article's end, a small bar ends higher than its place in the list (by `hangs`). That came
   // out under it in one frame, 15 px of colour with the rule along its edge: it comes out as the bar goes.
@@ -9076,7 +9125,7 @@ function runProjectPreviewExitGhost(
       left: box.left,
       right: box.right + pastPinnedBar(),
       top: box.top,
-      bottom: Math.max(box.bottom, slab ? slab.bottom - hangs * (1 - gone) : box.bottom) - over - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
+      bottom: Math.max(box.bottom, slab ? slab.bottom - hangs * (1 - gone) : box.bottom) - lies() - taller * gone + (exitMotion.rides ? ruleUnderBar() : 0) * (1 - gone),
     })
   }
   // While the site header unfolds, the column and the row in it change after
@@ -9117,7 +9166,7 @@ function runProjectPreviewExitGhost(
     paint(at) {
       print.leave(at)
       gone = curve((at - groundFrom) / groundMs)
-      ground.paint(gone, Math.max(0, over - short * (1 - gone)) + taller * gone)
+      ground.paint(gone, Math.max(0, lies() - short * (1 - gone)) + taller * gone)
       exitMotion.footprint?.(1 - gone)
       shift = -sign * (sourceRect.width + pastPinnedBar()) * (1 - gone)
       pulled?.style.setProperty("transform", `translate3d(${shift.toFixed(2)}px, 0, 0)`, "important")
@@ -9241,13 +9290,16 @@ function projectPreviewCardCenterTargetY(card) {
   const barTop = projectPreviewSlotTop(card)
   // A card taller than the band (a phone held sideways) stops at the header:
   // any further and its bar would open already folded.
-  const middle = scrollY + Math.min(rect.top + rect.height * 0.5 - readableCenter, barTop - headerBottom)
+  const centre = rect.top + rect.height * 0.5 - readableCenter, atHeader = barTop - headerBottom
+  // (In the middle too it is a place where the page can stand: the glide ended up to a pixel short of a fraction, and the
+  // page made that good in one step, just as the bar set out.)
+  const middle = centre < atHeader ? nearPagePlace(scrollY + centre) : nextPagePlace(scrollY + atHeader)
   // Opened there, a bar left the list 0 to 127 px on an iPhone Duo's outer screen, 598 px high,
   // and two of them ended below it. So under a finger it opens where it is pinned later anyway,
   // right under the small header: the list gets all the room there is, the article after it, too.
-  // (Up to a whole pixel, as in projectDetailBarStartY.)
+  // (Up to where the page can stand, as in projectDetailBarStartY.)
   const target = barOpensAtHeader()
-    ? Math.ceil(scrollY + barTop - readHeaderMetrics().compactHeight - 0.02)
+    ? nextPagePlace(scrollY + barTop - readHeaderMetrics().compactHeight)
     : middle
   return clamp(target, 0, pageMaxScrollY())
 }
@@ -9285,7 +9337,7 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
     // "instant", here and in every frame below: "auto" goes by html's smooth
     // scrolling, and switching that off on the root element had Safari work out
     // the style of the whole page anew, twice for every click.
-    if (Number.isFinite(finalTarget)) setPageScrollTop(finalTarget)
+    if (Number.isFinite(finalTarget)) standPageAt(finalTarget)
     if (siteState.projectPreviewScrollFrame) cancelAnimationFrame(siteState.projectPreviewScrollFrame)
     siteState.projectPreviewScrollFrame = 0
     siteState.projectPreviewScrollToken += 1
@@ -9316,7 +9368,9 @@ function smoothScrollProjectPreviewCardToCenter(card, onComplete, { atLeast = 0 
     // The card goes one way on the screen, from where it was to where it opens. (A bar that leaves above
     // it draws it up meanwhile: with the page alone on its way it went up first and came down again.)
     const now = window.scrollY || window.pageYOffset || 0, drawn = cardTop() - startTop
-    setPageScrollTop(clamp(now + drawn * (1 - eased) + (liveTarget - now) * eased, 0, pageMaxScrollY()))
+    // (To the nearest place in each frame: Safari drops what is less than a pixel, and the last one of the way came at the
+    // end of the time, a sixth of a second after the rest.)
+    setPageScrollTop(clamp(nearPagePlace(now + drawn * (1 - eased) + (liveTarget - now) * eased), 0, pageMaxScrollY()))
     // (A small bar on its way out stays at the header, and its rule lies on the page.)
     siteState.projectPreviewExitGhosts.forEach((ghost) => ghost.__projectBarMotion?.follow())
     siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
@@ -9480,9 +9534,15 @@ function projectDetailBarStartY(card, drawer, past = 0) {
   const flowTop = syncProjectDetailHeaderAnchor(card, drawer)
   if (!Number.isFinite(flowTop)) return null
   const scrollY = window.scrollY || window.pageYOffset || 0
-  // Up to a whole pixel: Safari scrolls to nothing finer, and stopping short
-  // leaves a hairline of paper between the header and the bar.
-  return clamp(Math.ceil(scrollY + flowTop - readHeaderMetrics().compactHeight + past - 0.02), 0, pageMaxScrollY())
+  const header = readHeaderMetrics().compactHeight
+  const way = flowTop - header + past
+  // Pinned already, the page stays as it is. Rounded up once more it went on by one pixel for a hair of the layout's: the
+  // whole bar stood 1 to 2 px lower in the next frame, off the header's rule, and crept back while the article came out
+  // (Red, 31 December 2026: 「导致他的rules和她里面的颜色区域出现没有完全贴合，甚至是颤动跳变」).
+  if (flowTop < header + A_HAIR && Math.abs(way) < 0.5) return clamp(scrollY, 0, pageMaxScrollY())
+  // Up to where the page can stand: stopping short leaves a hairline of paper
+  // between the header and the bar.
+  return clamp(nextPagePlace(scrollY + way), 0, pageMaxScrollY())
 }
 
 // While the site header is still unfolded the bar cannot simply be carried to
@@ -9506,7 +9566,9 @@ function scrollBarToHeader(state) {
     // It only ever goes on: a place worked out half a pixel shorter than the
     // last one is not a step back.
     const way = Math.sign(target - startY) * (state.motion?.reversed ? -1 : 1)
-    const next = startY + (target - startY) * progress
+    // (Safari drops what is less than a pixel. The last one of the way came with the landing, a while after the rest.)
+    const exact = startY + (target - startY) * progress
+    const next = SCROLLS_WHOLE_PIXELS ? Math.round(exact) : exact
     const now = window.scrollY || window.pageYOffset || 0
     setPageScrollTop(way > 0 ? Math.max(now, next) : way < 0 ? Math.min(now, next) : next)
     syncScrollDrivenVisuals({ publishMoving: true, syncFooter: false, syncRules: false })
@@ -9516,6 +9578,7 @@ function scrollBarToHeader(state) {
 function commitProjectPreviewState(card, expanded, { refresh = true, keepMuted = false } = {}) {
   // An exit snapshot has already copied a folded bar as painted; the live
   // card leaves the preview state unfolded.
+  headerTouchFold.pin()
   releaseProjectPreviewLead()
   const current = activeProjectPreview()
   if (!expanded) {
@@ -9713,8 +9776,10 @@ function aimPageBack(state, towards, rest) {
   if (gone > 0.7) return
   state.back = 0
   if (!towards?.isConnected || !(state.element.compareDocumentPosition(towards) & Node.DOCUMENT_POSITION_FOLLOWING)) return
-  const target = projectPreviewCardCenterTargetY(towards), past = rest - (target - now)
-  if (target === null || !(past > 0.5)) return
+  const target = projectPreviewCardCenterTargetY(towards)
+  // (To a place where the page can stand.)
+  const past = target === null ? 0 : now - Math.round(now - (rest - (target - now)))
+  if (!(past > 0.5)) return
   state.back = past / (1 - gone)
   state.backFrom = now + state.back * gone
 }
@@ -9725,8 +9790,16 @@ function drivePageBack(state) {
 }
 
 function takePageBack(state, share) {
-  if (!(state.back > 0) || siteState.projectDetailDrawer !== state) return
-  setPageScrollTop(Math.max(0, state.backFrom - state.back * share))
+  if (siteState.projectDetailDrawer !== state) return
+  // (Called off on its way, it makes nothing good any more: left standing, that came off in one frame as the sheet landed.)
+  if (!(state.back > 0)) { state.motion?.even(0); return }
+  // The page goes in whole pixels, in some browsers, and what is carried with it in fractions: the rows, their rules and
+  // the article's lines shivered by up to one. What the page is short of they take on. (Never beyond: the sheet would come
+  // away from the bar.)
+  const exact = Math.max(0, state.backFrom - state.back * share)
+  setPageScrollTop(exact)
+  if ((window.scrollY || window.pageYOffset || 0) > exact + 0.01) setPageScrollTop(Math.floor(exact))
+  state.motion?.even((window.scrollY || window.pageYOffset || 0) - exact)
   siteState.lastScrollY = window.scrollY || window.pageYOffset || 0
   syncScrollDrivenVisuals({ publishMoving: true })
 }
@@ -9740,6 +9813,7 @@ function followCardsWhileTheyMove(state) {
   const frame = () => {
     if (state.motion) keepProjectBarOffTheFoot(state)
     carryProjectBarGround(state.motion?.off() ?? 0)
+    shareHeaderRuleOnTheWay(state)
     letOutMovingSheet(state)
     // Nobody waits for a ground to stop (as on the bar, project-bar-print.js): under a finger the
     // first line is begun when the sheet has 6 % of its way to go, less than a line. By then its
@@ -9760,6 +9834,17 @@ function followCardsWhileTheyMove(state) {
     else window.__RED_SCROLL_FRAME__?.request?.()
   }
   requestAnimationFrame(frame)
+}
+
+// Where the bar comes up to the header their two rules are one (Red, 22 December 2026). Under a finger that is
+// carryProjectBarGround's. Under a mouse it was done after the bar had landed: for its last six frames the line was
+// twice as thick, and thin again in one.
+const RULES_MEET_PX = 1.5
+function shareHeaderRuleOnTheWay({ card, motion }) {
+  if (!motion || barHasGround()) return
+  const off = card.getClientRects()[0]?.top - paintedHeaderBottom()
+  if (Math.abs(off) < RULES_MEET_PX) setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE, true)
+  else if (motion.reversed) setProjectPreviewSeamAttribute(card, PROJECT_PREVIEW_HEADER_SEAM_ATTRIBUTE, false)
 }
 
 // A reader who scrolls while the article comes out is already going down it: as
@@ -9801,6 +9886,7 @@ function openProjectDetailSheet(state, scene) {
   const compactHeight = readHeaderMetrics().compactHeight
   const unfolding = (siteState.headerVisualBottom || 0) > compactHeight + 0.5
   state.from = scene.bar.bottom
+  state.rises = scene.bar.top >= compactHeight + 1
   const land = () => {
     state.from = null
     if (siteState.projectDetailDrawer !== state) return
@@ -9812,13 +9898,14 @@ function openProjectDetailSheet(state, scene) {
     unboundDrawer(drawer)
     drawer.dataset.drawerState = "settled"
     window.__redTypewriter?.release?.()
-    syncProjectDetailHeaderAnchor(card, drawer)
+    anchorProjectDetailHeader(card, drawer)
     requestProjectDetailHeaderUpdate()
     releaseProjectDetailRest(state)
   }
   // The lead takes the preview's height before anything is measured from it.
   const openHeight = card.__detailHeaderOpenHeight
   writeProjectBarEdge(card, 0, openHeight, projectBarCompactHeight(openHeight))
+  anchorProjectDetailHeader(card, drawer)
   // The bar keeps the fold the page has given it: an article opened from the
   // mini bar comes out from under the mini bar.
   const held = Math.max(0, scene.held || 0)
@@ -9829,7 +9916,7 @@ function openProjectDetailSheet(state, scene) {
       const target = projectDetailBarStartY(card, drawer, held)
       if (target === null) break
       const before = window.scrollY || window.pageYOffset || 0
-      setPageScrollTop(target)
+      standPageAt(target)
       updateHeaderFromScroll()
       if (Math.abs(target - before) < 0.5) break
     }
@@ -10065,7 +10152,7 @@ function holdReadingPlace() {
     }
   }
   if (opens) off = Math.ceil(scrollY + off - 0.02) - scrollY
-  if (!(Math.abs(off) > 0.75)) return
+  if (!(Math.abs(off) > 0.75)) { notePagePlace(); return }
   setPageScrollTop(clamp(scrollY + off, 0, pageMaxScrollY()))
   updateHeaderFromScroll()
   requestProjectDetailHeaderUpdate()
@@ -10125,9 +10212,12 @@ function closeProjectDetailSheet(state, finish) {
   const screen = window.innerHeight
   const bar = card.getClientRects()[0]
   const box = drawer.getClientRects()[0]
-  const from = Math.max(0, bar.bottom - box.top)
-  const sheet = Math.min(screen + 4, box.bottom) - Math.max(bar.bottom, box.top)
   const scrollY = window.scrollY || window.pageYOffset || 0
+  // (A pinned bar lies up to a pixel over it at rest. Taken for a scroll, the page went back by one, and the bar stood
+  // a third of a pixel off the header.)
+  // (And up to where the page can stand: half a pixel short, a small bar was as much longer.)
+  const under = bar.bottom - box.top, from = under < 1 ? 0 : scrollY - nextPagePlace(scrollY - under)
+  const sheet = Math.min(screen + 4, box.bottom) - (box.top + from)
   if (!(sheet > 2)) {
     // Nothing of the article is on the screen. If it has been passed, what is
     // on the screen stands on it and has to stay where it is; if it is still
@@ -10137,6 +10227,7 @@ function closeProjectDetailSheet(state, finish) {
   }
   aimPageBack(state, state.towards, box.bottom - bar.bottom)
   drawer.dataset.drawerState = "closing"
+  state.rises = false
   state.sheet = 0
   state.goes = sheet
   // The bar takes its seam back before the sheet moves: the blended line would
@@ -10146,7 +10237,7 @@ function closeProjectDetailSheet(state, finish) {
   card.removeAttribute("data-project-detail-invert-rule")
   boundDrawer(drawer, sheet, from)
   // The sheet's box now starts at the bar's edge, where the reader was.
-  setPageScrollTop(scrollY - from)
+  if (from) setPageScrollTop(scrollY - from)
   updateHeaderFromScroll()
   rebaseScrollOwners()
   if (prefersReducedMotion()) { finish(); return }
@@ -10230,6 +10321,7 @@ function closeProjectDetailDrawer({ immediate = false, afterClose = null, refres
       for (const name of ["progress", "expanded-height", "min-height", "push"]) {
         card.style.removeProperty(`--project-detail-header-${name}`)
       }
+      card.style.removeProperty("--project-bar-settle")
       card.setAttribute("aria-expanded", "true")
       card.setAttribute("aria-description", "Opens the article")
     }
@@ -10273,9 +10365,8 @@ function carryBarHome(card, from) {
   const rect = card?.isConnected ? card.getClientRects()[0] : null
   const distance = from - rect?.top
   if (!(Math.abs(distance) > 1) || prefersReducedMotion() || rect.top > window.innerHeight) return
-  const { easing } = projectDetailMotionTiming(card)
-  card.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], { duration: 260, easing })
-  carrySideBar(distance, { duration: 260, easing })
+  const { easing } = projectDetailMotionTiming(card), timing = { duration: 260, easing }
+  card.__homeward = [card.animate([{ transform: `translateY(${distance.toFixed(2)}px)` }, { transform: "translateY(0)" }], timing), carrySideBar(distance, timing)]
 }
 
 function closeProjectDetailWithPreview() {
@@ -10384,6 +10475,14 @@ function restoreProjectDetailSwitchAnchor(anchor, { flow = false } = {}) {
  * collapses. So the article's top minus that footprint is the anchor, at any
  * point in the collapse. Returns the viewport-relative flow top.
  */
+// To the last step of the layout, once for each arrangement of the page. Left where it was before, 1/64 px off, it had
+// the bar end that much lower, and at some places of the fold in the next row of pixels: there the rule lacked one.
+function anchorProjectDetailHeader(card, drawer) {
+  const before = card.__detailHeaderStart
+  card.__detailHeaderStart = Number.NaN
+  if (!Number.isFinite(syncProjectDetailHeaderAnchor(card, drawer))) card.__detailHeaderStart = before
+}
+
 function syncProjectDetailHeaderAnchor(card, drawer, measuredDrawerRect = null) {
   const openHeight = card?.__detailHeaderOpenHeight
   if (!card?.isConnected || !drawer?.isConnected || !(openHeight > 0)) return Number.NaN
@@ -10396,12 +10495,12 @@ function syncProjectDetailHeaderAnchor(card, drawer, measuredDrawerRect = null) 
     ? measuredDrawerRect
     : drawer.getClientRects()[0]
   if (!Number.isFinite(rect?.top)) return Number.NaN
-  // Layout offsets avoid fractional grid rounding while the drawer opens.
-  const parent = drawer.dataset.drawerState === "settled" ? null : drawer.offsetParent
-  const parentRect = parent?.getClientRects?.()[0]
-  const flowTop = Number.isFinite(parentRect?.top)
-    ? parentRect.top + (parent.clientTop || 0) + drawer.offsetTop
-    : rect.top
+  // While it comes out it is carried with its bar; the runway that follows it is not, and begins where it ends. (Asked
+  // of the layout, `offsetTop`, its place is a whole number: up to half a pixel out, and the page went on by one pixel for
+  // it, projectDetailBarStartY. And what the motion says of itself is as of the frame, where Safari tells a rect as of now:
+  // with the page scrolled meanwhile the two were up to 4 px apart.)
+  const runway = drawer.dataset.drawerState === "settled" ? null : drawer.nextElementSibling
+  const flowTop = runway?.matches(".project-detail-sticky-tail") ? runway.getClientRects()[0].top - rect.height : rect.top
   const start = flowTop - openHeight + (window.scrollY || window.pageYOffset || 0)
   // Layout rounds to 1/64 px. A start that followed every such step would
   // change the bar's height, which rounds the start again: at some resting
@@ -10768,6 +10867,9 @@ function openProjectDetailDrawer(card, target) {
   // Where everything on screen is painted now, the bar's fold included: the
   // motion starts from here.
   const scene = captureDrawerScene(card)
+  // (A bar still on its way home, carryBarHome, goes on with its article, from where it is seen now.)
+  card.__homeward?.forEach((motion) => motion?.cancel())
+  card.__homeward = null
   const heldPast = projectPreviewLeadHeld(card)
   scene.inside = projectBarMoment(card)
   // A preview folded by the scroll hands the drawer its unfolded geometry:
@@ -10781,6 +10883,11 @@ function openProjectDetailDrawer(card, target) {
     card.style.setProperty(`--project-detail-copy-${side}`, previewCopyStyle.getPropertyValue(`padding-${side}`))
   }
   const openHeight = Math.max(1, card.getClientRects()[0].height)
+  // And what it is the height for. (With reduced motion the header is small before the first update, and the column wider:
+  // that took the new one for the old, and the bar stayed 45 px too short.)
+  card.__detailHeaderRestWidth = window.innerWidth
+  card.__detailHeaderRestTall = window.innerHeight
+  card.__detailHeaderRestColumn = projectBarColumn(card)
   const travel = openHeight - projectBarCompactHeight(openHeight)
   scene.held = Number.isFinite(heldPast) ? clamp(heldPast, 0, travel) : 0
 

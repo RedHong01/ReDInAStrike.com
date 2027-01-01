@@ -414,7 +414,8 @@ export function mountHangMockup(host, config, options = {}) {
         for (let a = el; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
           if (a.contains(stage)) break
           const position = getComputedStyle(a).position
-          if (position === "fixed" || position === "sticky") { found = a; break }
+          // (Or lies where it is pinned, while a phone is being turned: header-touch-fold.js.)
+          if (position === "fixed" || position === "sticky" || a.hasAttribute("data-lies")) { found = a; break }
         }
         seen.set(el, found)
       }

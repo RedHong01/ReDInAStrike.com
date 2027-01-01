@@ -39,6 +39,8 @@ let over = null
 let of = null
 let sheet = null
 let about = false
+// The bar last seen with About right under it, and nothing in between.
+let last = null
 let under = null
 let place = ""
 let ways = []
@@ -74,7 +76,7 @@ function trimGround() {
   if (!of) return
   const [bar, slot] = away > 0 ? [of, ground].map((element) => element.getClientRects()[0]?.top) : []
   ground.style.clipPath = bar > slot ? `inset(${(bar - slot).toFixed(2)}px 0px -2px)` : ""
-  alignSideBar(bar - slot || 0)
+  alignSideBar(bar)
 }
 
 // A bar on its way in or out has its own ground (project-bar-motion.js). Once that has
@@ -136,12 +138,17 @@ export function layProjectBarGround(card, { top, height, compact, header, header
   if (stage && !away && (!landing || window.scrollY < top - header - NEAR)) endCarry()
   root.toggleAttribute("data-project-bar-folded", progress > 0)
   root.toggleAttribute("data-project-bar-small", progress >= 1)
-  // Under the last row About begins, with a rule of its own.
-  const last = !article && card.hasAttribute("data-project-preview-about-seam")
-  if (!under || sheet !== article || about !== last) {
+  // Under the last row About begins, with a rule of its own, and its article comes out between the two.
+  const overAbout = article ? last === card || article.hasAttribute("data-meets-about") : card.hasAttribute("data-project-preview-about-seam")
+  if (!article) last = overAbout ? card : null
+  if (!under || sheet !== article || about !== overAbout) {
     sheet = article
-    about = last
-    under = article ? { color: "var(--rule)", backgroundColor: groundOf(article) } : { color: last ? "var(--rule)" : ground.style.color, backgroundColor: "var(--paper)" }
+    about = overAbout
+    // (With an article or without, the line under a bar has one colour. With one it was a dark one under every bar: under a
+    // dark bar, which has a light one, the bar's edge jumped by a line's thickness as the article set out, and once more as
+    // it had gone back. And under the last one, which stands on About's, it is that: dark under a dark bar as well.)
+    under = { color: overAbout ? "var(--rule)" : ground.style.color, backgroundColor: article ? groundOf(article) : "var(--paper)" }
+    root.style.setProperty("--project-bar-rule", under.color)
     if (over) Object.assign(over.style, under)
     place = ""
   }
@@ -246,4 +253,5 @@ export function takeProjectBarGround() {
   root.removeAttribute("data-project-bar-unclocked")
   root.removeAttribute("data-project-bar-folded")
   root.removeAttribute("data-project-bar-small")
+  root.style.removeProperty("--project-bar-rule")
 }

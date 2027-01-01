@@ -1389,6 +1389,11 @@ body[data-layout-transition="true"] .about-section {
   clip-path: inset(-1px 0 0 0) !important;
 }
 
+/* (Up to a pixel of it lies over About's rule, and it has none of its own there.) */
+.project-card.is-project-preview[data-project-preview-header-seam="true"][data-project-preview-about-seam="true"]:not(.project-preview-exit-ghost, .project-preview-expand-ghost, [data-project-preview-expanding], [data-project-preview-exiting]) {
+  clip-path: inset(-1px 0 var(--project-bar-past, 0px) 0) !important;
+}
+
 .project-card.is-project-preview[data-project-preview-header-seam="true"]::before {
   opacity: 0;
 }
@@ -2527,19 +2532,23 @@ html[data-project-bar-ground]:not([data-project-bar-unclocked]) .project-card.is
 }
 
 html[data-project-bar-ground] .project-detail-drawer::before {
-  z-index: 1;
+  /* (Over the sheet's leading edge, which comes out from under it.) */
+  z-index: 3;
   top: 0;
   right: calc(-1 * var(--side-past, 0px));
   bottom: auto;
   height: var(--rule-weight);
-  background: var(--rule);
+  background: var(--project-bar-rule, var(--rule));
 }
 
 /* The rule there is the first row of what is under the bar. Where the edge between
    them falls within a row of pixels, the bar took that row and the rule was gone:
-   it ends one row of the screen's own pixels higher, on its ground. */
+   it ends one row of the screen's own pixels higher, on its ground. And as much as a page at
+   rest has gone past its place (main.js, groundProjectPreview): the rule was drawn once more
+   in the bar for that, by the scroll's clock, and that is out for a frame when the page takes
+   another length. The rule lacked a row so long. */
 html[data-project-bar-ground] .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side] {
-  clip-path: inset(-1px 0 var(--device-pixel, 0.5px)) !important;
+  clip-path: inset(-1px 0 calc(var(--project-bar-past, 0px) + var(--device-pixel, 0.5px))) !important;
 }
 
 /* Small, it has its own rule and nothing to leave free, nor when an article's last rule
@@ -2572,11 +2581,21 @@ html:is([data-enlarged], [data-project-bar-unclocked])[data-project-bar-ground]:
   }
 }
 
+/* Nor do the bar's own rule and the clock agree while a phone is being turned: that stands where
+   the page was before. So long the small bar has its rule, and a larger one has not. */
+html[data-project-bar-ground] :is(.project-card[data-lies], [data-lies] > .project-card).is-project-preview::after {
+  translate: 0 -200vh !important;
+}
+
+html[data-project-bar-ground][data-project-bar-small] :is(.project-card[data-lies], [data-lies] > .project-card).is-project-preview::after {
+  translate: 0 0 !important;
+}
+
 /* Not all of it on the screen yet, it is not pinned yet (main.js, loosenProjectBar). It goes
    with the page then, and so does its lower edge. */
 .catalog .project-row > .project-card.is-project-preview[data-project-card][data-card-side][data-project-bar-loose] {
   position: relative !important;
-  top: auto !important;
+  top: var(--project-bar-settle, 0px) !important;
 }
 
 /* While the page is turned or unfolded a script has the whole of it, and nothing comes up in
@@ -2741,7 +2760,7 @@ body[data-home-return-transition] .side-strip {
 
 /* (As .site-header, and where the scroll moves its edge as that rule has it.) */
 .side-strip--head > b {
-  top: 0;
+  top: var(--side-hair, 0px);
   height: var(--header-height);
   border-bottom: var(--rule-weight) solid rgba(var(--rich-black-rgb), var(--header-rule-alpha, 0.82));
   background: var(--paper);
@@ -2758,7 +2777,7 @@ body[data-home-return-transition] .side-strip {
 }
 
 html[data-header-edge="scroll"] body:not([data-home-return-transition]) .side-strip--head > b {
-  top: calc(var(--header-compact-height) - var(--header-full-height));
+  top: calc(var(--header-compact-height) - var(--header-full-height) + var(--side-hair, 0px));
   height: var(--header-full-height);
 }
 

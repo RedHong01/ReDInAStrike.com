@@ -16,7 +16,9 @@
 //             turned keeps it in sight.
 //   twice     a card pressed twice in one place opens, and not what lies there by the second.
 //   rule      a bar that goes or comes in has its lower rule at its end, in every frame.
-//   turn      a phone turned with a project open: the header keeps its logo and its words inside.
+//   turn      a phone turned with a project open: the header keeps its logo and its words inside. So long
+//             it does not go by the scroll's clock, and it and the open bar lie on the page, each where it
+//             is pinned: Safari has them where the page was before. Then they are pinned again.
 //   switch    another card chosen at an article's end goes one way only, and the project that closes
 //             comes home as dots, never in its colours.
 //   reading   the first line is begun as the sheet arrives; whoever flicks finds words, not a caret
@@ -76,18 +78,29 @@ const BREAKS = {
   "the second tap of two closes what the first has opened": { part: "enlarge", says: /enlarged and stays so/, source: ["project-lightbox.js", "performance.now() - openedBy[2] < LIGHTBOX_OPEN_MS", "false"] },
   "the second tap of two opens the picture under it": { part: "enlarge", says: /nothing else happens/, source: ["project-lightbox.js", "pressedAt = [event.clientX, event.clientY, performance.now()]", "pressedAt = null"] },
   "the paper vanishes as the next picture is chosen": { part: "enlarge", says: /in one frame as the next picture/, source: ["project-lightbox.js", "finishClose(null, activeSourceImage); root.hidden = false }", "finishClose(null, activeSourceImage) }"] },
-  "turned, the header takes its other layout while it glides": { part: "turn", says: /outside the header/, source: ["header-touch-fold.js", "const settles = () => glides() || window.innerWidth !== wide", "const settles = () => false"] },
-  "turned, a small header is drawn for where the page still stands": { part: "turn", says: /outside the header/, source: ["header-touch-fold.js", "const waits = on && small && progress >= 1 && next < 1 && settles()", "const waits = false"] },
+  "turned, the header takes its other layout while it glides": { part: "turn", says: /outside the header/, source: ["header-touch-fold.js", "const settles = () => glides() || turns() || window.innerWidth !== wide", "const settles = () => false"] },
+  "turned, a small header is drawn for where the page still stands": { part: "turn", says: /outside the header/, source: ["header-touch-fold.js", "const waits = on && (held || (small && progress >= 1) || goesDown) && settles()", "const waits = false && settles()"] },
+  "turned upright, a small header goes by the scroll's clock": { part: "turn", says: /goes by the scroll's clock|outside the header/, source: ["header-touch-fold.js", "    if (held) {\n      clear()", "    if (false) {\n      clear()"] },
+  "turned, what is pinned stays pinned": { part: "turn", says: /pinned, and not laid/, source: ["header-touch-fold.js", "lying = lies ?", "lying = false ?"] },
+  "turned, the header glides to where it lies": { part: "turn", says: /off its place|outside the header/, source: ["header-touch-fold.js", "    put(header, \"transition\", \"none\")\n", ""] },
+  "turned, a page that goes on carries the header along": { part: "turn", says: /still lies/, source: ["header-touch-fold.js", "> 1 && !put()) alone = true", "> 1 && !put()) alone = false"] },
+  "turned, the header is pinned again only after the glide": { part: "turn", says: /still lies/, source: ["header-touch-fold.js", "const deaf = () => ENLARGES_PAINTINGS && turns() && widths === 1", "const deaf = () => ENLARGES_PAINTINGS"] },
+  "turned, the small bar's rule goes by the scroll's clock": { part: "turn", says: /no rule of its own/, source: ["styles.css", "  translate: 0 0 !important;", ""] },
+  "put away while the phone is turned, the bar goes on lying": { part: "turn", says: /still lies/, source: ["header-touch-fold.js", '"click", "keydown"]', '"click"]'] },
+  "turned to the page's top, the header is small until the glide is over": { part: "turn", says: /px wide, and/, source: ["header-touch-fold.js", "const opens = on && next <= 0 && put()", "const opens = false"] },
+  "turned at the page's top, the header is large until the turn is over": { part: "turn", says: /at the page's top/, source: ["header-touch-fold.js", "const goesDown = next >= 1 && deaf() && put()", "const goesDown = false"] },
+  "folded, the header is laid on the page as well": { part: "turn", says: /nobody turns it|still lies/, source: ["header-touch-fold.js", "turns() && widths === 1", "glides()"] },
+  "the finger that holds the phone lets the header go": { part: "turn", says: /holds the phone/, source: ["header-touch-fold.js", 'type.startsWith("touch") && deaf() && performance.now() - turnedAt < HOLDS_MS', "false"] },
   "the old bar's rule is put down before the page is scrolled": { part: "rule", says: /is up to/, source: ["main.js", "    siteState.projectPreviewExitGhosts.forEach((ghost) => ghost.__projectBarMotion?.follow())\n", ""] },
   "the place of a bar that was pushed up comes out in one frame": { part: "rule", says: /in the first frame/, source: ["main.js", "if (Number.isNaN(hangs)) hangs = Math.max(0, (slab?.bottom ?? 0) - box.bottom)", "hangs = 0"] },
   "a bar comes in a pixel below where it will lie": { part: "rule", says: /once it is in/, source: ["main.js", "return ruleUnderBar() && lead?.card === card &&", "return false && lead?.card === card &&"] },
   "the second press of two chooses what has come there": { part: "twice", says: /another project opens/, source: ["main.js", "now - first.at < 500", "now - first.at < 0"] },
   "a bar that comes in takes the dots of the next card": { part: "room", says: /loses its dots/, source: ["viewport-boundary-core.js", 'if (expandedCard?.hasAttribute("data-project-bar-seams")', 'if (false && expandedCard?.hasAttribute("data-project-bar-seams")'] },
   "a rule goes with the page and leaves its bar": { part: "room", says: /goes .* with the page/, source: ["main.js", "const pinned = FINGER.matches ?", "const pinned = false ?"] },
-  "the chosen card goes up and down again": { part: "switch", says: /turns round/, source: ["main.js", "past = rest - (target - now)", "past = 0"] },
+  "the chosen card goes up and down again": { part: "switch", says: /turns round/, source: ["main.js", "const past = target === null ? 0 : now - Math.round(now - (rest - (target - now)))", "const past = 0"] },
   "the closed project comes home in its colours": { part: "switch", says: /in its colours/, source: ["main.js", "  bringHomeAsDots(current)\n", ""] },
   "a bar jumps as it sets out": { part: "switch", says: /as its bar goes/, source: ["main.js", "PROJECT_BAR_REST_EPSILON) ? held : 0,", "PROJECT_BAR_REST_EPSILON) ? 0 : 0,"] },
-  "with a mouse a card goes past the middle and comes back": { part: "desk", says: /turns round/, source: ["main.js", "past = rest - (target - now)", "past = 0"] },
+  "with a mouse a card goes past the middle and comes back": { part: "desk", says: /turns round/, source: ["main.js", "const past = target === null ? 0 : now - Math.round(now - (rest - (target - now)))", "const past = 0"] },
   "a card before the article sends the page to its top": { part: "desk", says: /above an open article/, source: ["main.js", "if (!towards?.isConnected || !(state.element.compareDocumentPosition(towards) & Node.DOCUMENT_POSITION_FOLLOWING)) return", "if (!towards?.isConnected) return"] },
   "called off, the header is said to go on moving": { part: "desk", says: /called off/, source: ["main.js", "    takePageBack(state, 1)\n    publishHeaderMotionState()\n", "    takePageBack(state, 1)\n"] },
   "a card chosen late goes past the middle": { part: "desk", says: /goes back already/, source: ["main.js", "      aimPageBack(state, towards, state.goes * (1 - state.motion.progress()))\n", ""] },
@@ -167,7 +180,7 @@ async function open(engine, [width, height], { touch = true, path = "/", before,
   await page.goto(`${origin}${path}`, { waitUntil: "load", timeout: 60000 })
   await page.waitForFunction(() => document.querySelector(".nav-title") && document.fonts.status === "loaded", null, { timeout: 60000 })
   await sleep(1500)
-  return { page, context, errors, close: async () => { assert.deepEqual(errors, [], "no errors on the page"); await context.close() } }
+  return { page, context, errors, close: async () => { assert.deepEqual(errors, [], `no errors on the page (${errors.join(" | ")})`); await context.close() } }
 }
 const to = async (page, y, wait = 500) => { await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y); await sleep(wait) }
 const CARD = `(name) => [...document.querySelectorAll("[data-project-card]")].find((one) => (one.getAttribute("href") || "").includes(name))`
@@ -275,8 +288,9 @@ await part("finger", async () => {
   await touch("touchStart", x, y); await sleep(700); const under = await lit(); await touch("touchCancel"); await sleep(1100)
   assert.deepEqual(under, ["analog-game"], "the card under a resting finger shows its colours, and no other"); assert.deepEqual(await lit(), [], "the finger gone, it is dots again")
   await page.evaluate(() => { window.__lit = 0; const look = () => { if (document.querySelector(".catalog .is-muted-restore-intent")) window.__lit += 1; requestAnimationFrame(look) }; look() })
-  // (Begun on a card, and as a hand begins it: it lies there for a moment first.)
-  for (const by of [160, -160, 200, -200]) { await pull(page, by, 110, (await place(page, "analog-game")).y, 70); await sleep(500); await bring(page, "analog-game", 260) }
+  // (Begun on a card, and as a hand begins it: it lies there for a moment first, longer than a card takes to light and
+  // shorter than a finger has to rest for it. The page has lain still for a while, or no card is lit on that account.)
+  for (const by of [160, -160, 200, -200]) { await sleep(900); await pull(page, by, 110, (await place(page, "analog-game")).y, 130); await sleep(500); await bring(page, "analog-game", 260) }
   assert.equal(await page.evaluate(() => window.__lit), 0, "a pull lights no card")
   await bring(page, "analog-game", 260); const tapped = await place(page, "analog-game"); await page.touchscreen.tap(tapped.x, tapped.y); await sleep(90)
   assert.deepEqual(await lit(), ["analog-game"], "a card that has been tapped shows its colours until it is the bar"); await ready(page); assert.deepEqual(await lit(), [], "and nothing stays lit behind it"); await close()
@@ -402,7 +416,8 @@ await part("switch", async () => {
     }`)
     const { x, y } = await page.evaluate(`(() => { const box = (${CARD})("pitchfork").querySelector(".project-media").getClientRects()[0]; return { x: box.left + box.width / 2, y: Math.min(innerHeight - 30, box.top + 60) } })()`)
     await page.touchscreen.tap(x, y)
-    if (article === "trembles") { const touch = await hand(page); await sleep(150); await touch("touchStart", x, y - 40); await sleep(30); await touch("touchMove", x + 1, y - 42); await sleep(30); await touch("touchCancel") }
+    // (Told to the page by hand: an iPhone tells it of every pixel, Chrome keeps so small a move to itself.)
+    if (article === "trembles") { await sleep(150); await page.evaluate(async ([x, y]) => { const send = (type, dx, dy, gone) => { const touch = new Touch({ identifier: 7, target: document.body, clientX: x + dx, clientY: y + dy }); window.dispatchEvent(new TouchEvent(type, { touches: gone ? [] : [touch], changedTouches: [touch], bubbles: true })) }; send("touchstart", 0, 0); await new Promise((done) => setTimeout(done, 30)); send("touchmove", 1, -2); await new Promise((done) => setTimeout(done, 30)); send("touchcancel", 1, -2, true) }, [x, y - 40]) }
     await sleep(500); await ready(page, 300)
     if (article === "trembles") { const from = await page.evaluate(() => document.querySelector(".project-card.is-project-preview").getClientRects()[0].top - document.querySelector("[data-site-header]").getClientRects()[0].bottom); assert(Math.abs(from) < 2, `${name}: the bar opens ${from.toFixed(0)} px from the header`) }
     const { turn, coloured, frames } = await page.evaluate(() => window.__log)
@@ -626,7 +641,64 @@ await part("turn", async () => {
     const log = await page.evaluate(() => window.__log), out = Math.max(...log.map((f) => f.out)), wide = Math.max(...log.map((f) => f.logo)), end = log.at(-1).logo
     assert(log.length > 20 && out < 4 && wide < end * 1.25, `${engine} ${from.join("x")}, turned: the logo or a word stands ${out.toFixed(0)} px outside the header, the logo is up to ${wide.toFixed(0)} px wide and then ${end.toFixed(0)}`); await close()
   }
-  pass("turn: turned, the header keeps its logo and its words")
+  // The iPhone Duo's Safari has the page at its top for a moment as the phone is turned upright, and the scroll's clock stays
+  // there for a third of a second after the page has been brought back. A small header does not go by it so long.
+  {
+    const { page, close } = await open("webkit", [594, 368]), { x, y } = await place(page, "serialdeminer"); await page.touchscreen.tap(x, Math.min(y, 330)); await sleep(200); await ready(page); await sleep(900)
+    const seen = page.evaluate(() => new Promise((done) => {
+      const wide = () => document.querySelector(".brand").getBoundingClientRect().width, before = wide(), width = innerWidth, out = []
+      const step = (n = 0) => { if (innerWidth === width) { requestAnimationFrame(() => step()); return } if (n === 9) { done([before, ...out]); return } const { scrollY: at } = window; if (n > 1) { scrollTo({ top: 0, behavior: "instant" }); out.push(wide()); scrollTo({ top: at, behavior: "instant" }) } setTimeout(() => requestAnimationFrame(() => step(n + 1)), 24) }
+      requestAnimationFrame(() => step())
+    }))
+    await page.setViewportSize({ width: 382, height: 580 }); const [before, ...wide] = await seen
+    assert(wide.length > 5 && Math.max(...wide) < before + 6, `turned upright, a small header goes by the scroll's clock: the logo is ${Math.max(...wide).toFixed(0)} px wide where that stands at 0, and was ${before.toFixed(0)}`); await close()
+  }
+  // Nor does that Safari hear of a page that a script moves meanwhile, and has what is pinned where it was before. So the header
+  // and the bar lie on the page so long, in the very place where they are pinned; the bar's own place is right under the header.
+  // (On the Duo's outer screen the width changes twice in a turn, 0.36 s apart, and with the second time they are pinned again.)
+  // Where the page belongs at its top at the new width the header is large at once, and small where a project opened at the
+  // top lies further down at that width. And a phone that is folded turns nothing.
+  const UPRIGHT = [382, 580], LYING = [594, 368]
+  await Promise.all([["in an article", 1500, LYING, [298, 580], UPRIGHT], ["with a bar open", "curtain", LYING, [298, 580], UPRIGHT], ["while the page goes on", 1500, LYING, UPRIGHT], ["with a finger on it", 1500, LYING, UPRIGHT], ["and an article put away", 1500, LYING, UPRIGHT], ["to the page's top", "pitchfork", [820, 1106], [1180, 746]], ["at the page's top", "pitchfork", [1180, 746], [820, 1106]], ["by nobody, but folded", 1500, [669, 867], UPRIGHT]].map(async ([how, where, from, ...sizes]) => {
+    const inside = where === 1500, { page, close } = await open("webkit", from, { path: inside ? "/serialdeminer/" : "/" }), name = `turned ${how}`, twice = sizes.length > 1, goes = how.endsWith("goes on"), finger = how.endsWith("finger on it"), away = how.endsWith("put away"), folded = how.endsWith("folded")
+    if (inside) { await page.waitForFunction(() => document.querySelector('.project-detail-drawer[data-drawer-state="settled"]'), null, { timeout: 60000 }); await sleep(600); await to(page, where) }
+    else { await (how.startsWith("at") ? to(page, 0) : bring(page, where, 120)); const { x, y } = await place(page, where); await page.touchscreen.tap(x, y); await sleep(200); await ready(page); await sleep(900) }
+    const seen = page.evaluate((how) => new Promise((done) => {
+      const width = innerWidth, log = [], header = document.querySelector("[data-site-header]"); let start = 0, pressed = 0, wide = 0
+      const touch = { identifier: 1, target: document.body, clientX: 190, clientY: 400, pageX: 190, pageY: 400 }
+      const press = (at) => { if (pressed >= at || performance.now() - start < at) return; pressed = at; for (const [type, touches] of [["touchstart", [touch]], ["touchend", []]]) document.body.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches, targetTouches: touches, changedTouches: [touch] })) }
+      // (As it has been painted: not at a width that nobody has heard of yet.)
+      const look = () => {
+        if (wide !== width && wide === innerWidth) {
+          start ||= performance.now(); const now = performance.now() - start, bar = document.querySelector(".project-card.is-project-preview:not(.project-preview-exit-ghost)"), lies = [header, bar].map((e) => e && getComputedStyle(e).position === "relative"), { scrollY: at } = window
+          // (The small bar's own rule, with the clock at the top of the page.)
+          let rule = null
+          if (how === "in an article" && lies[1]) { scrollTo({ top: 0, behavior: "instant" }); rule = getComputedStyle(bar, "::after").translate; scrollTo({ top: at, behavior: "instant" }) }
+          log.push({ now, wide, lies, rule, logo: document.querySelector(".brand").getBoundingClientRect().width, head: header.getClientRects()[0].bottom, bar: bar?.getClientRects()[0].top ?? null, left: [header, bar].map((e) => (e ? `${e.style.position}${e.style.top}${e.style.transition}${e.hasAttribute("data-lies") ? " data-lies" : ""}` : "")).join("") })
+          // (Flicked before the turn: a third of a second later Safari tells where the page has got to.)
+          if (how.endsWith("goes on") && !pressed && now > 200) { pressed = 1; scrollBy({ top: 300, behavior: "instant" }); dispatchEvent(new Event("resize")) }
+          if (how.endsWith("finger on it")) { press(120); press(480) }
+          if (how.endsWith("put away") && !pressed && now > 120) { pressed = 1; document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })) }
+          if (now > 1500) { done(log); return }
+        }
+        requestAnimationFrame(after)
+      }
+      const { port1, port2 } = new MessageChannel(), after = () => { wide = innerWidth; port2.postMessage(0) }; port1.onmessage = look
+      requestAnimationFrame(after)
+    }), how)
+    for (const [index, [width, height]] of sizes.entries()) { if (index) await sleep(360); await page.setViewportSize({ width, height }) }
+    const log = await seen, ends = twice ? log.find(({ wide }) => wide === 382)?.now + 40 : goes ? 260 : away ? 170 : finger ? 540 : 700, after = log.filter(({ now }) => now > 60), last = log.at(-1)
+    const turning = log.filter(({ now }) => now >= 60 && now < (twice ? ends - 60 : away ? 110 : goes ? 190 : 420)), later = log.filter(({ now }) => now >= ends)
+    assert((turning.length > 2 || away) && later.length > 8, `${name}: ${turning.length} and ${later.length} frames`)
+    if (folded) { const laid = log.find(({ lies }) => lies.some(Boolean)); assert(!laid, `${name}: after ${laid?.now.toFixed(0)} ms the header or the bar lies on the page, and nobody turns it`); await close(); return }
+    const loose = turning.find(({ lies }) => !lies.every(Boolean)); assert(!loose, `${name}: after ${loose?.now.toFixed(0)} ms the ${loose?.lies[0] ? "bar" : "header"} is pinned, and not laid on the page${finger ? " (by the finger that holds the phone)" : ""}`)
+    if (how.endsWith("top")) { const odd = after.find(({ logo }) => Math.abs(logo - last.logo) > 2); assert((how.startsWith("at") ? last.logo < 100 : last.logo > 100) && !odd, `${name}: after ${odd?.now.toFixed(0)} ms the logo is ${odd?.logo.toFixed(0)} px wide, and ${last.logo.toFixed(0)} in the end`); await close(); return }
+    const off = after.filter(({ bar }) => bar !== null && !away).map(({ now, head, bar }) => [now, head - 84, bar - 84]).find(([, a, b]) => Math.abs(a) > 0.1 || Math.abs(b) > 0.1); assert(!off, `${name}: after ${off?.[0].toFixed(0)} ms the header's edge is ${off?.[1].toFixed(2)} px off its place, and the bar ${off?.[2].toFixed(2)}`)
+    const bare = turning.find(({ rule }) => rule !== null && !/^(none|0px( 0px)?)$/.test(rule)); assert(!bare, `${name}: after ${bare?.now.toFixed(0)} ms the small bar has no rule of its own (${bare?.rule})`)
+    const stuck = later.find(({ left }) => left); assert(!stuck, `${name}: after ${stuck?.now.toFixed(0)} ms the header or the bar still lies on the page (${stuck?.left})`)
+    assert.equal(last.left, "", `${name}: what laid them there is taken off again`); await close()
+  }))
+  pass("turn: turned, the header keeps its logo and its words, and it and the bar their place")
 })
 
 // With a mouse: a card chosen, and the open bar's article.
@@ -635,11 +707,14 @@ const article = async (page) => { const { x, y } = await page.evaluate(() => { c
 await part("desk", async () => {
   // Another card, at an article's end and with only the bar open: up on one line to the middle of the window
   // (Red, 15 September 2026: 「滚动到这一个卡片内容居中之后，再展开」), and the one that closes comes home as dots.
-  // (Or one that stands before the open article: that is not drawn up, and the page has no way back to go.)
-  for (const [size, from, slug, how] of [[[1512, 850], "serialdeminer", "analog-game", "at the end of an article"], [[834, 1112], "serialdeminer", "pitchfork", "at the end of an article"], [[834, 1112], "serialdeminer", "pitchfork", "with only the bar open"], [[1512, 850], "assethub", "analog-game", "above an open article"], [[1512, 850], "serialdeminer", "analog-game", "at the end of an article that goes back already"], [[1512, 850], "serialdeminer", "myfridge", "at the end of an article it has jumped to"]]) for (let again = 3; again; again -= 1) {
+  // (Or one that stands before the open article: that is not drawn up, and the page has no way back to go. In a window so
+  // high that the card, the bar and some of its article are seen at once.)
+  for (const [size, from, slug, how] of [[[1512, 850], "serialdeminer", "analog-game", "at the end of an article"], [[834, 1112], "serialdeminer", "pitchfork", "at the end of an article"], [[834, 1112], "serialdeminer", "pitchfork", "with only the bar open"], [[1512, 1250], "assethub", "analog-game", "above an open article"], [[1512, 850], "serialdeminer", "analog-game", "at the end of an article that goes back already"], [[1512, 850], "serialdeminer", "myfridge", "at the end of an article it has jumped to"]]) for (let again = 3; again; again -= 1) {
     const { page, errors, close } = await open("chromium", size, { touch: false, deviceScaleFactor: 1 }), name = `a mouse at ${size.join("x")}, ${how}`
     await bring(page, from, 300); await click(page, from); await sleep(200); await ready(page, 500)
     if (how !== "with only the bar open") await article(page)
+    // (An article goes on growing after it has landed, as its last pieces come. Places remembered since then are wrong by that.)
+    if (how.endsWith("jumped to")) { await page.evaluate(() => { const more = document.createElement("div"); more.style.height = "1500px"; document.querySelector(".project-article").append(more) }); await sleep(500) }
     if (how.startsWith("at the end") && !how.endsWith("jumped to")) for (let i = 0; i < 12; i += 1) { await page.evaluate(() => scrollBy({ top: 700, behavior: "instant" })); await sleep(90) }
     await page.evaluate(`{ const card = (${CARD})("${slug}"); scrollBy({ top: card.querySelector(".project-media").getClientRects()[0].top - innerHeight * ${how.startsWith("above") ? 0.14 : 0.62}, behavior: "instant" }) }`); await sleep(1200)
     await page.evaluate(`{

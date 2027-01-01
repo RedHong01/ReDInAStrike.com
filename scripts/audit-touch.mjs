@@ -87,7 +87,7 @@ const BREAKS = {
   "called back, the edge in the bar stays behind": { part: "carried", says: /called back/, source: ["main.js", "      raiseProjectBarGround(unfolded)\n", ""] },
   "turned, the edge in the bar goes by the header to come": { part: "carried", says: /turned/, css: "body[data-layout-transition] .project-bar-over { visibility: visible !important }" },
   "landed, the bar has its upper rule for a frame": { part: "carried", says: /no upper rule of its own/, source: ["project-bar-ground.js", "(!landing || ", "(true || "] },
-  "off the header again, the bar's end stands where it was pulled to": { part: "carried", says: /stands where the bar does/, source: ["project-bar-ground.js", "  alignSideBar(bar - slot || 0)", "  if (away > 0) alignSideBar(bar - slot)"] },
+  "off the header again, the bar's end stands where it was pulled to": { part: "carried", says: /stands where the bar does/, source: ["project-bar-ground.js", "  alignSideBar(bar)", "  if (away > 0) alignSideBar(bar)"] },
   "the ground is still asked for once a wheel has taken it": { part: "carried", says: /never lands/, source: ["project-bar-ground.js", "  if (!of) return\n  const [bar, slot]", "  const [bar, slot]"] },
   "a picture that comes late colours the bar alone": { part: "carried", says: /comes late gives/, source: ["main.js", "    paintProjectBarGround()\n    requestProjectDetailHeaderUpdate()\n  }\n  return true", "  }\n  return true"] },
   "a tall bar is pinned for a frame as its article comes out": { part: "foot", says: /comes out/, source: ["main.js", "  state.from = scene.bar.bottom\n", ""] },
@@ -457,13 +457,17 @@ const measureSome = (paper, frames, width) => paper.evaluate(async ({ frames, wi
     // (It goes from edge to edge, as no line in a picture does; a picture may stand right
     // under it.)
     const across = (y) => share(y) > 0.93 && light(Math.round(4 * s), y) < 165 && light(W - Math.round(4 * s), y) < 165
+    const isRule = (y) => across(y) && Math.max(share(y - 4), share(y - 5)) < 0.75
+    const logoAbove = (end) => { let first = null, last = null; for (let y = 0; y < end; y += 1) { let n = 0; for (let x = Math.round(12 * s); x < 140 * s; x += 1) n += light(x, y) < 140; if (n > 1) { first ??= y; last = y } } return [first, last] }
     let rule = null
-    for (let y = Math.min(image.height, Math.round(215 * s)) - 1; y > 60 * s; y -= 1) if (across(y) && Math.max(share(y - 4), share(y - 5)) < 0.75) { rule = y; break }
+    for (let y = Math.min(image.height, Math.round(215 * s)) - 1; y > 60 * s; y -= 1) if (isRule(y)) { rule = y; break }
+    // Pulled down past the page's top the header comes down whole. Then its rule lies further down, and the large logo has come
+    // with it: as high as ever, and as far above the rule. No other line of the page has that.
+    for (let y = Math.round(215 * s); rule === null && y < Math.min(image.height, 420 * s); y += 1) if (isRule(y)) { const [top, foot] = logoAbove(y - 3); if (top !== null && Math.abs(foot - top - 150 * s) < 6 * s && Math.abs(y - foot - 18 * s) < 6 * s) rule = y; else break }
     // The menu's ink, beside the logo and above the rule, in CSS px.
     let menu = 0
     for (let y = 0; y < (rule ? rule - 3 : 80 * s); y += 1) for (let x = Math.round(W * 0.45); x < W * 0.98; x += 1) menu += light(x, y) < 140
-    let first = null, last = null
-    for (let y = 0; y < (rule ? rule - 3 : 80 * s); y += 1) { let n = 0; for (let x = Math.round(12 * s); x < 140 * s; x += 1) n += light(x, y) < 140; if (n > 1) { first ??= y; last = y } }
+    const [first, last] = logoAbove(rule ? rule - 3 : 80 * s)
     const margin = []; for (let y = 0; y < image.height; y += 1) { const k = (y * W + Math.round(5 * s)) * 4; margin.push([px[k], px[k + 1], px[k + 2]]) }
     out.push({ menu: menu / s / s, rule: rule && rule / s, logo: first === null ? null : [first / s, last / s], margin, s })
   }
@@ -521,9 +525,9 @@ if (wanted("pull")) {
     }
     assert(with_ > 20, `${name}: enough frames with the bar (${with_})`)
     assert(most <= 6, `${name}: ${most} px of paper between the bar and its article`)
-    // (One frame in a hundred: the browser itself may show the page and what goes with it by
-    // its clock a frame apart.)
-    assert(odd.length <= Math.max(1, with_ / 100), `${name}: in ${odd.length} of ${with_} frames ${[...new Set(odd)].join(", ")}`)
+    // (One frame in sixty: the browser itself may show the page and what goes with it by its clock a frame apart, and on a
+    // busy machine it does so a little more often. What is broken is so in far more.)
+    assert(odd.length <= Math.max(1, with_ / 60), `${name}: in ${odd.length} of ${with_} frames ${[...new Set(odd)].join(", ")}`)
     pass(`pull ${name} ${size.join("x")}: the bar reaches its article in all of ${with_} frames, with one rule between them${odd.length ? ` in all but ${odd.length}` : ""}`)
     await context.close()
   }

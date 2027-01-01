@@ -32,12 +32,17 @@ const FINGER = "(hover: none) and (pointer: coarse)"
 const PIECES = 24
 // No scroll for so long: the page lies still.
 const AT_REST_MS = 120
+// By then Safari has turned its own picture of the page, and a finger that comes down so long
+// after the turn began is not one that holds the phone.
+const TURNS_MS = 600
+const HOLDS_MS = 450
+// The first width of a turn comes sooner than this, and the iPhone Duo's second one later.
+const FIRST_MS = 250
 // So long a word takes to another way, and most of it in the first quarter (as with a
 // mouse: GOING_OVER in header-nav-fold.js).
 const GOES_OVER = { duration: 416, easing: "cubic-bezier(0.16, 1, 0.3, 1)", composite: "accumulate" }
 const ENLARGES_PAINTINGS = typeof GestureEvent !== "undefined"
 
-const clamp = (value, least, most) => Math.min(most, Math.max(least, value))
 const linear = (from, to) => (at) => from + (to - from) * at
 const px = (value) => `${value.toFixed(3)}px`
 
@@ -46,8 +51,10 @@ const px = (value) => `${value.toFixed(3)}px`
  * (header-nav-fold.js). `setLayout(small)` puts the menu's column or row into effect,
  * `setStyle()` writes a property the header reads. `resync()` asks the page to say
  * again where the scroll stands (`sync()`), when a finger or a mouse has taken over.
+ * `pinned()`: what else is pinned at the header, from the outside in. `placed()`: where a
+ * script has last put the page or left it (`top`), and the width of the window then.
  */
-export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, resync }) {
+export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, resync, pinned, placed }) {
   const root = document.documentElement
   // element -> its ways: moves, and what is cut off a line, which not every browser can
   // do beside the script, on its own.
@@ -57,9 +64,16 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // The words that go over from one way to another.
   const going = new Map()
   let distance = 0
-  // Where the way ends: at `distance`, unless it is held.
-  let reach = 0
+  // A header that asks no clock while the window takes another width, and when a phone was last
+  // turned, until when that is, and how often the width has changed since.
   let held = false
+  let turnedAt = 0
+  let turnEnds = 0
+  let ending = 0
+  let seen = window.innerWidth
+  let widths = 0
+  let pulled = false
+  let moved = false
   // The width of the window its parts were laid for.
   let wide = 0
   let finger = matchMedia(FINGER).matches
@@ -78,7 +92,7 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // `looks`: how it looks at even places of the way, the first large, the last small.
   function send(element, looks, part = "move") {
     if (!element) return
-    const stops = looks.map((look, index) => [index / (looks.length - 1) * reach, look])
+    const stops = looks.map((look, index) => [index / (looks.length - 1) * distance, look])
     const own = ways.get(element) || {}
     if (own[part]) own[part].set(stops)
     else own[part] = scrollWay(element, stops)
@@ -155,7 +169,14 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   function draw(rested = look()) {
     const metrics = readMetrics()
     distance = metrics.distance
-    reach = held ? clamp(window.scrollY, 1, distance) : distance
+    // Held, its parts have no ways (see `held` below), and lie as their layout has them.
+    if (held) {
+      clear()
+      stand()
+      lines = []
+      mark()
+      return
+    }
     if (!ways.has(inner())) clear()
     const height = linear(metrics.fullHeight, metrics.compactHeight)
     const logo = linear(metrics.fullLogo, metrics.compactLogo)
@@ -202,12 +223,83 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   // project open, the logo stood for a frame three times as large, above the header, and came
   // down again, the words with it. So they keep the one they are in until that is over. It
   // has the whole way as well.
-  // And a small header stays small (`held`): the page is brought to its place at that width only
-  // in the frames that follow (holdReadingPlace, main.js), and where it stood until then the logo
-  // was half as large again. The way ends where the page is, and not further on.
+  // And a small header stays small (`held`), wherever the page stands meanwhile: it is brought to
+  // its place at that width only in the frames that follow (holdReadingPlace, main.js), and until
+  // then the logo was half as large again. Nor does it ask the scroll's clock. Turned upright, the
+  // iPhone Duo's Safari has the page at its top for a moment, and the clock stays there for a third
+  // of a second after the page has been brought back: so long the logo was large, half of it over
+  // the edge. So it has no ways then, rather than some that lead nowhere. (Where the page belongs
+  // at its top at the new width, the header is large there from the first frame.)
   // (A scroll may be told before the change of width is: then it is seen by the width itself.)
+  // What the clock did to the parts before the script heard of the turn is in Safari's own turning
+  // by then, as an animation of each part's layer, and that ran on over the small ones: for a tenth
+  // of a second the logo was seen under the header's rule, on the picture there. So they are made
+  // anew once, and what was on them is gone with the old ones.
+  function renew() {
+    const box = inner()
+    box.style.display = "none"
+    void box.offsetHeight
+    box.style.removeProperty("display")
+  }
+
+  // Nor does Safari hear of a page that a script moves while it turns it, and puts what is pinned
+  // where that was before: for a quarter of a second the header lay on a picture further down or
+  // was out of the window, and the open project's bar with it. So long both lie on the page, each
+  // in the very place where it is pinned. (`data-lies`, for whoever asks whether a bar is pinned.)
+  // And no longer than that: a finger that pulled the page took both along with it for three
+  // frames. Nor on a page that goes on by itself, flicked before the phone was turned (`alone`):
+  // a script is a frame behind it, and they trembled.
+  let lying = []
+  let laidAt = 0
+  let alone = false
+  const topOf = (part) => part.getClientRects()[0]?.top ?? 0
+  const put = (part, name, value) => part.style.setProperty(name, value, "important")
+  function lie() {
+    const lies = held && !alone && deaf()
+    if (!lies && !lying.length) return
+    const header = document.querySelector(".site-header")
+    // (At a new width the header's edge glides, and it would from here to there as well.)
+    put(header, "transition", "none")
+    for (const part of lying) {
+      part.style.removeProperty("position")
+      part.style.removeProperty("top")
+      part.removeAttribute("data-lies")
+    }
+    laidAt = window.scrollY
+    lying = lies ? [header, ...pinned()].filter((part) => part?.getClientRects().length && getComputedStyle(part).position === "sticky") : []
+    const places = lying.map(topOf)
+    lying.forEach((part, index) => {
+      part.setAttribute("data-lies", "")
+      put(part, "position", "relative")
+      put(part, "top", "0px")
+      put(part, "top", `${places[index] - topOf(part)}px`)
+    })
+    if (lying.length) return
+    topOf(header)
+    header.style.removeProperty("transition")
+  }
+
   const glides = () => document.body.dataset.layoutTransition === "true"
-  const settles = () => glides() || window.innerWidth !== wide
+  // (Turned back at once, the glide of the first time is over before the phone is. On the iPhone
+  // Duo's outer screen the width changes twice in a turn, and with the second time it is.)
+  const turns = () => performance.now() < turnEnds && widths < 2
+  // Safari is turning its picture of the page. (Not while a phone is folded or unfolded or a
+  // window is dragged: of that the page is told when it is over, and nobody tells of a turn.)
+  const deaf = () => ENLARGES_PAINTINGS && turns() && widths === 1
+  function turn() {
+    turnedAt = performance.now()
+    turnEnds = turnedAt + TURNS_MS
+    widths = 0
+    pulled = alone = false
+    clearTimeout(ending)
+    ending = setTimeout(lie, TURNS_MS + 1)
+  }
+  const settles = () => glides() || turns() || window.innerWidth !== wide
+  // This is the width now, and all is where it belongs at it.
+  function settle() {
+    wide = window.innerWidth
+    pulled = alone = false
+  }
 
   // The layout for the end the header has come to, or is nearer to being large at. On the
   // way the boxes of the column's words, each as wide as the column, lie over the words
@@ -215,8 +307,8 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   function rest() {
     resting = 0
     if (!on) return
-    if (glides()) { resting = setTimeout(rest, AT_REST_MS); return }
-    wide = window.innerWidth
+    if (glides() || turns()) { resting = setTimeout(rest, AT_REST_MS); return }
+    settle()
     // (The page has not come so far: it goes by the scroll again.)
     if (held) { resync(); return }
     if (small !== progress >= 1) lay(progress >= 1)
@@ -224,7 +316,8 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
   }
 
   function leave() {
-    on = between = held = false
+    on = between = held = pulled = alone = false
+    lie()
     clearTimeout(resting)
     resting = 0
     clear()
@@ -242,6 +335,18 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
     resync()
   }
   addEventListener("touchstart", () => took(true), { passive: true, capture: true })
+  // A finger has it follow the scroll again, and the bar be pinned, before anything moves. Not one
+  // that holds the phone while it is being turned: the clock is wrong as long as that takes.
+  const stir = ({ type }) => {
+    if (!held || (type.startsWith("touch") && deaf() && performance.now() - turnedAt < HOLDS_MS)) return
+    pulled = true
+    resync()
+  }
+  for (const type of ["touchstart", "touchmove", "click", "keydown"]) addEventListener(type, stir, { passive: true, capture: true })
+  addEventListener("orientationchange", turn, { capture: true })
+  // (The page may be seen at its next width before it is told of it, and what lies on it goes with
+  // whatever is above it then.)
+  window.visualViewport?.addEventListener("resize", () => { if (lying.length && window.innerWidth !== seen) resync() }, { passive: true })
   addEventListener("wheel", () => took(false), { passive: true, capture: true })
   // (A computer with a touch screen: whoever clicks with the mouse then has a mouse.)
   addEventListener("pointerdown", ({ pointerType }) => { if (pointerType === "mouse") took(false) }, { passive: true, capture: true })
@@ -263,10 +368,25 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
      * scroll has it, and not held anywhere by the page.
      */
     sync(next, byScroll) {
+      // (Turned again at once, the last turn's second width comes after the next one has begun.)
+      if (seen !== window.innerWidth) widths = performance.now() - turnedAt < FIRST_MS ? 1 : widths + 1
+      seen = window.innerWidth
+      // (Once the glide is over, also for a page that is still on its way.)
+      const moves = glides() || turns()
+      if (moved && !moves) settle()
+      moved = moves
+      // (Asked only where it matters: what has been written before this lets it cost a layout.)
+      const { top, width } = placed(), put = () => width === window.innerWidth && Math.abs(window.scrollY - top) <= 1
+      if (lying.length && Math.abs(window.scrollY - laidAt) > 1 && !put()) alone = true
+      if (alone && !turns()) pulled = true
+      const opens = on && next <= 0 && put()
+      // (A large one is small at once where the page is put further down as the phone is turned: a project was opened at the
+      // top, and its bar lies lower at the new width.)
+      const goesDown = next >= 1 && deaf() && put()
       // (Small, and not only in the small layout: on its way back to large it has that until the page lies still.)
-      const waits = on && small && progress >= 1 && next < 1 && settles(), turned = waits !== held
+      const waits = on && (held || (small && progress >= 1) || goesDown) && settles() && !pulled && (deaf() || !opens), turned = waits !== held
       held = waits
-      progress = held ? 1 : next
+      progress = held ? Number(!opens) : next
       if (!(hasScrollClock && finger && !closer && byScroll && inner() && list())) {
         if (on) leave()
         return
@@ -281,12 +401,16 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
         root.dataset.headerFold = "touch"
         wide = window.innerWidth
         lay(progress >= 1)
-      } else if (turned || distance !== readMetrics().distance || !ways.has(inner())) lay(settles() ? small : progress >= 1)
+      } else if (turned || distance !== readMetrics().distance || (held ? small === opens : !ways.has(inner()))) {
+        lay(held ? !opens : settles() ? small : progress >= 1)
+        if (held && deaf()) renew()
+      }
       else if (small && progress < 1 && ENLARGES_PAINTINGS && !settles()) lay(false)
       // A word chosen or a line typed just before the pull. (While the header stays at one
       // end the words are their layout's, and glide by that.)
       else if ((between || onTheWay()) && nav.stale()) draw()
       else mark()
+      lie()
       clearTimeout(resting)
       resting = setTimeout(rest, AT_REST_MS)
     },
@@ -298,6 +422,12 @@ export function createHeaderTouchFold({ readMetrics, nav, setLayout, setStyle, r
      */
     again() {
       if (on) lay(small)
+    },
+    /** Whatever lies on the page while the phone is being turned is pinned again, before it goes. */
+    pin() {
+      if (!lying.length) return
+      alone = true
+      lie()
     },
     /** Run `task` with the words where their layout has them. */
     bare(task) {

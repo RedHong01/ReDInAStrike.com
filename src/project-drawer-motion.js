@@ -129,6 +129,7 @@ function play(movers, { duration, easing }) {
   const clear = () => {
     movers.forEach(({ element }) => {
       element.style.removeProperty("transform")
+      element.style.removeProperty("translate")
       element.style.removeProperty("will-change")
     })
     animations.forEach((animation) => animation.cancel())
@@ -192,6 +193,12 @@ function play(movers, { duration, easing }) {
   const motion = { animations, clear, finished, join, landed, progress, reverse, settle, reversed: false, driven: false }
   /** How far the bar is from where it stands in the page. */
   motion.off = () => 0
+  /** And how much further the article still is. */
+  motion.lap = () => 0
+  /** Every part `by` px further down than it is carried. */
+  motion.even = (by) => {
+    for (const { element } of movers) element.style.setProperty("translate", `0 ${by.toFixed(3)}px`)
+  }
   return motion
 }
 
@@ -237,16 +244,21 @@ export function driveDrawerMotion(motion, step) {
 export function playDrawerOpening({ card, drawer, inner, scene, sheet, along = [], duration, easing }) {
   const movers = []
   // Every final place is read before the first transform is written.
-  const slot = rectOf(drawer).top
+  const slot = rectOf(drawer).top, stands = rectOf(card)
   // Less than a pixel is rounding, not a way to go: carried, the bar's rule
   // would stand between two rows of pixels until it lands.
-  const rise = Math.abs(scene.bar.bottom - slot) < 1 ? 0 : scene.bar.bottom - slot
+  const own = scene.bar.top - stands.top
+  const rise = Math.abs(own) < 1 && Math.abs(scene.bar.bottom - stands.bottom) < 1 ? 0 : scene.bar.bottom - slot
+  // (Pinned at the end, the bar lies up to a pixel over the article, and its end beside the page with it: they have that
+  // much less to go, or they began with a jump of as much.)
+  const wayOf = (element) => (element.matches(".side-strip--bar") ? own : rise)
   if (rise) {
     for (const { element, top } of scene.above) {
       const from = top - (rectOf(element)?.top ?? top)
       if (Math.abs(from) >= 1) movers.push({ element, from, to: 0 })
     }
-    for (const element of [card, drawer, ...along]) movers.push({ element, from: rise, to: 0 })
+    movers.push({ element: card, from: own, to: 0 })
+    for (const element of [drawer, ...along]) movers.push({ element, from: wayOf(element), to: 0 })
   }
   const below = scene.below.map(({ element, top }) => ({ element, from: top - (rectOf(element)?.top ?? top), to: 0 }))
   // What stands under the bar moves as one with the sheet's edge. Where a part
@@ -259,11 +271,12 @@ export function playDrawerOpening({ card, drawer, inner, scene, sheet, along = [
   movers.unshift({ element: inner, from: -sheet - behind, to: 0 }, { element: edge, from: -sheet - behind, to: 0 })
   const motion = play([...movers, ...below], { duration, easing })
   motion.off = () => rise * (1 - motion.progress())
+  motion.lap = () => (rise ? (rise - own) * (1 - motion.progress()) : 0)
   const carried = new Set([...below.map(({ element }) => element), ...along])
   motion.bring = (parts) => {
     for (const element of parts) if (rise && !carried.has(element)) {
       carried.add(element)
-      motion.join({ element, from: rise, to: 0 })
+      motion.join({ element, from: wayOf(element), to: 0 })
     }
   }
   /** The reader has scrolled on: the rows that come up go with the others. */
@@ -302,8 +315,12 @@ export function playDrawerClosing({ card, drawer, inner, from, sheet, screen, du
   return motion
 }
 
-/** How much of the article will be seen under a bar that ends at `barBottom`. */
+/**
+ * How much of the article will be seen under a bar that ends at `barBottom`. (A little of it also where the bar ends
+ * below the screen, on a phone held sideways: without, the bar had no room to be pinned in, and lay up to a pixel higher
+ * until it landed.)
+ */
 export function drawerSheetLength(inner, barBottom, screen) {
   const natural = inner.offsetHeight
-  return Math.max(0, Math.min(natural, screen - barBottom + OFF_SCREEN))
+  return Math.max(0, Math.min(natural, Math.max(0, screen - barBottom) + OFF_SCREEN))
 }

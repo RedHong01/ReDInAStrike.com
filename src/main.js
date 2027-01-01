@@ -7564,22 +7564,11 @@ function startResponsiveLayoutTransition() {
   if (document.body.dataset.layoutTransition === "true") return
   document.body.dataset.layoutTransition = "true"
   window.clearTimeout(siteState.layoutTransitionTimer)
-  // The masthead eases to the new width's height and carries every place in
-  // the flow with it, without a scroll. An open bar's fold is measured from
-  // those places, so it is measured again on each of these frames, or what
-  // follows the bar slides under its edge until the next scroll.
-  const follow = followPaintedHeader
-  const followFrame = () => {
-    if (document.body.dataset.layoutTransition !== "true") return
-    follow()
-    holdReadingPlace()
-    requestAnimationFrame(followFrame)
-  }
-  requestAnimationFrame(followFrame)
+  // (What is done in each frame until then: keepReadingPlace.)
   siteState.layoutTransitionTimer = window.setTimeout(() => {
     delete document.body.dataset.layoutTransition
     siteState.layoutTransitionTimer = 0
-    follow()
+    followPaintedHeader()
     holdReadingPlace()
     noteReadingPlace()
     // The menu's letters have their new size only now: what was measured of
@@ -10033,11 +10022,28 @@ function keepReadingPlace() {
   readingPlaceHeldUntil = performance.now() + READING_PLACE_HOLD_MS
   if (readingPlaceFrame) return
   const hold = () => {
+    const glides = document.body.dataset.layoutTransition === "true"
+    // The masthead eases to the new width's height and carries every place in the
+    // flow with it, without a scroll. An open bar's fold is measured from those places,
+    // so it is measured again in each of these frames, or what follows the bar slides
+    // under its edge until the next scroll. (Before the rules are: the bar's upper one
+    // is the header's as long as the two touch.)
+    if (glides) followPaintedHeader()
     holdReadingPlace()
-    readingPlaceFrame = performance.now() < readingPlaceHeldUntil ? requestAnimationFrame(hold) : 0
+    measureMovedRows()
+    readingPlaceFrame = glides || performance.now() < readingPlaceHeldUntil ? requestAnimationFrame(hold) : 0
     if (!readingPlaceFrame) noteReadingPlace()
   }
   readingPlaceFrame = requestAnimationFrame(hold)
+}
+
+// Where the rows are is remembered, here (readCachedRuleRect) and in performance-prelude.js,
+// and another width moves them without a scroll. Noted once, in the frame after it, they
+// were the places of the old width, which the prelude forgets 0.14 s later, and they stayed:
+// a rule between two projects was missing in the middle of the window.
+function measureMovedRows() {
+  window.dispatchEvent(new Event("red:layout-geometry-invalidated"))
+  requestLayoutEffectsUpdate({ rules: true, inFrame: true })
 }
 
 function noteReadingPlace(after = READING_PLACE_REST_MS) {
@@ -10938,7 +10944,11 @@ function openProjectDetailDrawer(card, target) {
       // Coalesce notifications; regular scroll still updates synchronously.
       state.resizeFrame = requestAnimationFrame(() => {
         state.resizeFrame = 0
-        if (activeProjectDetailDrawer() === state) requestProjectDetailHeaderUpdate()
+        if (activeProjectDetailDrawer() !== state) return
+        requestProjectDetailHeaderUpdate()
+        // The rows after the article go with its end, and their rules are as long as
+        // where they are asks for. (On the way in and out its motion has them.)
+        if (drawer.dataset.drawerState === "settled") measureMovedRows()
       })
     })
     : null

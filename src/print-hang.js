@@ -708,6 +708,10 @@ export function mountHangMockup(host, config, options = {}) {
   /* ---------------- size, scroll, visibility ---------------- */
   const resize = new ResizeObserver(() => layout())
   resize.observe(stage)
+  // What stands above it takes another height (another width of the window, a page of the
+  // page map): the canvas over the page goes along, also while nothing is drawn.
+  const shift = OVER ? new ResizeObserver(() => placeOver()) : null
+  shift?.observe(document.body)
   // Far from the viewport the multisampled buffer is released; it comes back
   // half a screen before the stage does. A zoomed scene keeps drawing.
   const visibility = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
@@ -749,6 +753,7 @@ export function mountHangMockup(host, config, options = {}) {
     clearTimeout(dropTimer)
     sightline?.disconnect()
     resize.disconnect()
+    shift?.disconnect()
     visibility?.disconnect()
     sight?.disconnect()
     drawerWatch?.disconnect()

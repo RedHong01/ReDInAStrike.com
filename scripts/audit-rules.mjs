@@ -10,7 +10,8 @@
 // The first part reads the stylesheets: a border, a line drawn as a box, an
 // underline or a focus ring may not have a number of its own. The second opens the
 // pages and measures every line that is really there, borders, boxes and
-// pseudo-elements, and looks where two of them meet: one line, not two.
+// pseudo-elements, and looks where two of them meet: one line, not two. And no line
+// between two projects may be missing while the window takes another width, or after it.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { readdir, readFile } from "node:fs/promises"
@@ -136,6 +137,41 @@ try {
     }
     await context.close()
   }))
+  if (!flag("only")) for (const [from, to] of [[1440, 900], [900, 1440]]) {
+    const page = await browser.newPage({ viewport: { width: from, height: 900 } })
+    await page.goto(`${base}/`, { waitUntil: "load" })
+    await page.waitForTimeout(1500)
+    await page.mouse.move(3, 450)
+    for (let i = 0; i < 14; i += 1) { await page.mouse.wheel(0, 300); await page.waitForTimeout(40) }
+    await page.waitForTimeout(900)
+    // Looked at when a frame has been painted. Between 220 and 760 px a line has its whole length.
+    // (Twice in a row: the window can be another one already before the page is told.)
+    await page.evaluate(() => {
+      const short = window.shortRules = [], channel = new MessageChannel(), before = new Set()
+      const look = (element, name, y) => {
+        const weight = Number(element.style.getPropertyValue(name) || 1)
+        if (!(y > 220 && y < 760) || weight >= 0.98) before.delete(element)
+        else if (before.has(element)) short.push(`${Math.round(y)} px down, ${weight} of its length, ${Math.round(performance.now() - start)} ms`)
+        else before.add(element)
+        if (y > 220 && y < 760) window.rulesSeen = (window.rulesSeen || 0) + 1
+      }
+      const start = performance.now()
+      channel.port1.onmessage = () => {
+        for (const row of document.querySelectorAll(".catalog .project-row")) {
+          look(row, "--project-rule-weight", row.getClientRects()[0].bottom)
+          for (const card of row.querySelectorAll(":scope > .project-card + .project-card")) if (getComputedStyle(card, "::before").content !== "none") look(card, "--card-rule-weight", card.getClientRects()[0].top)
+        }
+        requestAnimationFrame(() => channel.port2.postMessage(0))
+      }
+      requestAnimationFrame(() => channel.port2.postMessage(0))
+    })
+    for (let i = 1; i <= 12; i += 1) await page.setViewportSize({ width: Math.round(from + ((to - from) * i) / 12), height: 900 })
+    await page.waitForTimeout(1500)
+    const { short, rules } = await page.evaluate(() => ({ short: window.shortRules, rules: window.rulesSeen || 0 }))
+    if (!rules) failures.push(`${from} to ${to}px: no line between two projects was seen`)
+    if (short.length) failures.push(`${from} to ${to}px: a line between two projects is missing or short in ${short.length} of ${rules} looks: ${short[0]} ... ${short.at(-1)}`)
+    await page.close()
+  }
 } finally {
   await browser.close()
   server?.kill()

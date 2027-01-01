@@ -9,7 +9,8 @@
 // Parts: ground, fit, shadow, edges, hover, stays, sizes, end, home, closing, room, bar, mind,
 // tone, click, pair, undo, dots, category, quiet. They
 // do not depend on each other, so they can run side by side, each in a process of its
-// own; that is also the fastest way. `end`, `room` and `mind` open several pages at a time;
+// own; that is also the fastest way (with BASE set: without it all of them use the server
+// that the first one has started, and lose it as that one ends). `end`, `room` and `mind` open several pages at a time;
 // AUDIT_ONE=1: one after the other, for a machine that has other work, and --books=pitchfork,hohhot
 // for `end`, which is long then.
 import assert from "node:assert/strict"
@@ -62,19 +63,25 @@ const helpers = () => {
     return () => { on = false; return log }
   }
   // Every frame, as it has been painted: how far a booklet's canvas lies from its card's frame, whether that frame is ever
-  // empty, and whether the booklet sets off for home. (Asked in requestAnimationFrame it is too early: what follows the
-  // size of a card, a ResizeObserver, comes after that.)
+  // empty, and whether the booklet sets off for home, is gone, or begins anew. (Asked in requestAnimationFrame it is too
+  // early: what follows the size of a card, a ResizeObserver, comes after that. And if the window has got another size
+  // since that frame, the page is asked for something that nobody has seen yet: such a look does not count. Firefox, on a
+  // busy machine: 159 px beside a card that was right in every frame on the screen.)
   window.__guard = (id) => {
-    const card = window.__card(id), media = card.querySelector(".project-media"), img = media.querySelector(":scope > img"), seen = { frames: 0, off: 0, empty: 0, leaves: 0 }
-    let on = true
+    const card = window.__card(id), media = card.querySelector(".project-media"), img = media.querySelector(":scope > img"), seen = { frames: 0, off: 0, empty: 0, leaves: 0, gone: 0, back: 0 }
+    const size = () => `${innerWidth} ${innerHeight}`
+    let on = true, made = size(), spread = 0
     const painted = new MessageChannel(), look = () => {
       if (!on) return
-      const book = card.querySelector(":scope > .card-book"), frame = media.getBoundingClientRect(), canvas = book?.getBoundingClientRect(), { visibility, opacity } = getComputedStyle(img)
-      seen.frames += 1
-      if (canvas) seen.off = Math.max(seen.off, Math.abs(canvas.left - frame.left), Math.abs(canvas.right - frame.right), canvas.top - frame.top, frame.bottom - canvas.bottom)
-      if (Math.max(book ? Number(book.style.opacity) : 0, visibility === "hidden" ? 0 : Number(opacity)) < 0.99) seen.empty += 1
-      if (window.__books.cardTest.state(card)?.leaving) seen.leaves += 1
-      requestAnimationFrame(() => painted.port2.postMessage(0))
+      if (made === size()) {
+        const book = card.querySelector(":scope > .card-book"), frame = media.getBoundingClientRect(), canvas = book?.getBoundingClientRect(), { visibility, opacity } = getComputedStyle(img), state = window.__books.cardTest.state(card)
+        seen.frames += 1
+        if (canvas) seen.off = Math.max(seen.off, Math.abs(canvas.left - frame.left), Math.abs(canvas.right - frame.right), canvas.top - frame.top, frame.bottom - canvas.bottom)
+        if (Math.max(book ? Number(book.style.opacity) : 0, visibility === "hidden" ? 0 : Number(opacity)) < 0.99) seen.empty += 1
+        if (!state) seen.gone += 1
+        else { if (state.leaving) seen.leaves += 1; if (state.spread < spread) seen.back += 1; spread = state.spread }
+      }
+      requestAnimationFrame(() => { made = size(); painted.port2.postMessage(0) })
     }
     painted.port1.onmessage = look
     look()
@@ -138,7 +145,8 @@ const centre = (page, id) => page.evaluate(async (id) => {
 // Where a card is now, without bringing it to the middle.
 const middle = (page, id) => page.evaluate((id) => { const box = window.__card(id).querySelector(".project-media").getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2] }, id)
 const rest = async (page, [x, y]) => { await page.mouse.move(x - 24, y - 6); await page.mouse.move(x, y) }
-const until = (page, check, id, timeout = 15000) => page.waitForFunction(check, id, { timeout })
+// (Says what it has waited for: Playwright only says how long.)
+const until = (page, check, id, timeout = 15000) => page.waitForFunction(check, id, { timeout }).catch((error) => { throw new Error(`${error.message.trim()} (${check}${id == null ? "" : `, ${JSON.stringify(id)}`})`.replace(/\s+/g, " ")) })
 
 const audits = {
   // The cover lies on the page's paper; the colour is the bar's.
@@ -273,7 +281,8 @@ const audits = {
         const along = film[0].slice(4)
         if (along.length) assert.ok(Math.min(...along) < 232 && along.at(-1) > Math.min(...along) + 6 && along.at(-1) < 246, `${id}: in shade along its spine at rest (${along.map(Math.round)})`)
         await step("open")
-        for (let i = 0; i < 11; i++) { await step(); film.push(await look()) }
+        let over = 0; for (let i = 0; i < 11; i++) { over = await step(); film.push(await look()) }
+        assert.equal(over, 1, `${id}: its booklet lies in the cover's place`)
         await step("close")
         for (let i = 0; i < 12; i++) { const alpha = await step(); film.push(await look()); if (alpha === null) break }
         const jump = Math.max(...film.slice(1).flatMap((tones, i) => tones.map((tone, k) => Math.abs(tone - film[i][k])))), off = Math.max(...film.flatMap((tones) => tones.map((tone, k) => Math.abs(tone - film[0][k]))))
@@ -318,6 +327,7 @@ const audits = {
           for (let i = 0; from !== "cover" && i < 200 && (state().turning || state().gliding); i++) cardTest.advance(1 / 60)
           // Or while a page further in stands up, or is well over: it is not thrown, whichever way it goes.
           for (let i = 0; (from === "page" || from === "over") && i < 400 && !(state().theta > (from === "page" ? 1.5 : 1.85)); i++) { cardTest.advance(1 / 60); if (!state().turning) await wait(8) }
+          const was = state(), there = from === "cover" ? was.theta > 1.9 : from === "first" ? was.spread > 0 && was.spread < last && !was.turning : from === "back" ? was.spread === last && !was.turning : was.spread > 0 && was.theta > (from === "page" ? 1.5 : 1.85)
           closeCard(card, { quick: quick && from === "first" })
           // Asked to hurry only when it is on its way already: the book hurries with its pages.
           if (quick && from === "back") { cardTest.advance(0.3); closeCard(card, { quick }) }
@@ -340,7 +350,7 @@ const audits = {
             if (now !== null && before !== null && (from !== "cover" || seconds > 0.2)) { fastest = Math.max(fastest, (before - now) * 60 * 180 / Math.PI); back = Math.max(back, now - before) }
             before = now
           }
-          found.push({ id, from, quick, seconds, fastest, back })
+          found.push({ id, from, quick, seconds, fastest, back, there, lay: `${was.spread}, ${was.theta.toFixed(2)}` })
         }
         return found
       }, BOOKS.map((id) => [id, lastSpread(id)]))
@@ -348,8 +358,9 @@ const audits = {
       // booklet that was asked at just that moment never got home.)
       const curve = await page.evaluate(() => { const { closing } = window.__books.cardTest; let last = 0, wrong = 0; for (let i = 0; i <= 2e6; i++) { const angle = closing(i < 1e6 ? i / 1e6 : 0.99 + (i - 1e6) / 1e8); if (i === 1e6) last = angle; if (!(angle >= last - 1e-6)) wrong++; last = angle } return wrong })
       assert.equal(curve, 0, "an angle for every moment of the way home")
-      for (const { id, from, quick, seconds, fastest, back } of rows) {
+      for (const { id, from, quick, seconds, fastest, back, there, lay } of rows) {
         const what = `${id}, from its ${{ back: "back cover", first: "first spread", cover: "cover, half open", page: "second page, standing up", over: "second page, well over" }[from]}${quick ? ", in a hurry" : ""}`
+        assert.ok(there, `${what}: it had got there before it was left (its spread and its page's angle: ${lay})`)
         if (from === "page" || from === "over") { assert.ok(fastest < 340 && seconds < 2.8, `${what}: not thrown, and not slow (${seconds.toFixed(2)} s, ${fastest.toFixed(0)} degrees a second at most)`); continue }
         assert.ok(back < 0.01, `${what}: it never goes back on its way`)
         if (quick) assert.ok(seconds < 0.8, `${what}: home at once (${seconds.toFixed(2)} s)`)
@@ -410,19 +421,19 @@ const audits = {
           for (let i = 0; i < 9000 && !(state().spread === 2 && state().theta > (over ? 1.9 : 1.3)); i++) { cardTest.advance(1 / 60); if (!state().turning) await wait(6) }
           const canvas = card.querySelector(".card-book"), copy = document.createElement("canvas"), paint = copy.getContext("2d", { willReadFrequently: true }), w = copy.width = canvas.width, h = copy.height = canvas.height
           const seen = () => { paint.fillStyle = "#f8f7f5"; paint.fillRect(0, 0, w, h); paint.drawImage(canvas, 0, 0); return paint.getImageData(0, 0, w, h).data }
-          let before = seen(); closeCard(card)
+          let before = seen(); const air = state().turning && state().spread === 2; closeCard(card)
           for (let i = 0; i < 300 && state() && !(film.length > 3 && state().turning && state().theta > 0.02 && film.at(-2).theta < state().theta && film.some(({ down }) => down)); i++) {
             const was = state(); cardTest.advance(1 / 60); const now = state(), is = seen(); let much = 0
             for (let q = 0; q < is.length; q += 4) if (Math.max(Math.abs(is[q] - before[q]), Math.abs(is[q + 1] - before[q + 1]), Math.abs(is[q + 2] - before[q + 2])) > 20) much += 1
             film.push({ theta: now?.theta ?? 0, much: much / w / h, down: over ? now?.spread !== was.spread : now?.theta === 0 }); before = is
           }
           // (Taken back it may lie at 0 for some frames before it is flat: the last of them is the one.)
-          found.push({ id, over, much: film.findLast(({ down }) => down)?.much ?? null })
+          found.push({ id, over, air, much: film.findLast(({ down }) => down)?.much ?? null })
           for (let i = 0; i < 400 && state(); i++) cardTest.advance(1 / 60)
         }
         return found
       }, [["hohhot", true], ["hohhot", false], ["specimen", true], ["pitchfork", false]])
-      for (const { id, over, much } of landings) assert.ok(much !== null && much < 0.0002, `${id}, left in the middle of its second page: ${over ? "carried on" : "taken back"}, that lies where it comes down (${much === null ? "it never did" : `${(much * 100).toFixed(3)} % of the picture changes in that frame`})`)
+      for (const { id, over, air, much } of landings) assert.ok(air && much !== null && much < 0.0002, `${id}, ${air ? "" : "NOT "}left in the middle of its second page: ${over ? "carried on" : "taken back"}, that lies where it comes down (${much === null ? "it never did" : `${(much * 100).toFixed(3)} % of the picture changes in that frame`})`)
       // A category may be chosen in any frame of it: the dots are laid under the booklet once, while it covers all.
       const dots = await page.evaluate(async () => {
         const { openCard, closeCard, holdCard, cardTest } = window.__books, card = window.__card("hohhot"), state = () => cardTest.state(card), wrong = [], wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -455,6 +466,24 @@ const audits = {
   async hover(engine) {
     const { browser, page, errors } = await open(engine, "#graphic"), out = []
     try {
+      // One after the other: as long as the front page is still being set (opening.js, which a test does not see) nothing opens
+      // in it, and then the hand that lies there needs no other step.
+      const [x, y] = await centre(page, "hohhot"), books = () => page.evaluate(() => document.querySelectorAll(".card-book").length)
+      await page.evaluate(() => { window.__RED_OPENING__ = { state: "setting" } }); await rest(page, [x, y]); await sleep(900)
+      assert.equal(await books(), 0, "nothing opens while the front page is still being set")
+      await page.evaluate(() => { window.__RED_OPENING__.state = "set" }); await until(page, () => document.querySelectorAll(".card-book").length > 0)
+      await page.mouse.move(5, 5); await until(page, () => !window.__books.liveCards().length)
+      // Nor does a hand on its way across a card open it: 1.5 px a millisecond by the page's own clock, as quick on any machine.
+      const crossed = await page.evaluate(async (y) => {
+        const { left, width } = window.__card("hohhot").querySelector(".project-media").getBoundingClientRect(), from = performance.now(); let most = 0
+        for (let x = 2; x < width - 2; x = 2 + 1.5 * (performance.now() - from)) {
+          document.elementFromPoint(left + x, y).dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX: left + x, clientY: y }))
+          await new Promise((r) => setTimeout(r, 10)); most = Math.max(most, document.querySelectorAll(".card-book").length)
+        }
+        return most
+      }, y)
+      assert.equal(crossed, 0, "a hand on its way across a card opens nothing")
+      await page.mouse.move(6, 5); await until(page, () => !window.__books.liveCards().length)
       for (const id of BOOKS) {
         const at = await centre(page, id), opensAt = printPublications[id].preview.first
         await page.evaluate((id) => { window.__stop = window.__watch(id); window.__ticks = 0 }, id)
@@ -531,7 +560,7 @@ const audits = {
   async room(engine, mind = false) {
     const out = []
     await each([[1024, 700], [1512, 860], [2560, 1300], [834, 1112]], async ([width, height]) => {
-      const { browser, page } = await open(engine, "#graphic", { width, height })
+      const { browser, page, errors } = await open(engine, "#graphic", { width, height })
       try {
         const worst = await page.evaluate(async ({ ids, mind }) => {
           const { openCard, closeCard, cardTest } = window.__books, found = []
@@ -609,6 +638,7 @@ const audits = {
           assert.ok(side <= (mind ? 36 : 6), `${width}px ${id}: no page is cut at the side of its card (alpha ${side})`)
           assert.ok(bottom <= 16, `${width}px ${id}: its shadow has faded at the lower rule (alpha ${bottom})`)
         }
+        assert.deepEqual(errors, [])
         out.push(`${width}: ${[1, 2, 3].map((n) => Math.max(...worst.map((w) => w[n]))).join("/")}`)
       } finally { await browser.close() }
     })
@@ -658,10 +688,12 @@ const audits = {
       await page.evaluate(() => { window.__alone = true })
       for (const size of [{ width: 1440, height: 840 }, { width: 1400, height: 840 }]) {
         const was = await state(); await page.setViewportSize(size); await sleep(60); const now = await state(), off = await page.evaluate((id) => window.__lies(id), id)
-        assert.ok(now && now.spread >= was.spread, `${size.width} x ${size.height}: the booklet is still open (${JSON.stringify(now)})`)
+        assert.ok(now && now.spread >= was.spread && !now.leaving, `${size.width} x ${size.height}: the booklet is still open (${JSON.stringify(now)})`)
         assert.ok(off && Math.max(...off.map(Math.abs)) < 3, `${size.width} x ${size.height}: and lies on its card (head, foot, sides: ${off?.map((v) => v.toFixed(1))} px off)`)
       }
-      const shut = await state(); assert.ok(shut.spread > 0 && !shut.leaving, "and goes on")
+      // (Once the page lies still again the loader looks for the hand: until then nothing is said.)
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 1000)))
+      const goes = await state(); assert.ok(goes?.spread > 0 && !goes.leaving, `and goes on (${JSON.stringify(goes)})`)
       await page.evaluate(() => { window.__alone = false }); await page.setViewportSize({ width: 1440, height: 900 }); await page.mouse.move(5, 5); await until(page, () => !window.__books.liveCards().length)
       // A project opened and closed again under a hand that lies still: what comes to lie under it stays shut. The wheel
       // counts as a movement, and so does a way the hand goes while the project closes (more than it trembles).
@@ -687,15 +719,15 @@ const audits = {
   },
 
   // Another width, and a zoom (Cmd +), under a hand that lies still on an open booklet. All the while it lies on its card,
-  // and its frame is never empty. Is the card still under the hand, then it goes on, and has not set off for home on the
-  // way; else it closes. Far down the front page and on the second card of a row, for that is where the page answers from
+  // and its frame is never empty. Is the card still under the hand, then it goes on, turns its next page, and has not set
+  // off for home on the way; else it closes. Far down the front page and on the second card of a row, for that is where the page answers from
   // a store of places (performance-prelude.js). (30 Dec 2026, live for some hours: there the booklet was drawn thousands of
   // pixels away and its card stood empty; and after a zoom it shut under the hand.)
   async sizes(engine) {
     const { browser, page, errors } = await open(engine, "", { width: 1440, height: 900 }), out = []
     try {
       const [first, last] = await page.evaluate(() => [...document.querySelectorAll(".project-card[data-booklet]")].filter((card) => card.previousElementSibling?.matches(".project-card")).map((card) => [card.dataset.booklet, card.getBoundingClientRect().top + scrollY]).sort((a, b) => a[1] - b[1]).map(([id]) => id).filter((_, i, all) => i === 0 || i === all.length - 1))
-      const goes = (id) => page.evaluate((id) => window.__books.cardTest.state(window.__card(id))?.leaving === false, id), under = ([x, y]) => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".project-card")?.dataset.booklet ?? null, [x, y])
+      const state = (id) => page.evaluate((id) => window.__books.cardTest.state(window.__card(id)), id), goes = async (id) => (await state(id))?.leaving === false, says = async (id) => JSON.stringify(await state(id)), under = ([x, y]) => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".project-card")?.dataset.booklet ?? null, [x, y])
       // After another size the page lies still again in 0.7 s of its own time.
       const still = () => page.evaluate(() => new Promise((r) => setTimeout(r, 1500)))
       const opened = async (id, width, x = 0.5, y = 0.5) => {
@@ -710,48 +742,68 @@ const audits = {
       const changed = async (id, what, at, width, height = 900) => {
         // (Beside a window that got smaller the mouse really has left it.)
         const inside = at[0] < width && at[1] < height
+        const { spread } = await state(id)
         await page.evaluate(([id, inside]) => { window.__alone = inside; window.__seen = window.__guard(id) }, [id, inside]); await page.setViewportSize({ width, height })
         // (Safari looks under the mouse once more a tenth of a second after a scroll. This one has just been told that the
         // mouse is elsewhere, and does not: so it is told again where it lies. At the top of the page nothing scrolls.)
         if (engine === "webkit" && inside && id === last) { await sleep(450); await page.mouse.move(...at) }
         await still()
         const stays = (await under(at)) === id
-        if (!stays) await until(page, (id) => window.__books.cardTest.state(window.__card(id))?.leaving !== false, id, 6000).catch(() => {})
+        if (!stays) await until(page, (id) => !window.__books.cardIsLive(window.__card(id)), id, 6000).catch(() => {})
         const seen = await page.evaluate(() => window.__seen()), going = await goes(id)
         assert.ok(seen.frames > 10 && seen.off < 2, `${what}: ${id} lies on its card all the while (${seen.off.toFixed(0)} px off, ${seen.frames} frames)`)
-        assert.equal(seen.empty, 0, `${what}: the frame of ${id} is never empty`)
+        assert.equal(seen.empty, 0, `${what}: the frame of ${id} is never empty (it was in ${seen.empty} of ${seen.frames} frames)`)
         if (stays) {
-          assert.ok(going && !seen.leaves, `${what}: with the hand still on it ${id} goes on, and did not set off for home (${going ? "" : "it has gone, "}${seen.leaves} frames on its way)`)
+          assert.ok(going && !seen.leaves && !seen.gone && !seen.back, `${what}: with the hand still on it ${id} goes on, and did not set off for home (${going ? "" : "it has gone, "}${seen.leaves} frames on its way, ${seen.gone} without it, begun anew ${seen.back} times)`)
           const off = await page.evaluate((id) => window.__lies(id), id)
           assert.ok(off && Math.max(...off.map(Math.abs)) < 3, `${what}: its pages lie in its frame (head, foot, sides: ${off?.map((v) => v.toFixed(1))} px off)`)
-        } else assert.ok(!going, `${what}: ${id} is not under the hand any more, and closes`)
+          await until(page, ([id, spread]) => window.__books.cardTest.state(window.__card(id))?.spread > spread, [id, spread], 5000).catch(async () => assert.fail(`${what}: ${id} turns its next page (at ${spread} before, now ${await says(id)})`))
+        } else assert.ok(!(await state(id)), `${what}: ${id} is not under the hand any more, and closes (${await says(id)}; under the hand: ${await under(at)})`)
         out.push(`${what} ${stays ? "goes on" : "closes"}`)
         return stays
       }
       const stayed = []
       for (const [from, to, x, what = ""] of [[1440, 900, 0.1], [1440, 900, 0.5, ", the hand beside the window"], [541, 700, 0.5], [1440, 1400, 0.5]]) stayed.push(await changed(last, `${from} > ${to}${what}`, await opened(last, from, x), to))
       assert.deepEqual(stayed, [false, false, true, true], "the hand is on the card after a small change, and not after two columns became one")
+      // At the top of the page nothing scrolls, and Safari says nothing of a hand that lies still.
+      // (Near the card's upper edge: taken for a zoom, this new width would put the hand above it.)
+      assert.ok(await changed(first, "1440 > 1200 at the top", await opened(first, 1440, 0.3, 0.1), 1200), "after another width at the top the hand is on the card as well")
       // The hand leaves, the window gets another size, and the hand is back before the page lies still again: what was on its
-      // way home is called back.
-      await opened(last, 1440); await page.mouse.move(4, 4); await page.setViewportSize({ width: 1400, height: 900 }); await sleep(150)
-      await rest(page, await middle(page, last)); await still(); assert.ok(await goes(last), `${last} is called back by a hand that was away for a moment as the window changed`)
+      // way home is called back. (Back in time: a busy machine may need more than one try for that.)
+      let away = Infinity
+      for (let i = 0; i < 3 && away > 650; i++) {
+        const at = await opened(last, 1440); await page.evaluate(() => { window.__away = null; addEventListener("resize", () => { const from = performance.now(); addEventListener("pointermove", () => { window.__away = performance.now() - from }, true) }, { once: true }) })
+        await page.mouse.move(4, 4); await page.setViewportSize({ width: 1400, height: 900 })
+        await rest(page, at); away = (await page.evaluate(() => window.__away)) ?? Infinity
+      }
+      assert.ok(away < 650, `the hand is back before the page lies still again (${Math.round(away)} ms after the new size: this machine is too slow for that)`)
+      await still(); assert.ok(await goes(last), `${last} is called back by a hand that was away for a moment as the window changed (${await says(last)})`)
       out.push("a hand that was away for a moment calls it back")
       // A zoom: the window is as large as before but counts as fewer pixels, and the hand lies where it lay on the glass,
       // which has another number now. Nobody tells the page; at its top, where nothing scrolls, Safari says nothing at all.
       // (Here the mouse stands there from the first, and the page is told the place from before by the last step before it.)
+      // With Ctrl and the wheel, on Windows, the page is told of the wheel by the new numbers, and then of the new size.
       const k = 1.25
-      for (const id of [last, first]) {
-        const was = await opened(id, 1440, 0.8, 0.62), now = was.map((v) => Math.round(v / k))
-        assert.equal(await under(now), id, `before the zoom the mouse is on ${id} as well`)
+      for (const [id, x, y, what, stays, wheel] of [
+        [last, 0.8, 0.62, "a zoom to 125 % far down", true], [first, 0.8, 0.62, "a zoom to 125 % at the top", true],
+        [first, 0.8, 0.05, "a zoom that takes the card from under the hand", false], [first, 0.8, 0.3, "a zoom by Ctrl and the wheel", true, true],
+      ]) {
+        const was = await opened(id, 1440, x, y), now = was.map((v) => Math.round(v / k))
+        if (stays) assert.equal(await under(now), id, `${what}: before it the mouse is on ${id} as well`)
         await page.mouse.move(...now)
-        await page.evaluate(([id, [x, y]]) => {
+        await page.evaluate(([id, [x, y], wheel]) => {
           window.__outer = ["outerWidth", "outerHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(window, name)])
           for (const [name] of window.__outer) { const size = window[name]; Object.defineProperty(window, name, { configurable: true, get: () => size }) }
           window.__card(id).querySelector(".project-media > img").dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX: x, clientY: y }))
-        }, [id, was])
-        assert.ok(await changed(id, `a zoom to 125 % ${id === last ? "far down" : "at the top"}`, now, Math.round(1440 / k), Math.round(900 / k)), "after the zoom the mouse is on the same card")
-        assert.notEqual(await under(was), id, "where the hand was by its old numbers that card is not now")
-        await page.mouse.move(now[0] + 3, now[1] + 1); await sleep(300); assert.ok(await goes(id), "nor does the next step of the hand send it away")
+          if (wheel) addEventListener("resize", () => dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, clientX: wheel[0], clientY: wheel[1] })), { capture: true, once: true })
+        }, [id, was, wheel ? now : null])
+        // (Near the edge of the card the page may think it left for a moment, between those two places.)
+        await sleep(400); assert.ok(await goes(id), `${what}: before it ${id} is open under the hand (${await says(id)})`)
+        assert.equal(await changed(id, what, now, Math.round(1440 / k), Math.round(900 / k)), stays, `${what}: the mouse is ${stays ? "on the same card" : "beside it"} after it`)
+        if (stays) {
+          if (!wheel) assert.notEqual(await under(was), id, `${what}: where the hand was by its old numbers that card is not now`)
+          await page.mouse.move(now[0] + 3, now[1] + 1); await sleep(300); assert.ok(await goes(id), `${what}: nor does the next step of the hand send it away (${await says(id)})`)
+        }
         // (The window is as large as it says again.)
         await page.evaluate(() => { for (const [name, own] of window.__outer) if (own) Object.defineProperty(window, name, own); else delete window[name] })
       }
@@ -815,7 +867,7 @@ const audits = {
 
   // The closed booklet looks like the picture it stands in for.
   async tone(engine) {
-    const { browser, page } = await open(engine, "#graphic", { dpr: 2 })
+    const { browser, page, errors } = await open(engine, "#graphic", { dpr: 2 })
     try {
       const rows = await page.evaluate(async (ids) => {
         const { openCard, closeCard, cardTest } = window.__books, found = []
@@ -845,6 +897,7 @@ const audits = {
         return found
       }, BOOKS)
       for (const [id, off] of rows) assert.ok(off < 5, `${id}: the booklet comes in the picture's own tones (${off.toFixed(1)} levels off)`)
+      assert.deepEqual(errors, [])
       return rows.map(([id, off]) => `${id} ${off.toFixed(1)}`).join(", ") + " levels from the picture"
     } finally { await browser.close() }
   },
@@ -1060,24 +1113,44 @@ const audits = {
       await rest(still.page, await centre(still.page, "hohhot"))
       await sleep(900)
       assert.equal(await still.page.evaluate(() => document.querySelectorAll(".card-book").length), 0, "reduced motion: the cover stays a picture")
+      assert.deepEqual(still.errors, [])
     } finally { await still.browser.close() }
     const phone = await open(engine, "#graphic", { width: 390, height: 844, hasTouch: true })
+    let fingerFirst = false
     try {
       const [x, y] = await centre(phone.page, "hohhot")
-      await phone.page.evaluate(([x, y]) => { const target = document.elementFromPoint(x, y); for (const type of ["pointerover", "pointerenter", "pointerdown"]) target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch", clientX: x, clientY: y })) }, [x, y])
+      await phone.page.evaluate(([x, y]) => { const target = document.elementFromPoint(x, y); for (const pointerType of ["mouse", "pen", "touch"]) for (const type of ["pointerover", "pointerenter", "pointerdown"]) target.dispatchEvent(new PointerEvent(type, { bubbles: true, view: window, pointerType, buttons: 1, clientX: x, clientY: y })) }, [x, y])
       await sleep(700)
-      assert.equal(await phone.page.evaluate(() => document.querySelectorAll(".card-book").length), 0, "a finger opens no booklet")
+      const books = () => phone.page.evaluate(() => document.querySelectorAll(".card-book").length)
+      assert.equal(await books(), 0, "a finger opens no booklet")
+      // A finger leaves a mouse behind that is not there. It lies still, on the glass or (iPhones) on the page that is scrolled,
+      // and is spoken of again when something else comes to lie under it. One that has moved on both is real: a tablet has one.
+      // (invert-cursor.js says which it is, 1.2 s after the finger; not on a device that is used with a mouse first.)
+      const says = (type, pointerType, at) => phone.page.evaluate(([x, y, type, pointerType]) => { document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type, { bubbles: true, view: window, pointerType, clientX: x, clientY: y })) }, [...at, type, pointerType])
+      const finger = async (at) => { await says("pointerover", "touch", at); await phone.page.evaluate(() => { const touch = { identifier: 1, target: document.body, clientX: 1, clientY: 1, pageX: 1, pageY: 1 }; for (const type of ["touchstart", "touchend"]) dispatchEvent(Object.assign(new Event(type), { touches: type === "touchstart" ? [touch] : [], changedTouches: [touch] })) }); await says("pointerup", "touch", at); await sleep(1300) }
+      const leftBehind = async (at, where) => { await says("pointerover", "mouse", at); await says("pointermove", "mouse", at); await sleep(900); assert.equal(await books(), 0, `nor does the mouse that a finger leaves behind (${where})`) }
+      fingerFirst = await phone.page.evaluate(() => !matchMedia("(hover: hover) and (pointer: fine)").matches)
+      if (fingerFirst) {
+        await finger([x, y]); await leftBehind([x, y], "at its place"); await leftBehind([x, y], "at its place, later")
+        await finger([x, 40]); await leftBehind([x, y], "after another tap that leaves none")
+        await phone.page.evaluate(() => scrollBy({ top: 40, behavior: "instant" })); await sleep(300)
+        await leftBehind([x, y - 40], "scrolled away with the page"); await leftBehind([x, y], "under which the page was scrolled")
+      }
+      await phone.page.mouse.move(x - 60, y); await phone.page.mouse.move(x - 30, y, { steps: 3 }); await until(phone.page, () => document.querySelectorAll(".card-book").length > 0)
+      assert.deepEqual(phone.errors, [])
     } finally { await phone.browser.close() }
-    return "a plain picture with reduced motion and under a finger"
+    return `a plain picture with reduced motion, under a finger, under a pencil that presses${fingerFirst ? ", and under the mouse that a finger leaves behind" : ""}; a real mouse opens it`
   },
 }
 
+// Of a comparison only the lines that differ.
+const says = (error) => { const lines = error.message.replace(/\x1b\[\d+m/g, "").split("\n").filter((line) => line.trim()), diff = lines.indexOf("+ actual - expected") + 1; return [...lines.slice(0, diff), ...lines.slice(diff).filter((line) => !diff || /^[+-]/.test(line))].slice(0, 8).join(" ") }
 let failed = 0
 try {
   for (const engine of engines) for (const part of parts) {
-    if (engine === "webkit" && (part === "room" || part === "mind")) continue // the same geometry, read slowly
+    if (engine === "webkit" && (part === "room" || part === "mind")) { console.log(`SKIP ${engine} ${part}: the geometry is Chromium's, and is read slowly there`); continue }
     const from = Date.now()
-    try { console.log(`PASS ${engine} ${part}: ${await audits[part](engine)} (${((Date.now() - from) / 1000).toFixed(0)} s)`) } catch (error) { failed += 1; console.error(`FAIL ${engine} ${part}: ${error.message.split("\n").slice(0, 3).join(" ")}`) }
+    try { console.log(`PASS ${engine} ${part}: ${await audits[part](engine)} (${((Date.now() - from) / 1000).toFixed(0)} s)`) } catch (error) { failed += 1; console.error(`FAIL ${engine} ${part}: ${says(error)}`) }
   }
 } finally { server?.kill() }
 process.exit(failed ? 1 : 0)

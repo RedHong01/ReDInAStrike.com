@@ -741,7 +741,7 @@ export const projectPages = {
       "Dropline is a tray app for Windows\u00a011. It makes an external Apple Studio Display\u00a0XDR work well with a laptop.",
       "悬线是 Windows 11 上的托盘小工具，让外接的 Apple Studio Display XDR 和笔记本好好配合。",
     ),
-    facts: [["For", "Apple Studio Display XDR"], ["System", "Windows 11, so far tested on one computer"], ["Price", "Free and open source, MIT License"], ["Download", "Coming soon on GitHub"]],
+    facts: [["For", "Apple Studio Display XDR"], ["System", "Windows 11 24H2 or later, so far tested on one computer"], ["Price", "Free and open source, MIT License"], ["Download", "GitHub", "https://github.com/RedHong01/StudioDisplayXdrWinController/releases/latest"]],
     lead: { kind: "pictures", items: [
       dropline("poster-zh", "The poster in Chinese", null, 6),
       dropline("poster-en", "The poster in English", null, 6),

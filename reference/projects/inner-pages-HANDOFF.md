@@ -42,7 +42,7 @@
 - `myfridge/app/1-start.jpg` 到 `6-strawberry.jpg`：从 Figma 文件 High Fidelity 页导出的六屏，讲完一遍怎么用。原来是十二张 226px 宽的小图。
 - `case-study/shroom-pot-poster.jpg`、`shroom-bench-poster.jpg`：两段录像各自的一帧。原来两段用同一张封面，第一段的封面还不是它自己的画面。
 
-Dropline（12-31）：`case-study/dropline/*.png` 从 Studio Display 仓库的 `design/portfolio/` 导出，要改图去那里改了再导，再跑 `scripts/optimize-lossless-images.mjs`。事实行里的 Download 现在写「Coming soon on GitHub」：新的安装包发布以后换成链接（`src/project-pages.js`）。
+Dropline（12-31）：`case-study/dropline/*.png` 从 Studio Display 仓库的 `design/portfolio/` 导出，要改图去那里改了再导，再跑 `scripts/optimize-lossless-images.mjs`。事实行里的 Download 连到 GitHub 的最新发布页（`releases/latest`），出新版不用改。
 
 ## 原来的长文案
 

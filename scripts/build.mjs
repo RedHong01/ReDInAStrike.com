@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { mkdir, readFile, rm, cp, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { productionAssets } from "./production-assets.mjs"
@@ -98,5 +99,9 @@ async function writeSite(outRoot, { clean = false } = {}) {
 }
 
 await writeSite(dist, { clean: true })
+// Where GitHub makes the site (it says so by this name, "owner/repository"), and nowhere else. The site is whole by now, and
+// it is published whatever goes wrong with the older files: so they have a process of their own.
+const [owner, repository] = (process.env.GITHUB_REPOSITORY || "").split("/")
+if (repository) spawnSync(process.execPath, [join(root, "scripts", "older-files.mjs"), dist, `https://${owner.toLowerCase()}.github.io/${repository}`, ...production.names], { stdio: "inherit", timeout: 120e3 })
 
 console.log(`Built ${routes.length} routes to ${dist}`)

@@ -144,6 +144,15 @@ well, right after a push. A reload brings the new page; a picture or film replac
 under its old name can stay the old one until the ten minutes are over. To see
 everything anew at once: ⌥⌘R in Safari, ⇧⌘R in Chrome.
 
+**The scripts and styles of the last week stay online beside the new ones.** A page that
+is open during a push goes on with its old scripts and fetches some of them only when it
+needs them, for the booklets for instance; without them these stay shut until the page is
+loaded anew. So the build on GitHub takes over from the site that is online what has made
+way in the last seven days (`scripts/older-files.mjs`, at most 100 MB), and
+`src/files.json` says what belongs to which. Nothing is kept in visitors' browsers. If a
+text has to be off the site at once, old scripts included, set `DAYS` to 0 there for one
+push.
+
 **`sw.js` has to stay on the site.** `scripts/build.mjs` makes it from
 `scripts/service-worker.js`; delete neither. From 30 December 2026 a script of that
 name kept the site's files in its visitors' browsers, until Red took it back. The one

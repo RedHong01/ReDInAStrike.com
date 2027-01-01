@@ -13,6 +13,20 @@ export async function productionAssets(root, template) {
   const outdir = join(root, "dist", "src")
   const files = []
   const replacements = new Map()
+  // A style that a script fetches by itself (print-mockup-entry.js) is named by its contents as well: the script finds its
+  // own, and not the one the browser still has from before, or the one of a newer version.
+  const ownStyles = { name: "own-styles", setup(builder) {
+    builder.onLoad({ filter: /[\\/]src[\\/]print-mockup-entry\.js$/ }, async ({ path }) => {
+      let contents = await readFile(path, "utf8")
+      for (const [address, name] of contents.matchAll(/new URL\("\.\/([\w-]+)\.css", import\.meta\.url\)/g)) {
+        const style = await readFile(join(root, "src", `${name}.css`))
+        const hashed = `${name}-${createHash("sha256").update(style).digest("hex").slice(0, 12)}.css`
+        files.push({ name: hashed, contents: style })
+        contents = contents.replace(address, `new URL("./${hashed}", import.meta.url)`)
+      }
+      return { contents, loader: "js" }
+    })
+  } }
   const moduleBuild = await build({
     absWorkingDir: root,
     entryPoints: modules.map((match) => match[2]),
@@ -32,6 +46,7 @@ export async function productionAssets(root, template) {
     metafile: true,
     write: false,
     logLevel: "silent",
+    plugins: [ownStyles],
   })
   for (const file of moduleBuild.outputFiles) files.push({ name: basename(file.path), contents: file.contents })
   for (const match of modules) {
@@ -84,6 +99,7 @@ export async function productionAssets(root, template) {
 
   return {
     template,
+    names: files.map((file) => file.name).sort(),
     async write(outRoot) {
       await Promise.all(files.map((file) => writeFile(join(outRoot, "src", file.name), file.contents)))
     },

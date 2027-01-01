@@ -486,8 +486,8 @@ export function mountPrintFold(host, config) {
   // The programs it needs further on are built while it stands still (print-fold-renderer.js, prime).
   async function build(mine) { for (let more = true; more && !dead && renderer === mine;) { await new Promise((done) => setTimeout(done, APPLE ? 160 : 40)); if (!raf && !frozen && !dead && renderer === mine) more = mine.prime(!APPLE) } }
   async function start() {
-    // While the compiler is at work (a few seconds, where Direct3D does it for the first time) its pages are laid in.
-    const prepared = prepareFold().catch(() => {}), mine = renderer = new FoldRenderer(canvas, { tint: paperStocks[printPublications[config.publication].versions.find(({ id }) => id === config.version).stock].tint })
+    await prepareFold().catch(() => {}); if (dead) return
+    const mine = renderer = new FoldRenderer(canvas, { tint: paperStocks[printPublications[config.publication].versions.find(({ id }) => id === config.version).stock].tint })
     const pages = await preloadFold(host.dataset.printFold)
     for (let k = 0; k < pages.length; k += 2) {
       const pair = await Promise.all(pages.slice(k, k + 2).map(decoded)), here = !dead && renderer === mine
@@ -495,8 +495,7 @@ export function mountPrintFold(host, config) {
       if (!here) return
       await nextFrame()
     }
-    await prepared; if (dead || renderer !== mine) return
-    mine.begin(); while (!dead && renderer === mine && !mine.compiled()) await nextFrame()
+    while (!dead && renderer === mine && !mine.compiled()) await nextFrame()
     if (dead || renderer !== mine) return
     printed = true; key = ""
     build(mine); prime() // (also while the window is too low: it may grow again)

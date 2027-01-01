@@ -47,19 +47,19 @@ async function lightAlone({ bare, low = false, film = false }) {
   const put = (i, from, to) => { assert.equal(files[i].split(from).length, 2, `the audit no longer finds its place: ${from.slice(0, 70)}`); files[i] = files[i].replace(from, () => to) }
   put(0, "c = filmShade(silver, behind, plies, n, front, shaded(light.xy).xyy, shaded(light.zw).xyy);", "float nl = dot(n, uLight); o = vec4(1.0 - (1.0 - light.y) * clamp(nl * 3.0, 0.0, 1.0), light.w, (20.0 + 4.0 * float(uSelf * 8 + (vS.x < 0.0 ? 4 : 0) + (front ? 2 : 0) + (nl > 0.0 ? 1 : 0))) / 255.0, 1.0); return;")
   put(0, "    if (staples.length) {\n", "    if (0) {\n"); put(0, "this.lines(frame.tracks,", "this.lines([],"); put(0, "    if (live > 0) { gl.disable", "    if (0) { gl.disable")
-  put(1, "  vec3 lit = mix(vec3(1.0), srgb(", "  { o = vec4(keyLight(vP, vFrom.x, -1, 0).y, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y).y, 0.0, 1.0); return; }\n  vec3 lit = mix(vec3(1.0), srgb(")
+  put(1, "  vec3 lit = mix(vec3(1.0), srgb(", "  { o = vec4(keyLight(vP, vFrom.x, -1, 0).y, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, -1.0).y, 0.0, 1.0); return; }\n  vec3 lit = mix(vec3(1.0), srgb(")
   if (bare) {
     put(0, "1.0 - (1.0 - light.y) * clamp(nl * 3.0, 0.0, 1.0)", "nl > 0.0 ? light.y : 0.0")
     if (film) { put(1, "float clear(int k, vec2 at, float lod) {\n", "float clear(int k, vec2 at, float lod) {\n  if (true) return 1.0;\n"); put(0, "nl > 0.0 ? light.y : 0.0", "nl > 0.0 ? light.x : 0.0"); put(1, "keyLight(vP, vFrom.x, -1, 0).y, vRoom.y", "keyLight(vP, vFrom.x, -1, 0).x, vRoom.y") } else put(1, "pass[0], (pass[1] + pass[2]) / 2])", "0, 0])")
-    put(1, "const vec2 DARK = vec2(0.7, 0.1);", "const vec2 DARK = vec2(1.0);"); put(1, 'const float LOOSE = ${place === "table" || place === "whole" ? "1.0" : "0.0"};', "const float LOOSE = 0.0;"); put(1, "this.wires = Math.min(4, staples.length) * 6", "this.wires = 0"); put(1, "0.7 - 0.6 * smooth(Math.sign(bend) * faces / 0.4)", "1")
+    put(1, "const vec2 DARK = vec2(0.7, 0.1);", "const vec2 DARK = vec2(1.0);"); put(1, 'const float LOOSE = ${place === "table" ? "1.0" : "0.0"};', "const float LOOSE = 0.0;"); put(1, "this.wires = Math.min(4, staples.length) * 6", "this.wires = 0"); put(1, "0.7 - 0.6 * smooth(Math.sign(bend) * faces / 0.4)", "1")
   }
   if (low) {
     const soft = "vec3 ux = dFdx(vP), uy = dFdy(vP); float px = 0.28 * LOW / max(max(length(ux), length(uy)), 1e-6);", seen = "if (c > 0.01) LOW = min(LOW, at.z); if (c2 > 0.01) LOW = min(LOW, at2.z);", of = film ? "x" : "y"
     put(0, `float nl = dot(n, uLight); o = vec4(nl > 0.0 ? light.${of} : 0.0, light.w,`, `float nl = dot(n, uLight); ${soft} o = vec4(1.0 - (1.0 - light.${of}) * clamp(nl * 3.0, 0.0, 1.0), clamp(px / 64.0, 0.0, 1.0),`)
-    put(1, `{ o = vec4(keyLight(vP, vFrom.x, -1, 0).${of}, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y).y, 0.0, 1.0); return; }`, `{ float key = keyLight(vP, vFrom.x, -1, 0).${of}; ${soft} o = vec4(key, clamp(px / 64.0, 0.0, 1.0), 0.0, 1.0); return; }`)
+    put(1, `{ o = vec4(keyLight(vP, vFrom.x, -1, 0).${of}, vRoom.y * roomLight(vP, vec3(0.0, 0.0, 1.0), vFrom.y, -1, 0, -1.0).y, 0.0, 1.0); return; }`, `{ float key = keyLight(vP, vFrom.x, -1, 0).${of}; ${soft} o = vec4(key, clamp(px / 64.0, 0.0, 1.0), 0.0, 1.0); return; }`)
     put(1, "// What a sheet stands in front of is a box, in shares of the light", "float LOW = 9.0;\n// What a sheet stands in front of is a box, in shares of the light")
-    put(1, " if (c2 <= 0.0) return c;\n", ` ${seen} if (c2 <= 0.0) return c;\n`); put(1, "float both = max(c.x + c.y - all_, 0.0); c -= ", `float both = max(c.x + c.y - all_, 0.0); ${seen.replace("c >", "c.x >").replace("c2 >", "c.y >")} c -= `)
-    put(1, "o = vec4(1.0, 1.0, keyLight(vT, uAsks[vTile.x], vTile.x, -1));", "vec2 key = keyLight(vT, uAsks[vTile.x], vTile.x, -1); o = vec4(LOW, 1.0, key);"); put(1, "vTile.y, vV), 1.0, 1.0);", "vTile.y, vV), 1.0, 1.0); o.x = LOW;"); put(1, "gl.colorMask(false, false, true, true)", "gl.colorMask(true, false, true, true)"); put(1, "vS).zw * light.zw;", "vS).zw * light.zw; LOW = min(LOW, seen_.x);")
+    put(1, " if (c2 <= 0.0) return c;\n", ` ${seen} if (c2 <= 0.0) return c;\n`); put(1, "float both = max(c + c2 - all, 0.0); c -= ", `float both = max(c + c2 - all, 0.0); ${seen} c -= `)
+    put(1, "  o = vec4(room, uAsks[vTile.x] == 0 ? vec2(1.0) : keyLight(vT, uAsks[vTile.x], vTile.x, -1));", "  vec2 key = uAsks[vTile.x] == 0 ? vec2(1.0) : keyLight(vT, uAsks[vTile.x], vTile.x, -1); o = vec4(LOW, room.y, key);"); put(1, "vS).zw * sharp(p, 0, self, mine);", "vS).zw * sharp(p, 0, self, mine); LOW = min(LOW, seen_.x);")
   }
   return { "print-fold-renderer.js": files[0], "print-fold-light.js": files[1] }
 }

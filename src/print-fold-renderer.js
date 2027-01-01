@@ -220,9 +220,7 @@ void main() {
   o = vec4(vec3(0.0, 17.0, 34.0) / 255.0 * a, a);
 }`
 
-// The longest first: where few can be compiled at a time, those are the ones to wait for.
-const { table, boxes, whole, ...others } = lightPrograms
-const PROGRAMS = { table, boxes, whole, sheet: [VERTEX, SHEET], bare: [VERTEX, BARE], floor: [surfaceVertex, FLOOR], ...others, steel: [WIRE, STEEL], track: [TRACKV, TRACKF] }
+const PROGRAMS = { sheet: [VERTEX, SHEET], bare: [VERTEX, BARE], steel: [WIRE, STEEL], track: [TRACKV, TRACKF], floor: [surfaceVertex, FLOOR], ...lightPrograms }
 // The compiler gets them while the page is still at rest (print-gl-prepare.js), and with them
 // the one the live book draws its staples with.
 const PLACES = ["aPosition", "aNormal", "aUV"] // of the mockup's own vertex shader; ours say it themselves
@@ -252,7 +250,9 @@ export class FoldRenderer {
     if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) throw new Error("no float targets")
     gl.getExtension("OES_texture_float_linear")
     this.aniso = gl.getExtension("EXT_texture_filter_anisotropic")
+    // They are only started here: to ask how they are doing waits for the compiler (compiled).
     this.parallel = gl.getExtension("KHR_parallel_shader_compile")
+    this.starting = Object.entries(PROGRAMS).map(([name, sources]) => [name, this.program(...sources)])
     this.none = gl.createVertexArray()
     this.idx = this.buffer(gl.ELEMENT_ARRAY_BUFFER, sheetIndices()); this.count = COLUMNS * ROWS * 6
     this.sent = [] // which make of each sheet lies in its buffer
@@ -271,10 +271,6 @@ export class FoldRenderer {
     gl.linkProgram(p)
     return { p, shaders }
   }
-  // Its programs, once they are prepared (prepareFold): till then there is enough to do with its pages. They are
-  // only started here: to ask how they are doing waits for the compiler (compiled). (The card may have been lost
-  // since: then all of it begins anew, print-fold.js.)
-  begin() { if (!this.gl.isContextLost()) this.starting = Object.entries(PROGRAMS).map(([name, sources]) => [name, this.program(...sources)]) }
   // Whether they can be used; asked now and then until it is so.
   compiled() {
     if (!this.starting) return true
@@ -305,7 +301,7 @@ export class FoldRenderer {
       const parts = [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL_ATTACHMENT]].map(([format, at]) => { const b = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, b); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, format, 4, 4); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, b); return b })
       this.scrap = { fb, parts }
     }
-    const blends = ["floor", "track", "table", "whole"].includes(name)
+    const blends = ["floor", "track", "table"].includes(name)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scrap.fb); gl.viewport(0, 0, 4, 4); gl.useProgram(this[name].p); this.light.lend(); gl[blends ? "enable" : "disable"](gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     if (name === "track") { gl.bindVertexArray(this.none); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 3); gl.bindVertexArray(null) }
     else if (!this.light.prime(name)) { this.bind(...({ steel: [this.stVbo, this.stIdx], floor: [this.flVbo, this.flIdx] }[name] || [this.vbo[0], this.idx])); gl.drawElements(gl.TRIANGLES, 3, gl.UNSIGNED_SHORT, 0) }
@@ -375,7 +371,7 @@ export class FoldRenderer {
       const lit = (s) => (s.rides ? 0.2 + 0.8 * smooth((Math.sin(s.lean) * L[0] + Math.cos(s.lean) * L[2]) / 0.3) : 1 - 0.8 * this.light.shut)
       for (const s of staples) { gl.uniform1f(u.uLit, shadows ? mix(lit(s), 1, live) : 1); gl.uniform3f(u.uAt, s.x, s.y, s.z); gl.uniform2f(u.uLean, Math.cos(s.lean), Math.sin(s.lean)); gl.uniform1f(u.uAir, s.air); gl.uniform1f(u.uFat, mix(-0.003, Math.max(fat * s.air, thin), s.seen ?? 1)); gl.drawElements(gl.TRIANGLES, this.stCount, gl.UNSIGNED_SHORT, 0) }
     }
-    if (shadows) this.light.table(this, vp, 1 - live)
+    if (shadows) this.light.table(this.table, vp, 1 - live)
     this.lines(frame.tracks, vp, rush)
     // (a point more on either side: the canvas need not lie on whole ones)
     if (rim > 0) { gl.scissor(0, H - Math.round(rim * this.ratio) - Math.ceil(this.ratio) - 1, W, Math.ceil(this.ratio) + 2); gl.clear(gl.COLOR_BUFFER_BIT) }

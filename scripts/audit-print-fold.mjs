@@ -44,17 +44,9 @@ let playwright
 try { playwright = require("playwright") } catch {
   playwright = require(join(homedir(), ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright"))
 }
-let browser = null, met = null
-// Direct3D (Windows) compiles the shaders for seconds when a browser meets them, the live book's and the bus shelter's
-// longer than the film's; and a page that is closed meanwhile holds up all the others. None of that is asked here, so
-// the browser meets all of them once beforehand.
-async function meet() {
-  const page = await (await browser).newPage({ viewport: { width: 1440, height: 900 } }); await page.goto(`${base}/off-screen`)
-  await page.waitForFunction(() => document.querySelector("[data-print-fold]")?.dataset.state === "live" && document.querySelector("[data-print-mockup]")?.printMockup?.getState().ready, null, { timeout: 60000 })
-  await page.evaluate(async () => { await (await import("/src/print-scene-renderer.js")).prepareScene() }); await page.close()
-}
+let browser = null
 async function open(width, height, { dpr = 1, without = null, ...options } = {}, before = null) {
-  browser ||= playwright.chromium.launch({ args: graphicsCard }); await (met ||= meet())
+  browser ||= playwright.chromium.launch({ args: graphicsCard })
   const context = await (await browser).newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...options }), page = await context.newPage(), errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   if (before) await page.addInitScript(before)

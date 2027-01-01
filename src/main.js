@@ -359,6 +359,21 @@ const projects = [
     pictureName: [60 / 1280, 463 / 720, 769.7 / 1280, 211.6 / 720],
     mediaBackground: "#f8f7f5",
   },
+  {
+    pageTitle: "Figma Importer",
+    displayTitle: "Unity Editor Plugin",
+    date: "4/3/2026-Present",
+    path: "/figma-importer",
+    navHash: "interaction",
+    // The poster "One pixel, one meter" as a cover. Its name stands among the lines of light, not on
+    // plain ground, so there is no pictureName: the bar takes the name from the logo.
+    image: "assets/case-study/figma-importer/cover.png",
+    titleLogo: "assets/case-study/title-logos/figma-importer.svg",
+    // The I stands taller than the other letters. They are as large as those of a logo without one.
+    titleLogoName: 907 / 1563,
+    imageFit: "contain",
+    mediaBackground: "#001122",
+  },
 ]
 
 const routeMap = new Map(projects.map((project) => [project.path, project]))

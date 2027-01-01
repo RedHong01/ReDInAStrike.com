@@ -37,6 +37,7 @@ const routes = [
   "off-screen",
   "hohhot",
   "dropline",
+  "figma-importer",
 ]
 
 function baseFor(route) {

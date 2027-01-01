@@ -272,7 +272,7 @@ const REST_MS = 90, STILL_MS = 140, QUICK = 0.7 // px a millisecond
 const SETTLED_MS = 700
 const stillness = matchMedia("(prefers-reduced-motion: reduce)")
 let books = null, booksPromise = null, copiedRow = null
-const on = { card: null, since: 0, timer: 0, clicked: null, still: false, fromX: -1, fromY: -1, here: false, x: -1, y: -1, sure: false, told: undefined, at: -1e4, scrolled: -1e4, scroll: 0, sized: 0, changes: false, warm: false, asked: false }
+const on = { card: null, since: 0, timer: 0, clicked: null, still: false, fromX: -1, fromY: -1, here: false, x: -1, y: -1, sure: false, told: undefined, at: -1e4, scrolled: -1e4, scroll: 0, sized: 0, changes: false, warm: false, asked: false, waits: 0 }
 const bookletCard = (target) => (target instanceof Element ? target.closest(".project-card[data-booklet]:not(.project-preview-exit-ghost)") : null)
 // Which card lies under a hand that has not moved, when the page has: by the hand's place, as the page was last told it.
 // (`sure`: another size of the window can make that place wrong, below. Then nobody knows, and all stays as it is until
@@ -305,6 +305,9 @@ function consider() {
   const { card } = on
   // (While the page settles into another size, settled() asks again.)
   if (!card || card === on.clicked || on.still || stillness.matches || settles()) return
+  // One after the other: while the front page is still being set (opening.js) nothing opens in it, and the hand rests from
+  // then on. (That takes a second. For twenty nobody waits: then it has broken off.)
+  if (window.__RED_OPENING__?.state === "setting" && performance.now() - (on.waits ||= performance.now()) < 2e4) { on.since = performance.now(); on.timer = setTimeout(consider, 50); return }
   const wait = Math.max(on.since + REST_MS, on.scrolled + STILL_MS) - performance.now()
   if (wait > 0) { on.timer = setTimeout(consider, wait); return }
   // Not yet: the observer below asks again when that changes.
@@ -359,8 +362,14 @@ const capture = { capture: true, passive: true }
 // (With every step of the hand, not only from one thing to the next: a card that was taken for left while the hand lay on
 // it would stay shut under a hand that moves about on it.)
 function arrive(event) {
-  // (Nor does a mouse that a tap has left behind open a booklet: invert-cursor.js.)
-  if (event.pointerType === "touch" || window.__RED_MOUSE__?.isLeftBehind?.(event)) { on.here = false; return }
+  // (What presses does not rest, whatever it is called: a pencil on the glass, or a finger on a Mac with a touch screen,
+  // which Safari calls a mouse. Where a mouse is while it drags is noted, no more, or its first word afterwards would count
+  // as a step. And the mouse that a finger leaves behind is not there: invert-cursor.js.)
+  if (event.pointerType === "mouse" && event.buttons) {
+    if (event.type === "pointermove") { settles(); Object.assign(on, { x: event.clientX, y: event.clientY, sure: true, at: event.timeStamp }) }
+    return
+  }
+  if (event.buttons || event.pointerType === "touch" || window.__RED_MOUSE__?.isLeftBehind?.(event)) { on.here = false; return }
   const counts = follow(event), card = bookletCard(event.target)
   // `told`: what the browser said meanwhile, for settled().
   on.told = counts ? undefined : card
@@ -383,7 +392,10 @@ document.addEventListener("pointerleave", (event) => {
   else leaveCard()
 }, capture)
 // Nor does a hand that scrolls lie still: it has fetched what comes to lie under it.
+// (With Ctrl it zooms, and Chrome tells the hand's place by the new numbers before it says that there are any: they are
+// noticed first, or resized() would reckon the zoom into that place once more.)
 addEventListener("wheel", (event) => {
+  settles()
   Object.assign(on, { here: true, x: event.clientX, y: event.clientY, sure: true })
   if (!on.still || projectMoves()) return
   on.still = false
@@ -433,8 +445,11 @@ function settles() {
 // The page lies still again. The booklet has gone on so far, and goes on if its card is still under the hand; and one that
 // was on its way home as the hand came back to it is called back.
 function settled() {
+  on.sized = 0
+  // (There is another size again, and nobody has said so yet.)
+  if (settles()) return
   const card = on.sure || on.told === undefined ? cardUnderHand() : on.told
-  Object.assign(on, { sized: 0, told: undefined })
+  on.told = undefined
   if (!on.here) return
   if (card === on.card) { if (card) consider(); return }
   if (on.card) leaveCard()

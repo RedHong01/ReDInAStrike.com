@@ -6,7 +6,7 @@
 
 ## 现在的样子
 
-23 个内页（12-31 加了 Dropline）共用一套版式，一个地方改，全部跟着变。
+24 个内页（12-31 加了 Dropline 和 Figma Importer）共用一套版式，一个地方改，全部跟着变。
 
 - **文字和图**：`src/project-pages.js`。每页：条上的一句话（`summary`，只有英文）、开头（英文 + 中文）、四条事实、作品本身、最多四个小节。
 - **怎么排**：`src/project-article.js`（结构）和 `src/project-article.css`（版式）。
@@ -42,7 +42,9 @@
 - `myfridge/app/1-start.jpg` 到 `6-strawberry.jpg`：从 Figma 文件 High Fidelity 页导出的六屏，讲完一遍怎么用。原来是十二张 226px 宽的小图。
 - `case-study/shroom-pot-poster.jpg`、`shroom-bench-poster.jpg`：两段录像各自的一帧。原来两段用同一张封面，第一段的封面还不是它自己的画面。
 
-Dropline（12-31）：`case-study/dropline/*.png` 从 Studio Display 仓库的 `design/portfolio/` 导出，要改图去那里改了再导，再跑 `scripts/optimize-lossless-images.mjs`。事实行里的 Download 现在写「Coming soon on GitHub」：新的安装包发布以后换成链接（`src/project-pages.js`）。
+Dropline（12-31）：`case-study/dropline/*.png` 从 Studio Display 仓库的 `design/portfolio/` 导出，要改图去那里改了再导，再跑 `scripts/optimize-lossless-images.mjs`。事实行里的 Download 连到 GitHub 的最新发布页（`releases/latest`），出新版不用改。
+
+Figma Importer（12-31）：`case-study/figma-importer/*.png` 来自插件自己的物料文件夹 `portfolio-assets/`（窗口的图在 `kit/web/`，封面是 `kit/site-cover`，海报用 `posters/` 里 1600×2400 那一份）。要改图去那里改了再导，再跑 `scripts/optimize-lossless-images.mjs`。窗口的图是在 Unity 里真实运行时拍的，里面的游戏是示例。事实行里的 Download 现在写「New window coming soon on GitHub」：新窗口发布以后换成链接（`src/project-pages.js`）。
 
 ## 原来的长文案
 

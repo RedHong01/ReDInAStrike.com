@@ -18,6 +18,7 @@ const rulesOnly = process.argv.includes("--rules-only")
 const detailsOnly = process.argv.includes("--details-only")
 const resizeOnly = process.argv.includes("--resize-only")
 const lettersOnly = process.argv.includes("--letters-only")
+const typedOnly = process.argv.includes("--typed-only")
 // Run part of the widths, e.g. --widths=430,940, so parts can run side by side.
 const onlyWidths = process.argv.find((arg) => arg.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number)
 const wanted = (width) => !onlyWidths || onlyWidths.includes(width)
@@ -329,6 +330,76 @@ async function auditResize() {
   console.log("PASS live breakpoint / orientation changes")
 }
 
+// Text that is being typed (typewriter.js) has the size, the place and the line ends of the finished text in every frame,
+// also when the window takes another width meanwhile. It kept those of the old one: in a narrower window the English
+// stood 184 px out of its column, over the Chinese beside it, until it was done, and then the pictures under it jumped.
+async function auditTypedText() {
+  const article = ["/serialdeminer/", ".pa-column"], resume = ["/", ".resume-detail"]
+  await Promise.all([
+    [article, 1440], [article, 1440, 900], [article, 900, 1440], [article, 1180, 430],
+    // About and Resume glide to their new width when the window has it already.
+    [resume, 900, 1000, 1100, 1200], [resume, 1000, 990, 980, 970],
+  ].map(async ([[path, what], from, ...widths]) => {
+    const name = `${path} ${[from, ...widths].join(" to ")}`, page = await open({ width: from, height: 900 }, path)
+    if (path !== "/") await page.waitForFunction(() => document.querySelector(".project-detail-drawer")?.dataset.drawerState === "settled")
+    await page.waitForTimeout(2500)
+    const begun = await page.evaluate((what) => {
+      const rect = (element) => window.__auditRect.call(element), frames = [], channel = new MessageChannel()
+      const blocks = [...document.querySelectorAll(`${what} [data-typewriter-body]`)], longest = blocks.reduce((a, b) => (b.textContent.length > a.textContent.length ? b : a))
+      scrollBy({ top: rect(longest).top - innerHeight * 0.4, behavior: "instant" })
+      const typed = blocks.filter((block) => rect(block).bottom > 0 && rect(block).top < innerHeight).filter((block) => window.__redTypewriter.retype(block))
+      // How far down in its block the letter stands that is typed as the count-th.
+      const line = (block, count) => {
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), range = document.createRange()
+        let left = count
+        while (walker.nextNode()) for (const { index } of walker.currentNode.nodeValue.matchAll(/\S/g)) {
+          if (left -= 1) continue
+          range.setStart(walker.currentNode, index)
+          range.setEnd(walker.currentNode, index + 1)
+          return range.getBoundingClientRect().top - rect(block).top
+        }
+        return 0
+      }
+      let told = innerWidth // (before the page has been told of a width nothing is painted at it)
+      addEventListener("resize", () => { told = innerWidth })
+      channel.port1.onmessage = () => { // (after the frame has been laid out, not before)
+        if (innerWidth === told) for (const block of typed) if (block.dataset.typewriterBody === "typing") {
+          const { left, width, height } = rect(block), count = block.textContent.replace(/\s/g, "").length
+          frames.push({ block, count, left, width, height, line: line(block, count), at: innerWidth, glides: document.body.dataset.layoutTransition === "true" })
+        }
+        requestAnimationFrame(() => channel.port2.postMessage(0))
+      }
+      requestAnimationFrame(() => channel.port2.postMessage(0))
+      window.__typedText = {
+        done: () => typed.every((block) => block.dataset.typewriterBody === "done"),
+        // Every frame at the last width, in Resume once it has glided there, beside the finished text.
+        compare: (glides) => {
+          const odd = new Set(), seen = frames.filter((frame) => frame.at === innerWidth && !(glides && frame.glides))
+          for (const { block, count, left, width, height, line: down } of seen) {
+            const box = rect(block), say = (px, how) => { if (Math.abs(px) > 1) odd.add(`${Math.round(px)} px ${how}: ${block.textContent.trim().slice(0, 30)}`) }
+            say(left - box.left, "beside its place")
+            say(width - box.width, "wider than when it is done")
+            say(height - box.height, "higher than when it is done")
+            if (count) say(down - line(block, count), "under the line its last letter belongs in")
+          }
+          return { odd: [...odd], seen: seen.length, held: typed.filter((block) => block.style.minWidth || block.style.minHeight || block.style.whiteSpace).length }
+        },
+      }
+      return typed.length
+    }, what)
+    assert(begun > 1, `${name}: something is being typed`)
+    for (const width of widths) await page.setViewportSize({ width, height: 900 })
+    await page.waitForFunction(() => window.__typedText.done())
+    await page.waitForTimeout(700)
+    const { odd, seen, held } = await page.evaluate((glides) => window.__typedText.compare(glides), path === "/")
+    assert(seen > 10, `${name}: it was still being typed at the last width (${seen} looks)`)
+    assert.deepEqual(odd, [], `${name}: text that is being typed is where the finished text is`)
+    assert.equal(held, 0, `${name}: nothing holds it once it is done`)
+    await page.close()
+  }))
+  console.log("PASS text that is being typed stands as the finished text does, also at another width")
+}
+
 // A project address opens that project on the home page: its card becomes the
 // article's bar and the drawer follows it, edge to edge.
 async function auditDetails() {
@@ -467,10 +538,12 @@ try {
   else if (detailsOnly) await auditDetails()
   else if (resizeOnly) await auditResize()
   else if (lettersOnly) await auditAboutLetters()
+  else if (typedOnly) await auditTypedText()
   else {
     if (!motionOnly) {
       await auditLayoutSystems()
       if (!onlyWidths) await auditResize()
+      if (!onlyWidths) await auditTypedText()
       await auditDetails()
       await auditAboutLetters()
     }

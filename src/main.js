@@ -7674,6 +7674,7 @@ function setupHeader() {
         readingPlace = null
         siteState.projectPreviewScrollFinish()
       }
+      window.__redTypewriter?.refit?.()
       keepReadingPlace()
     }
     siteState.layoutWidth = window.innerWidth
@@ -10033,6 +10034,8 @@ function keepReadingPlace() {
   if (readingPlaceFrame) return
   const hold = () => {
     const glides = document.body.dataset.layoutTransition === "true"
+    // What is being typed has the new width's size first: all that follows it stands on that (typewriter.js).
+    window.__redTypewriter?.refit?.()
     // The masthead eases to the new width's height and carries every place in the
     // flow with it, without a scroll. An open bar's fold is measured from those places,
     // so it is measured again in each of these frames, or what follows the bar slides

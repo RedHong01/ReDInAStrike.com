@@ -692,24 +692,44 @@ function findTimelineCount(timeline, elapsed) {
   return low
 }
 
-// A block keeps the size it has with all of its text, in both directions, while
-// that is being typed: what stands beside it and under it stays where it is.
-function holdTypedSize(block, rect) {
-  const { display } = getComputedStyle(block)
-  block.style.minHeight = `${rect.height}px` // not rounded: what is under it would move by that
-  if (display !== "inline") block.style.minWidth = `${rect.width.toFixed(2)}px`
-  // A block made of parts: they share the room by what stands in them, and a
-  // caret after the last of them would be a line of its own.
+// What a block takes with all of its text. Where it is made of parts, they share
+// the room by what stands in them, so each of them counts for itself.
+function measureTypedSize(block) {
+  const { display, whiteSpace } = getComputedStyle(block)
   const inParts = /grid|flex/.test(display) ||
     [...block.children].some((part) => !/^(inline|contents|none)/.test(getComputedStyle(part).display))
-  if (!inParts) return
-  block.dataset.typewriterCaret = "none"
-  const parts = [...block.children].map((part) => [part, part.getClientRects()[0]])
-  for (const [part, box] of parts) {
-    if (!box) continue
-    part.style.minWidth = `${box.width.toFixed(2)}px`
-    part.style.minHeight = `${box.height.toFixed(2)}px`
+  return {
+    rect: block.getBoundingClientRect(),
+    inline: display === "inline",
+    runsOn: whiteSpace === "normal",
+    parts: inParts ? [...block.children].map((part) => [part, part.getClientRects()[0]]) : null,
   }
+}
+
+// It keeps that size, in both directions, and the ends of its lines while it is being
+// typed: what stands beside it and under it stays where it is.
+function holdTypedSize(state, { rect, inline, runsOn, parts }) {
+  const { block, records } = state
+  const widths = inline ? [] : [[block, rect.width]]
+  Object.assign(state, { widths, width: rect.width, windowWidth: window.innerWidth })
+  // The breaks are typed as line ends. Text that is set in some other way than running on keeps its own.
+  if (runsOn) {
+    block.style.whiteSpace = "pre-line"
+    block.style.setProperty("text-wrap", "wrap") // or Safari weighs every line anew (pretty)
+  } else records.forEach((record) => { record.breaks = [] })
+  block.style.minHeight = `${rect.height}px` // not rounded: what is under it would move by that
+  // (A caret after the last of its parts would be a line of its own.)
+  if (parts) block.dataset.typewriterCaret = "none"
+  for (const [part, box] of parts || []) {
+    if (!box) continue
+    part.style.minHeight = `${box.height.toFixed(2)}px`
+    widths.push([part, box.width])
+  }
+  holdTypedWidths(state)
+}
+
+function holdTypedWidths({ widths }) {
+  for (const [element, width] of widths) element.style.minWidth = `${width.toFixed(2)}px`
 }
 
 function releaseTypedSize(block) {
@@ -721,6 +741,40 @@ function releaseTypedSize(block) {
   block.style.removeProperty("white-space")
   block.style.removeProperty("text-wrap")
   delete block.dataset.typewriterCaret
+}
+
+// The window takes another width while blocks are being typed. They had the size and the line ends of the
+// old one: in a narrower window they stood out of their column, and what lies under them jumped once they
+// were done. So they are measured anew, with all of their text, and go on from the letter they have got to.
+// (main.js asks for it in every frame until all lies still, before it puts the reader back in their place.)
+function refitTypedBlocks() {
+  // (A browser that translates the page puts other text in the place of what is being typed: nothing to measure.)
+  const blocks = [...typing].filter(({ block, records }) => block.isConnected && records.every(({ node }) => node.isConnected))
+  // Measured at this width of the window already, a block may have another room all the same: About and Resume
+  // glide to their new width. That is asked without the hold: a grid is never narrower than what stands in it.
+  const asked = blocks.filter(({ windowWidth }) => windowWidth === window.innerWidth)
+  for (const { widths } of asked) for (const [element] of widths) element.style.removeProperty("min-width")
+  const still = new Set(asked.filter(({ block, width }) => Math.abs(block.getBoundingClientRect().width - width) < 0.1))
+  still.forEach(holdTypedWidths)
+  const moved = blocks.filter((state) => !still.has(state))
+  if (!moved.length) return
+  // All of them written, then all of them read, then all written again: the page is laid out once for it.
+  const counts = moved.map(({ visibleCount }) => visibleCount)
+  for (const state of moved) {
+    setVisibleCharacterCount(state, state.total)
+    releaseTypedSize(state.block)
+    state.block.dataset.typewriterCaret = "none"
+  }
+  const sizes = moved.map(({ block, records }) => {
+    const size = measureTypedSize(block)
+    if (size.runsOn) measureBreaks(records)
+    return size
+  })
+  moved.forEach((state, index) => {
+    delete state.block.dataset.typewriterCaret
+    holdTypedSize(state, sizes[index])
+    setVisibleCharacterCount(state, counts[index])
+  })
 }
 
 function finishBodyState(state) {
@@ -827,8 +881,8 @@ function startBodyState(block) {
   const existing = bodyStates.get(block)
   if (existing?.started || block.dataset.typewriterBody === "done") return
 
-  const rect = block.getBoundingClientRect()
-  if (rect.width <= 1 || rect.height <= 1) return
+  const size = measureTypedSize(block)
+  if (size.rect.width <= 1 || size.rect.height <= 1) return
 
   const { records, blanks, total } = collectTypingTextNodes(block)
   if (!records.length || total < 2) {
@@ -839,12 +893,7 @@ function startBodyState(block) {
 
   measureBreaks(records)
   const lineStarts = new Set(records.flatMap(({ start, breaks }) => breaks.map((place) => start + place)))
-  // The breaks are typed as line ends. Text that is set in some other way than running on keeps its own.
-  if (getComputedStyle(block).whiteSpace === "normal") {
-    block.style.whiteSpace = "pre-line"
-    block.style.setProperty("text-wrap", "wrap") // or Safari weighs every line anew (pretty)
-    blanks.forEach((node) => { node.nodeValue = " " }) // a line end in the markup is only a space
-  } else records.forEach((record) => { record.breaks = [] })
+  if (size.runsOn) blanks.forEach((node) => { node.nodeValue = " " }) // a line end in the markup is only a space
   const timeline = buildTimeline(records, lineStarts, total)
   const state = existing || {
     block,
@@ -868,7 +917,7 @@ function startBodyState(block) {
     const readable = (block.textContent || "").trim()
     if (readable) block.setAttribute("aria-label", readable)
   }
-  holdTypedSize(block, rect)
+  holdTypedSize(state, size)
   setVisibleCharacterCount(state, 0)
 
   coming.delete(block)
@@ -927,7 +976,7 @@ function releaseHeldBlocks() {
     .forEach(([block]) => startBodyState(block))
 }
 
-window.__redTypewriter = Object.freeze({ retype: retypeBlock, release: releaseHeldBlocks })
+window.__redTypewriter = Object.freeze({ retype: retypeBlock, release: releaseHeldBlocks, refit: refitTypedBlocks })
 
 function handleBodyIntersections(entries) {
   const entering = entries

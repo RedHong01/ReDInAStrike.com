@@ -145,19 +145,20 @@ try {
     for (let i = 0; i < 14; i += 1) { await page.mouse.wheel(0, 300); await page.waitForTimeout(40) }
     await page.waitForTimeout(900)
     // Looked at when a frame has been painted. Between 220 and 760 px a line has its whole length.
-    // (Twice in a row: the window can be another one already before the page is told.)
+    // (The window can be another one already before the page is told. Nothing is painted in between.)
     await page.evaluate(() => {
-      const short = window.shortRules = [], channel = new MessageChannel(), before = new Set()
+      const short = window.shortRules = [], channel = new MessageChannel()
+      let told = innerWidth
+      addEventListener("resize", () => { told = innerWidth })
       const look = (element, name, y) => {
+        if (!(y > 220 && y < 760)) return
+        window.rulesSeen = (window.rulesSeen || 0) + 1
         const weight = Number(element.style.getPropertyValue(name) || 1)
-        if (!(y > 220 && y < 760) || weight >= 0.98) before.delete(element)
-        else if (before.has(element)) short.push(`${Math.round(y)} px down, ${weight} of its length, ${Math.round(performance.now() - start)} ms`)
-        else before.add(element)
-        if (y > 220 && y < 760) window.rulesSeen = (window.rulesSeen || 0) + 1
+        if (weight < 0.98) short.push(`${Math.round(y)} px down, ${weight} of its length, ${Math.round(performance.now() - start)} ms`)
       }
       const start = performance.now()
       channel.port1.onmessage = () => {
-        for (const row of document.querySelectorAll(".catalog .project-row")) {
+        if (innerWidth === told) for (const row of document.querySelectorAll(".catalog .project-row")) {
           look(row, "--project-rule-weight", row.getClientRects()[0].bottom)
           for (const card of row.querySelectorAll(":scope > .project-card + .project-card")) if (getComputedStyle(card, "::before").content !== "none") look(card, "--card-rule-weight", card.getClientRects()[0].top)
         }
